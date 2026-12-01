@@ -13,12 +13,13 @@ All commands run from the repo root. `V` below stands for `.agents/skills/verify
 
 ## Launch
 
+An instance is a heavy run: the machine runs two at once. `up` takes a free slot, or exits 75 when none is free; then do not wait or retry, and report `needs heavy run at <sha>` to your coordinator. With a lease from your coordinator, run `bun scripts/slots.ts attach <id>` first and `release <id>` last. The lease fixes the ports (3400/9100 or 3410/9110); never pass port flags. Never export `LINKLOG_SLOT` yourself. Read `docs/agents/heavy-runs.md`.
+
 ```sh
 bun install --frozen-lockfile        # once per checkout; a stale node_modules fails with "Could not resolve "hono""
 V up                                 # returns when the instance is usable (about 5 s)
 V up --fast-retries                  # Workflow retry backoffs become 1 s (attempt counts and timeouts unchanged)
 V up --var BROWSER_CONCURRENCY=1     # extra Worker vars; repeat --var as needed
-V up --ui-port 3500 --api-port 9200  # explicit ports (default: first free pair from 3400/9100, step 10)
 ```
 
 `up` starts a detached `serve` process that owns the stack, and prints:
@@ -55,8 +56,7 @@ This check only reads. Run it first, and again whenever something looks off. It 
 A journey is a TypeScript file that default-exports an async function. `V run <file>` opens Chromium already signed in as Demo A, calls the function, records the result, and exits 1 on any failed check.
 
 ```sh
-V run .agents/skills/verify-linklog/journeys/add-link.ts            # proven reference journey
-V run .agents/skills/verify-linklog/journeys/add-link.ts --headed   # watch it
+V run .agents/skills/verify-linklog/journeys/add-link.ts            # proven reference journey; runs headless (only the owner makes it headed)
 ```
 
 Write a new journey next to `add-link.ts` and copy its shape. The context it receives (types in `scripts/journey.ts`):
@@ -110,8 +110,8 @@ Proof standards:
 
 To show a change fixes something, run the same journey on `origin/main` and on the branch:
 1. `git worktree add ../<slug>-before origin/main`, copy the journey into its `journeys/`, `bun install --frozen-lockfile` there.
-2. In that worktree, `bun $V up --ui-port 3600 --api-port 9300` (ports clear of the branch instance), then `bun $V run <journey>`. A failing check on `main` is the "before" evidence.
-3. Run it on the branch, `bun $V down` in both, then `git worktree remove ../<slug>-before`.
+2. In that worktree, `bun $V up`, then `bun $V run <journey>`, then `bun $V down`. A failing check on `main` is the "before" evidence. One lease runs one stack at a time, so finish and `down` the "before" instance before you start the branch one.
+3. Run it on the branch the same way, then `git worktree remove ../<slug>-before`.
 
 PR screenshots live on an orphan branch, never on `main`: `git worktree add --orphan -b <ticket>-evidence <dir>`, files under `<ticket>/before/` and `<ticket>/after/`, linked as `https://raw.githubusercontent.com/<owner>/<repo>/<ticket>-evidence/<ticket>/<file>`. Pushing it creates a remote branch; say so in the PR.
 
@@ -127,7 +127,7 @@ As a safety net, `serve` also stops its process group on its own about 10 s afte
 
 ## Isolation
 
-Each `up` uses its own ports, its own D1/R2 under the run directory, and its own process group. Several instances can therefore run side by side, and none of them touches `.wrangler/state`, `bun run dev` (3000/8787), `bun run demo` (3100/8800), the QA video harness (3300/8990) or browser tests (3010/8790). Don't drive an instance whose `doctor` fails, and don't drive one you didn't start.
+Each `up` uses the ports of its slot, its own D1/R2 under the run directory, and its own process group. Several instances can therefore run side by side, and none of them touches `.wrangler/state`, `bun run dev` (3000/8787), `bun run demo` (3100/8800), the QA video harness (3300/8990) or browser tests (3010/8790). One lease runs one instance at a time. Don't drive an instance whose `doctor` fails, and don't drive one you didn't start.
 
 ## Outside this harness
 

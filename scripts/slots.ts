@@ -300,8 +300,16 @@ function lastEvent(id: string) {
   }
 }
 
+/** A person running `release` or `request` by hand has no orca to read the handoff, so the text goes to their terminal. */
+function showHandoff(cmd: string, args: string[]) {
+  const orca = cmd ? /^orca(\s|$)/.test(cmd) : !!Bun.which("orca");
+  if (orca) return;
+  const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
+  console.log(`HANDOFF\nto: ${flag("--to")}\nsubject: ${flag("--subject")}\nbody: ${flag("--body")}`);
+}
 function deliver(args: string[]) {
   const cmd = process.env.LINKLOG_SLOT_NOTIFY_CMD || "orca orchestration send";
+  showHandoff(process.env.LINKLOG_SLOT_NOTIFY_CMD ?? "", args);
   const r = Bun.spawnSync(["sh", "-c", `${cmd} "$@"`, "slots-notify", ...args], { stdout: "ignore", stderr: "ignore", timeout: 15_000 });
   return r.exitCode === 0;
 }
