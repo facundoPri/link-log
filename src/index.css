@@ -108,6 +108,7 @@
 @utility scroll-fade {
   --fade-top: 0px;
   --fade-bottom: 0px;
+  scroll-padding-block: 16px;
   mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
   &[data-fade-top] { --fade-top: 16px; }
   &[data-fade-bottom] { --fade-bottom: 16px; }
