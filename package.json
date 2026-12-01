@@ -19,7 +19,7 @@
     "landing:preview": "bun run --cwd apps/landing preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p packages/browser-protocol && tsc --noEmit -p apps/extension",
     "test": "bun test",
-    "test:browser": "bun tests/browser/run.ts",
+    "test:browser": "bun scripts/slots.ts exec --kind test-browser -- bun tests/browser/run.ts",
     "db:migrate": "wrangler d1 migrations apply linklog --local",
     "preview": "bun run build && wrangler dev --ip 127.0.0.1 --port 8787",
     "demo": "bun run build && bun scripts/demo.ts",

@@ -10,6 +10,13 @@ import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import { api, API, API_PORT, buildAll, createAccount, EXTENSION, launch, OTHER_APP_PORT, OUT, ROOT, signInRunAccount, SITE, SITE_PORT, startApi, startMarkedApp, startSite, UI, UI_PORT, waitFor } from "./env";
 import { sleepingChecks } from "./sleeping";
 import { portInUse } from "../../scripts/ports";
+import { EXIT_BUSY } from "../../scripts/slots";
+
+// Heavy runs go through a slot (FAC-572): `bun run test:browser` takes one and sets LINKLOG_SLOT and this run's ports.
+if (!process.env.CI && (!process.env.LINKLOG_SLOT || process.env.LINKLOG_SLOT === "force")) {
+  console.error("test:browser needs a heavy-run slot. Run `bun run test:browser` (it takes one, or exits 75 when none is free); do not wait or retry, report to your coordinator.");
+  process.exit(EXIT_BUSY);
+}
 
 // A run never rewrites tracked files by default. LINKLOG_BROWSER_EVIDENCE picks another directory;
 // docs/browser-validation is the committed evidence and only an explicit value writes there.

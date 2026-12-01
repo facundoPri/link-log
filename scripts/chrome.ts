@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { launchCommand } from "./chrome-launch";
 import { uiUrl } from "./ports";
 
 const root = resolve(import.meta.dir, "..");
@@ -49,16 +50,16 @@ await mkdir(profile, { recursive: true });
 const version = (await new Response(Bun.spawn([exe, "--version"]).stdout).text()).trim();
 const manifest = await Bun.file(resolve(extension, "manifest.json")).json();
 const url = process.env.LINKLOG_URL ?? uiUrl();
+// On macOS this opens the app with `open -g`, so its window comes up in the background and takes no focus.
 const proc = Bun.spawn(
-  [
-    exe,
+  launchCommand(exe, [
     `--user-data-dir=${profile}`,
     `--disable-extensions-except=${extension}`,
     `--load-extension=${extension}`,
     "--no-first-run",
     "--no-default-browser-check",
     url,
-  ],
+  ]),
   { stdout: "ignore", stderr: "ignore" },
 );
 proc.unref();
