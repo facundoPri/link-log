@@ -8,6 +8,7 @@
 //   bun scripts/slots.ts release <id>                      clean up, free the slot, promote the next request
 //   bun scripts/slots.ts cancel <id>                       leave the queue
 //   bun scripts/slots.ts extend <id> --min <≤30> --why <text>
+//   bun scripts/slots.ts touch <id>                        mark a lease seen (a coordinator's lease with no live pid)
 //   bun scripts/slots.ts status [--json]
 //   bun scripts/slots.ts exec --kind <k> [--owner o] [--label l] [--wait] -- <cmd...>
 //   bun scripts/slots.ts sweep [--check | --attention]
@@ -43,8 +44,12 @@ export type Lease = {
   notifiedAt: string | null;
   warnedAt: string | null;
   escalatedAt: string | null;
+  /** When `sweep --attention` last woke someone about this lease (a long queue wait, a long forced run). */
+  alarmedAt: string | null;
 };
-type Message = { leaseId: string; args: string[]; grant: boolean; resends: number };
+/** A notification for a lease's owner. `grant` marks the handoff whose delivery sets the lease's `notifiedAt`. */
+type Pending = { leaseId: string; args: string[]; grant: boolean };
+type Message = Pending & { id: string; resends: number };
 type Ledger = {
   version: 1;
   capacity: number;
@@ -70,6 +75,8 @@ const LOCK_STALE_MS = 30_000;
 const KILL_GRACE_MS = 5_000;
 
 export class SlotError extends Error {}
+/** The lock could not be taken, or was broken while held: nothing this command did was saved. */
+class LockError extends SlotError {}
 
 const slotsDir = () => process.env.LINKLOG_SLOTS_DIR || join(homedir(), ".linklog/slots");
 const clock = () => Number(process.env.LINKLOG_SLOTS_NOW) || Date.now();
@@ -197,11 +204,11 @@ function withLock<T>(fn: (assertHeld: () => void) => T): T {
       breakLock(lock, raw);
       continue;
     }
-    if (Date.now() - start > timeout) throw new SlotError(`the slots lock ${lock} is held by another live process; try again`);
+    if (Date.now() - start > timeout) throw new LockError(`the slots lock ${lock} is held by another live process; try again`);
     Bun.sleepSync(5 + Math.random() * 20);
   }
   const assertHeld = () => {
-    if (readOwner(lock) !== mine) throw new SlotError("the slots lock was broken while this command held it; nothing was saved, try again");
+    if (readOwner(lock) !== mine) throw new LockError("the slots lock was broken while this command held it; nothing was saved, try again");
   };
   try {
     return fn(assertHeld);
@@ -227,13 +234,15 @@ function save(s: Ledger) {
 }
 
 /** One command's view of time and its side effects. A dry run (`sweep --check`) records what it would do instead. */
-type Tx = { t: number; dry: boolean; actions: string[]; kills: Proc[] };
+type Tx = { t: number; dry: boolean; actions: string[]; kills: Proc[]; messages: Pending[] };
+const newTx = (dry = false): Tx => ({ t: clock(), dry, actions: [], kills: [], messages: [] });
 
+function logLine(t: number, event: string, fields: Record<string, unknown>) {
+  appendFileSync(join(slotsDir(), "log.jsonl"), JSON.stringify({ at: iso(t), event, ...fields }) + "\n");
+}
 function record(tx: Tx, event: string, l: Lease, extra: Record<string, unknown> = {}) {
   tx.actions.push(`${event} ${l.id}`);
-  if (tx.dry) return;
-  const line = { at: iso(tx.t), event, id: l.id, kind: l.kind, owner: l.owner, label: l.label, ...extra };
-  appendFileSync(join(slotsDir(), "log.jsonl"), JSON.stringify(line) + "\n");
+  if (!tx.dry) logLine(tx.t, event, { id: l.id, kind: l.kind, owner: l.owner, label: l.label, ...extra });
 }
 function lastEvent(id: string) {
   try {
@@ -249,19 +258,38 @@ function deliver(args: string[]) {
   const r = Bun.spawnSync(["sh", "-c", `${cmd} "$@"`, "slots-notify", ...args], { stdout: "ignore", stderr: "ignore", timeout: 15_000 });
   return r.exitCode === 0;
 }
-/** Messages go to bots only; a person holding a slot is watching their terminal. */
+/**
+ * Queue a message for a lease's owner; `transact` sends it once the lock is released. Messages go to bots only; a
+ * person holding a slot is watching their terminal.
+ */
 function notify(tx: Tx, s: Ledger, l: Lease, type: "handoff" | "escalation" | "status", subject: string, body: string) {
   if (!l.owner.startsWith("bot:")) return;
-  const grant = type === "handoff";
   tx.actions.push(`notify ${l.owner}: ${subject}`);
-  if (tx.dry) return;
-  const args = ["--to", l.owner, "--type", type, "--subject", subject, "--body", body];
-  if (deliver(args)) {
-    if (grant) l.notifiedAt = iso(tx.t);
-  } else {
-    s.outbox.push({ leaseId: l.id, args, grant, resends: 0 });
-    record(tx, "notify_failed", l, { subject });
+  if (!tx.dry) tx.messages.push({ leaseId: l.id, args: ["--to", l.owner, "--type", type, "--subject", subject, "--body", body], grant: type === "handoff" });
+}
+/** Deliver outside the lock (a send can take seconds), then record the outcome in a short second transaction. */
+function send(t: number, messages: Pending[]) {
+  if (!messages.length) return;
+  const results = messages.map((m) => ({ m, ok: deliver(m.args) }));
+  try {
+    recordDeliveries(t, results);
+  } catch (e) {
+    if (!(e instanceof LockError)) throw e;
+    console.error(`messages were sent but their outcome was not recorded: ${e.message}`);
   }
+}
+function recordDeliveries(t: number, results: { m: Pending; ok: boolean }[]) {
+  withLedger((s) => {
+    for (const { m, ok } of results) {
+      if (ok) {
+        const l = m.grant ? active(s, m.leaseId) : undefined;
+        if (l) l.notifiedAt = iso(t);
+        continue;
+      }
+      s.outbox.push({ ...m, id: Math.random().toString(16).slice(2), resends: 0 });
+      logLine(t, "notify_failed", { id: m.leaseId, to: m.args[1], subject: m.args[5] });
+    }
+  });
 }
 
 // --- transitions ---
@@ -344,25 +372,41 @@ function maintain(tx: Tx, s: Ledger) {
   promote(tx, s);
 }
 
-/** Run `fn` on the locked ledger after maintenance, save it, then stop the processes of anything reaped. */
-function transact<T>(fn: (tx: Tx, s: Ledger) => T): T {
-  const tx: Tx = { t: clock(), dry: false, actions: [], kills: [] };
-  const result = withLock((assertHeld) => {
+/** Load the ledger under the lock, run `fn` and save, even when `fn` throws (its error is rethrown after saving). */
+function withLedger<T>(fn: (s: Ledger) => T): T {
+  return withLock((assertHeld) => {
     const s = load();
-    maintain(tx, s);
     let out: { ok: true; value: T } | { ok: false; error: unknown };
     try {
-      out = { ok: true, value: fn(tx, s) };
+      out = { ok: true, value: fn(s) };
     } catch (error) {
-      out = { ok: false, error }; // the maintenance above is still saved
+      out = { ok: false, error };
     }
     assertHeld();
     save(s);
     if (!out.ok) throw out.error;
     return out.value;
   });
-  if (tx.kills.length) stop(tx.kills);
-  return result;
+}
+
+/**
+ * Run `fn` on the locked ledger after maintenance and save it. Then, with the lock released, stop the processes of
+ * anything reaped and send the queued messages. A command that throws still saves and sends its maintenance.
+ */
+function transact<T>(fn: (tx: Tx, s: Ledger) => T): T {
+  const tx = newTx();
+  try {
+    return withLedger((s) => {
+      maintain(tx, s);
+      return fn(tx, s);
+    });
+  } catch (e) {
+    if (e instanceof LockError) tx.messages = tx.kills = []; // unsaved: announce and stop nothing
+    throw e;
+  } finally {
+    if (tx.kills.length) stop(tx.kills);
+    send(tx.t, tx.messages);
+  }
 }
 
 // --- commands ---
@@ -393,6 +437,7 @@ export function request(opts: { kind: Kind; owner: string; label: string; maxMin
         notifiedAt: null,
         warnedAt: null,
         escalatedAt: null,
+        alarmedAt: null,
       };
       s.leases.push(l);
       record(tx, "requested", l);
@@ -481,25 +526,40 @@ export function touch(id: string) {
   });
 }
 
-function resend(tx: Tx, s: Ledger) {
-  for (const m of [...s.outbox]) {
-    const l = active(s, m.leaseId);
-    if (deliver(m.args)) {
-      s.outbox = s.outbox.filter((x) => x !== m);
-      if (m.grant && l) l.notifiedAt = iso(tx.t);
-      tx.actions.push(`resent ${m.leaseId}`);
-    } else if (++m.resends === 2) {
-      s.attention.push(`a message to ${m.args[1]} about ${m.leaseId} failed to send three times`);
+/** Re-send the outbox outside the lock, then record each outcome. Returns what was resent. */
+function resend(t: number) {
+  const results = load().outbox.map((m) => ({ id: m.id, ok: deliver(m.args) }));
+  if (!results.length) return [];
+  return withLedger((s) => {
+    const resent: string[] = [];
+    for (const { id, ok } of results) {
+      const m = s.outbox.find((x) => x.id === id);
+      if (!m) continue;
+      if (ok) {
+        s.outbox = s.outbox.filter((x) => x !== m);
+        const l = m.grant ? active(s, m.leaseId) : undefined;
+        if (l) l.notifiedAt = iso(t);
+        resent.push(`resent ${m.leaseId}`);
+      } else if (++m.resends === 2) {
+        s.attention.push(`a message to ${m.args[1]} about ${m.leaseId} failed to send three times`);
+      }
     }
-  }
+    return resent;
+  });
 }
+/** Long waits and long forced runs, each reported once per lease so the precheck doesn't wake an agent every tick. */
 function alarms(s: Ledger, t: number) {
   const found: string[] = [];
+  const alarm = (l: Lease, text: string) => {
+    if (l.alarmedAt) return;
+    l.alarmedAt = iso(t);
+    found.push(text);
+  };
   for (const kind of ["verify", "desktop"] as const) {
     const head = queue(s, kind)[0];
-    if (head && t - at(head.queuedAt) > QUEUE_ALARM) found.push(`${head.owner} has waited ${minutes(t - at(head.queuedAt))} min for ${head.label} (${head.id})`);
+    if (head && t - at(head.queuedAt) > QUEUE_ALARM) alarm(head, `${head.owner} has waited ${minutes(t - at(head.queuedAt))} min for ${head.label} (${head.id})`);
   }
-  for (const l of s.leases) if (l.forced && l.state !== "queued" && t - at(l.grantedAt) > FORCED_ALARM) found.push(`forced lease ${l.id} (${l.owner}) has run ${minutes(t - at(l.grantedAt))} min`);
+  for (const l of s.leases) if (l.forced && l.state !== "queued" && t - at(l.grantedAt) > FORCED_ALARM) alarm(l, `forced lease ${l.id} (${l.owner}) has run ${minutes(t - at(l.grantedAt))} min`);
   return found;
 }
 
@@ -510,17 +570,16 @@ function alarms(s: Ledger, t: number) {
 export function sweep(mode: "repair" | "check" | "attention" = "repair"): { lines: string[]; ok: boolean } {
   if (mode === "check") {
     const s = load();
-    const tx: Tx = { t: clock(), dry: true, actions: [], kills: [] };
+    const tx = newTx(true);
     maintain(tx, s);
     const work = [...tx.actions, ...s.outbox.map((m) => `resend ${m.leaseId}`)];
     return { lines: work, ok: work.length > 0 };
   }
-  return transact((tx, s) => {
-    resend(tx, s);
-    if (mode === "repair") return { lines: tx.actions, ok: true };
-    const found = [...s.attention.splice(0), ...alarms(s, tx.t)];
-    return { lines: found.length ? found : ["quiet"], ok: found.length > 0 };
-  });
+  const repaired = transact((tx) => tx.actions);
+  const resent = resend(clock());
+  if (mode === "repair") return { lines: [...repaired, ...resent], ok: true };
+  const found = withLedger((s) => [...s.attention.splice(0), ...alarms(s, clock())]);
+  return { lines: found.length ? found : ["quiet"], ok: found.length > 0 };
 }
 
 export function status() {
@@ -635,6 +694,9 @@ function cli(argv: string[]): number | Promise<number> {
       console.log(`EXTENDED ${l.id} until ${l.deadlineAt}`);
       return 0;
     }
+    case "touch":
+      console.log(`TOUCHED ${touch(id()).id}`);
+      return 0;
     case "status":
       console.log(v.json ? JSON.stringify(status(), null, 2) : formatStatus(status()));
       return 0;

@@ -20,6 +20,7 @@ beforeEach(() => {
   writeFileSync(
     join(dir, "notify.ts"),
     `import { appendFileSync } from "node:fs";
+await Bun.sleep(Number(process.env.SLOT_NOTIFY_SLEEP_MS || 0));
 appendFileSync(${JSON.stringify(notifyLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");
 process.exit(Number(process.env.SLOT_NOTIFY_EXIT || 0));`,
   );
@@ -263,6 +264,41 @@ describe("expiry and reaping", () => {
   });
 });
 
+describe("notifications", () => {
+  test("are sent after the lock is released, so a slow notifier doesn't block other commands", async () => {
+    const a = request("bot:QA", "LL-1");
+    request("bot:QA", "LL-2");
+    const c = request("bot:Eng", "LL-3");
+    const releasing = Bun.spawn(["bun", SCRIPT, "release", a.id], { env: env({ extra: { SLOT_NOTIFY_SLEEP_MS: "2000" } }), stdout: "pipe", stderr: "pipe" });
+    await Bun.sleep(700);
+    const d = request("bot:Eng", "LL-4", { extra: { LINKLOG_SLOTS_LOCK_TIMEOUT_MS: "500" } });
+    expect(d.out).not.toContain("lock");
+    expect(d.code).toBe(75);
+    expect(await releasing.exited).toBe(0);
+    expect(lease(c.id)).toMatchObject({ state: "granted" });
+    expect(lease(c.id)?.notifiedAt).not.toBeNull();
+    expect(notifications().filter((n) => flag(n, "--type") === "handoff")).toHaveLength(1);
+  }, 15_000);
+});
+
+describe("touch", () => {
+  test("keeps a coordinator's lease with no live process from being reaped", () => {
+    const a = request("bot:QA", "LL-1");
+    run(["attach", a.id]);
+    expect(run(["touch", a.id], { now: T0 + 8 * MIN }).code).toBe(0);
+    run(["sweep"], { now: T0 + 12 * MIN });
+    expect(lease(a.id)?.state).toBe("running");
+    run(["sweep"], { now: T0 + 19 * MIN });
+    expect(lease(a.id)).toBeUndefined();
+  });
+
+  test("refuses a lease that is no longer active", () => {
+    const a = request("bot:QA", "LL-1");
+    run(["release", a.id]);
+    expect(run(["touch", a.id]).code).not.toBe(0);
+  });
+});
+
 describe("lock", () => {
   const lockWith = (owner: object) => {
     mkdirSync(join(slots, "lock"), { recursive: true });
@@ -313,6 +349,8 @@ describe("sweep --attention", () => {
     const r = attention(T0 + 21 * MIN);
     expect(r.code).toBe(0);
     expect(r.out).toContain("bot:C");
+    // One wake per wait: the next tick, 3 minutes later, stays quiet while the same head keeps waiting.
+    expect(attention(T0 + 24 * MIN).code).not.toBe(0);
   });
 
   test("wakes someone when the same grant lapses twice", () => {
@@ -352,6 +390,7 @@ describe("sweep --attention", () => {
     writeState(s);
     expect(attention(T0 + 29 * MIN).code).not.toBe(0);
     expect(attention(T0 + 31 * MIN).code).toBe(0);
+    expect(attention(T0 + 34 * MIN).code).not.toBe(0);
   });
 
   test("warns the holder once at 80% of the deadline, without waking anyone", () => {
