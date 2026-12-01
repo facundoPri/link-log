@@ -41,7 +41,11 @@ function headerProblems() {
     if (!/^· \d+/.test(count.textContent!.trim())) problems.push(`the count reads "${count.textContent}"`);
     for (const b of boxes) if (Math.min(hr.right, b.r.right) - Math.max(hr.left, b.r.left) > 1 && Math.min(hr.bottom, b.r.bottom) - Math.max(hr.top, b.r.top) > 1) problems.push(`the heading overlaps "${b.name}"`);
   }
-  return { shown, title: h1.textContent?.replace(/\s+/g, " ").trim(), problems, viewport: vw };
+  // The search gives way first: the title may hide only once the search is at its 64px minimum.
+  const search = row.querySelector<HTMLInputElement>("input")?.parentElement;
+  const searchWidth = search ? Math.round(search.getBoundingClientRect().width) : 0;
+  if (!shown && searchWidth > 65) problems.push(`the title is hidden while the search is ${searchWidth}px wide (minimum 64)`);
+  return { shown, searchWidth, title: h1.textContent?.replace(/\s+/g, " ").trim(), problems, viewport: vw };
 }
 
 /** In the page: is the "Deselect all" in the selection bar (text at 360px and up, icon below) whole and inside the bar? */

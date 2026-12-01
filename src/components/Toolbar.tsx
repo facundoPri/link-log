@@ -156,7 +156,7 @@ export function Toolbar({
             onCheckedChange={onToggleAll}
           />
         )}
-        <h1 className="sr-only flex min-w-0 items-center gap-2 text-sm font-medium @min-[28rem]:not-sr-only">
+        <h1 className="sr-only flex min-w-0 items-center gap-2 text-sm font-medium @min-[24rem]:not-sr-only">
           {/* Name and count stay together: the name keeps 6rem, and when the toolbar is too narrow for both they hide together. */}
           <span className="min-w-24 truncate">
             {lens
