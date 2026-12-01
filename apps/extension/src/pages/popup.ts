@@ -2,7 +2,11 @@ import { $, kb, openLinklog, status, view } from "./shared";
 
 async function render() {
   const s = await status();
-  $("error").classList.toggle("hidden", !view(s).error);
+  const show = view(s);
+  // A failed start shows only the error card: no status rows, no buttons.
+  $("error").classList.toggle("hidden", !show.error);
+  $("rows").classList.toggle("hidden", show.error);
+  $("actions").classList.toggle("hidden", show.error);
   if (!s || s.error) return;
   $("version").textContent = `v${s.version}`;
   const pages = $("pages");
