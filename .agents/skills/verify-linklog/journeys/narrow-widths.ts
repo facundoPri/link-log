@@ -41,10 +41,16 @@ function headerProblems() {
     if (!/^· \d+/.test(count.textContent!.trim())) problems.push(`the count reads "${count.textContent}"`);
     for (const b of boxes) if (Math.min(hr.right, b.r.right) - Math.max(hr.left, b.r.left) > 1 && Math.min(hr.bottom, b.r.bottom) - Math.max(hr.top, b.r.top) > 1) problems.push(`the heading overlaps "${b.name}"`);
   }
-  // The search gives way first: the title may hide only once the search is at its 64px minimum.
+  // The search gives way first: the title may hide only when it would not fit with the search at its 64px minimum.
   const search = row.querySelector<HTMLInputElement>("input")?.parentElement;
   const searchWidth = search ? Math.round(search.getBoundingClientRect().width) : 0;
-  if (!shown && searchWidth > 65) problems.push(`the title is hidden while the search is ${searchWidth}px wide (minimum 64)`);
+  const cs = getComputedStyle(row);
+  const inner = row.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const gap = parseFloat(cs.columnGap) || 0;
+  const others = [...row.children].filter((c) => c !== h1 && (c as HTMLElement).getBoundingClientRect().width > 0);
+  const titleMin = 96 + 6 + 36; // name at its minimum, the gap and a three-digit count
+  const need = others.reduce((sum, c) => sum + (c.contains(search ?? null) && search ? c.getBoundingClientRect().width - searchWidth + 64 : c.getBoundingClientRect().width), 0) + gap * others.length + titleMin;
+  if (!shown && need <= inner) problems.push(`the title is hidden but fits with the search at 64px: needs ${Math.round(need)} of ${Math.round(inner)}`);
   return { shown, searchWidth, title: h1.textContent?.replace(/\s+/g, " ").trim(), problems, viewport: vw };
 }
 
@@ -112,8 +118,9 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await step("Seed links");
   const seed = async (target: number) => {
     const have = (await api.library()).links.length;
-    for (let i = have; i < target; i += 20)
-      await Promise.all(Array.from({ length: Math.min(20, target - i) }, (_, k) => api.send("POST", "/links", { url: fixture("article", `n${target}-${i + k}`) })));
+    // POST /import takes up to 100 URLs, so seeding stays clear of the per-minute write limit.
+    for (let i = have; i < target; i += 100)
+      await api.send("POST", "/import", { urls: Array.from({ length: Math.min(100, target - i) }, (_, k) => fixture("article", `n${target}-${i + k}`)) });
     return (await api.library()).links.length;
   };
   let total = await seed(3);
@@ -200,14 +207,17 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     await p.getByRole("button", { name: /^Browser/ }).click();
     await check(`${TABS} tabs are listed`, () => p.getByText("Needle tab 1", { exact: true }).first().isVisible());
   };
-  for (const width of [390, 320, 1100]) {
+  // The sidebar's Browser button exists on a wide window only: open the view there, then narrow the window.
+  await resize(1100);
+  await openBrowser(page);
+  for (const width of [1100, 390, 320]) {
     await resize(width);
-    await openBrowser(page);
     await header(`browser-${width}`);
     await noSideScroll(`browser-${width}`);
     await shot(`browser-${width}`);
     await page.getByRole("textbox", { name: "Search tabs" }).fill("Needle tab 1");
     await header(`browser-${width}-search`);
     await shot(`browser-${width}-search`);
+    await page.getByRole("textbox", { name: "Search tabs" }).fill("");
   }
 }) satisfies Journey;

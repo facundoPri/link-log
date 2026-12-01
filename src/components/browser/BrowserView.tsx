@@ -280,15 +280,15 @@ export function BrowserView({
               onCheckedChange={() => pickMany(visible.map((t) => t.tabInstanceId), !allPicked)}
             />
           )}
-          <h1 className="sr-only flex min-w-0 items-center gap-2 text-sm font-medium @min-[34rem]:not-sr-only">
+          <h1 className="sr-only flex shrink-0 items-center gap-1.5 text-sm font-medium @min-[34rem]:not-sr-only">
             {/* Name and count stay together; they hide together when the toolbar is too narrow for both. */}
-            <span className="min-w-24 truncate">Browser</span>
+            <span className="min-w-24 max-w-[30cqw] truncate">Browser</span>
             <span className="shrink-0 font-normal tabular text-muted-foreground">
               · {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
             </span>
           </h1>
           {showsRefreshing(browser.refreshing, snapshot) && <RefreshingSign />}
-          <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden md:flex">
+          <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden @min-[40rem]:flex">
             {ws.groupFilter.map((g) => {
               const group = groups.find((x) => x.groupId === g);
               return (
@@ -336,7 +336,7 @@ export function BrowserView({
               </Button>
             )}
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex min-w-0 items-center gap-2">
             {CONTENT_FILTER_IDS.filter((f) => contentCounts[f] > 0 || contentFilter === f).map((f) => (
               <Tooltip key={f}>
                 <TooltipTrigger asChild>
