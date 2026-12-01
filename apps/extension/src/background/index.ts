@@ -1,11 +1,10 @@
-import { BRIDGE_PORT, CONSENT_REQUIRED, parsePageRequest } from "@linklog/browser-protocol";
+import { BRIDGE_PORT, parsePageRequest } from "@linklog/browser-protocol";
 import { CONSENT_KEY, LINKLOG_ORIGINS } from "../config";
-import { openConnectPage } from "./commands";
 import { listenForChanges } from "./events";
 import type { Connection } from "./hub";
 import { chromeKV } from "./kv";
 import { createLifecycle } from "./lifecycle";
-import { answerRequest, statusReply } from "./replies";
+import { answerBridge, statusReply } from "./replies";
 import { isBridgeSender, isExtensionPage } from "./sender";
 import { createServices } from "./services";
 import { createStart } from "./start";
@@ -17,7 +16,7 @@ import { createStart } from "./start";
 const session = chromeKV(chrome.storage.session, chrome.storage.session.QUOTA_BYTES ?? 10 * 1024 * 1024);
 const local = chromeKV(chrome.storage.local, 10 * 1024 * 1024);
 const services = createServices(session, local, () => changes.syncGroups());
-const { cache, hub } = services;
+const { hub } = services;
 
 // Consent (FAC-305): until the user accepts on the Connect page, which stores CONSENT_KEY in
 // storage.local, nothing starts, tab events do nothing and the bridge answers every request
@@ -29,9 +28,19 @@ const consentKnown = local.get<boolean>(CONSENT_KEY).then(
   (value) => void (value === true && lifecycle.grant()),
   (error) => console.warn("Linklog: could not read consent", error),
 );
-const lifecycle = createLifecycle({ hub, start, reconcile: services.reconcile, consentKnown });
+const lifecycle = createLifecycle({
+  hub,
+  start,
+  reconcile: services.reconcile,
+  consentKnown,
+  // "Stop reading tabs" (FAC-361) is done in place, not with runtime.reload(), which left the extension disabled.
+  stop: () => (start.reset(), services.reset()),
+  wipe: async () => void (await Promise.all([chrome.storage.session.clear(), chrome.storage.local.clear()])),
+});
 chrome.storage.onChanged.addListener((changed, area) => {
-  if (area === "local" && changed[CONSENT_KEY]?.newValue === true) lifecycle.grant();
+  if (area !== "local" || changed[CONSENT_KEY]?.newValue !== true) return;
+  // Read the key again: a change that reaches this worker after the user stopped must not grant.
+  void local.get<boolean>(CONSENT_KEY).then((value) => value === true && lifecycle.grant());
 });
 
 // Listeners are registered synchronously so Chrome can wake the worker for them.
@@ -63,25 +72,26 @@ chrome.runtime.onConnect.addListener((port) => {
       if (typeof id === "string") hub.send(c, { id, ok: false, error: "Invalid request." });
       return;
     }
-    void consentKnown.then(async () => {
-      if (lifecycle.consented()) return answerRequest(request, c, start, hub);
-      // Before consent the page can only open the Connect page; it learns nothing about tabs.
-      if (request.command !== "openPermissions") return hub.send(c, { id: request.id, ok: false, error: CONSENT_REQUIRED });
-      await openConnectPage(port.sender?.tab).catch(() => {});
-      hub.send(c, { id: request.id, ok: true, result: {} });
-    });
+    void consentKnown.then(() => answerBridge(request, c, lifecycle.consented(), start, hub));
   });
 });
 
-// Popup and connect page status. Content scripts can't use this channel.
+// Popup and connect page messages. Content scripts can't use this channel.
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   if (!isExtensionPage(sender, chrome.runtime.id, chrome.runtime.getURL(""))) return false;
+  if (message?.type === "withdraw") {
+    // "Stop reading tabs" on the Connect page: the reply comes once storage is empty.
+    consentKnown
+      .then(() => lifecycle.withdraw())
+      .then(() => reply({ ok: true }), () => reply({ ok: false }));
+    return true;
+  }
   if (message?.type !== "status") return false;
   consentKnown
     .then(async () => {
       // Connect asks right after writing the key, possibly before onChanged reaches this worker.
       if (!lifecycle.consented() && (await local.get<boolean>(CONSENT_KEY)) === true) lifecycle.grant();
-      reply(await statusReply(lifecycle.consented(), start, hub, cache));
+      reply(await statusReply(lifecycle.consented(), start, hub, services.cache));
     })
     .catch(() => reply(null));
   return true;

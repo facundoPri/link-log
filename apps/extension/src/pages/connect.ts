@@ -1,6 +1,6 @@
 import { LOCAL_BRIDGE_MATCHES } from "@linklog/browser-protocol";
 import { CONSENT_KEY } from "../config";
-import { $, openLinklog, requestContent, revokeContent, status, view } from "./shared";
+import { $, openLinklog, requestContent, revokeContent, status, view, withdraw } from "./shared";
 
 // Where the bridge runs, from the built manifest: packaged builds have no localhost matches (FAC-306).
 function bridgeOrigins() {
@@ -42,6 +42,11 @@ $("grant").addEventListener("click", async () => {
 });
 $("revoke").addEventListener("click", async () => {
   await revokeContent();
+  await render();
+});
+$("stop").addEventListener("click", async () => {
+  // One click, no confirmation: the extension forgets everything and asks for consent again.
+  await withdraw();
   await render();
 });
 $("open").addEventListener("click", () => void openLinklog());

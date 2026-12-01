@@ -8,22 +8,24 @@ type Wiring = Pick<ReturnType<typeof createServices>, "registry" | "groups" | "h
  * `gate.run`, which drops it while Linklog is closed (FAC-414). Registered synchronously, so
  * Chrome can wake the worker for them.
  */
-export function listenForChanges(gate: Gate, { registry, groups, hub, applyChanges, refreshAccess }: Wiring) {
+export function listenForChanges(gate: Gate, services: Wiring) {
   const { run } = gate;
+  const { hub, applyChanges, refreshAccess } = services;
+  // `services.registry` and `.groups` are read when an event comes: stopping Linklog replaces them (FAC-361).
 
   /** Re-binds restored pinned groups (fresh session only) and refreshes their hints. */
   function syncGroups() {
     run(async () => {
       const alive = await chrome.tabGroups.query({}).catch(() => [] as chrome.tabGroups.TabGroup[]);
-      if (await groups.restoreBindings(alive)) hub.schedule();
-      await groups.syncHints(alive);
+      if (await services.groups.restoreBindings(alive)) hub.schedule();
+      await services.groups.syncHints(alive);
     });
   }
 
   chrome.tabs.onCreated.addListener((tab) =>
     run(async () => {
       if (tab.id !== undefined) {
-        const change = await registry.observe(tab.id, tab.url);
+        const change = await services.registry.observe(tab.id, tab.url);
         if (change) await applyChanges([change]);
       }
       hub.schedule();
@@ -32,7 +34,7 @@ export function listenForChanges(gate: Gate, { registry, groups, hub, applyChang
   chrome.tabs.onUpdated.addListener((tabId, info, tab) =>
     run(async () => {
       if (info.url !== undefined || info.status !== undefined) {
-        const change = await registry.observe(tabId, tab.url);
+        const change = await services.registry.observe(tabId, tab.url);
         if (change) {
           await applyChanges([change]);
           hub.scheduleSettle();
@@ -45,7 +47,7 @@ export function listenForChanges(gate: Gate, { registry, groups, hub, applyChang
   chrome.tabs.onRemoved.addListener((tabId) =>
     run(async () => {
       hub.forgetTab(tabId);
-      const change = await registry.remove(tabId);
+      const change = await services.registry.remove(tabId);
       if (change) await applyChanges([change]);
       hub.schedule();
     }),
@@ -54,7 +56,7 @@ export function listenForChanges(gate: Gate, { registry, groups, hub, applyChang
     run(async () => {
       hub.forgetTab(removedTabId);
       const tab = await chrome.tabs.get(addedTabId).catch(() => null);
-      await applyChanges(await registry.replace(addedTabId, removedTabId, tab?.url));
+      await applyChanges(await services.registry.replace(addedTabId, removedTabId, tab?.url));
       hub.schedule();
     }),
   );
@@ -75,7 +77,7 @@ export function listenForChanges(gate: Gate, { registry, groups, hub, applyChang
   chrome.tabGroups.onRemoved.addListener((group) =>
     run(async () => {
       // Closing a Chrome group drops its local association; a pinned definition stays.
-      await groups.remove(group.id);
+      await services.groups.remove(group.id);
       hub.schedule();
     }),
   );
