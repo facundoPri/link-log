@@ -2,8 +2,13 @@ import { domainOf, normalizeUrl } from "../src/url";
 import { LIMITS, chargeOrThrow } from "./limits";
 import { sendJobs } from "./job-routing";
 
-/** Where a batch of added links came from, kept in the batch's config. Web calls pass none. */
-export type BatchSource = { source: "api"; apiKeyId: string; apiKeyName: string } | { source: "slack"; teamId: string; teamName: string };
+/**
+ * Where a batch of added links came from, kept in the batch's config. Web calls pass none. A Slack source with a
+ * `channelId` is an import of that channel's past messages; a live message has none.
+ */
+export type BatchSource =
+  | { source: "api"; apiKeyId: string; apiKeyName: string }
+  | { source: "slack"; teamId: string; teamName: string; channelId?: string };
 
 /** `batchId` is set when this call queued the link's Extraction (in the one batch it created). */
 export type AddResult = { input: string; id: string; created: boolean; batchId?: string } | { input: string; error: string };
@@ -28,14 +33,20 @@ export type AddResult = { input: string; id: string; created: boolean; batchId?:
  *
  * An exhausted quota throws a LimitError naming it (`links`) and its seconds to reset.
  * An optional `source` is stored in the created batch's config (web calls store none).
+ *
+ * `savedAt` (Unix ms) saves the links at that time instead of now: a new link gets it as created_at and
+ * last_saved_at, and an existing one moves its last_saved_at to it only when that is later. Its batch and jobs keep
+ * the time of the call. A channel import also lowers the created_at of a link an import of the same channel created
+ * to `savedAt` when that is older, so a URL posted several times keeps its first posting.
  */
 export async function addLinks(
   env: Env,
   userId: string,
   inputs: string[],
-  { source }: { source?: BatchSource } = {},
+  { source, savedAt }: { source?: BatchSource; savedAt?: number } = {},
 ): Promise<AddResult[]> {
   const now = new Date().toISOString();
+  const saved = savedAt === undefined ? now : new Date(savedAt).toISOString();
   type Parsed = { input: string; url: string } | { input: string; error: string };
   const parsed = inputs.map((input): Parsed => {
     try {
@@ -84,7 +95,7 @@ export async function addLinks(
           .prepare(
             "INSERT OR IGNORE INTO links (id,user_id,original_url,url,domain,title,created_at) SELECT ?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM links WHERE user_id=? AND (original_url=? OR url=?))",
           )
-          .bind(f.id, userId, f.url, f.url, domainOf(f.url), domainOf(f.url), now, userId, f.url, f.url),
+          .bind(f.id, userId, f.url, f.url, domainOf(f.url), domainOf(f.url), saved, userId, f.url, f.url),
       ),
       ...(fresh.length || orphans.length ? [
         db.prepare("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'extract',?,?)").bind(batchId, userId, JSON.stringify(source ?? {}), now),
@@ -107,7 +118,14 @@ export async function addLinks(
         WHERE user_id=?2 AND id IN (SELECT coalesce(
           (SELECT id FROM links WHERE user_id=?2 AND original_url=value),
           (SELECT id FROM links WHERE user_id=?2 AND url=value LIMIT 1)
-        ) FROM json_each(?3))`).bind(now, userId, JSON.stringify([...known.keys()])),
+        ) FROM json_each(?3))`).bind(saved, userId, JSON.stringify([...known.keys()])),
+      ...(savedAt !== undefined && source?.source === "slack" && source.channelId ? [
+        db.prepare(`UPDATE links SET created_at=min(created_at,?1)
+          WHERE user_id=?2 AND (original_url IN (SELECT value FROM json_each(?3)) OR url IN (SELECT value FROM json_each(?3)))
+          AND EXISTS(SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND b.user_id=?2
+            AND json_extract(b.config,'$.source')='slack' AND json_extract(b.config,'$.teamId')=?4 AND json_extract(b.config,'$.channelId')=?5)`)
+          .bind(saved, userId, JSON.stringify([...known.keys()]), source.teamId, source.channelId),
+      ] : []),
     ];
     let results: D1Result[];
     try {
