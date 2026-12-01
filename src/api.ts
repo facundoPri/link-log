@@ -1,4 +1,4 @@
-import type { Library, SlackConnection } from "./types";
+import type { Library, SlackConnection, SlackImport } from "./types";
 import { announceUnauthorized, authClient } from "./auth-client";
 
 /** The methods that change something on the server. A GET is `apiRead`, which needs a query's signal. */
@@ -43,3 +43,14 @@ export const saveSlackChannels = ({ teamId, slackUserId }: Pick<SlackConnection,
 /** Disconnects a Slack connection. `installedAt` is the one the connections list showed: it names the installation the user means. */
 export const disconnectSlack = ({ teamId, slackUserId, installedAt }: Pick<SlackConnection, "teamId" | "slackUserId" | "installedAt">) =>
   api<{ status: "disconnected" | "already-disconnected" }>(`/slack/connections/${encodeURIComponent(teamId)}/${encodeURIComponent(slackUserId)}`, "DELETE", { installedAt });
+
+const importPath = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">, channelId: string) =>
+  `/slack/connections/${encodeURIComponent(teamId)}/${encodeURIComponent(slackUserId)}/channels/${encodeURIComponent(channelId)}/import`;
+
+/** Starts importing an allowed channel's past messages, or resumes it from where it stopped. 409 while one runs. */
+export const startSlackImport = (connection: Pick<SlackConnection, "teamId" | "slackUserId">, channelId: string) =>
+  api<{ import: SlackImport }>(importPath(connection, channelId), "POST", {});
+
+/** Stops a channel's import after the message in progress. */
+export const cancelSlackImport = (connection: Pick<SlackConnection, "teamId" | "slackUserId">, channelId: string) =>
+  api<{ import: SlackImport }>(`${importPath(connection, channelId)}/cancel`, "POST", {});

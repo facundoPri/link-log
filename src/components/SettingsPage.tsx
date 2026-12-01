@@ -2,15 +2,15 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut } from "lucide-react";
 import { toast } from "sonner";
-import { apiKeysRead, apiRead, disconnectSlack, saveSlackChannels } from "../api";
+import { apiKeysRead, apiRead, cancelSlackImport, disconnectSlack, saveSlackChannels, startSlackImport } from "../api";
 import { announceUnauthorized, authClient } from "../auth-client";
 import { useInvalidateUsage, useSettings, useShowCosts, useUsageSummary, useWriteSettings } from "../entities";
-import { nextSelection, runDisconnect, showSlackOutcome } from "../lib/slack-settings";
+import { importRowState, importsPollInterval, nextSelection, runDisconnect, showSlackOutcome } from "../lib/slack-settings";
 import { relativeTime } from "../lib/time";
 import { featureCost, featureUnits, minutesUntil } from "../lib/usage-format";
 import { uploadCurl } from "../lib/upload-curl";
 import { LoadSettings } from "./browser/LoadSettings";
-import type { ApiKey, QuotaUsage, SlackChannel, SlackConnection, Usage } from "../types";
+import type { ApiKey, QuotaUsage, SlackChannel, SlackConnection, SlackImport, Usage } from "../types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -484,7 +484,9 @@ function SlackMark() {
 
 export const slackConnectionsKey = ["slack", "connections"] as const;
 export const slackChannelsKey = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">) => ["slack", "channels", teamId, slackUserId] as const;
+export const slackImportsKey = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">) => ["slack", "imports", teamId, slackUserId] as const;
 type ChannelsRead = { channels: SlackChannel[]; selected: string[] };
+type ImportsRead = { imports: SlackImport[] };
 type ApiError = Error & { status?: number; data?: { code?: string } };
 
 /** "Add to Slack" is a link, so the browser makes a top-level navigation: the install's cookie and Slack's redirect need one. */
@@ -499,6 +501,10 @@ export function ChannelPickerView({
   saving,
   onToggle,
   onRetry,
+  imports = [],
+  importing = null,
+  onImport = () => {},
+  onCancelImport = () => {},
 }: {
   connection: Pick<SlackConnection, "teamId" | "teamName" | "slackUserId">;
   channels: SlackChannel[] | null;
@@ -507,8 +513,15 @@ export function ChannelPickerView({
   saving: boolean;
   onToggle: (id: string, on: boolean) => void;
   onRetry: () => void;
+  /** The connection's imports, by channel. An allowed channel offers one. */
+  imports?: SlackImport[];
+  /** The channel whose start or Cancel is being sent. */
+  importing?: string | null;
+  onImport?: (id: string) => void;
+  onCancelImport?: (id: string) => void;
 }) {
   const ticked = new Set(selected);
+  const importOf = new Map(imports.map((i) => [i.channelId, i]));
   return (
     <div className="flex flex-col gap-2">
       {error ? (
@@ -535,10 +548,21 @@ export function ChannelPickerView({
             return (
               <li key={channel.id} className="flex items-start gap-2">
                 <Checkbox id={id} className="mt-0.5" checked={ticked.has(channel.id)} disabled={saving} onCheckedChange={(on) => onToggle(channel.id, on === true)} />
-                <Label htmlFor={id} className="min-w-0 font-normal leading-snug [overflow-wrap:anywhere]">
-                  {channel.isPrivate ? <Lock className="size-3 text-muted-foreground" aria-label="Private" /> : "#"}
-                  {channel.name}
-                </Label>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label htmlFor={id} className="min-w-0 font-normal leading-snug [overflow-wrap:anywhere]">
+                    {channel.isPrivate ? <Lock className="size-3 text-muted-foreground" aria-label="Private" /> : "#"}
+                    {channel.name}
+                  </Label>
+                  {ticked.has(channel.id) && (
+                    <ChannelImport
+                      channel={channel.isPrivate ? channel.name : `#${channel.name}`}
+                      imp={importOf.get(channel.id)}
+                      busy={importing === channel.id}
+                      onImport={() => onImport(channel.id)}
+                      onCancel={() => onCancelImport(channel.id)}
+                    />
+                  )}
+                </div>
               </li>
             );
           })}
@@ -551,6 +575,33 @@ export function ChannelPickerView({
   );
 }
 
+/** An allowed channel's import: its progress or outcome, and Import earlier links or Cancel. */
+function ChannelImport({ channel, imp, busy, onImport, onCancel }: { channel: string; imp: SlackImport | undefined; busy: boolean; onImport: () => void; onCancel: () => void }) {
+  const row = importRowState(imp, channel);
+  return (
+    <div className="flex flex-col gap-1.5">
+      {row.line && (
+        <p role="status" className={`text-xs [overflow-wrap:anywhere] ${row.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}>
+          {row.line}
+        </p>
+      )}
+      {row.note && <p className="text-xs text-muted-foreground">{row.note}</p>}
+      {row.action !== "none" && (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" aria-label={`Import earlier links from ${channel}`} disabled={busy || row.action === "cancel"} onClick={onImport}>
+            Import earlier links
+          </Button>
+          {row.action === "cancel" && (
+            <Button variant="ghost" size="sm" aria-label={`Cancel the import of ${channel}`} disabled={busy} onClick={onCancel}>
+              Cancel
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ChannelPicker({ connection }: { connection: SlackConnection }) {
   const client = useQueryClient();
   const key = slackChannelsKey(connection);
@@ -559,6 +610,26 @@ function ChannelPicker({ connection }: { connection: SlackConnection }) {
     queryFn: ({ signal }) => apiRead<ChannelsRead>(`/slack/connections/${encodeURIComponent(connection.teamId)}/${encodeURIComponent(connection.slackUserId)}/channels`, signal),
   });
   const [saving, setSaving] = useState(false);
+  const importsKey = slackImportsKey(connection);
+  const imports = useQuery({
+    queryKey: importsKey,
+    queryFn: ({ signal }) => apiRead<ImportsRead>(`/slack/connections/${encodeURIComponent(connection.teamId)}/${encodeURIComponent(connection.slackUserId)}/imports`, signal),
+    refetchInterval: (query) => importsPollInterval(query.state.data),
+  });
+  const [importing, setImporting] = useState<string | null>(null);
+  /** Sends a start or Cancel and puts the import it answers in the list. A start that finds one running refreshes it. */
+  const sendImport = async (channelId: string, send: typeof startSlackImport) => {
+    setImporting(channelId);
+    try {
+      const { import: imp } = await send(connection, channelId);
+      client.setQueryData<ImportsRead>(importsKey, (data) => ({ imports: [...(data?.imports ?? []).filter((i) => i.channelId !== channelId), imp] }));
+    } catch (error) {
+      if ((error as ApiError).data?.code !== "slack-import-running") toast.error((error as Error).message);
+    } finally {
+      setImporting(null);
+      void client.invalidateQueries({ queryKey: importsKey });
+    }
+  };
 
   const toggle = async (id: string, on: boolean) => {
     if (!read.data) return;
@@ -567,6 +638,8 @@ function ChannelPicker({ connection }: { connection: SlackConnection }) {
       const saved = await saveSlackChannels(connection, nextSelection(read.data.selected, read.data.channels.map((c) => c.id), id, on));
       void client.cancelQueries({ queryKey: key });
       client.setQueryData<ChannelsRead>(key, (data) => data && { ...data, selected: saved.channels });
+      // Removing a channel cancels its import.
+      if (!on) void client.invalidateQueries({ queryKey: importsKey });
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -584,6 +657,10 @@ function ChannelPicker({ connection }: { connection: SlackConnection }) {
       saving={saving}
       onToggle={(id, on) => void toggle(id, on)}
       onRetry={() => void read.refetch()}
+      imports={imports.data?.imports}
+      importing={importing}
+      onImport={(id) => void sendImport(id, startSlackImport)}
+      onCancelImport={(id) => void sendImport(id, cancelSlackImport)}
     />
   );
 }
