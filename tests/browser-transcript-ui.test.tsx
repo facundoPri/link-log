@@ -1,7 +1,7 @@
 // FAC-258: the Content tab's transcript block and the reasons it shares with the capture's own.
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ReadNotice, TranscriptBlock } from "../src/components/browser/BrowserTabContent";
+import { ReadNotice, TranscriptBlock, transcriptIssues } from "../src/components/browser/BrowserTabContent";
 import { transcriptVideoId } from "../src/lib/youtube";
 
 const html = (node: React.ReactNode) => renderToStaticMarkup(node);
@@ -56,5 +56,22 @@ describe("the video a tab shows", () => {
     expect(transcriptVideoId("https://example.com/watch?v=dQw4w9WgXcQ")).toBeNull();
     expect(transcriptVideoId("https://www.youtube.com/")).toBeNull();
     expect(transcriptVideoId("https://www.youtube.com/watch?v=short")).toBeNull();
+  });
+});
+
+describe("the reasons a transcript read gives", () => {
+  test("a refused read (the server's 429) shows the server's words as a reason", () => {
+    expect(transcriptIssues({ isError: true, error: new Error("Transcript lookups are limited to 60 an hour. Try again later."), data: undefined })).toEqual([
+      "Transcript lookups are limited to 60 an hour. Try again later.",
+    ]);
+  });
+
+  test("a read that failed without a message still ends with a reason", () => {
+    expect(transcriptIssues({ isError: true, error: null, data: undefined })).toEqual(["The transcript couldn't be loaded from Linklog."]);
+  });
+
+  test("a read that worked gives the transcript's own reasons, and none while it is pending", () => {
+    expect(transcriptIssues({ isError: false, error: null, data: { issues: ["No public transcript is available for this video."] } })).toEqual(["No public transcript is available for this video."]);
+    expect(transcriptIssues({ isError: false, error: null, data: undefined })).toEqual([]);
   });
 });

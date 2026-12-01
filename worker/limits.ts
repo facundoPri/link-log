@@ -3,7 +3,7 @@
 export type Limit = { window: number; max: number };
 
 /** Which quota ran out; clients back off per quota. */
-export type QuotaCode = "links" | "writes";
+export type QuotaCode = "links" | "writes" | "transcripts";
 
 /** Seconds until the fixed window containing `now` resets (at least 1, for a Retry-After header). */
 const retryAfter = (limit: Limit, now = Date.now()) =>
@@ -16,6 +16,8 @@ export const LIMITS = {
   linksPerUser: { window: 3600, max: 500 },
   /** Writes per user per minute across the private and public API. */
   writesPerUser: { window: 60, max: 120 },
+  /** YouTube transcripts Browser may fetch for a user per hour. Only a cache miss asks YouTube, so only a miss counts. */
+  youtubeTranscriptsPerUser: { window: 3600, max: 60 },
 } satisfies Record<string, Limit>;
 
 export async function consume(db: D1Database, key: string, limit: Limit, cost = 1, now = Date.now()) {

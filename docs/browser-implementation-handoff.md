@@ -154,7 +154,11 @@ se abre la página **Connect**, donde se concede (o no) el acceso a contenido.
   devuelve para el preview; `browserInput` lo agrega al estado de Jev (`transcript`, recortado a
   `MAX_JEV_TEXT_CHARS`, con `transcriptSource`) y los motivos a `limitations`. Nunca falla el
   job: sin transcript o con error es una razón con palabras de Browser. En caché fría el fetch
-  corre en el consumer de Jev (hasta ~90 s). No se reutiliza el transcript que Library ya guardó.
+  corre en el consumer de Jev (hasta ~90 s). Un fallo de caché (no un acierto) cuesta 1 del
+  contador `youtube-transcripts:<userId>` (`LIMITS.youtubeTranscriptsPerUser`, 60 por hora): al
+  agotarse la ruta responde 429 (`code: "transcripts"`), que el preview muestra como motivo, y una
+  evaluación sigue adelante con el motivo en `limitations`. El contador está en la lista de
+  `scripts/delete-account.ts`. No se reutiliza el transcript que Library ya guardó.
   La extensión no cambia.
 - Proveedor `fixture` para tests: requiere `JEV_PROVIDER="fixture"` **y** `ALLOW_FIXTURE_JEV="1"`;
   no está en la extensión ni en el zip.

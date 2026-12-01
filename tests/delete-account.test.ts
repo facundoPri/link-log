@@ -126,7 +126,8 @@ describe("deleting an account", () => {
     await seed(B, "beta");
     for (const table of ownedTables()) expect({ table, rows: rowsOf(table, A.userId).length > 0 }).toEqual({ table, rows: true });
     expect(keysUnder(`users/${A.userId}/`).length).toBeGreaterThan(2);
-    expect(db.sqlite.query("SELECT key FROM app_rate_limits WHERE key IN (?,?) ORDER BY key").all(`links:${A.userId}`, `writes:${A.userId}`)).toHaveLength(2);
+    db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,0,3)").run(`youtube-transcripts:${A.userId}`);
+    expect(db.sqlite.query("SELECT key FROM app_rate_limits WHERE key IN (?,?,?) ORDER BY key").all(`links:${A.userId}`, `writes:${A.userId}`, `youtube-transcripts:${A.userId}`)).toHaveLength(3);
     const rowidsA = Object.fromEntries(ownedTables().map((t) => [t, rowidsOf(t, A.userId)]));
     const keptB = everythingOf(B.userId);
     const keptKeys = keysUnder(`users/${B.userId}/`);
@@ -134,7 +135,7 @@ describe("deleting an account", () => {
     const unrelated = db.sqlite.query("SELECT * FROM app_rate_limits WHERE key NOT LIKE '%' || ? ORDER BY key").all(A.userId);
 
     const plan = (await planDeletion(target, "a@example.test"))!;
-    expect(plan).toMatchObject({ userId: A.userId, email: "a@example.test", counters: [`links:${A.userId}`, `writes:${A.userId}`] });
+    expect(plan).toMatchObject({ userId: A.userId, email: "a@example.test", counters: [`links:${A.userId}`, `writes:${A.userId}`, `youtube-transcripts:${A.userId}`] });
     expect(plan.rows).toMatchObject({ links: 1, tags: 1, lenses: 1, api_keys: 2, browser_requests: 1, browser_targets: 2, browser_groups: 1 });
     expect(plan.rows.sessions).toBeGreaterThanOrEqual(2);
     expect(plan.r2Objects).toBe(keysUnder(`users/${A.userId}/`).length);

@@ -1,11 +1,15 @@
 import { CHOOSE_TRACK, NO_PUBLIC_TRANSCRIPT, youtubeAdapter, youtubeId } from "./adapters/youtube";
 import { MAX_JEV_TEXT_CHARS } from "./ai/jev";
+import { chargeOrThrow, LIMITS } from "./limits";
 import type { Discovered } from "./adapters/types";
 import type { BrowserTranscript } from "../src/types";
 
 export const NO_TRANSCRIPT = "No public transcript is available for this video.";
 export const OTHER_LANGUAGES = "Transcript only in other languages.";
 export const FETCH_FAILED = "The transcript couldn't be fetched from YouTube.";
+
+export const LOOKUPS_LIMITED = `Transcript lookups are limited to ${LIMITS.youtubeTranscriptsPerUser.max} an hour. Try again later.`;
+export const transcriptCounter = (userId: string) => `youtube-transcripts:${userId}`;
 
 const TRANSCRIPT_TTL_MS = 7 * 24 * 3600_000;
 // A failure is short-lived, so a blocked IP is not hammered and a fixed one is noticed within the hour.
@@ -62,11 +66,14 @@ async function cached(env: Env, videoId: string): Promise<BrowserTranscript | nu
 
 /**
  * A video's transcript through the adapter Library uses, cached in R2 by the public video id alone, so the preview and
- * every evaluation of the video share one fetch. Never throws: a video that cannot be read is a transcript with a reason.
+ * every evaluation of the video share one fetch. A video that cannot be read is a transcript with a reason. A cache miss
+ * is charged to `userId` before YouTube is asked (a hit is free), so one account cannot get the Worker blocked by YouTube:
+ * past the quota it throws the 429 `LimitError`.
  */
-export async function youtubeTranscript(env: Env, videoId: string): Promise<BrowserTranscript> {
+export async function youtubeTranscript(env: Env, userId: string, videoId: string): Promise<BrowserTranscript> {
   const hit = await cached(env, videoId);
   if (hit) return hit;
+  await chargeOrThrow(env.DB, [{ key: transcriptCounter(userId), limit: LIMITS.youtubeTranscriptsPerUser, cost: 1, code: "transcripts" }], LOOKUPS_LIMITED);
   const fresh = await fetchTranscript(env, videoId);
   await env.CONTENT.put(cacheKey(videoId), JSON.stringify({ ...fresh, fetchedAt: Date.now() } satisfies Cached)).catch(() => {});
   return fresh;

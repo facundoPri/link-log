@@ -1,6 +1,7 @@
 import { JevFailure, lensAnswer, lensQuestions, type JevResult } from "../ai/jev";
 import { evaluateWithJev, readSaved } from "./jev-step";
-import { capTranscript, videoOf, youtubeTranscript } from "../browser-transcript";
+import { capTranscript, LOOKUPS_LIMITED, videoOf, youtubeTranscript } from "../browser-transcript";
+import { LimitError } from "../limits";
 import type { Answer } from "../../src/types";
 import type { BrowserJobContext, BrowserJobHandler, BrowserTargetRow } from "./index";
 
@@ -23,14 +24,20 @@ export const loadTarget = (db: D1Database, targetId: string, userId: string) =>
   ).bind(targetId, userId).first<BrowserTargetRow>();
 
 /** What Jev evaluates for a browser tab. Reads the saved snapshot; never calls the provider. */
-export async function browserInput({ env, target, config }: Browser) {
+export async function browserInput({ env, job, target, config }: Browser) {
   const lens = config.lens;
   if (!lens) throw new JevFailure("before_call", "before_call", "The evaluation has no lens definition.");
   const content = await readSaved(env, target.capture_key, "The page snapshot is no longer available. Evaluate the tab again.");
   const meta = JSON.parse(target.capture_meta) as CaptureMeta;
   // A YouTube tab's page has no transcript. The server reads it, from cache when the preview already did.
   const videoId = videoOf(target.url);
-  const transcript = videoId ? await youtubeTranscript(env, videoId) : null;
+  // Past the user's quota the tab is still evaluated, saying why it has no transcript.
+  const transcript = videoId
+    ? await youtubeTranscript(env, job.user_id, videoId).catch((e: unknown) => {
+        if (e instanceof LimitError) return { text: "", issues: [LOOKUPS_LIMITED] };
+        throw e;
+      })
+    : null;
   const limitations = [...meta.reasons, ...(transcript?.issues ?? [])];
   return {
     state: {

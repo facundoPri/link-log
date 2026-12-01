@@ -29,7 +29,7 @@ export const browserRoutes = new Hono<AppEnv>()
   .get("/browser/youtube/:videoId/transcript", async (c) => {
     const videoId = c.req.param("videoId");
     if (!/^[\w-]{11}$/.test(videoId)) throw badRequest("Not a YouTube video id.");
-    return json(await youtubeTranscript(c.env, videoId));
+    return json(await youtubeTranscript(c.env, ownerOf(c), videoId));
   })
   .get(`/browser/evaluations/:requestId{${REQUEST_ID}}`, async (c) => {
     const status = await evaluationStatus(c.env, ownerOf(c), c.req.param("requestId"));

@@ -204,3 +204,46 @@ test("the transcript route rejects a malformed video id and a request without a 
   const { env } = makeEnv(await TestD1.migrated());
   expect((await client(env)(`/api/browser/youtube/${VIDEO}/transcript`)).status).toBe(401);
 });
+
+const used = (s: Awaited<ReturnType<typeof browserSetup>>["s"], count: number) =>
+  s.db.query("INSERT OR REPLACE INTO app_rate_limits(key,window_start,count) VALUES(?,?,?)").run(`youtube-transcripts:${s.userId}`, Math.floor(Date.now() / 1000 / 3600) * 3600, count);
+const counted = (s: Awaited<ReturnType<typeof browserSetup>>["s"]) =>
+  (s.db.query("SELECT count FROM app_rate_limits WHERE key=?").get(`youtube-transcripts:${s.userId}`) as { count: number } | null)?.count ?? 0;
+const ids = (n: number) => Array.from({ length: n }, (_, i) => `vid${String(i).padStart(8, "0")}`);
+
+test("a user may have 60 transcripts fetched an hour: the 61st miss is a 429, and a cached video is still free", async () => {
+  const { transcript, s } = await browserSetup();
+  const discover = transcriptSource(found("[0:00] text"));
+  const videos = ids(61);
+  for (const id of videos.slice(0, 60)) expect((await transcript(id)).status).toBe(200);
+  expect(discover).toHaveBeenCalledTimes(60);
+  expect(counted(s)).toBe(60);
+  const refused = await transcript(videos[60]);
+  expect(refused.status).toBe(429);
+  expect(refused.data.code).toBe("transcripts");
+  expect(discover).toHaveBeenCalledTimes(60);
+  expect((await transcript(videos[0])).status).toBe(200);
+  expect(discover).toHaveBeenCalledTimes(60);
+  expect(counted(s)).toBe(60);
+  tick(3600_000);
+  expect((await transcript(videos[60])).status).toBe(200);
+});
+
+test("a cache hit costs nothing and a miss costs one, whatever the fetch returns", async () => {
+  const { transcript, s } = await browserSetup();
+  transcriptSource(new Error("fetch failed"));
+  await transcript();
+  await transcript();
+  expect(counted(s)).toBe(1);
+});
+
+test("an evaluation of a video past the quota still completes, saying the transcript was not looked up", async () => {
+  const { evaluate, s } = await browserSetup();
+  const discover = transcriptSource(found("never used"));
+  const sent = recordJev();
+  used(s, 60);
+  expect(await evaluate("lens", "req-quota", [WATCH])).toMatchObject([{ state: "done" }]);
+  expect(discover).not.toHaveBeenCalled();
+  expect(sent[0]!.state.transcript).toBeUndefined();
+  expect(sent[0]!.state.limitations).toEqual(["Only content already loaded was read.", "Transcript lookups are limited to 60 an hour. Try again later."]);
+});

@@ -99,7 +99,7 @@ export function ContentPanel({
   const videoId = transcriptVideoId(tab.url);
   const transcript = useQuery({ ...transcriptQuery(videoId ?? ""), enabled: !!videoId && state.status === "ready" });
   const transcriptLoading = !!videoId && state.status === "ready" && transcript.isPending;
-  const transcriptIssues = !videoId ? [] : transcript.isError ? [TRANSCRIPT_LOAD_FAILED] : (transcript.data?.issues ?? []);
+  const issues = videoId ? transcriptIssues(transcript) : [];
   if (tab.content !== "available" && !captured) return <Unreadable tab={tab} onAllowAccess={onAllowAccess} onFocus={onFocus} onLoad={onLoad} />;
   if (state.status === "loading" || state.status === "idle")
     return (
@@ -129,7 +129,7 @@ export function ContentPanel({
           The tab is sleeping. This is the content captured {relativeTime(capture.capturedAt)}.
         </div>
       )}
-      <ReadNotice capture={capture} issues={transcriptIssues} />
+      <ReadNotice capture={capture} issues={issues} />
       <div className="flex items-center gap-1">
         <ToggleGroup
           type="single"
@@ -204,6 +204,12 @@ export function ContentPanel({
 }
 
 const TRANSCRIPT_LOAD_FAILED = "The transcript couldn't be loaded from Linklog.";
+
+/** Why a transcript read has no text. A refused read (the quota's 429) gives the server's own words. */
+export function transcriptIssues(read: { isError: boolean; error: Error | null; data?: { issues: string[] } }): string[] {
+  if (read.isError) return [read.error?.message || TRANSCRIPT_LOAD_FAILED];
+  return read.data?.issues ?? [];
+}
 
 /** Why the capture is not the whole story: its own partial reasons, and why a YouTube video has no transcript. */
 export function ReadNotice({ capture, issues }: { capture: Pick<Capture, "completeness" | "reasons">; issues: string[] }) {
