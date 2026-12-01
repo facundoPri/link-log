@@ -361,6 +361,12 @@ describe("Import earlier links", () => {
     expect(enabledButton(html, "Import earlier links from secret")).toBe(true);
   });
 
+  test("failed before importing any Link: no line about Links kept", () => {
+    const html = view({ imports: [imp("failed", { reason: "Slack can't find this channel anymore." })] });
+    expect(html).toContain("Slack can&#x27;t find this channel anymore.");
+    expect(html).not.toContain("already imported");
+  });
+
   test("while its start or Cancel is being sent, that channel's buttons are disabled", () => {
     expect(disabledButton(view({ importing: "G1" }), "Import earlier links from secret")).toBe(true);
     expect(disabledButton(view({ importing: "G1", imports: [imp("running")] }), "Cancel the import of secret")).toBe(true);

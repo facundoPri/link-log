@@ -87,7 +87,7 @@ export function importRowState(imp: SlackImport | undefined, channel: string): I
     case "done":
       return { line: `Imported ${links(imp.linksFound)} from ${channel}`, tone: "muted", note: null, action: "none" };
     case "failed":
-      return { line: imp.reason ?? "The import stopped.", tone: "error", note: `${links(imp.linksFound)} already imported stay in your library.`, action: "start" };
+      return { line: imp.reason ?? "The import stopped.", tone: "error", note: imp.linksFound ? `${links(imp.linksFound)} already imported stay in your library.` : null, action: "start" };
   }
 }
 
