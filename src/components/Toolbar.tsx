@@ -190,7 +190,7 @@ export function Toolbar({
                 <X className="size-3.5" />
               </button>
             ) : (
-              <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 @min-[6.5rem]/search:sm:inline-flex">
+              <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 @min-[8rem]/search:sm:inline-flex">
                 /
               </Kbd>
             )}

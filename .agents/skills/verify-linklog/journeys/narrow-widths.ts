@@ -56,7 +56,7 @@ function headerProblems() {
     const textEnd = input.getBoundingClientRect().left + parseFloat(st.paddingLeft) + ctx.measureText(input.placeholder).width;
     if (textEnd > kbd.getBoundingClientRect().left) problems.push(`the "/" hint overlaps the placeholder "${input.placeholder}" (search ${Math.round(input.getBoundingClientRect().width)}px)`);
   }
-  for (const chips of document.querySelectorAll<HTMLElement>(".overflow-hidden.gap-1\\.5, .flex-wrap.gap-1\\.5")) {
+  for (const chips of row.parentElement!.querySelectorAll<HTMLElement>(".overflow-hidden.gap-1\\.5, .flex-wrap.gap-1\\.5")) {
     const cr = chips.getBoundingClientRect();
     if (cr.width === 0) continue;
     for (const c of chips.children) {

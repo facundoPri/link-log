@@ -375,7 +375,7 @@ export function BrowserView({
                   <X className="size-3.5" />
                 </button>
               ) : (
-                <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 @min-[8rem]/search:sm:inline-flex">/</Kbd>
+                <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 @min-[9rem]/search:sm:inline-flex">/</Kbd>
               )}
             </div>
             <DomainFilter
