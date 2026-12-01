@@ -1,0 +1,55 @@
+import { START_FAILED, type PageRequest } from "@linklog/browser-protocol";
+import { EXTENSION_VERSION, CONTENT_ORIGINS, LINKLOG_ORIGINS } from "../config";
+import type { Status, StartFailed } from "../pages/shared";
+import type { ResultCache } from "./cache";
+import { handle, type Services } from "./commands";
+import type { Connection, Hub } from "./hub";
+
+type Start = { get(): Promise<Services> };
+
+/**
+ * Answers one bridge request. A page waits for its reply, so a failed start is answered
+ * with START_FAILED rather than dropped; the next request retries the start (FAC-417).
+ */
+export async function answerRequest(request: PageRequest, c: Connection, start: Start, hub: Hub) {
+  let services: Services;
+  try {
+    services = await start.get();
+  } catch (error) {
+    console.warn("Linklog: could not start", error);
+    hub.send(c, { id: request.id, ok: false, error: START_FAILED });
+    return;
+  }
+  try {
+    // The origin is also learned when the page connects; that attempt is lost if the start failed then.
+    await hub.learnOrigin(c.port.sender?.tab?.url);
+    const result = await handle(request, c, services);
+    hub.send(c, { id: request.id, ok: true, result });
+  } catch (error) {
+    hub.send(c, { id: request.id, ok: false, error: (error as Error).message || "The extension could not do that." });
+  }
+}
+
+/** The status the popup and Connect show. Without `start` (no consent yet) nothing starts. */
+export async function statusReply(start: Start | null, hub: Hub, cache: ResultCache): Promise<Status | StartFailed> {
+  let s: Services | null = null;
+  if (start) {
+    try {
+      s = await start.get();
+    } catch (error) {
+      console.warn("Linklog: could not start", error);
+      return { version: EXTENSION_VERSION, consent: true, error: "start-failed" };
+    }
+  }
+  return {
+    version: EXTENSION_VERSION,
+    consent: !!start,
+    installationId: s?.ids.installationId,
+    browserSessionId: s?.ids.browserSessionId,
+    contentAccess: s ? hub.granted : await chrome.permissions.contains({ origins: CONTENT_ORIGINS }),
+    connectedPages: hub.connections.size,
+    linklogTabs: [...new Set([...hub.connections.values()].map((c) => c.tabId))],
+    origins: [...LINKLOG_ORIGINS],
+    cache: await cache.usage(),
+  };
+}

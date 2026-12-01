@@ -15,6 +15,11 @@ export const LINKLOG_APP_META = "linklog-app";
  * The web matches this exact string: change it only in a release that ships both sides.
  */
 export const CONSENT_REQUIRED = "Accept on the Linklog extension's Connect page so it can read your tabs.";
+/**
+ * The extension's answer to every page request when it could not start (FAC-417). It retries on
+ * the next request; the page shows its reload state. The web matches this exact string.
+ */
+export const START_FAILED = "The Linklog extension couldn't start. Reload it from chrome://extensions, then reload this page.";
 
 export type GroupColor =
   | "grey"

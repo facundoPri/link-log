@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   applyPatch,
-  CONSENT_REQUIRED,
   libraryScope,
   PROTOCOL_VERSION,
   type BrowserCatalog,
@@ -11,7 +10,8 @@ import {
   type HelloAck,
   type WindowSnapshot,
 } from "@linklog/browser-protocol";
-import { BridgeClient, BridgeTimeout, compatibleBrowser } from "./bridge";
+import { BridgeClient, compatibleBrowser } from "./bridge";
+import { connectionAfterError } from "./connection";
 import { catalogQuery } from "./api";
 import { onSignedOut } from "../auth-client";
 import { extensionUpdate } from "./extensionVersion";
@@ -118,10 +118,7 @@ export function useBrowser() {
       setSnapshot(await request("snapshot", {}));
       setResultsVersion((v) => v + 1);
     } catch (error) {
-      if (error instanceof BridgeTimeout) setConnection("reconnecting");
-      else if ((error as Error).message === CONSENT_REQUIRED) setConnection("consent");
-      else if (/reloaded/.test((error as Error).message)) setConnection("reload");
-      else setConnection((c) => (c === "connected" ? "reconnecting" : "missing"));
+      setConnection((c) => connectionAfterError(error, c));
     } finally {
       connecting.current = false;
     }

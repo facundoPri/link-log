@@ -98,8 +98,8 @@ export function Connect({ ws }: { ws: BrowserWorkspace }) {
         : connection === "reload"
           ? {
               icon: <RefreshCw className="size-5" />,
-              title: "The extension was updated",
-              body: "Reload this page to reconnect. Results cached before the extension reloaded are gone; Linklog evaluates again only what you turn on.",
+              title: "Reload this page to reconnect",
+              body: "The extension was updated or couldn't start. If it was updated, results cached before are gone and Linklog evaluates again only what you turn on. If it still doesn't connect after reloading, reload the extension from chrome://extensions.",
               steps: null,
             }
           : connection === "outdated"

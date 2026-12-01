@@ -365,6 +365,35 @@ try {
     }
   });
 
+  await check("a start that fails shows an error on Connect instead of a blank page, and the next try recovers (FAC-417)", async () => {
+    const fresh = await launch("start-failed", true, false);
+    try {
+      const connect = await fresh.context.newPage();
+      await connect.goto(new URL("/connect.html", fresh.sw!.url()).href);
+      await connect.waitForSelector("#accept", { state: "visible" });
+      // The window read init() makes fails once, as a storage error would.
+      await fresh.sw!.evaluate(() => {
+        const query = chrome.tabs.query.bind(chrome.tabs);
+        let failed = false;
+        chrome.tabs.query = ((...args: Parameters<typeof query>) => (failed ? query(...args) : ((failed = true), Promise.reject(new Error("boom"))))) as typeof chrome.tabs.query;
+      });
+      await connect.click("#accept");
+      await connect.waitForSelector("#error", { state: "visible" });
+      assert(await connect.locator("#consent").isHidden(), "the consent card is still shown after Accept");
+      assert(await connect.locator("#permissions").isHidden(), "the permissions card is shown while the extension isn't running");
+      await shot(connect, "01f-connect-start-failed");
+      // The retry waits a moment after a failure so a burst of tab events doesn't hit storage each time.
+      await Bun.sleep(2200);
+      await connect.reload();
+      await connect.waitForSelector("#permissions", { state: "visible" });
+      assert(await connect.locator("#error").isHidden(), "the error is still shown after the retry succeeded");
+      await shot(connect, "01g-connect-start-recovered");
+      return "init failed once: Connect showed the error card, then the permissions card after a reload";
+    } finally {
+      await fresh.context.close();
+    }
+  });
+
   const L1 = await openLinklog(ctx, "L1");
   home = L1;
   const l1Tab = (await tabOf(ctx, "p=L1"))!;
