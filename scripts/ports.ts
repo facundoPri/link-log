@@ -38,14 +38,14 @@ export async function portInUse(port: number): Promise<boolean> {
 }
 
 /**
- * The ports a heavy-run slot owns (FAC-572), so two leased runs never collide. Index 0's browser-test block is
- * the default in tests/browser/env.ts.
+ * The ports a heavy-run slot owns (FAC-572), so two leased runs never collide. Indexes 0 and 1 are the two slots;
+ * 2 and 3 are for forced leases (a person's extra run). Index 0's browser-test block is the default in
+ * tests/browser/env.ts.
  */
 export function slotPorts(index: number) {
-  const testBrowser = [
-    { ui: 3010, api: 8790, site: 3099, otherApp: 3098 },
-    { ui: 3020, api: 8890, site: 3097, otherApp: 3096 },
-  ][index];
-  if (!testBrowser) throw new Error(`no ports for slot index ${index}`);
-  return { verify: { ui: 3400 + 10 * index, api: 9100 + 10 * index }, testBrowser };
+  if (!Number.isInteger(index) || index < 0 || index > 3) throw new Error(`no ports for slot index ${index}`);
+  return {
+    verify: { ui: 3400 + 10 * index, api: 9100 + 10 * index },
+    testBrowser: { ui: 3010 + 10 * index, api: 8790 + 100 * index, site: 3099 - 2 * index, otherApp: 3098 - 2 * index },
+  };
 }

@@ -3,6 +3,7 @@
 import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { headed } from "../../../../scripts/headed";
 import type { Session } from "./verify";
 
 const VIEWPORT = { width: 1280, height: 820 };
@@ -80,12 +81,12 @@ function makeApi(ui: string, cookie: string): Api {
   return api;
 }
 
-export async function runJourney(file: string, s: Session, dir: string, { headed = false } = {}): Promise<Report> {
+export async function runJourney(file: string, s: Session, dir: string, { headed: wantHeaded = false } = {}): Promise<Report> {
   mkdirSync(dir, { recursive: true });
   const t0 = Date.now();
   const report: Report = { journey: file, ui: s.ui, commit: s.commit, startedAt: new Date(t0).toISOString(), status: "failed", steps: [], checks: [], artifacts: [] };
   const artifact = (path: string) => report.artifacts.push(relative(dir, path));
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed(wantHeaded) });
   const contexts: BrowserContext[] = [];
   const signedIn = async (account: number) => {
     const context = await browser.newContext({

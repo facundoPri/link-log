@@ -5,6 +5,7 @@
 import { rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { headed } from "../../scripts/headed";
 
 export type Target = { targetId: string; type: string; url: string };
 type Listener = (method: string, params: any) => void;
@@ -74,7 +75,7 @@ export async function launchRaw(opts: {
   const proc = Bun.spawn(
     [exe, `--user-data-dir=${opts.profile}`, "--remote-debugging-port=0", `--disable-extensions-except=${opts.extension}`, `--load-extension=${opts.extension}`,
       "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--password-store=basic", "--window-size=1280,820",
-      ...(process.env.HEADED ? [] : ["--headless=new"]), ...(opts.args ?? []), "about:blank"],
+      ...(headed(process.env.HEADED) ? [] : ["--headless=new"]), ...(opts.args ?? []), "about:blank"],
     { stdout: "ignore", stderr: Bun.file(resolve(opts.profile + ".log")) },
   );
   const cdp = new Cdp();

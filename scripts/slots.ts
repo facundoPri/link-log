@@ -16,9 +16,17 @@
 // The ledger lives in ~/.linklog/slots (LINKLOG_SLOTS_DIR): state.json (written temp-then-rename), lock/ (a mkdir
 // mutex) and log.jsonl (one line per transition). LINKLOG_SLOTS_NOW injects the clock and LINKLOG_SLOT_NOTIFY_CMD the
 // notifier (default `orca orchestration send`, called with --to --type --subject --body), so tests need no Orca.
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+// LINKLOG_SLOTS_POLL_MS sets how often `exec --wait` looks for a free slot, and LINKLOG_SLOTS_NO_SIGNALS=1 makes cleanup
+// scan but send no signals (to test what survives one).
+//
+// The harnesses call requireLease (verify.ts up) or run under `exec` (test:browser); with CI set neither touches the ledger.
+// Cleanup, on release, reap and exec exit: `verify.ts down` for each session.json under the lease's worktree, SIGTERM then
+// SIGKILL to each recorded process group, and the same to every other process whose environment carries
+// LINKLOG_SLOT=<id> (Playwright's detached Chromium, orphaned workerd), never this process or its ancestors. It never
+// deletes evidence/, logs/, the worktree or ~/.claude/projects/.
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { constants, homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { slotPorts } from "./ports";
 
@@ -81,6 +89,8 @@ const SENDING_STALE_MS = MIN;
 export class SlotError extends Error {}
 /** The lock could not be taken, or was broken while held: nothing this command did was saved. */
 class LockError extends SlotError {}
+/** No slot is free: the caller exits 75 and does not wait. */
+export class SlotBusy extends SlotError {}
 
 const slotsDir = () => process.env.LINKLOG_SLOTS_DIR || join(homedir(), ".linklog/slots");
 const clock = () => Number(process.env.LINKLOG_SLOTS_NOW) || Date.now();
@@ -100,7 +110,7 @@ function pidExists(pid: number) {
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
-function startTime(pid: number): string | null {
+export function startTime(pid: number): string | null {
   if (!pidExists(pid)) return null;
   const r = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)]);
   return (r.exitCode === 0 && r.stdout.toString().trim()) || null;
@@ -119,23 +129,55 @@ function selfAndAncestors() {
   }
   return pids;
 }
+function signalPid(pid: number, sig: NodeJS.Signals) {
+  try {
+    process.kill(pid, sig);
+  } catch {}
+}
 function signal(pid: number, sig: NodeJS.Signals) {
   try {
     process.kill(-pid, sig); // the whole process group, when the pid leads one
   } catch {
-    try {
-      process.kill(pid, sig);
-    } catch {}
+    signalPid(pid, sig);
   }
 }
-/** SIGTERM, then SIGKILL after 5 s, to each live recorded process (and its group), never this process or its ancestors. */
-export function stop(procs: Proc[]) {
+/**
+ * SIGTERM, then SIGKILL after 5 s, to each live recorded process (and, with `groups`, its process group), never this
+ * process or its ancestors.
+ */
+export function stop(procs: Proc[], groups = true) {
+  if (process.env.LINKLOG_SLOTS_NO_SIGNALS) return;
   const spared = selfAndAncestors();
   const targets = procs.filter((p) => !spared.has(p.pid) && isAlive(p));
-  for (const p of targets) signal(p.pid, "SIGTERM");
+  const send = (p: Proc, sig: NodeJS.Signals) => (groups ? signal(p.pid, sig) : signalPid(p.pid, sig));
+  for (const p of targets) send(p, "SIGTERM");
   const until = Date.now() + KILL_GRACE_MS;
   while (Date.now() < until && targets.some(isAlive)) Bun.sleepSync(100);
-  for (const p of targets.filter(isAlive)) signal(p.pid, "SIGKILL");
+  for (const p of targets.filter(isAlive)) send(p, "SIGKILL");
+}
+
+/** Processes whose environment carries `LINKLOG_SLOT=<id>`, found with `ps -E` (macOS) or /proc (Linux); not this process or its ancestors. */
+export function markedProcs(id: string): Proc[] {
+  const spared = selfAndAncestors();
+  const marker = new RegExp(`(^|[\\s\\0])LINKLOG_SLOT=${id.replace(/[^\w-]/g, "")}($|[\\s\\0])`);
+  const pids: number[] = [];
+  if (process.platform === "linux") {
+    for (const name of readdirSync("/proc").filter((n) => /^\d+$/.test(n))) {
+      try {
+        if (marker.test(readFileSync(`/proc/${name}/environ`, "utf8"))) pids.push(Number(name));
+      } catch {} // gone, or not ours
+    }
+  } else {
+    const out = Bun.spawnSync(["ps", "-Eww", "-A", "-o", "pid=,command="]).stdout.toString();
+    for (const line of out.split("\n")) {
+      const m = /^\s*(\d+)\s(.*)$/.exec(line);
+      if (m && marker.test(m[2]!)) pids.push(Number(m[1]));
+    }
+  }
+  return pids.filter((pid) => !spared.has(pid)).flatMap((pid) => {
+    const started = startTime(pid);
+    return started ? [{ pid, started }] : [];
+  });
 }
 
 // --- the ledger: lock, state and log ---
@@ -238,8 +280,8 @@ function save(s: Ledger) {
 }
 
 /** One command's view of time and its side effects. A dry run (`sweep --check`) records what it would do instead. */
-type Tx = { t: number; dry: boolean; actions: string[]; kills: Proc[]; messages: Pending[] };
-const newTx = (dry = false): Tx => ({ t: clock(), dry, actions: [], kills: [], messages: [] });
+type Tx = { t: number; dry: boolean; actions: string[]; reaped: Lease[]; messages: Pending[] };
+const newTx = (dry = false): Tx => ({ t: clock(), dry, actions: [], reaped: [], messages: [] });
 
 function logLine(t: number, event: string, fields: Record<string, unknown>) {
   appendFileSync(join(slotsDir(), "log.jsonl"), JSON.stringify({ at: iso(t), event, ...fields }) + "\n");
@@ -317,7 +359,7 @@ function freeIndex(s: Ledger, kind: Kind) {
 
 function grant(tx: Tx, l: Lease, index: number) {
   Object.assign(l, { state: "granted", index, grantedAt: iso(tx.t), lastSeenAt: iso(tx.t), deadlineAt: iso(tx.t + l.maxMin * MIN) });
-  record(tx, "granted", l, { index });
+  record(tx, "granted", l, { index, ...(l.forced ? { forced: true } : {}) });
 }
 function end(tx: Tx, s: Ledger, l: Lease, how: Ending, extra: Record<string, unknown> = {}) {
   s.leases = s.leases.filter((x) => x !== l);
@@ -342,6 +384,8 @@ function staleReason(l: Lease, t: number) {
   return null;
 }
 
+const releasing = new Set<string>();
+
 /** Reap what is stale and promote: every mutating command runs this first. */
 function maintain(tx: Tx, s: Ledger) {
   const t = tx.t;
@@ -354,11 +398,11 @@ function maintain(tx: Tx, s: Ledger) {
       notify(tx, s, l, "escalation", `Slot expired: ${l.label}`, `${l.id} was not attached within 10 min and went to the next request. Request again if the run is still needed.`);
       continue;
     }
-    if (l.state !== "running") continue;
+    if (l.state !== "running" || releasing.has(l.id)) continue;
     const why = staleReason(l, t);
     if (why) {
       end(tx, s, l, "reaped", { why });
-      tx.kills.push(...l.procs);
+      tx.reaped.push(l);
       notify(tx, s, l, "escalation", `Slot reaped: ${l.label}`, `${l.id} was reaped: ${why}. Its processes were stopped and the slot went to the next request.`);
       continue;
     }
@@ -417,20 +461,70 @@ function transact<T>(fn: (tx: Tx, s: Ledger) => T): T {
       return fn(tx, s);
     });
   } catch (e) {
-    if (e instanceof LockError) tx.messages = tx.kills = []; // unsaved: announce and stop nothing
+    if (e instanceof LockError) {
+      // unsaved: announce and clean up nothing
+      tx.messages = [];
+      tx.reaped = [];
+    }
     throw e;
   } finally {
-    if (tx.kills.length) stop(tx.kills);
+    const notes = tx.reaped.flatMap((l) => cleanup(l) ?? []); // a survivor is news for `sweep --attention`
     send(tx.t, tx.messages);
+    if (notes.length) withLedger((s) => void s.attention.push(...notes));
   }
+}
+
+// --- cleanup: everything a lease started, and nothing the owner keeps ---
+
+function sessionRuns(worktree: string) {
+  const base = join(worktree, ".cache/verify-linklog");
+  try {
+    return readdirSync(base).map((n) => join(base, n)).filter((d) => existsSync(join(d, "session.json")));
+  } catch {
+    return [];
+  }
+}
+/** `verify.ts down` deletes the instance state and keeps evidence/ and logs/. It must not release the lease again. */
+function runDown(worktree: string, runDir: string) {
+  const own = join(worktree, ".agents/skills/verify-linklog/scripts/verify.ts");
+  const script = existsSync(own) ? own : join(import.meta.dir, "../.agents/skills/verify-linklog/scripts/verify.ts");
+  Bun.spawnSync([process.execPath, script, "down", "--run", runDir], {
+    cwd: worktree,
+    env: { ...process.env, LINKLOG_SLOT_CLEANUP: "1" },
+    stdout: "ignore",
+    stderr: "ignore",
+    timeout: 60_000,
+  });
+}
+/** Stop what the lease started. Returns a note for `sweep --attention` when something carrying its marker survives. */
+function cleanup(l: Lease): string | null {
+  if (l.worktree) for (const run of sessionRuns(l.worktree)) runDown(l.worktree, run);
+  stop(l.procs);
+  stop(markedProcs(l.id), false);
+  if (l.worktree) {
+    const binding = join(l.worktree, ".cache/slot");
+    if (existsSync(binding) && readFileSync(binding, "utf8").trim() === l.id) rmSync(binding, { force: true });
+  }
+  const left = markedProcs(l.id);
+  return left.length ? `${l.id} (${l.owner}, ${l.label}) ended but ${left.length} process(es) still carry its marker: pids ${left.map((p) => p.pid).join(", ")}` : null;
 }
 
 // --- commands ---
 
 export type Requested = { granted: true; lease: Lease } | { granted: false; lease: Lease; position: number };
-export function request(opts: { kind: Kind; owner: string; label: string; maxMin?: number; auto?: boolean }): Requested {
+const FORCED_INDEXES = [2, 3];
+function forcedIndex(s: Ledger) {
+  const taken = new Set(s.leases.filter((l) => l.forced).map((l) => l.index));
+  const index = FORCED_INDEXES.find((i) => !taken.has(i));
+  if (index === undefined) throw new SlotError("too many forced slots are in use; wait for one to end");
+  return index;
+}
+
+/** `force` (people only, `LINKLOG_SLOT=force`) takes an extra slot beyond the capacity, with its own port block. */
+export function request(opts: { kind: Kind; owner: string; label: string; maxMin?: number; auto?: boolean; force?: boolean }): Requested {
   if (!KINDS.includes(opts.kind)) throw new SlotError(`--kind must be one of ${KINDS.join(", ")}`);
   if (opts.maxMin !== undefined && !(opts.maxMin > 0)) throw new SlotError("--max-min must be a positive number of minutes");
+  if (opts.force && pool(opts.kind) !== "heavy") throw new SlotError("LINKLOG_SLOT=force applies to verify and test-browser only");
   return transact((tx, s) => {
     let l = s.leases.find((x) => x.owner === opts.owner && x.label === opts.label);
     if (!l) {
@@ -442,7 +536,7 @@ export function request(opts: { kind: Kind; owner: string; label: string; maxMin
         state: "queued",
         index: null,
         auto: opts.auto ?? false,
-        forced: false,
+        forced: !!opts.force,
         maxMin: opts.maxMin ?? 30,
         worktree: null,
         procs: [],
@@ -457,7 +551,7 @@ export function request(opts: { kind: Kind; owner: string; label: string; maxMin
       };
       s.leases.push(l);
       record(tx, "requested", l);
-      const index = queue(s, l.kind)[0] === l ? freeIndex(s, l.kind) : null;
+      const index = opts.force ? forcedIndex(s) : queue(s, l.kind)[0] === l ? freeIndex(s, l.kind) : null;
       if (index !== null) {
         grant(tx, l, index);
         l.notifiedAt = l.grantedAt; // told by this command's own output
@@ -499,8 +593,11 @@ export function attach(id: string, pids: number[] = [], cwd = process.cwd()) {
 /** Stop the lease's processes, free its slot and promote the next request. Releasing twice is fine. */
 export function release(id: string) {
   const l = active(load(), id);
-  if (l) stop(l.procs);
+  releasing.add(id); // its processes are about to die: that is not a crash to reap
+  const note = l ? cleanup(l) : null; // before the slot is freed, so the next holder never meets this run's ports
   return transact((tx, s) => {
+    releasing.delete(id);
+    if (note) s.attention.push(note);
     const l = active(s, id);
     if (!l) return false;
     end(tx, s, l, "released");
@@ -629,34 +726,89 @@ function formatStatus({ t, holders, queue }: ReturnType<typeof status>) {
   return lines.join("\n");
 }
 
+const busy = (kind: Kind) => new SlotBusy(`${formatStatus(status())}\nNo ${kind} slot is free. Do not wait or retry; report to your coordinator.`);
+const forcing = () => process.env.LINKLOG_SLOT === "force";
+/** The lease a run belongs to: LINKLOG_SLOT, else <root>/.cache/slot (written by `attach`). Only a granted or running heavy lease counts. */
+function boundLease(root: string) {
+  let id = forcing() ? "" : process.env.LINKLOG_SLOT;
+  if (!id && !forcing()) {
+    try {
+      id = readFileSync(join(root, ".cache/slot"), "utf8").trim();
+    } catch {}
+  }
+  if (!id) return undefined;
+  return transact((_tx, s) => {
+    const l = active(s, id);
+    return l && pool(l.kind) === "heavy" && l.state !== "queued" ? l : undefined;
+  });
+}
+/** The lease's ports and marker as the environment of the command it runs. */
+function leaseEnv(l: Lease, kind: Kind) {
+  const env: Record<string, string | undefined> = { ...process.env, LINKLOG_SLOT: l.id };
+  if (kind === "test-browser" && l.index !== null) {
+    const p = slotPorts(l.index).testBrowser;
+    Object.assign(env, { TEST_UI_PORT: `${p.ui}`, TEST_API_PORT: `${p.api}`, TEST_SITE_PORT: `${p.site}`, TEST_OTHER_APP_PORT: `${p.otherApp}` });
+  }
+  return env;
+}
+
+/**
+ * What a harness calls before it starts anything: the lease it runs under, or null under CI (the ledger is not used).
+ * `owned` means it took the lease itself (an `auto` lease, released when its run is taken down); otherwise the lease
+ * is a coordinator's, and the coordinator releases it. With no lease and no free slot, or a queue ahead, it throws
+ * SlotBusy before anything has started.
+ */
+export function requireLease(kind: Kind, opts: { root: string }): { lease: Lease; owned: boolean } | null {
+  if (process.env.CI) return null;
+  const bound = boundLease(opts.root);
+  if (bound) return { lease: bound, owned: false };
+  const r = request({ kind, owner: `auto:${basename(opts.root)}`, label: opts.root, auto: true, force: forcing() });
+  if (!r.granted) {
+    cancel(r.lease.id);
+    throw busy(kind);
+  }
+  return { lease: r.lease, owned: true };
+}
+
+/** Whether a lease is still in the ledger (a read; it reaps nothing). */
+export const find = (id: string) => active(load(), id);
+
 /** Run a command under a lease in its own process group; stop the group and release when it exits. */
 export async function exec(opts: { kind: Kind; owner: string; label: string; wait: boolean; cmd: string[] }) {
-  let r = request({ ...opts, auto: true });
-  if (!r.granted && !opts.wait) {
-    cancel(r.lease.id);
-    console.error(`${formatStatus(status())}\nNo ${opts.kind} slot is free. Do not wait or retry; report to your coordinator.`);
-    return EXIT_BUSY;
+  if (process.env.CI) {
+    const child = Bun.spawn(opts.cmd, { stdio: ["inherit", "inherit", "inherit"] });
+    const code = await child.exited;
+    return child.signalCode ? 128 + (constants.signals[child.signalCode] ?? 0) : code;
   }
-  if (!r.granted) {
-    const id = r.lease.id;
-    const leave = () => (cancel(id), process.exit(130));
-    process.once("SIGINT", leave);
-    console.error(`Queued as ${id} at position ${r.position}; waiting for a slot.\n${formatStatus(status())}`);
-    while (!r.granted) {
-      await Bun.sleep(5_000);
-      r = request({ ...opts, auto: true });
+  const root = worktreeOf(process.cwd());
+  let l: Lease;
+  let owned = true;
+  const bound = boundLease(root);
+  if (bound) {
+    [l, owned] = [bound, false]; // a coordinator's lease: its release is the coordinator's
+  } else {
+    let r = request({ ...opts, auto: true, force: forcing() });
+    if (!r.granted && !opts.wait) {
+      cancel(r.lease.id);
+      console.error(busy(opts.kind).message);
+      return EXIT_BUSY;
     }
-    process.off("SIGINT", leave);
-  }
-  const l = r.lease;
-  const env: Record<string, string | undefined> = { ...process.env, LINKLOG_SLOT: l.id };
-  if (l.kind === "test-browser") {
-    const p = slotPorts(l.index ?? 0).testBrowser;
-    Object.assign(env, { TEST_UI_PORT: `${p.ui}`, TEST_API_PORT: `${p.api}`, TEST_SITE_PORT: `${p.site}`, TEST_OTHER_APP_PORT: `${p.otherApp}` });
+    if (!r.granted) {
+      const id = r.lease.id;
+      const leave = () => (cancel(id), process.exit(130));
+      process.once("SIGINT", leave);
+      console.error(`Queued as ${id} at position ${r.position}; waiting for a slot.\n${formatStatus(status())}`);
+      while (!r.granted) {
+        await Bun.sleep(Number(process.env.LINKLOG_SLOTS_POLL_MS) || 5_000);
+        r = request({ ...opts, auto: true });
+      }
+      process.off("SIGINT", leave);
+    }
+    l = r.lease;
   }
   let child: Bun.Subprocess | undefined;
   try {
-    child = Bun.spawn(opts.cmd, { env, stdio: ["inherit", "inherit", "inherit"], detached: true });
+    child = Bun.spawn(opts.cmd, { env: leaseEnv(l, opts.kind), stdio: ["inherit", "inherit", "inherit"], detached: true });
     attach(l.id, [process.pid, child.pid]);
     const forward = (sig: NodeJS.Signals) => () => signal(child!.pid, sig);
     process.on("SIGINT", forward("SIGINT"));
@@ -669,7 +821,7 @@ export async function exec(opts: { kind: Kind; owner: string; label: string; wai
       await Bun.sleep(200);
       signal(child.pid, "SIGKILL");
     }
-    release(l.id);
+    if (owned) release(l.id);
   }
 }
 
@@ -738,7 +890,7 @@ function cli(argv: string[]): number | Promise<number> {
       const cmd = split === -1 ? [] : rest.slice(split + 1);
       if (!cmd.length) throw new SlotError("exec needs a command after --");
       const kind = need("--kind", v.kind) as Kind;
-      return exec({ kind, owner: v.owner ?? `user:${process.env.USER ?? "unknown"}`, label: v.label ?? `${kind}: ${cmd.join(" ")}`.slice(0, 80), wait: !!v.wait, cmd });
+      return exec({ kind, owner: v.owner ?? `user:${process.env.USER ?? "unknown"}`, label: v.label ?? `pid ${process.pid} ${kind}: ${cmd.join(" ")}`.slice(0, 80), wait: !!v.wait, cmd });
     }
     default:
       throw new SlotError(`unknown command ${command ?? "(none)"}; see the header of scripts/slots.ts`);
@@ -751,6 +903,6 @@ if (import.meta.main) {
   } catch (e) {
     if (!(e instanceof SlotError) && !(e instanceof TypeError)) throw e;
     console.error(e.message);
-    process.exitCode = 1;
+    process.exitCode = e instanceof SlotBusy ? EXIT_BUSY : 1;
   }
 }

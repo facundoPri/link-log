@@ -38,6 +38,8 @@ function env({ now = T0, extra = {} }: Opts = {}) {
     LINKLOG_SLOTS_DIR: slots,
     LINKLOG_SLOTS_NOW: String(now),
     LINKLOG_SLOT_NOTIFY_CMD: `bun ${join(dir, "notify.ts")}`,
+    CI: "", // under CI, `exec` and the harnesses skip the ledger; these tests are about the ledger
+    LINKLOG_SLOT: "",
     ...extra,
   };
 }
