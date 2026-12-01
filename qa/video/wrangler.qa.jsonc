@@ -38,6 +38,10 @@
     "TYPESAFE_API_KEY": "",
     "BROWSER_CONCURRENCY": "2",
     "QA_FAST_RETRIES": "0",
-    "QA_ALLOW_NET": "0"
+    "QA_ALLOW_NET": "0",
+    // The fake slack.com in fake-slack.ts (FAKE_SLACK_ENV there) answers only these.
+    "SLACK_CLIENT_ID": "qa-fake-slack-client",
+    "SLACK_CLIENT_SECRET": "qa-fake-slack-client-secret",
+    "SLACK_SIGNING_SECRET": "qa-fake-slack-signing-secret"
   }
 }

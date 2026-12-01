@@ -87,6 +87,8 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("INSERT INTO tag_evaluations(link_id,tag_id,probability,threshold,tag_version,description,content_version,model,evaluated_at,batch_id) VALUES(?,?,0.9,0.5,1,'d',1,'m',?,?)").run(link.id, tagId, now, batchId);
   db.sqlite.query("INSERT INTO lens_results(link_id,lens_id,answer,lens_version,content_version,model,evaluated_at,batch_id) VALUES(?,?,'{}',1,1,'m',?,?)").run(link.id, lensId, now, batchId);
   db.sqlite.query("INSERT INTO provider_leases(job_id,expires_at,pool) VALUES(?,?,'p')").run(jobId, Date.now() + 60_000);
+  db.sqlite.query("INSERT INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,created_at,installed_at) VALUES('T0ACME',?,?,'Acme','sealed','UBOT',?,?)").run(`U_${tag}`, who.userId, now, Date.now());
+  db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,?,1)").run(`slack-install:${who.userId}`, Math.floor(Date.now() / 1000 / 3600) * 3600);
   return { linkId: link.id as string };
 }
 
@@ -135,7 +137,7 @@ describe("deleting an account", () => {
     const unrelated = db.sqlite.query("SELECT * FROM app_rate_limits WHERE key NOT LIKE '%' || ? ORDER BY key").all(A.userId);
 
     const plan = (await planDeletion(target, "a@example.test"))!;
-    expect(plan).toMatchObject({ userId: A.userId, email: "a@example.test", counters: [`links:${A.userId}`, `writes:${A.userId}`, `youtube-transcripts:${A.userId}`] });
+    expect(plan).toMatchObject({ userId: A.userId, email: "a@example.test", counters: [`links:${A.userId}`, `slack-install:${A.userId}`, `writes:${A.userId}`, `youtube-transcripts:${A.userId}`] });
     expect(plan.rows).toMatchObject({ links: 1, tags: 1, lenses: 1, api_keys: 2, browser_requests: 1, browser_targets: 2, browser_groups: 1 });
     expect(plan.rows.sessions).toBeGreaterThanOrEqual(2);
     expect(plan.r2Objects).toBe(keysUnder(`users/${A.userId}/`).length);

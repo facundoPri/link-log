@@ -2,7 +2,8 @@
 // Nothing here changes product code; it only wraps what the product reaches outside itself:
 //  - global fetch: DoH lookups and preview fetches for fixture hosts are answered from qa/video/fixtures.ts,
 //    the fake TypeSafe Jev endpoint is answered locally, and every other outbound fetch is refused
-//    (QA_ALLOW_NET=1 lifts that), so a run can never reach a real site or a paid API by accident;
+//    (QA_ALLOW_NET=1 lifts that), so a run can never reach a real site or a paid API by accident; slack.com is
+//    answered by the fake in fake-slack.ts while SLACK_CLIENT_ID is a qa-fake one;
 //  - env.BROWSER: a fake Browser Rendering binding whose quickAction answers from the same catalog;
 //  - the YouTube transcript source: two fixture videos (qa/video/youtube.ts) have a transcript and none; other ids fail like an unreachable YouTube;
 //  - the Workflow step: with QA_FAST_RETRIES=1 every retry backoff is 1 s (product timing otherwise).
@@ -10,6 +11,7 @@ import worker, { LinkWorkflow as ProductWorkflow } from "../../worker/index";
 import { exceedsFixtureWindow, fixtureJev } from "../../worker/ai/fixture";
 import { FIXTURE_IP, fixtureFor, type BrowserSpec, type PreviewSpec } from "./fixtures";
 import { installQaYoutube } from "./youtube";
+import { fakeSlack } from "./fake-slack";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
 type QaEnv = Env & { QA_ALLOW_NET?: string; QA_FAST_RETRIES?: string };
@@ -116,6 +118,10 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   const fixture = fixtureFor(url.hostname);
   if (fixture) return previewResponse(fixture.preview, url, init?.signal ?? request.signal);
   if (url.hostname === "api.typesafe.ai" && current?.TYPESAFE_API_KEY?.startsWith("qa-fake")) return fakeTypesafe(request);
+  if (url.hostname === "slack.com" && current?.SLACK_CLIENT_ID?.startsWith("qa-fake")) {
+    console.log(JSON.stringify({ event: "qa_fake_slack", method: url.pathname.replace(/^\/api\//, "") }));
+    return fakeSlack(request, { clientId: current.SLACK_CLIENT_ID, clientSecret: current.SLACK_CLIENT_SECRET, firstUse: async (code) => (await hit(`slack code ${code}`)) === 1 });
+  }
   if (current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
   console.log(JSON.stringify({ event: "qa_blocked_fetch", host: url.hostname }));
   throw new TypeError(`QA harness blocked network access to ${url.hostname}`);

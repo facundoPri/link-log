@@ -18,4 +18,8 @@ interface Env {
   BETTER_AUTH_SECRET?: string;
   EMAIL_FROM?: string;
   AUTH_EMAIL_DAILY_LIMIT?: string;
+  // The Slack app (worker/slack.ts). Optional and outside readConfig: without all three the Slack routes answer 404.
+  SLACK_CLIENT_ID?: string;
+  SLACK_CLIENT_SECRET?: string;
+  SLACK_SIGNING_SECRET?: string;
 }

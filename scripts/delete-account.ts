@@ -19,8 +19,9 @@
 // Deletes, in this order (FAC-358, docs/grills/FAC-175.md D5):
 //   1. the user's browser_targets (the one foreign key without ON DELETE; steps 1 and 2 are one D1 batch)
 //   2. the user row; D1 cascades links, tags, lenses, batches, browser requests and groups, usage,
-//      sessions, accounts, API keys and settings
-//   3. the app_rate_limits keys writes:<id>, links:<id> and youtube-transcripts:<id> (email:to:<sha256> expires within 2 days on its own)
+//      sessions, accounts, API keys, Slack connections and settings
+//   3. the app_rate_limits keys writes:<id>, links:<id>, slack-install:<id> and youtube-transcripts:<id>
+//      (email:to:<sha256> expires within 2 days on its own)
 //   4. every R2 object under users/<id>/
 // Running it again, or with an unknown email, finds no account, deletes nothing and exits 1. If a run stops
 // after step 2 (an R2 error, a lost connection), the account row is gone and the email no longer matches:
@@ -48,7 +49,7 @@ export type Plan = {
 
 const SAFE_ID = /^[A-Za-z0-9_-]{16,}$/;
 const r2Prefix = (userId: string) => `users/${userId}/`;
-const counterKeys = (userId: string) => [`writes:${userId}`, `links:${userId}`, `youtube-transcripts:${userId}`];
+const counterKeys = (userId: string) => [`writes:${userId}`, `links:${userId}`, `slack-install:${userId}`, `youtube-transcripts:${userId}`];
 
 async function listKeys(bucket: R2Bucket, prefix: string) {
   const keys: string[] = [];
