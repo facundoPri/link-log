@@ -15,6 +15,7 @@ import { BridgeClient, BridgeTimeout, compatibleBrowser } from "./bridge";
 import { catalogQuery } from "./api";
 import { onSignedOut } from "../auth-client";
 import { extensionUpdate } from "./extensionVersion";
+import { refreshOrReconnect } from "./refresh";
 
 export type Connection =
   | "checking"
@@ -51,6 +52,7 @@ export function useBrowser() {
   const [backendError, setBackendError] = useState<string | null>(null);
   const [resultsVersion, setResultsVersion] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const running = useRef(0);
   const snapshotRef = useRef<WindowSnapshot | null>(null);
   snapshotRef.current = snapshot;
   const connecting = useRef(false);
@@ -66,12 +68,14 @@ export function useBrowser() {
     [],
   );
 
+  /** True when a snapshot came back. A failure is the caller's to handle (`refreshOrReconnect` runs the handshake again). */
   const refreshSnapshot = useCallback(async () => {
-    if (!protocolMatched.current) return;
+    if (!protocolMatched.current) return false;
     try {
       setSnapshot(await request("snapshot", {}));
+      return true;
     } catch {
-      /* the lifecycle handler reports disconnection */
+      return false;
     }
   }, [request]);
 
@@ -150,15 +154,18 @@ export function useBrowser() {
    * snapshot when the handshake is live, otherwise the handshake again. It never clears the snapshot.
    */
   const refresh = useCallback(async () => {
+    running.current++;
     setRefreshing(true);
     try {
       // Held for a beat, so a fast answer reads as a refresh and not as a flicker.
       await Promise.all([
-        protocolMatched.current ? refreshSnapshot() : connectRef.current(),
+        refreshOrReconnect(protocolMatched.current, refreshSnapshot, () => connectRef.current()),
         new Promise((done) => setTimeout(done, REFRESH_MIN_MS)),
       ]);
     } finally {
-      setRefreshing(false);
+      // Entering again while an earlier refresh runs: the sign stays until the last one ends.
+      running.current--;
+      setRefreshing(running.current > 0);
     }
   }, [refreshSnapshot]);
 
@@ -192,8 +199,7 @@ export function useBrowser() {
     const visible = () => {
       if (document.visibilityState === "visible") {
         // Back to the foreground: reconcile anything the page missed.
-        if (snapshotRef.current && protocolMatched.current) void refreshSnapshot();
-        else void connectRef.current();
+        void refreshOrReconnect(!!snapshotRef.current && protocolMatched.current, refreshSnapshot, () => connectRef.current());
       }
     };
     document.addEventListener("visibilitychange", visible);
