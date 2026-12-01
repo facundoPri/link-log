@@ -6,6 +6,7 @@ import type { Batch, Lens, LensResult, LensScope, Library, Link, Tag } from "./t
 import { jevUnavailable, needsAttention } from "./attention";
 import { clipboardUrls } from "./url";
 import { lensIcon, Sidebar, type View } from "./components/Sidebar";
+import { SidebarRail } from "./components/SidebarRail";
 import { Toolbar, type ContextFilter } from "./components/Toolbar";
 import { LinkList } from "./components/LinkList";
 import { PendingLinks } from "./components/PendingLinks";
@@ -32,7 +33,21 @@ import { actionStates, BULK_ACTIONS, lacksContent, runAction, type BulkRunners }
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
 import { dragEdge } from "./lib/edge-drag";
-import { clampSidebar, parseStored, serialize, stepKey, SIDEBAR_MAX, SIDEBAR_MIN } from "./lib/sidebar-width";
+import {
+  dragState,
+  keyState,
+  parseRail,
+  parseStored,
+  resetState,
+  serialize,
+  serializeRail,
+  settleDrag,
+  shownWidth,
+  toggleRail,
+  SIDEBAR_MAX,
+  SIDEBAR_RAIL,
+  type SidebarState,
+} from "./lib/sidebar-width";
 import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, storedInspectorWidth } from "./lib/inspector-width";
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
@@ -109,9 +124,6 @@ export function App({
   const [lensScoreSort, setLensScoreSort] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(
-    () => localStorage.getItem("linklog.sidebar") !== "closed",
-  );
   const [deleteLink, setDeleteLink] = useState<Link | null>(null);
   const [deleteTag, setDeleteTag] = useState<Tag | null>(null);
   const [deleteLens, setDeleteLens] = useState<Lens | null>(null);
@@ -143,11 +155,14 @@ export function App({
     return pendingUrls.filter((url) => !saved.has(url));
   }, [pendingUrls, library.links]);
   const sidebarAside = useRef<HTMLElement>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(() => parseStored(localStorage.getItem("linklog.sidebar.width")));
-  const saveSidebarWidth = (width: number) => {
-    setSidebarWidth(clampSidebar(width));
-    localStorage.setItem("linklog.sidebar.width", serialize(width));
-  };
+  const [sidebarState, setSidebarState] = useState<SidebarState>(() => ({
+    rail: parseRail(localStorage.getItem("linklog.sidebar")),
+    width: parseStored(localStorage.getItem("linklog.sidebar.width")),
+  }));
+  // While the edge is dragged, what it shows: the rail or the sidebar, and the width the drag painted when it switched
+  // (React must write that, not the stored width). Null otherwise.
+  const [dragShown, setDragShown] = useState<{ rail: boolean; width: number } | null>(null);
+  const railShown = dragShown?.rail ?? sidebarState.rail;
   const inspectorAside = useRef<HTMLElement>(null);
   const [inspectorWidth, setInspectorWidth] = useState(() => storedInspectorWidth(localStorage.getItem("linklog.inspector")));
   const search = useRef<HTMLInputElement>(null);
@@ -190,11 +205,9 @@ export function App({
   const jevReason = jevUnavailable(library.capabilities);
 
   useEffect(() => {
-    localStorage.setItem(
-      "linklog.sidebar",
-      sidebarOpen ? "open" : "closed",
-    );
-  }, [sidebarOpen]);
+    localStorage.setItem("linklog.sidebar", serializeRail(sidebarState.rail));
+    localStorage.setItem("linklog.sidebar.width", serialize(sidebarState.width));
+  }, [sidebarState]);
 
   const jobsByLink = useRunningJobs(library.batches);
   const queryClient = useQueryClient();
@@ -364,7 +377,7 @@ export function App({
         !mobile
       ) {
         e.preventDefault();
-        setSidebarOpen((o) => !o);
+        setSidebarState(toggleRail);
         return;
       }
       if (
@@ -728,46 +741,64 @@ export function App({
   const dismissResult = (r: BulkResult) => setResults((cur) => cur.filter((x) => x.batchId !== r.batchId));
 
 
+  const selectView = (v: View) => {
+    setView(v);
+    setTagIds([]);
+    setMenuOpen(false);
+  };
+  const pickTag = (id: string) => {
+    toggleTagFilter(id);
+    setMenuOpen(false);
+  };
+  const pickLens = (id: string) => {
+    setView({ kind: "lens", id });
+    setActiveId(null);
+    setMenuOpen(false);
+  };
+  const openActivity = () => {
+    setActivityOpen(true);
+    setMenuOpen(false);
+  };
+  const activeBatchLabel = activeBatch ? { label: BATCH_WORDS[activeBatch.kind].running } : null;
+  const browserCount = ws.browser.snapshot ? ws.tabs.length : null;
+
+  const sidebarRail = (
+    <SidebarRail
+      library={library}
+      view={view}
+      tagIds={tagIds}
+      activeBatch={activeBatchLabel}
+      browserCount={browserCount}
+      account={account}
+      onView={selectView}
+      onToggleTag={pickTag}
+      onOpenLens={pickLens}
+      onActivity={openActivity}
+      onSignOut={onSignOut}
+      onSettings={onSettings}
+    />
+  );
+
   const sidebar = (
     <Sidebar
       library={library}
       view={view}
       tagIds={tagIds}
-      activeBatch={
-        activeBatch
-          ? {
-              label: BATCH_WORDS[activeBatch.kind].running,
-            }
-          : null
-      }
-      onView={(v) => {
-        setView(v);
-        setTagIds([]);
-        setMenuOpen(false);
-      }}
-      onToggleTag={(id) => {
-        toggleTagFilter(id);
-        setMenuOpen(false);
-      }}
+      activeBatch={activeBatchLabel}
+      onView={selectView}
+      onToggleTag={pickTag}
       onNewTag={() => setDialog({ tag: "new" })}
       onEditTag={(tag) => setDialog({ tag })}
       onDeleteTag={setDeleteTag}
-      onOpenLens={(id) => {
-        setView({ kind: "lens", id });
-        setActiveId(null);
-        setMenuOpen(false);
-      }}
+      onOpenLens={pickLens}
       onNewLens={() => setDialog({ lens: "new" })}
       onEditLens={(lens) => setDialog({ lens })}
       onDeleteLens={setDeleteLens}
-      onActivity={() => {
-        setActivityOpen(true);
-        setMenuOpen(false);
-      }}
+      onActivity={openActivity}
       account={account}
       onSignOut={onSignOut}
       onSettings={onSettings}
-      browserCount={ws.browser.snapshot ? ws.tabs.length : null}
+      browserCount={browserCount}
       browserPanel={
         <BrowserSidebar
           ws={ws}
@@ -886,7 +917,7 @@ export function App({
   return (
     <TooltipProvider delayDuration={400}>
     <div
-      className="flex h-dvh overflow-hidden"
+      className="group/app flex h-dvh overflow-hidden"
       onDragEnter={(e) => {
         // Like paste: Browser's own dialogs (Autogroup review, Open links, confirms) keep what the user is doing.
         if (view === "browser" && overlayOpen()) return;
@@ -923,38 +954,56 @@ export function App({
         if (urls.length) surface.current?.enterLinks(urls);
       }}
     >
-      {!mobile && sidebarOpen && (
+      {!mobile && (
         <aside
           ref={sidebarAside}
-          className="relative shrink-0 border-r bg-sidebar animate-in fade-in slide-in-from-left-2 duration-200"
-          style={{ width: sidebarWidth }}
+          data-rail={railShown || undefined}
+          className="group/sidebar relative shrink-0 border-r bg-sidebar transition-[width] duration-200 ease-out-strong motion-reduce:transition-none data-dragging:transition-none"
+          style={{ width: dragShown?.width ?? shownWidth(sidebarState) }}
         >
-          {sidebar}
+          <div className="h-full overflow-hidden">{railShown ? sidebarRail : sidebar}</div>
           <div
             role="separator"
             aria-orientation="vertical"
             aria-label="Resize sidebar"
-            aria-valuemin={SIDEBAR_MIN}
+            aria-valuemin={SIDEBAR_RAIL}
             aria-valuemax={SIDEBAR_MAX}
-            aria-valuenow={sidebarWidth}
+            aria-valuenow={shownWidth(sidebarState)}
             tabIndex={0}
-            className="absolute inset-y-0 -right-1 z-20 w-1.5 cursor-col-resize outline-none hover:bg-brand/40 focus-visible:bg-brand/60 active:bg-brand/60"
-            onDoubleClick={() => saveSidebarWidth(SIDEBAR_MAX)}
+            className="group/handle absolute inset-y-0 -right-[5px] z-20 w-[9px] cursor-col-resize touch-none outline-none"
+            onDoubleClick={() => setSidebarState(resetState())}
             onKeyDown={(e) => {
-              const width = stepKey(sidebarWidth, e.key);
-              if (width === sidebarWidth) return;
+              const next = keyState(sidebarState, e.key);
+              if (next === sidebarState) return;
               e.preventDefault();
-              saveSidebarWidth(width);
+              setSidebarState(next);
             }}
-            onPointerDown={(e) =>
+            onPointerDown={(e) => {
+              const aside = sidebarAside.current;
+              const from = sidebarState;
+              const left = aside?.getBoundingClientRect().left ?? 0;
+              let drag = { rail: from.rail, width: shownWidth(from), holding: false };
               dragEdge(
                 e,
-                sidebarAside.current,
-                (ev) => clampSidebar(ev.clientX - (sidebarAside.current?.getBoundingClientRect().left ?? 0)),
-                saveSidebarWidth,
-              )
-            }
-          />
+                aside,
+                (ev) => (drag = dragState(ev.clientX - left, from.rail)).width,
+                () => {
+                  aside?.removeAttribute("data-collapse");
+                  setDragShown(null);
+                  setSidebarState(settleDrag(from, drag));
+                },
+                (painted) => {
+                  aside?.toggleAttribute("data-collapse", drag.holding);
+                  setDragShown((cur) => (cur?.rail === drag.rail ? cur : { rail: drag.rail, width: painted }));
+                },
+              );
+            }}
+          >
+            <span
+              aria-hidden
+              className="absolute inset-y-0 left-1 w-px bg-border transition-[left,width,background-color] duration-150 group-hover/handle:left-[3px] group-hover/handle:w-[3px] group-hover/handle:bg-ring group-focus-visible/handle:left-[3px] group-focus-visible/handle:w-[3px] group-focus-visible/handle:bg-ring group-data-dragging/sidebar:left-[3px] group-data-dragging/sidebar:w-[3px] group-data-dragging/sidebar:bg-ring group-data-collapse/sidebar:bg-destructive! motion-reduce:transition-none"
+            />
+          </div>
         </aside>
       )}
       <Sheet open={mobile && menuOpen} onOpenChange={setMenuOpen}>
@@ -977,7 +1026,7 @@ export function App({
             narrow={narrow}
             mobile={mobile}
             onToggleSidebar={() =>
-              mobile ? setMenuOpen(true) : setSidebarOpen((o) => !o)
+              mobile ? setMenuOpen(true) : setSidebarState(toggleRail)
             }
             onEditLens={(lens) => setDialog({ lens })}
           />
@@ -1020,7 +1069,7 @@ export function App({
           onToggleSort={() => setAscending(!ascending)}
           onAdd={() => surface.current?.enterLinks()}
           onToggleSidebar={() =>
-            mobile ? setMenuOpen(true) : setSidebarOpen((o) => !o)
+            mobile ? setMenuOpen(true) : setSidebarState(toggleRail)
           }
         />
         {activeLens && (
@@ -1108,7 +1157,7 @@ export function App({
       {showInspector && !narrow && (
         <aside
           ref={inspectorAside}
-          className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-2 duration-200"
+          className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-2 duration-200 group-has-[[data-dragging]]/app:transition-none"
           style={{ width: inspectorWidth }}
         >
           <div
