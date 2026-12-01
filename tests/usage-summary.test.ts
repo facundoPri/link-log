@@ -6,9 +6,11 @@ import { client, makeEnv } from "./support/env";
 import { testApiKey, testSession } from "./support/auth.test-instance";
 import { stayInsideWindows } from "./support/quota";
 import { keyRoutes } from "./support/api-key-routes";
+import { FAKE_SLACK_ENV } from "../qa/video/fake-slack";
+import { messageEvent, slackSignature } from "../qa/video/slack-events";
 
 type Quota = { used: number; max: number; windowSeconds: number; resetsAt: string };
-type Month = { start: string; links: number; web: number; apiKeys: { id: string; name: string; links: number; status: "active" | "revoked" | "deleted" }[] };
+type Month = { start: string; links: number; web: number; apiKeys: { id: string; name: string; links: number; status: "active" | "revoked" | "deleted" }[]; slack: { teamId: string; name: string; links: number }[] };
 type Usage = { quotas: { links: Quota }; month: Month };
 let db: TestD1, env: Env, call: ReturnType<typeof client>;
 let A: { userId: string; cookie: string }, B: { userId: string; cookie: string };
@@ -18,7 +20,7 @@ let keyA: { id: string; key: string }, keyA2: { id: string; key: string };
 stayInsideWindows(3600, "month");
 beforeEach(async () => {
   db = await TestD1.migrated();
-  ({ env } = makeEnv(db));
+  ({ env } = makeEnv(db, FAKE_SLACK_ENV));
   call = client(env);
   A = await testSession(env, "a@example.test");
   B = await testSession(env, "b@example.test");
@@ -33,6 +35,16 @@ const usageOf = async (who: { cookie: string }) => {
 };
 const viaKey = (key: string, urls: string[]) => call("/api/v1/links", { body: { urls }, origin: null, headers: { authorization: `Bearer ${key}` } });
 const viaWeb = (who: { cookie: string }, urls: string[]) => call("/api/import", { cookie: who.cookie, body: { urls } });
+/** Links `who` to a Slack identity in `team` (as the install does) and posts a signed message of theirs with `urls`. */
+const viaSlack = async (who: { userId: string }, team: string, teamName: string, urls: string[]) => {
+  const slackUser = `U_${who.userId.slice(0, 8)}`;
+  db.sqlite
+    .query("INSERT OR IGNORE INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,channels,created_at,installed_at) VALUES(?,?,?,?,'sealed','UBOT',?,?,?)")
+    .run(team, slackUser, who.userId, teamName, '["C0READ1"]', new Date().toISOString(), Date.now());
+  const raw = JSON.stringify(messageEvent({ team, user: slackUser, channel: "C0READ1", text: urls.map((u) => `<${u}>`).join(" ") }));
+  const res = await call("/api/slack/events", { rawBody: raw, origin: null, headers: await slackSignature(raw) });
+  expect(res.status).toBe(200);
+};
 /** Moves everything one user saved so far to the previous month. */
 const makeLastMonth = (userId: string) => {
   const now = new Date();
@@ -71,7 +83,7 @@ describe("quota windows", () => {
     await viaKey(keyA.key, ["https://usage.example/a"]);
     const b = await usageOf(B);
     expect(b.quotas.links.used).toBe(0);
-    expect(b.month).toMatchObject({ links: 0, web: 0, apiKeys: [] });
+    expect(b.month).toMatchObject({ links: 0, web: 0, apiKeys: [], slack: [] });
   });
 });
 
@@ -185,6 +197,34 @@ describe("this month's new Links", () => {
     const b = await usageOf(B);
     expect(b.month).toMatchObject({ links: 3, web: 1 });
     expect(b.month.apiKeys).toEqual([{ id: keyB.id, name: "Other", links: 2, status: "active" }]);
+  });
+});
+
+describe("Links saved from Slack", () => {
+  test("on existing Web and API key data, each workspace gets its own group; Web and the keys are unchanged", async () => {
+    await viaKey(keyA.key, ["https://usage.example/k1", "https://usage.example/k2"]);
+    await viaWeb(A, ["https://usage.example/w1", "https://usage.example/w2"]);
+    const before = (await usageOf(A)).month;
+    expect(before).toMatchObject({ links: 4, web: 2, slack: [] });
+
+    await viaSlack(A, "T0ACME", "Acme", ["https://usage.example/s1", "https://usage.example/s2"]);
+    await viaSlack(A, "T0GLOBEX", "Globex", ["https://usage.example/g1"]);
+    const { month } = await usageOf(A);
+    expect(month).toMatchObject({ links: 7, web: 2 });
+    expect(month.apiKeys).toEqual(before.apiKeys);
+    expect(month.slack).toEqual([
+      { teamId: "T0ACME", name: "Acme", links: 2 },
+      { teamId: "T0GLOBEX", name: "Globex", links: 1 },
+    ]);
+  });
+
+  test("a URL first saved on the web, posted later in Slack, stays under Web; another user's workspace never counts", async () => {
+    await viaWeb(A, ["https://usage.example/same"]);
+    await viaSlack(A, "T0ACME", "Acme", ["https://usage.example/same"]);
+    await viaSlack(B, "T0ACME", "Acme", ["https://usage.example/b-only"]);
+    const { month } = await usageOf(A);
+    expect(month).toMatchObject({ links: 1, web: 1, slack: [] });
+    expect((await usageOf(B)).month).toMatchObject({ links: 1, web: 0, slack: [{ teamId: "T0ACME", name: "Acme", links: 1 }] });
   });
 });
 

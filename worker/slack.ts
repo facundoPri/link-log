@@ -1,6 +1,8 @@
-// Slack app (FAC-321, ADR 0004): configuration, bot token sealing and the Web API calls Linklog makes.
+// Slack app (FAC-321, ADR 0004): configuration, bot token sealing, the Web API calls Linklog makes, and reading the
+// signed events Slack sends.
 // Never log a token, an OAuth code or message text: only Slack's error names.
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
+import { normalizeUrl, scanUrls } from "../src/url";
 import type { AppConfig } from "./config";
 
 /**
@@ -96,4 +98,68 @@ export async function pickableChannels(token: string, slackUserId: string): Prom
     .filter((c) => botIn.has(c.id))
     .map((c) => ({ id: c.id, name: c.name ?? c.id, isPrivate: !!c.is_private }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const enc = new TextEncoder();
+/** Slack's allowed clock skew for a signed request, in seconds. */
+const SIGNATURE_WINDOW = 300;
+
+/**
+ * Slack's v0 request signature: HMAC-SHA256 of `v0:<timestamp>:<body>` with the signing secret, over the exact
+ * bytes received, with a timestamp at most 5 minutes off. crypto.subtle.verify compares the MACs in constant time.
+ */
+export async function slackSigned(signingSecret: string, timestamp: string, signature: string, body: Uint8Array, now = Date.now()) {
+  const mac = /^v0=([0-9a-f]{64})$/.exec(signature)?.[1];
+  if (!mac || !/^\d{1,12}$/.test(timestamp) || Math.abs(now / 1000 - Number(timestamp)) > SIGNATURE_WINDOW) return false;
+  const prefix = enc.encode(`v0:${timestamp}:`);
+  const signed = new Uint8Array(prefix.byteLength + body.byteLength);
+  signed.set(prefix);
+  signed.set(body, prefix.byteLength);
+  const key = await crypto.subtle.importKey("raw", enc.encode(signingSecret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  return crypto.subtle.verify("HMAC", key, Uint8Array.from(mac.match(/../g)!, (b) => parseInt(b, 16)), signed);
+}
+
+export type MessageEvent = { type?: string; subtype?: string; bot_id?: string; user?: string; channel?: string; team?: string; text?: string };
+
+// Messages a person wrote: plain ones (thread replies included), replies also sent to the channel, and ones with a
+// file. Edits, deletes, joins and every other subtype are not new messages.
+const COUNTED_SUBTYPES = new Set([undefined, "thread_broadcast", "file_share"]);
+/** A new message by a person (not a bot), with an author and a channel, from `team`'s own members. */
+export const countedMessage = (event: MessageEvent, team: string): event is MessageEvent & { user: string; channel: string } =>
+  event.type === "message" && COUNTED_SUBTYPES.has(event.subtype) && !event.bot_id && typeof event.user === "string" && typeof event.channel === "string" &&
+  (event.team === undefined || event.team === team);
+
+// Slack escapes &, < and > in message text; &amp; goes last, so an escaped "&lt;" stays literal.
+const unescape = (text: string) => text.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+
+/**
+ * The http(s) links of a message's mrkdwn text, normalized, in order, without repeats, stopping after `max + 1` so a
+ * caller can tell there were more. Slack already delimits a link it recognized as `<url>` or `<url|label>`: that URL
+ * is unescaped and taken whole, without the trailing-punctuation trim scanUrls applies to prose, so
+ * `<https://example.com/article_|label>` keeps its `_`. Mentions, channels and specials (`<@U…>`, `<#C…>`, `<!here>`)
+ * and other schemes are not links. Text outside the markup is scanned for http(s) URLs only.
+ */
+export function messageLinks(text: string, max: number): string[] {
+  const found = new Set<string>();
+  const add = (url: string) => {
+    try {
+      found.add(normalizeUrl(url));
+    } catch {
+      // Not a URL Linklog saves.
+    }
+  };
+  const scan = (prose: string) => {
+    const plain = unescape(prose);
+    if (/https?:\/\//i.test(plain)) for (const url of scanUrls(plain).urls) found.add(url);
+  };
+  let last = 0;
+  for (const markup of text.matchAll(/<([^<>]*)>/g)) {
+    if (found.size > max) break;
+    scan(text.slice(last, markup.index));
+    last = markup.index + markup[0].length;
+    const target = unescape(markup[1]!.split("|", 1)[0]!);
+    if (/^https?:\/\//i.test(target)) add(target);
+  }
+  if (found.size <= max) scan(text.slice(last));
+  return [...found].slice(0, max + 1);
 }

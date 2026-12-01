@@ -26,7 +26,7 @@
 <body>
 <main>
 <h1>Linklog Privacy Policy</h1>
-<p class="muted">Last updated: 2026-11-27</p>
+<p class="muted">Last updated: 2026-12-01</p>
 
 <p>This policy covers the Linklog web app at linklog.facundopri.com, its upload API, and the Linklog extension for Chrome. It says what data Linklog handles, where it goes, how long it is kept, and how you can see, fix or delete it.</p>
 
@@ -41,6 +41,7 @@
 <p><strong>Sign-in sessions.</strong> Each session records the IP address and browser user agent it was created from. A session ends after 7 days without use; using Linklog extends it. To limit abuse, Linklog counts sign-in and account requests per IP address (kept up to 24 hours) and writes, new links and sign-in emails per account (kept up to 2 days; the email counter stores only a hash of the address).</p>
 <p><strong>Your library.</strong> The links you save or send through the upload API, their titles, descriptions, preview images and favicons, the extracted content (page text, YouTube transcripts, text read from images in social media posts), your tags and lenses with their questions, and the AI answers about your links.</p>
 <p><strong>API keys.</strong> If you create one, we keep a hashed copy, its first nine characters (so you can recognise it), its name and when it was used.</p>
+<p><strong>Slack.</strong> If you add the Linklog app to a Slack workspace, Slack sends Linklog the messages posted in the channels the app has been invited to, including messages by members who have not connected Linklog. Linklog only saves links from messages you wrote in the channels you chose. Every other message is discarded as soon as it is received and is never stored. Linklog keeps the workspace's app token, encrypted, to list your channels and, if you ask for it, import your past messages. Disconnecting the last Linklog account in a workspace removes the app from it.</p>
 <p><strong>Activity and usage records.</strong> For each job (fetching a link, extracting content, an AI evaluation) we keep its status, errors, the provider and model used, token counts and an estimated cost, to show you Activity and Usage and to run and fix the service.</p>
 <p><strong>Data from the extension.</strong> The extension reads no tab data until you accept this in Connect. After you accept, the extension reads, in every Chrome window:</p>
 <ul>
@@ -64,6 +65,7 @@
 <tbody>
 <tr><td><strong>Cloudflare, Inc.</strong> (United States, global network)</td><td>All the data above: hosting (Workers), database (D1), file storage (R2), queues and workflows; Browser Rendering, which opens the pages you save to read them; Workers AI, which reads text in images of saved posts; email delivery for sign-in emails; DNS lookups of the sites you save; error logs and traces</td><td>Running Linklog</td></tr>
 <tr><td><strong>TypeSafe</strong> (typesafe.ai, United States)</td><td>For each AI tag or lens evaluation: the link's or tab's URL, title, site, description and text (up to about 24,000 characters), and your tag or lens questions (for auto-grouping, the names and descriptions of the groups you chose)</td><td>Answering your tags and lenses. TypeSafe states that it does not train models on this input.</td></tr>
+<tr><td><strong>Slack</strong> (Slack Technologies, United States)</td><td>If you add the Linklog app to a Slack workspace: Linklog's requests with that workspace's app token, to list your channels and, if you ask for it, import your past messages. In the other direction, Slack's Events API sends the channel messages to Linklog's servers, and the links you wrote then go through the same extraction as any other link</td><td>Saving the links you post in the Slack channels you chose</td></tr>
 <tr><td><strong>The websites you save</strong> (including YouTube, X and Instagram)</td><td>A request from Linklog's servers (not from your IP) for the page, video page, transcript or media you saved</td><td>Fetching the content you asked for</td></tr>
 </tbody>
 </table>

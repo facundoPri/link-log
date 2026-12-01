@@ -3,7 +3,7 @@ import { LIMITS, chargeOrThrow } from "./limits";
 import { sendJobs } from "./job-routing";
 
 /** Where a batch of added links came from, kept in the batch's config. Web calls pass none. */
-export type BatchSource = { source: "api"; apiKeyId: string; apiKeyName: string };
+export type BatchSource = { source: "api"; apiKeyId: string; apiKeyName: string } | { source: "slack"; teamId: string; teamName: string };
 
 /** `batchId` is set when this call queued the link's Extraction (in the one batch it created). */
 export type AddResult = { input: string; id: string; created: boolean; batchId?: string } | { input: string; error: string };
