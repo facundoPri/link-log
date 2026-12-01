@@ -30,6 +30,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { LabelTip } from "./LabelTip";
 import { TagDot } from "./TagChip";
 import { cn } from "../lib/utils";
 
@@ -49,6 +50,32 @@ export function lensIcon(type: Lens["type"], className = "size-4") {
     <ListChecks className={className} />
   ) : (
     <Gauge className={className} />
+  );
+}
+
+/** The numbers the sidebar and the rail show next to each view, tag and lens. */
+export function libraryCounts(library: Library) {
+  return {
+    untagged: library.links.filter((l) => !l.tags.length).length,
+    attention: library.links.filter(needsAttention).length,
+    tag: (id: string) => library.links.filter((l) => l.tags.some((t) => t.id === id)).length,
+    lens: (id: string) => library.links.filter((l) => l.lens_results.some((r) => r.lens_id === id)).length,
+  };
+}
+
+/** The account menu, opened from the sidebar's footer and from the rail's avatar. */
+export function AccountMenuContent({ onSettings, onSignOut }: { onSettings: () => void; onSignOut: () => void }) {
+  return (
+    <DropdownMenuContent side="top" align="start" className="w-56">
+      <DropdownMenuItem onClick={onSettings}>
+        <Settings className="size-4" />
+        Settings
+      </DropdownMenuItem>
+      <DropdownMenuItem onClick={onSignOut}>
+        <LogOut className="size-4" />
+        Sign out
+      </DropdownMenuItem>
+    </DropdownMenuContent>
   );
 }
 
@@ -95,13 +122,7 @@ export function Sidebar({
   onSignOut: () => void;
   onSettings: () => void;
 }) {
-  const untaggedCount = library.links.filter((l) => !l.tags.length).length;
-  const attentionCount = library.links.filter(needsAttention).length;
-  const tagCount = (id: string) =>
-    library.links.filter((l) => l.tags.some((t) => t.id === id)).length;
-  const lensCount = (id: string) =>
-    library.links.filter((l) => l.lens_results.some((r) => r.lens_id === id))
-      .length;
+  const { untagged: untaggedCount, attention: attentionCount, tag: tagCount, lens: lensCount } = libraryCounts(library);
   const item =
     "h-7 w-full justify-start gap-2 px-2 text-[13px] font-normal text-sidebar-foreground data-[active=true]:bg-accent data-[active=true]:font-medium";
   const count = "ml-auto shrink-0 text-2xs text-muted-foreground tabular";
@@ -114,48 +135,56 @@ export function Sidebar({
         <span className="text-sm font-semibold tracking-tight">Linklog</span>
       </div>
       <nav className="flex shrink-0 flex-col gap-0.5 px-2" aria-label="Library">
-        <Button
-          variant="ghost"
-          className={item}
-          data-active={view === "all" && !tagIds.length}
-          onClick={() => onView("all")}
-        >
-          <Inbox className="size-4" />
-          <span className="truncate">All links</span>
-          <span className={count}>{library.links.length}</span>
-        </Button>
-        <Button
-          variant="ghost"
-          className={item}
-          data-active={view === "untagged"}
-          onClick={() => onView("untagged")}
-        >
-          <Tag className="size-4" />
-          <span className="truncate">Untagged</span>
-          <span className={count}>{untaggedCount}</span>
-        </Button>
-        {attentionCount > 0 && (
+        <LabelTip text="All links">
           <Button
             variant="ghost"
             className={item}
-            data-active={view === "attention"}
-            onClick={() => onView("attention")}
+            data-active={view === "all" && !tagIds.length}
+            onClick={() => onView("all")}
           >
-            <CircleAlert className="size-4" />
-            <span className="truncate">Needs attention</span>
-            <span className={count}>{attentionCount}</span>
+            <Inbox className="size-4" />
+            <span data-label className="truncate">All links</span>
+            <span className={count}>{library.links.length}</span>
           </Button>
+        </LabelTip>
+        <LabelTip text="Untagged">
+          <Button
+            variant="ghost"
+            className={item}
+            data-active={view === "untagged"}
+            onClick={() => onView("untagged")}
+          >
+            <Tag className="size-4" />
+            <span data-label className="truncate">Untagged</span>
+            <span className={count}>{untaggedCount}</span>
+          </Button>
+        </LabelTip>
+        {attentionCount > 0 && (
+          <LabelTip text="Needs attention">
+            <Button
+              variant="ghost"
+              className={item}
+              data-active={view === "attention"}
+              onClick={() => onView("attention")}
+            >
+              <CircleAlert className="size-4" />
+              <span data-label className="truncate">Needs attention</span>
+              <span className={count}>{attentionCount}</span>
+            </Button>
+          </LabelTip>
         )}
-        <Button
-          variant="ghost"
-          className={item}
-          data-active={view === "browser"}
-          onClick={() => onView("browser")}
-        >
-          <Globe className="size-4" />
-          <span className="truncate">Browser</span>
-          <span className={count}>{browserCount ?? ""}</span>
-        </Button>
+        <LabelTip text="Browser">
+          <Button
+            variant="ghost"
+            className={item}
+            data-active={view === "browser"}
+            onClick={() => onView("browser")}
+          >
+            <Globe className="size-4" />
+            <span data-label className="truncate">Browser</span>
+            <span className={count}>{browserCount ?? ""}</span>
+          </Button>
+        </LabelTip>
       </nav>
       {view === "browser" ? (
         browserPanel
@@ -182,17 +211,19 @@ export function Sidebar({
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
         {library.tags.map((t) => (
           <div key={t.id} className="group relative">
-            <Button
-              variant="ghost"
-              className={cn(item, "pr-8")}
-              data-active={tagIds.includes(t.id)}
-              onClick={() => onToggleTag(t.id)}
-              onContextMenu={(e) => e.preventDefault()}
-            >
-              <TagDot name={t.name} />
-              <span className="truncate">{t.name}</span>
-              <span className={count}>{tagCount(t.id)}</span>
-            </Button>
+            <LabelTip text={t.name}>
+              <Button
+                variant="ghost"
+                className={cn(item, "pr-8")}
+                data-active={tagIds.includes(t.id)}
+                onClick={() => onToggleTag(t.id)}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                <TagDot name={t.name} />
+                <span data-label className="truncate">{t.name}</span>
+                <span className={count}>{tagCount(t.id)}</span>
+              </Button>
+            </LabelTip>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -255,19 +286,21 @@ export function Sidebar({
         </div>
         {library.lenses.filter((lens) => lens.scope !== "browser").map((lens) => (
           <div key={lens.id} className="group relative">
-            <Button
-              variant="ghost"
-              className={cn(item, "pr-8")}
-              data-active={
-                typeof view === "object" && view.id === lens.id
-              }
-              onClick={() => onOpenLens(lens.id)}
-              onContextMenu={(e) => e.preventDefault()}
-            >
-              {lensIcon(lens.type)}
-              <span className="truncate">{lens.name}</span>
-              <span className={count}>{lensCount(lens.id)}</span>
-            </Button>
+            <LabelTip text={lens.name}>
+              <Button
+                variant="ghost"
+                className={cn(item, "pr-8")}
+                data-active={
+                  typeof view === "object" && view.id === lens.id
+                }
+                onClick={() => onOpenLens(lens.id)}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                {lensIcon(lens.type)}
+                <span data-label className="truncate">{lens.name}</span>
+                <span className={count}>{lensCount(lens.id)}</span>
+              </Button>
+            </LabelTip>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
@@ -301,30 +334,25 @@ export function Sidebar({
         </>
       )}
       <div className="flex shrink-0 flex-col gap-0.5 border-t p-2">
-        <Button variant="ghost" className={item} onClick={onActivity}>
-          <Activity className="size-4" />
-          <span className="truncate">{activeBatch ? activeBatch.label : "Activity"}</span>
-          {activeBatch && <span className="ml-auto size-1.5 shrink-0 rounded-full bg-brand animate-pulse" />}
-        </Button>
+        <LabelTip text={activeBatch ? activeBatch.label : "Activity"}>
+          <Button variant="ghost" className={item} onClick={onActivity}>
+            <Activity className="size-4" />
+            <span data-label className="truncate">{activeBatch ? activeBatch.label : "Activity"}</span>
+            {activeBatch && <span className="ml-auto size-1.5 shrink-0 rounded-full bg-brand animate-pulse" />}
+          </Button>
+        </LabelTip>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" className={item} title={account.email}>
-              <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium uppercase">
-                {account.email.slice(0, 1)}
-              </span>
-              <span className="truncate">{account.email}</span>
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="start" className="w-56">
-            <DropdownMenuItem onClick={onSettings}>
-              <Settings className="size-4" />
-              Settings
-            </DropdownMenuItem>
-            <DropdownMenuItem onClick={onSignOut}>
-              <LogOut className="size-4" />
-              Sign out
-            </DropdownMenuItem>
-          </DropdownMenuContent>
+          <LabelTip text={account.email}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className={item}>
+                <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium uppercase">
+                  {account.email.slice(0, 1)}
+                </span>
+                <span data-label className="truncate">{account.email}</span>
+              </Button>
+            </DropdownMenuTrigger>
+          </LabelTip>
+          <AccountMenuContent onSettings={onSettings} onSignOut={onSignOut} />
         </DropdownMenu>
       </div>
     </div>

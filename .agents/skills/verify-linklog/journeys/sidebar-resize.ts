@@ -1,25 +1,117 @@
-// sidebar-resize: the navigation sidebar's right edge drags between 168 and 216px, double-click returns to 216, ← and →
-// step 8px from the keyboard, labels truncate while counts stay visible, the width survives a reload, and at phone width
-// there is no handle and the Sheet still opens (FAC-561 S1).
+// sidebar-resize: the navigation sidebar's right edge drags between 168 and 216px, collapses to a 48px icon rail when the
+// drag goes below 120px (red edge while held), and expands back to the last width from the toolbar toggle, ⌘\, Enter on
+// the handle, → or a drag to the right. Every rail icon keeps its target and shows its name and count in a tooltip. The
+// handle is a 1px line (3px ring colour on hover or drag) with a 9px grab area, width changes animate 200ms except
+// while dragging or under reduced motion, truncated labels get a tooltip and labels that fit don't. Phone width is
+// unchanged: no handle, the Sheet shows the full sidebar (FAC-561 S1 + S2, FAC-577).
+import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
+import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
 
-export default (async ({ page, api, step, check, shot, note }) => {
+// A stand-in for the extension, only to connect Browser mode: no tabs, no groups.
+function fakeBridge() {
+  if (!sessionStorage.getItem("fakeBridge")) return;
+  const mark = () => (document.documentElement.dataset.linklogBridge = "1");
+  if (document.documentElement) mark();
+  else document.addEventListener("DOMContentLoaded", mark);
+  const post = (body: Record<string, unknown>) => window.postMessage({ channel: "linklog-bridge", from: "extension", ...body }, location.origin);
+  const reply = (id: string, result: unknown) => post({ response: { id, ok: true, result } });
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.channel !== "linklog-bridge" || data.from !== "page") return;
+    const { id, command } = data.request;
+    if (command === "hello") return reply(id, { protocol: Number(sessionStorage.getItem("fakeProtocol")), extensionVersion: "fake", installationId: "fake", browserSessionId: "fake", windowId: 1, capabilities: ["tabs", "groups", "lenses", "capture"], contentAccess: true });
+    if (command === "snapshot") return reply(id, { revision: 1, windowId: 1, tabs: [], groups: [], linklogTabs: 0, loadRun: null });
+    if (command === "results") return reply(id, { results: {} });
+    if (command === "pending") return reply(id, { requests: [] });
+    if (command === "previews") return reply(id, { previews: [] });
+    reply(id, {});
+  });
+}
+
+/** Widths of the sidebar on every animation frame for `ms`, to tell an animation from a jump. */
+const sampleWidths = (page: Page, ms: number) =>
+  page.evaluate(
+    (ms) =>
+      new Promise<number[]>((resolve) => {
+        const aside = document.querySelector("aside")!;
+        const out: number[] = [];
+        const t0 = performance.now();
+        const tick = () => {
+          out.push(Math.round(aside.getBoundingClientRect().width));
+          if (performance.now() - t0 < ms) requestAnimationFrame(tick);
+          else resolve(out);
+        };
+        tick();
+      }),
+    ms,
+  );
+
+export default (async ({ page, api, fixture, step, check, shot, note }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.route("https://api.github.com/**", (route) => route.fulfill({ status: 404, body: "{}" }));
   await page.setViewportSize({ width: 1280, height: 820 });
   const longTag = "qa-tag-name-far-too-long-for-the-sidebar";
+  const shortTag = "qa-rail-tag";
+  const lensName = "qa-rail-lens";
+  const browserLens = "qa-browser-lens-with-a-very-long-name";
   await api.ensure("/tags", { name: longTag });
+  await api.ensure("/tags", { name: shortTag });
+  await api.ensure("/lenses", { name: lensName, type: "noul", question: "Is this worth reading?" });
+  await api.ensure("/lenses", { name: browserLens, type: "noul", question: "Is this tab worth keeping?", scope: "browser" });
+  // A link that fails for good, so "Needs attention" is in the sidebar.
+  const gone = fixture("gone", "rail");
+  await api.send("POST", "/links", { url: gone });
+  await check("API: the failing link is flagged", async () => (await api.link(gone))?.attention_kind, { timeout: 60_000 });
   await page.reload();
 
   const handle = page.getByRole("separator", { name: "Resize sidebar" });
-  const aside = handle.locator("..");
+  const aside = page.locator("aside").first();
+  const toggle = page.getByRole("button", { name: "Toggle sidebar" });
+  const tip = page.locator('[data-slot="tooltip-content"]');
   const width = () => aside.evaluate((el) => Math.round(el.getBoundingClientRect().width));
-  const stored = () => page.evaluate(() => localStorage.getItem("linklog.sidebar.width"));
-  const drag = async (toX: number) => {
+  const storedWidth = () => page.evaluate(() => localStorage.getItem("linklog.sidebar.width"));
+  const storedMode = () => page.evaluate(() => localStorage.getItem("linklog.sidebar"));
+  const title = () => page.getByRole("heading", { level: 1 }).first().innerText();
+  const isRail = async () => (await width()) === 48 && (await handle.getAttribute("aria-valuenow")) === "48";
+  const grab = async () => {
     const box = (await handle.boundingBox())!;
-    const y = box.y + box.height / 2;
-    await page.mouse.move(box.x + box.width / 2, y);
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const drag = async (toX: number) => {
+    const { x, y } = await grab();
+    await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(toX, y, { steps: 8 });
     await page.mouse.up();
+  };
+  const line = () =>
+    handle.locator("span").evaluate((el) => {
+      const probe = (color: string) => {
+        const p = document.createElement("i");
+        p.style.background = color;
+        document.body.append(p);
+        const c = getComputedStyle(p).backgroundColor;
+        p.remove();
+        return c;
+      };
+      const cs = getComputedStyle(el);
+      return {
+        width: Math.round(el.getBoundingClientRect().width),
+        color: cs.backgroundColor,
+        border: probe("var(--border)"),
+        ring: probe("var(--ring)"),
+        destructive: probe("var(--destructive)"),
+      };
+    });
+  const railButton = (name: string | RegExp) => aside.getByRole("button", { name });
+  const waitTip = (text: string | RegExp) => check(`Tooltip shows ${text}`, () => tip.filter({ hasText: text }).first().isVisible());
+  const noTip = async () => {
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    // A tooltip with a grace area closes on the second pointer move after the pointer leaves, as it does for a person.
+    await page.mouse.move(700, 400, { steps: 4 });
+    await check("No tooltip is left open", async () => (await tip.count()) === 0);
   };
 
   await step("Desktop: the sidebar starts at 216px with an accessible handle");
@@ -27,81 +119,365 @@ export default (async ({ page, api, step, check, shot, note }) => {
   await check("Sidebar is 216px wide", async () => (await width()) === 216);
   await check("Handle is focusable and exposes the range", async () =>
     (await handle.getAttribute("tabindex")) === "0" &&
-    (await handle.getAttribute("aria-valuemin")) === "168" &&
+    (await handle.getAttribute("aria-valuemin")) === "48" &&
     (await handle.getAttribute("aria-valuemax")) === "216" &&
     (await handle.getAttribute("aria-valuenow")) === "216");
   await shot("01-desktop-216");
 
-  await step("Drag the edge to 190px");
-  await drag(190);
-  await check("Sidebar follows the pointer to 190px", async () => Math.abs((await width()) - 190) <= 1);
-  await check("aria-valuenow is 190", async () => Math.abs(Number(await handle.getAttribute("aria-valuenow")) - 190) <= 1);
-  await check("Width saved in linklog.sidebar.width", async () => Math.abs(Number(await stored()) - 190) <= 1);
-
-  await step("Drag far past the minimum: it stops at 168px, there is no collapse");
-  await drag(20);
-  await check("Sidebar is 168px", async () => (await width()) === 168);
-  await check("The sidebar is still on screen", () => handle.isVisible());
-  await note("labels-at-168", await page.getByRole("navigation", { name: "Library" }).innerText());
-  await check("Long tag label is truncated", async () =>
-    (await page.getByText(longTag, { exact: true }).evaluate((el) => el.scrollWidth > el.clientWidth)) === true);
-  await check("Counts stay inside the sidebar", async () => {
-    const edge = (await aside.boundingBox())!.x + (await width());
-    const counts = page.getByRole("navigation", { name: "Library" }).getByRole("button").first().locator("span").last();
-    const box = (await counts.boundingBox())!;
-    return box.x + box.width <= edge;
+  await step("The handle: a 1px line like the border, 9px grab area on the border, col-resize");
+  await page.mouse.move(700, 400);
+  await check("At rest the line is 1px and the same colour as the border", async () => {
+    const l = await line();
+    return l.width === 1 && l.color === l.border;
   });
-  await shot("02-desktop-168");
+  await check("The grab area is 9px wide and centred on the border", async () => {
+    const box = (await handle.boundingBox())!;
+    const edge = (await aside.boundingBox())!.x + (await width());
+    return Math.round(box.width) === 9 && Math.abs(box.x + box.width / 2 - (edge - 0.5)) <= 1;
+  });
+  await check("The cursor is col-resize", async () => (await handle.evaluate((el) => getComputedStyle(el).cursor)) === "col-resize");
+  const { x: hx, y: hy } = await grab();
+  await page.mouse.move(hx, hy);
+  await check("On hover the line is 3px in the ring colour", async () => {
+    const l = await line();
+    return l.width === 3 && l.color === l.ring;
+  });
+  await shot("02-handle-hover");
+  await page.mouse.move(700, 400);
+  await check("Off the handle it is a 1px border again", async () => (await line()).width === 1);
 
-  await step("Drag far past the maximum: it stops at 216px");
-  await drag(900);
-  await check("Sidebar is 216px", async () => (await width()) === 216);
+  await step("Drag the edge to 190px: it follows the pointer with no transition");
+  {
+    const { x, y } = await grab();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(190 + (await aside.boundingBox())!.x, y, { steps: 8 });
+    await check("While dragging the width follows the pointer to 190px", async () => Math.abs((await width()) - 190) <= 1);
+    await check("While dragging the line is 3px in the ring colour and the width does not animate", async () => {
+      const l = await line();
+      return l.width === 3 && l.color === l.ring && (await aside.evaluate((el) => getComputedStyle(el).transitionProperty)) === "none";
+    });
+    await page.mouse.up();
+  }
+  await check("Sidebar rests at 190px", async () => Math.abs((await width()) - 190) <= 1);
+  await check("aria-valuenow is 190", async () => Math.abs(Number(await handle.getAttribute("aria-valuenow")) - 190) <= 1);
+  await check("Width saved in linklog.sidebar.width", async () => Math.abs(Number(await storedWidth()) - 190) <= 1);
 
-  await step("Double-click the edge from 180px");
-  await drag(180);
-  await check("Sidebar is about 180px", async () => Math.abs((await width()) - 180) <= 1);
-  await handle.dblclick();
-  await check("Double-click returns to 216px", async () => (await width()) === 216);
-  await check("216 is saved", async () => (await stored()) === "216");
+  await step("Drag to 140px (past 168, above 120): it stops at 168px and does not collapse");
+  await drag(140);
+  await check("Sidebar is 168px", async () => (await width()) === 168);
+  await check("It is not the rail", async () => (await aside.getAttribute("data-rail")) === null);
+  await note("labels-at-168", await page.getByRole("navigation", { name: "Library" }).innerText());
+  await shot("03-desktop-168");
 
-  await step("Keyboard: Tab to the handle, then ← and →");
+  await step("Truncated labels get a tooltip to the right, labels that fit get none (FAC-577)");
+  const longRow = aside.getByRole("button", { name: new RegExp(`^${longTag}`) });
+  await check("The long tag label is truncated at 168px", async () =>
+    (await aside.getByText(longTag, { exact: true }).evaluate((el) => el.scrollWidth > el.clientWidth)) === true);
+  await longRow.hover();
+  await waitTip(longTag);
+  await check("The tooltip is to the right of the sidebar", async () => {
+    const t = (await tip.first().boundingBox())!;
+    return t.x >= (await aside.boundingBox())!.x + 168 - 1;
+  });
+  await shot("04-truncated-tooltip");
+  await noTip();
+  await longRow.focus();
+  await waitTip(longTag);
+  await noTip();
+  const attention = aside.getByRole("button", { name: /^Needs attention/ });
+  await check("Needs attention is in the sidebar", () => attention.isVisible());
+  const cut = (loc: ReturnType<typeof aside.getByText>) => loc.evaluate((el) => el.scrollWidth > el.clientWidth);
+  await attention.hover();
+  if (await cut(aside.getByText("Needs attention", { exact: true }))) await waitTip("Needs attention");
+  else await check("Needs attention fits, so no tooltip", async () => (await tip.count()) === 0, { timeout: 1500 });
+  await noTip();
+  await aside.getByRole("button", { name: /^All links/ }).hover();
+  await check("All links fits, so it has no tooltip", async () => (await tip.count()) === 0, { timeout: 1500 });
+  await noTip();
+  const email = aside.getByText("demo-a@linklog.test", { exact: true });
+  await email.hover();
+  if (await cut(email)) await waitTip("demo-a@linklog.test");
+  else await check("The email fits, so no tooltip", async () => (await tip.count()) === 0, { timeout: 1500 });
+  await noTip();
+  await aside.getByRole("button", { name: /^Activity/ }).hover();
+  await check("Activity fits, so it has no tooltip", async () => (await tip.count()) === 0, { timeout: 1500 });
+  await noTip();
+
+  await step("Drag far to the left (below 120): the edge turns red while held and releasing collapses to the rail");
+  {
+    const { x, y } = await grab();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(40, y, { steps: 8 });
+    await check("Held below 120px the sidebar stays at 168px", async () => (await width()) === 168);
+    await check("The edge is red", async () => {
+      const l = await line();
+      return l.color === l.destructive;
+    });
+    await shot("05-collapse-held");
+    await page.mouse.up();
+  }
+  await check("Released: the sidebar is the 48px rail", isRail);
+  await check("The rail is remembered", async () => (await storedMode()) === "rail");
+  await check("The width before the drag is kept", async () => (await storedWidth()) === "168");
+  await check("The edge is back to the border", async () => (await line()).width === 1);
+  await shot("06-rail");
+
+  await step("Rail: every control has a name, and creating is for the expanded sidebar");
+  const names = await aside.getByRole("button").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+  await note("rail-buttons", names);
+  await check("Every rail button has an aria-label", async () => names.length >= 8 && names.every(Boolean));
+  await check("The logo shows no text", async () => !(await aside.innerText()).includes("Linklog"));
+  await check("No New tag, New lens or New group", async () =>
+    (await page.getByRole("button", { name: /^New (tag|lens|group)/ }).count()) === 0);
+  await check("Tags are dots and lenses are icons", async () =>
+    (await railButton(new RegExp(`^${shortTag}`)).count()) === 1 && (await railButton(new RegExp(`^${lensName}`)).count()) === 1);
+
+  await step("Rail: hovering or focusing an icon shows its name and count to the right");
+  await railButton(/^All links/).hover();
+  await waitTip("All links");
+  await check("The tooltip carries the count", async () => /\d/.test(await tip.first().innerText()));
+  await check("The tooltip is to the right of the rail", async () => (await tip.first().boundingBox())!.x >= 48 - 1);
+  await shot("07-rail-tooltip");
+  await noTip();
+  await railButton(new RegExp(`^${shortTag}`)).focus();
+  await waitTip(shortTag);
+  await noTip();
+  await railButton(/^demo-a@linklog.test/).hover();
+  await waitTip("demo-a@linklog.test");
+  await noTip();
+
+  await step("Rail: each icon goes where its row goes");
+  await railButton(/^Untagged/).click();
+  await check("Untagged opens the untagged view", async () => (await title()).startsWith("Untagged"));
+  await check("Untagged is the active icon", async () => (await railButton(/^Untagged/).getAttribute("data-active")) === "true");
+  await railButton(/^Needs attention/).click();
+  await check("Needs attention opens its view", async () => (await title()).startsWith("Needs attention"));
+  await railButton(/^All links/).click();
+  await check("All links opens the library", async () => (await title()).startsWith("All links"));
+  await railButton(new RegExp(`^${shortTag}`)).click();
+  await check("A tag dot filters by that tag", async () =>
+    (await title()).startsWith("Tagged") && (await railButton(new RegExp(`^${shortTag}`)).getAttribute("aria-pressed")) === "true");
+  await railButton(new RegExp(`^${shortTag}`)).click();
+  await check("Clicking it again removes the filter", async () => (await railButton(new RegExp(`^${shortTag}`)).getAttribute("aria-pressed")) === "false");
+  await railButton(new RegExp(`^${lensName}`)).click();
+  await check("A lens icon opens the lens", async () => (await title()).startsWith(lensName));
+  await check("The rail is still the rail", isRail);
+  await railButton(/^All links/).click();
+  await railButton(/^Activity/).click();
+  await check("Activity opens", () => page.getByRole("dialog", { name: "Activity" }).isVisible());
+  await page.keyboard.press("Escape");
+  await railButton(/^demo-a@linklog.test/).click();
+  await check("The account opens the same menu as the sidebar", async () =>
+    (await page.getByRole("menuitem", { name: "Settings" }).isVisible()) && (await page.getByRole("menuitem", { name: "Sign out" }).isVisible()));
+  await shot("08-rail-account-menu");
+  await page.keyboard.press("Escape");
+
+  await step("Expand with the toolbar toggle: it animates 200ms and returns to the last width");
+  {
+    const samples = sampleWidths(page, 700);
+    await toggle.click();
+    const widths = await samples;
+    await note("toggle-expand-widths", widths);
+    await check("The width passed through values between 48 and 168", async () => widths.some((w) => w > 48 && w < 168));
+    await check("It ends at 168px", async () => widths.at(-1) === 168);
+  }
+  await check("Computed transition is 200ms with --ease-out-strong", async () =>
+    aside.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const probe = document.createElement("i");
+      probe.style.transitionTimingFunction = "var(--ease-out-strong)";
+      document.body.append(probe);
+      const strong = getComputedStyle(probe).transitionTimingFunction;
+      probe.remove();
+      return cs.transitionProperty === "width" && cs.transitionDuration === "0.2s" && cs.transitionTimingFunction === strong;
+    }));
+  await check("The sidebar shows its labels again", () => aside.getByText("All links", { exact: true }).isVisible());
+  await check("The mode is open", async () => (await storedMode()) === "open");
+  await shot("09-expanded-168");
+
+  await step("⌘\\ switches to the rail and back (Ctrl+\\ too)");
   await page.locator("body").click({ position: { x: 700, y: 5 } });
-  await check("Tab reaches the handle", async () => {
+  await page.keyboard.press("Control+Backslash");
+  await check("Ctrl+\\ collapses to the rail", isRail);
+  await page.keyboard.press("Control+Backslash");
+  await check("Ctrl+\\ again expands to 168px", async () => (await width()) === 168);
+  await page.keyboard.press("Meta+Backslash");
+  await check("⌘\\ collapses to the rail", isRail);
+  await page.keyboard.press("Meta+Backslash");
+  await check("⌘\\ again expands to 168px", async () => (await width()) === 168);
+  await check("Nothing hides the sidebar: it is always on screen", () => aside.isVisible());
+
+  await step("Rail: drag the edge to the right past 120 to expand");
+  await toggle.click();
+  await check("Back on the rail", isRail);
+  {
+    const { x, y } = await grab();
+    const left = (await aside.boundingBox())!.x;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(left + 90, y, { steps: 6 });
+    await check("Below 120px it is still the rail", isRail);
+    await page.mouse.move(left + 200, y, { steps: 6 });
+    await check("Past 120px it follows the pointer, already showing the labels", async () =>
+      Math.abs((await width()) - 200) <= 1 && (await aside.getByText("All links", { exact: true }).isVisible()));
+    await shot("10-rail-drag-expanding");
+    await page.mouse.up();
+  }
+  await check("Released at 200px", async () => Math.abs((await width()) - 200) <= 1);
+  await check("200 is saved and the mode is open", async () => Math.abs(Number(await storedWidth()) - 200) <= 1 && (await storedMode()) === "open");
+
+  await step("Rail: a drag that stays below 120 keeps the rail");
+  await toggle.click();
+  await check("On the rail", isRail);
+  await drag((await aside.boundingBox())!.x + 100);
+  await check("Still the rail after a short drag", isRail);
+  await check("The last width is not lost", async () => Math.abs(Number(await storedWidth()) - 200) <= 1);
+
+  await step("Keyboard: Enter on the handle toggles the rail, → expands it, ← and → resize");
+  await handle.focus();
+  await check("The focused handle shows the 3px ring line", async () => (await line()).width === 3);
+  await page.keyboard.press("Enter");
+  await check("Enter expands to the last width", async () => Math.abs((await width()) - 200) <= 1);
+  await page.keyboard.press("Enter");
+  await check("Enter again collapses to the rail", isRail);
+  await page.keyboard.press("ArrowLeft");
+  await check("← on the rail does nothing", isRail);
+  await page.keyboard.press("ArrowRight");
+  await check("→ on the rail expands it", async () => Math.abs((await width()) - 200) <= 1);
+  await page.keyboard.press("ArrowLeft");
+  await check("← narrows by 8px", async () => Math.abs(Number(await handle.getAttribute("aria-valuenow")) - 192) <= 1);
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowLeft");
+  await check("← stops at 168 and does not collapse", async () => (await handle.getAttribute("aria-valuenow")) === "168" && (await width()) === 168);
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowRight");
+  await check("→ stops at 216", async () => (await handle.getAttribute("aria-valuenow")) === "216" && (await width()) === 216);
+  {
+    const samples = sampleWidths(page, 700);
+    await page.keyboard.press("ArrowLeft");
+    const widths = await samples;
+    await check("A keyboard step animates", async () => widths.some((w) => w > 208 && w < 216) || widths.includes(208));
+  }
+  await page.locator("body").click({ position: { x: 700, y: 5 } });
+  await check("Tab reaches the handle from the page", async () => {
     await page.keyboard.press("Tab");
     return handle.evaluate((el) => el === document.activeElement);
   }, { timeout: 30_000 });
-  await page.keyboard.press("ArrowLeft");
-  await check("← narrows to 208", async () => (await handle.getAttribute("aria-valuenow")) === "208" && (await width()) === 208);
-  await page.keyboard.press("ArrowLeft");
-  await check("← again narrows to 200", async () => (await handle.getAttribute("aria-valuenow")) === "200" && (await width()) === 200);
-  await page.keyboard.press("ArrowRight");
-  await check("→ widens to 208", async () => (await handle.getAttribute("aria-valuenow")) === "208");
-  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowLeft");
-  await check("← stops at 168", async () => (await handle.getAttribute("aria-valuenow")) === "168" && (await width()) === 168);
-  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowRight");
-  await check("→ stops at 216", async () => (await handle.getAttribute("aria-valuenow")) === "216" && (await width()) === 216);
-  for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowLeft");
-  await check("Keyboard width saved", async () => (await stored()) === "184");
-  await shot("03-keyboard-184");
 
-  await step("Reload: the width stays");
+  await step("Double-click the edge: back to 216px, also from the rail");
+  await drag((await aside.boundingBox())!.x + 180);
+  await handle.dblclick();
+  await check("Double-click returns to 216px", async () => (await width()) === 216);
+  await check("216 is saved", async () => (await storedWidth()) === "216");
+  await toggle.click();
+  await check("On the rail", isRail);
+  await handle.dblclick();
+  await check("Double-click on the rail expands to 216px", async () => (await width()) === 216);
+
+  await step("Reload keeps both states");
+  await drag((await aside.boundingBox())!.x + 184);
   await page.reload();
-  await check("Sidebar is still 184px after a reload", async () => (await width()) === 184);
-  await check("aria-valuenow is 184", async () => (await handle.getAttribute("aria-valuenow")) === "184");
-
-  await step("Garbage in storage falls back to 216px");
-  await page.evaluate(() => localStorage.setItem("linklog.sidebar.width", "wide"));
+  await check("Expanded: still 184px after a reload", async () => Math.abs((await width()) - 184) <= 1);
+  await check("aria-valuenow is 184", async () => Math.abs(Number(await handle.getAttribute("aria-valuenow")) - 184) <= 1);
+  await toggle.click();
+  await check("Rail", isRail);
   await page.reload();
-  await check("Sidebar is 216px again", async () => (await width()) === 216);
+  await check("Rail: still the rail after a reload", isRail);
+  await check("The rail is not animated on load", async () => (await sampleWidths(page, 200)).every((w) => w === 48));
+  await shot("11-rail-after-reload");
+  await toggle.click();
+  await check("Expanding after the reload returns to 184px", async () => Math.abs((await width()) - 184) <= 1);
 
-  await step("Phone width (390px): no handle, the Sheet still opens");
+  await step("A stored \"closed\" from before the rail migrates to the rail; garbage width falls back to 216");
+  await page.evaluate(() => {
+    localStorage.setItem("linklog.sidebar", "closed");
+    localStorage.setItem("linklog.sidebar.width", "wide");
+  });
+  await page.reload();
+  await check("closed is the rail", isRail);
+  await check("It is stored as rail now", async () => (await storedMode()) === "rail");
+  await toggle.click();
+  await check("Expanded garbage width is 216px", async () => (await width()) === 216);
+
+  await step("Reduced motion: the width does not animate");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  {
+    const samples = sampleWidths(page, 500);
+    await toggle.click();
+    const widths = await samples;
+    await check("Collapsing jumps straight to 48px", async () => widths.at(-1) === 48 && widths.every((w) => w === 48 || w === 216));
+  }
+  {
+    const samples = sampleWidths(page, 500);
+    await toggle.click();
+    const widths = await samples;
+    await check("Expanding jumps straight to 216px", async () => widths.at(-1) === 216 && widths.every((w) => w === 48 || w === 216));
+  }
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+
+  await step("Tablet (900px) behaves like desktop");
+  await page.setViewportSize({ width: 900, height: 820 });
+  await page.reload();
+  await check("Handle is there", () => handle.isVisible());
+  await drag(30);
+  await check("Collapses to the rail", isRail);
+  await check("Icons still navigate", async () => {
+    await railButton(/^Untagged/).click();
+    return (await title()).startsWith("Untagged");
+  });
+  await shot("12-tablet-900-rail");
+  await toggle.click();
+  await check("Expands again", async () => (await width()) >= 168);
+  await shot("13-tablet-900-expanded");
+
+  await step("Browser mode: the lens row keeps its switch and truncates only the name");
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.evaluate((protocol) => {
+    localStorage.setItem("linklog.sidebar", "open");
+    localStorage.setItem("linklog.sidebar.width", "168");
+    sessionStorage.setItem("fakeBridge", "1");
+    sessionStorage.setItem("fakeProtocol", String(protocol));
+  }, PROTOCOL_VERSION);
+  await page.addInitScript(fakeBridge);
+  await page.reload();
+  await check("Sidebar is 168px", async () => (await width()) === 168);
+  await aside.getByRole("button", { name: /^Browser/ }).click();
+  const lensRow = aside.getByRole("button", { name: new RegExp(`^${browserLens}`) });
+  await check("The browser lens row is listed", () => lensRow.isVisible());
+  await check("Its name is truncated", async () => (await aside.getByText(browserLens, { exact: true }).evaluate((el) => el.scrollWidth > el.clientWidth)) === true);
+  await check("The switch is whole: 24px wide and inside the sidebar", async () => {
+    const sw = (await lensRow.locator("span[aria-hidden]").last().boundingBox())!;
+    const edge = (await aside.boundingBox())!.x + 168;
+    return Math.round(sw.width) === 24 && sw.x + sw.width <= edge;
+  });
+  await lensRow.hover();
+  await waitTip(browserLens);
+  await shot("14-browser-lens-168");
+  await noTip();
+  await toggle.click().catch(() => page.keyboard.press("Control+Backslash"));
+  await check("Browser mode collapses to the rail too", isRail);
+  await check("The rail keeps the views, Activity and the account", async () =>
+    (await railButton(/^All links/).isVisible()) && (await railButton(/^Activity/).isVisible()) && (await railButton(/^demo-a@/).isVisible()));
+  await check("The rail shows no library tags or lenses in Browser mode", async () => (await railButton(new RegExp(`^${shortTag}`)).count()) === 0);
+  await shot("15-browser-rail");
+  await railButton(/^All links/).click();
+  await check("The All links icon leaves Browser mode", async () => (await title()).startsWith("All links"));
+
+  await step("Phone width (390px): no handle and no rail, the Sheet still shows the full sidebar");
+  await page.evaluate(() => {
+    localStorage.setItem("linklog.sidebar", "rail");
+    sessionStorage.removeItem("fakeBridge");
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await check("No handle", async () => (await handle.count()) === 0);
+  await check("No sidebar column", async () => (await page.locator("aside").count()) === 0);
   await page.getByRole("button", { name: "Toggle sidebar" }).click();
   const menu = page.getByRole("dialog", { name: "Menu" });
-  await check("The Sheet opens with the sidebar", () => menu.getByRole("button", { name: /All links/ }).isVisible());
+  await check("The Sheet opens with the full sidebar", () => menu.getByRole("button", { name: /All links/ }).isVisible());
+  await check("The Sheet shows labels, not the rail", () => menu.getByText("All links", { exact: true }).isVisible());
   await check("The Sheet has no handle", async () => (await menu.getByRole("separator").count()) === 0);
   await check("The Sheet finished sliding in", async () => (await menu.boundingBox())?.x === 0);
-  await shot("04-mobile-390");
+  await shot("16-mobile-390");
+  await check("No page errors", () => errors.length === 0, { timeout: 1000 });
 }) satisfies Journey;

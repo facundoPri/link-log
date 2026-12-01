@@ -2,6 +2,7 @@ import { Ellipsis, FolderOpen, Pin, Plus } from "lucide-react";
 import type { Lens } from "../../types";
 import type { BrowserWorkspace, Destination } from "../../browser/useBrowserWorkspace";
 import { cn } from "../../lib/utils";
+import { LabelTip } from "../LabelTip";
 import { lensIcon } from "../Sidebar";
 import { GROUP_STYLE, groupTitle } from "./groups";
 import { Button } from "@/components/ui/button";
@@ -75,25 +76,27 @@ export function BrowserSidebar({
         const active = d.kind === "group" && ws.groupFilter.includes(d.group.groupId);
         return (
           <div key={d.key} className="group relative">
-            <Button
-              variant="ghost"
-              className={cn(item, "pr-8", d.kind === "pinned" && "text-muted-foreground")}
-              data-active={active}
-              onClick={() => (d.kind === "group" ? ws.toggleGroupFilter(d.group.groupId) : onEditDestination(d))}
-            >
-              <span
-                aria-hidden
-                className="size-2 shrink-0 rounded-full"
-                style={
-                  d.kind === "pinned"
-                    ? { boxShadow: `inset 0 0 0 1.5px ${GROUP_STYLE[color].dot}` }
-                    : { background: GROUP_STYLE[color].dot }
-                }
-              />
-              <span className="truncate">{name}</span>
-              {pinned && <Pin className="size-3 shrink-0 text-muted-foreground" aria-label="Pinned" />}
-              <span className={count}>{d.kind === "group" ? tabsIn(d.group.groupId) : "not open"}</span>
-            </Button>
+            <LabelTip text={name}>
+              <Button
+                variant="ghost"
+                className={cn(item, "pr-8", d.kind === "pinned" && "text-muted-foreground")}
+                data-active={active}
+                onClick={() => (d.kind === "group" ? ws.toggleGroupFilter(d.group.groupId) : onEditDestination(d))}
+              >
+                <span
+                  aria-hidden
+                  className="size-2 shrink-0 rounded-full"
+                  style={
+                    d.kind === "pinned"
+                      ? { boxShadow: `inset 0 0 0 1.5px ${GROUP_STYLE[color].dot}` }
+                      : { background: GROUP_STYLE[color].dot }
+                  }
+                />
+                <span data-label className="truncate">{name}</span>
+                {pinned && <Pin className="size-3 shrink-0 text-muted-foreground" aria-label="Pinned" />}
+                <span className={count}>{d.kind === "group" ? tabsIn(d.group.groupId) : "not open"}</span>
+              </Button>
+            </LabelTip>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon-xs" aria-label={`Group options for ${name}`} className={more}>
@@ -123,16 +126,18 @@ export function BrowserSidebar({
         );
       })}
       {connected && (
-        <Button
-          variant="ghost"
-          className={item}
-          data-active={ws.groupFilter.includes("none")}
-          onClick={() => ws.toggleGroupFilter("none")}
-        >
-          <FolderOpen className="size-4" />
-          <span className="truncate">Ungrouped</span>
-          <span className={count}>{tabsIn(null)}</span>
-        </Button>
+        <LabelTip text="Ungrouped">
+          <Button
+            variant="ghost"
+            className={item}
+            data-active={ws.groupFilter.includes("none")}
+            onClick={() => ws.toggleGroupFilter("none")}
+          >
+            <FolderOpen className="size-4" />
+            <span data-label className="truncate">Ungrouped</span>
+            <span className={count}>{tabsIn(null)}</span>
+          </Button>
+        </LabelTip>
       )}
       {connected && !ws.destinations.length && (
         <p className="px-2 py-1 text-xs text-muted-foreground">No groups in this window.</p>
@@ -142,25 +147,27 @@ export function BrowserSidebar({
         const on = ws.activeIds.includes(lens.id);
         return (
           <div key={lens.id} className="group relative">
-            <Button
-              variant="ghost"
-              className={cn(item, "pr-8")}
-              data-active={on}
-              aria-pressed={on}
-              onClick={() => ws.toggleLens(lens.id)}
-            >
-              {lensIcon(lens.type, cn("size-4", on && "text-brand"))}
-              <span className="truncate">{lens.name}</span>
-              <span
-                aria-hidden
-                className={cn(
-                  "ml-auto flex h-3.5 w-6 shrink-0 items-center rounded-full p-0.5 transition-colors",
-                  on ? "justify-end bg-brand" : "justify-start bg-border",
-                )}
+            <LabelTip text={lens.name}>
+              <Button
+                variant="ghost"
+                className={cn(item, "pr-8")}
+                data-active={on}
+                aria-pressed={on}
+                onClick={() => ws.toggleLens(lens.id)}
               >
-                <span className="size-2.5 rounded-full bg-background shadow-sm" />
-              </span>
-            </Button>
+                {lensIcon(lens.type, cn("size-4", on && "text-brand"))}
+                <span data-label className="truncate">{lens.name}</span>
+                <span
+                  aria-hidden
+                  className={cn(
+                    "ml-auto flex h-3.5 w-6 shrink-0 items-center rounded-full p-0.5 transition-colors",
+                    on ? "justify-end bg-brand" : "justify-start bg-border",
+                  )}
+                >
+                  <span className="size-2.5 rounded-full bg-background shadow-sm" />
+                </span>
+              </Button>
+            </LabelTip>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon-xs" aria-label={`Lens options for ${lens.name}`} className={more}>
