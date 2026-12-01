@@ -31,3 +31,9 @@ export function youtubeId(url: string): string | null {
     return null;
   }
 }
+
+/** The id of the video a tab shows, in the form the transcript endpoint accepts. */
+export function transcriptVideoId(url: string): string | null {
+  const id = youtubeId(url);
+  return id && /^[\w-]{11}$/.test(id) ? id : null;
+}

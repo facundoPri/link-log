@@ -1,5 +1,7 @@
 import { JevFailure, lensAnswer, lensQuestions, type JevResult } from "../ai/jev";
 import { evaluateWithJev, readSaved } from "./jev-step";
+import { capTranscript, LOOKUPS_LIMITED, videoOf, youtubeTranscript } from "../browser-transcript";
+import { LimitError } from "../limits";
 import type { Answer } from "../../src/types";
 import type { BrowserJobContext, BrowserJobHandler, BrowserTargetRow } from "./index";
 
@@ -22,11 +24,21 @@ export const loadTarget = (db: D1Database, targetId: string, userId: string) =>
   ).bind(targetId, userId).first<BrowserTargetRow>();
 
 /** What Jev evaluates for a browser tab. Reads the saved snapshot; never calls the provider. */
-export async function browserInput({ env, target, config }: Browser) {
+export async function browserInput({ env, job, target, config }: Browser) {
   const lens = config.lens;
   if (!lens) throw new JevFailure("before_call", "before_call", "The evaluation has no lens definition.");
   const content = await readSaved(env, target.capture_key, "The page snapshot is no longer available. Evaluate the tab again.");
   const meta = JSON.parse(target.capture_meta) as CaptureMeta;
+  // A YouTube tab's page has no transcript. The server reads it, from cache when the preview already did.
+  const videoId = videoOf(target.url);
+  // Past the user's quota the tab is still evaluated, saying why it has no transcript.
+  const transcript = videoId
+    ? await youtubeTranscript(env, job.user_id, videoId).catch((e: unknown) => {
+        if (e instanceof LimitError) return { text: "", issues: [LOOKUPS_LIMITED] };
+        throw e;
+      })
+    : null;
+  const limitations = [...meta.reasons, ...(transcript?.issues ?? [])];
   return {
     state: {
       url: target.url,
@@ -39,11 +51,12 @@ export async function browserInput({ env, target, config }: Browser) {
           ? "Only the tab title and URL"
           : "Text read from the page as loaded in the user's browser",
       completeness: meta.completeness,
-      limitations: meta.reasons.length ? meta.reasons : undefined,
+      limitations: limitations.length ? limitations : undefined,
       facts: meta.facts.length
         ? Object.fromEntries(meta.facts.map((f) => [f.label, f.value]))
         : undefined,
       content,
+      ...(transcript?.text ? { transcript: capTranscript(transcript.text), transcriptSource: "Transcript fetched by Linklog from YouTube" } : {}),
     },
     questions: lensQuestions(lens),
   };

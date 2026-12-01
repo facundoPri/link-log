@@ -8,6 +8,7 @@ import {
 } from "@linklog/browser-protocol";
 
 import type { WriteMethod } from "../api";
+import type { BrowserTranscript } from "../types";
 import { announceUnauthorized } from "../auth-client";
 
 export class OfflineError extends Error {}
@@ -59,6 +60,23 @@ export const evaluationStatusQuery = (requestId: string) =>
     queryFn: ({ signal }) => request<EvaluationStatus>(`/browser/evaluations/${requestId}`, "GET", undefined, signal),
     staleTime: 0,
     gcTime: 0,
+    networkMode: "always",
+  });
+
+/**
+ * A YouTube video's transcript, read once per video: the server keeps it, so the page never asks again.
+ * A non-200 answer throws, so the reader can end its loading state with a reason.
+ */
+export const transcriptQuery = (videoId: string) =>
+  queryOptions({
+    queryKey: ["browser-transcript", videoId],
+    queryFn: async ({ signal }): Promise<BrowserTranscript> => {
+      const { status, data } = await request<BrowserTranscript>(`/browser/youtube/${videoId}/transcript`, "GET", undefined, signal);
+      if (status !== 200) throw new Error(data.error || "Could not load the transcript.");
+      return data;
+    },
+    staleTime: Infinity,
+    retry: false,
     networkMode: "always",
   });
 

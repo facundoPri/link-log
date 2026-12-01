@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { BROWSER_LIMITS, type PinnedGroup } from "@linklog/browser-protocol";
 import { catalog, color, createEvaluation, evaluationStatus, idOk, saveUrls } from "../browser";
 import { json, library, text } from "../store";
+import { youtubeTranscript } from "../browser-transcript";
 import { badRequest, HttpError, ownerOf, type AppEnv } from "../http/context";
 
 const REQUEST_ID = "[A-Za-z0-9_-]{1,80}";
@@ -24,6 +25,12 @@ const unknownRequest = () => new HttpError(404, "Unknown request.", "unknown-req
 export const browserRoutes = new Hono<AppEnv>()
   .get("/browser/catalog", async (c) => json(await catalog(c.env, ownerOf(c))))
   .post("/browser/evaluations", async (c) => createEvaluation(c.env, ownerOf(c), c.get("body")))
+  // The Content preview's transcript for a YouTube tab. Only the public video id leaves the browser.
+  .get("/browser/youtube/:videoId/transcript", async (c) => {
+    const videoId = c.req.param("videoId");
+    if (!/^[\w-]{11}$/.test(videoId)) throw badRequest("Not a YouTube video id.");
+    return json(await youtubeTranscript(c.env, ownerOf(c), videoId));
+  })
   .get(`/browser/evaluations/:requestId{${REQUEST_ID}}`, async (c) => {
     const status = await evaluationStatus(c.env, ownerOf(c), c.req.param("requestId"));
     if (!status) throw unknownRequest();

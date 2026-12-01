@@ -359,7 +359,8 @@ export function BrowserInspector({
             </dl>
             <p className="mt-3 text-2xs text-muted-foreground">
               Read locally by the extension from what the tab already loaded. It is sent to Linklog only when a lens
-              evaluates this tab or you save it.
+              evaluates this tab or you save it. For a YouTube tab, its video id is also sent so Linklog can show the
+              video's transcript.
             </p>
           </TabsContent>
         </Tabs>

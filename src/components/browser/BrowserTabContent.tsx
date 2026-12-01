@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Copy, ExternalLink, FileWarning, Link2, Loader2, Lock, Moon, RotateCw } from "lucide-react";
 import type { BrowserTab, Capture } from "@linklog/browser-protocol";
@@ -6,6 +7,8 @@ import { cn } from "../../lib/utils";
 import { relativeTime } from "../../lib/time";
 import { MarkdownView } from "../MarkdownView";
 import { accessOf } from "./BrowserLensStatus";
+import { transcriptQuery } from "../../browser/api";
+import { transcriptVideoId } from "../../lib/youtube";
 import { LOAD_IN_PROGRESS, LOAD_LABEL, LOAD_NOTE, SLEEP_DETAIL } from "../../browser/sleeping";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -92,6 +95,11 @@ export function ContentPanel({
   const [mode, setMode] = useState(readMode);
   const [expanded, setExpanded] = useState(false);
   const captured = tab.content === "sleeping" && !!tab.capturedAt;
+  // The transcript is the server's: asked for once the capture has landed, so the page is not read again for it.
+  const videoId = transcriptVideoId(tab.url);
+  const transcript = useQuery({ ...transcriptQuery(videoId ?? ""), enabled: !!videoId && state.status === "ready" });
+  const transcriptLoading = !!videoId && state.status === "ready" && transcript.isPending;
+  const issues = videoId ? transcriptIssues(transcript) : [];
   if (tab.content !== "available" && !captured) return <Unreadable tab={tab} onAllowAccess={onAllowAccess} onFocus={onFocus} onLoad={onLoad} />;
   if (state.status === "loading" || state.status === "idle")
     return (
@@ -121,18 +129,7 @@ export function ContentPanel({
           The tab is sleeping. This is the content captured {relativeTime(capture.capturedAt)}.
         </div>
       )}
-      {capture.completeness === "partial" && (
-        <div role="status" className="mb-3 flex flex-col gap-1 rounded-md bg-muted/50 p-2 text-xs">
-          <span className="font-medium">Read partially</span>
-          {capture.reasons
-            .filter((r) => !/^Only content already loaded/.test(r))
-            .map((r) => (
-              <span key={r} className="text-muted-foreground">
-                {r}
-              </span>
-            ))}
-        </div>
-      )}
+      <ReadNotice capture={capture} issues={issues} />
       <div className="flex items-center gap-1">
         <ToggleGroup
           type="single"
@@ -201,7 +198,63 @@ export function ContentPanel({
           Show more
         </Button>
       )}
+      <TranscriptBlock loading={transcriptLoading} text={transcript.data?.text ?? ""} />
     </div>
+  );
+}
+
+const TRANSCRIPT_LOAD_FAILED = "The transcript couldn't be loaded from Linklog.";
+
+/** Why a transcript read has no text. A refused read (the quota's 429) gives the server's own words. */
+export function transcriptIssues(read: { isError: boolean; error: Error | null; data?: { issues: string[] } }): string[] {
+  if (read.isError) return [read.error?.message || TRANSCRIPT_LOAD_FAILED];
+  return read.data?.issues ?? [];
+}
+
+/** Why the capture is not the whole story: its own partial reasons, and why a YouTube video has no transcript. */
+export function ReadNotice({ capture, issues }: { capture: Pick<Capture, "completeness" | "reasons">; issues: string[] }) {
+  const partial = capture.completeness === "partial";
+  const reasons = [...(partial ? capture.reasons.filter((r) => !/^Only content already loaded/.test(r)) : []), ...issues];
+  if (!partial && !issues.length) return null;
+  return (
+    <div role="status" className="mb-3 flex flex-col gap-1 rounded-md bg-muted/50 p-2 text-xs">
+      <span className="font-medium">{partial ? "Read partially" : "Transcript unavailable"}</span>
+      {reasons.map((r) => (
+        <span key={r} className="text-muted-foreground">
+          {r}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/** A YouTube video's transcript below the page's own content. Without one, the reasons box says why. */
+export function TranscriptBlock({ loading, text }: { loading: boolean; text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  if (loading)
+    return (
+      <div className="mt-4 space-y-2" aria-label="Reading transcript">
+        <Skeleton className="h-3 w-1/4" />
+        <Skeleton className="h-3 w-full" />
+        <Skeleton className="h-3 w-5/6" />
+      </div>
+    );
+  if (!text) return null;
+  return (
+    <section className="mt-4 border-t pt-3" aria-label="Transcript" data-transcript>
+      <h3 className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">Transcript</h3>
+      <div className={cn("relative mt-1", !expanded && "max-h-96 overflow-hidden")}>
+        <MarkdownView markdown={text} />
+        {!expanded && text.length > 1200 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-background to-transparent" />
+        )}
+      </div>
+      {!expanded && text.length > 1200 && (
+        <Button variant="ghost" size="sm" className="mt-1" onClick={() => setExpanded(true)}>
+          Show more
+        </Button>
+      )}
+    </section>
   );
 }
 
