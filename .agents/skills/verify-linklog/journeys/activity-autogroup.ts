@@ -93,7 +93,7 @@ export default (async ({ page, api, step, check, shot, note }) => {
     if (name !== "default") await check("a long group name is cut with an ellipsis", () => facts.chips.some((c) => c.truncated && c.ellipsis === "ellipsis"));
     await shot(`01-rows-${name}`);
 
-    const jobsBox = sheet.locator('[data-slot="collapsible-content"]');
+    const jobsBox = sheet.locator('[data-slot="collapsible-content"]').first();
     await step(`At ${name} width, costs on: nothing intrudes into the row padding, and the cost cell goes below 360px`);
     const rows = await jobsBox.evaluate((box) => [...box.querySelectorAll(":scope > div > div")].map((r) => {
       const rr = r.getBoundingClientRect();
@@ -104,7 +104,8 @@ export default (async ({ page, api, step, check, shot, note }) => {
     }));
     await note(`padding-${name}`, rows);
     await check("no part of a row goes into its right padding", () => rows.length >= 3 && rows.every((r) => r.over.length === 0 && r.pad > 0));
-    const costs = await jobsBox.getByText(/^\$/).evaluateAll((els) => els.map((el) => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0));
+    // The cost cell is the second cell of each tokens column entry; fixture jobs may have no cost text, so look at the box, not the text.
+    const costs = await jobsBox.locator('[data-slot="tooltip-trigger"]:has(> span.tabular:nth-child(2))').evaluateAll((els) => els.map((el) => getComputedStyle(el.children[1]!).display !== "none"));
     await check(name === "320" ? "at 320 px the cost cell is hidden" : "the cost cell is shown", () => costs.length >= 3 && costs.every((shown) => shown === (name !== "320")));
 
     await step(`At ${name} width: the tokens column lines up from row to row`);
@@ -126,6 +127,7 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await note(`title-tooltip-${name}`, { titleTip, viewBox });
     await check("the title tooltip is fully inside the viewport", () =>
       titleTip !== null && titleTip.x >= 0 && titleTip.y >= 0 && titleTip.x + titleTip.width <= viewBox.width && titleTip.y + titleTip.height <= viewBox.height);
+    await page.waitForTimeout(300);
     await shot(`03-title-tip-${name}`);
     await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
     await check("the title tooltip closes", async () => !(await tip.first().isVisible()));
