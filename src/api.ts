@@ -1,4 +1,4 @@
-import type { Library } from "./types";
+import type { Library, SlackConnection } from "./types";
 import { announceUnauthorized, authClient } from "./auth-client";
 
 /** The methods that change something on the server. A GET is `apiRead`, which needs a query's signal. */
@@ -19,7 +19,7 @@ async function request<T>(path: string, method: string, body: unknown, signal?: 
   // The body stays on the error for callers that act on its details (like the links a batch skipped).
   if (response.status === 401) announceUnauthorized();
   if (!response.ok)
-    throw Object.assign(new Error(data.error || "Something went wrong."), { data });
+    throw Object.assign(new Error(data.error || "Something went wrong."), { data, status: response.status });
   return data as T;
 }
 
@@ -35,3 +35,7 @@ export const api = <T = Library & { duplicate?: boolean; id?: string }>(path: st
 
 /** The API keys list, read through the auth client. Like `apiRead`, only a `queryFn` calls it, with its signal. */
 export const apiKeysRead = (signal: AbortSignal) => authClient.apiKey.list({ fetchOptions: { signal } });
+
+/** Saves which channels of a Slack connection count. The server stores only ids from the channel list. */
+export const saveSlackChannels = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">, channels: string[]) =>
+  api<{ channels: string[] }>(`/slack/connections/${encodeURIComponent(teamId)}/${encodeURIComponent(slackUserId)}/channels`, "PUT", { channels });

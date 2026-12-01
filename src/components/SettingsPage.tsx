@@ -1,20 +1,23 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight, Copy, KeyRound, Loader2, LogOut } from "lucide-react";
+import { ArrowLeft, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut } from "lucide-react";
 import { toast } from "sonner";
-import { apiKeysRead } from "../api";
+import { apiKeysRead, apiRead, saveSlackChannels } from "../api";
 import { announceUnauthorized, authClient } from "../auth-client";
 import { useInvalidateUsage, useSettings, useShowCosts, useUsageSummary, useWriteSettings } from "../entities";
+import { nextSelection, showSlackOutcome } from "../lib/slack-settings";
 import { relativeTime } from "../lib/time";
 import { featureCost, featureUnits, minutesUntil } from "../lib/usage-format";
 import { uploadCurl } from "../lib/upload-curl";
 import { LoadSettings } from "./browser/LoadSettings";
-import type { ApiKey, QuotaUsage, Usage } from "../types";
+import type { ApiKey, QuotaUsage, SlackChannel, SlackConnection, Usage } from "../types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Toaster } from "@/components/ui/sonner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -103,7 +106,9 @@ export function SettingsPage({ account, onSignOut, onBack }: { account: { email:
         </Section>
         <UsageSection usage={usage.data ?? null} error={usage.data ? "" : (usage.error?.message ?? "")} keys={keys.data ?? null} showCosts={showCosts} />
         <ApiKeys keys={keys.data ?? null} loadError={keys.data ? "" : (keys.error?.message ?? "")} monthly={usage.data ? Object.fromEntries(usage.data.month.apiKeys.map((k) => [k.id, k.links])) : null} />
+        <SlackSection />
       </div>
+      <Toaster position="bottom-right" />
     </div>
   );
 }
@@ -464,6 +469,164 @@ function ApiKeys({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+    </Section>
+  );
+}
+
+/** Slack's mark in one colour. */
+function SlackMark() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z" />
+    </svg>
+  );
+}
+
+export const slackConnectionsKey = ["slack", "connections"] as const;
+export const slackChannelsKey = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">) => ["slack", "channels", teamId, slackUserId] as const;
+type ChannelsRead = { channels: SlackChannel[]; selected: string[] };
+type ApiError = Error & { status?: number; data?: { code?: string } };
+
+/** "Add to Slack" is a link, so the browser makes a top-level navigation: the install's cookie and Slack's redirect need one. */
+const INSTALL_URL = "/api/slack/install";
+
+/** The channels of one workspace as checkboxes. `channels` is null while loading. */
+export function ChannelPickerView({
+  connection,
+  channels,
+  selected,
+  error,
+  saving,
+  onToggle,
+  onRetry,
+}: {
+  connection: Pick<SlackConnection, "teamId" | "teamName" | "slackUserId">;
+  channels: SlackChannel[] | null;
+  selected: string[];
+  error: { message: string; reconnect: boolean } | null;
+  saving: boolean;
+  onToggle: (id: string, on: boolean) => void;
+  onRetry: () => void;
+}) {
+  const ticked = new Set(selected);
+  return (
+    <div className="flex flex-col gap-2">
+      {error ? (
+        <div className="flex items-center justify-between gap-3">
+          <p role="alert" className="text-sm text-destructive">{error.message}</p>
+          {error.reconnect ? (
+            <Button asChild variant="outline" size="sm">
+              <a href={INSTALL_URL}>Connect again</a>
+            </Button>
+          ) : (
+            <Button variant="outline" size="sm" onClick={onRetry}>
+              Retry
+            </Button>
+          )}
+        </div>
+      ) : !channels ? (
+        <p className="text-sm text-muted-foreground" aria-busy="true">Loading channels…</p>
+      ) : !channels.length ? (
+        <p className="text-sm text-muted-foreground">No channels yet. Add Linklog to a channel you are in, then come back.</p>
+      ) : (
+        <ul aria-label={`Channels in ${connection.teamName}`} className="flex flex-col gap-1.5">
+          {channels.map((channel) => {
+            const id = `slack-channel-${connection.teamId}-${connection.slackUserId}-${channel.id}`;
+            return (
+              <li key={channel.id} className="flex items-start gap-2">
+                <Checkbox id={id} className="mt-0.5" checked={ticked.has(channel.id)} disabled={saving} onCheckedChange={(on) => onToggle(channel.id, on === true)} />
+                <Label htmlFor={id} className="min-w-0 font-normal leading-snug [overflow-wrap:anywhere]">
+                  {channel.isPrivate ? <Lock className="size-3 text-muted-foreground" aria-label="Private" /> : "#"}
+                  {channel.name}
+                </Label>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="text-xs text-muted-foreground">
+        Missing a channel? <code className="font-mono">/invite @Linklog</code> in Slack.
+      </p>
+    </div>
+  );
+}
+
+function ChannelPicker({ connection }: { connection: SlackConnection }) {
+  const client = useQueryClient();
+  const key = slackChannelsKey(connection);
+  const read = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => apiRead<ChannelsRead>(`/slack/connections/${encodeURIComponent(connection.teamId)}/${encodeURIComponent(connection.slackUserId)}/channels`, signal),
+  });
+  const [saving, setSaving] = useState(false);
+
+  const toggle = async (id: string, on: boolean) => {
+    if (!read.data) return;
+    setSaving(true);
+    try {
+      const saved = await saveSlackChannels(connection, nextSelection(read.data.selected, read.data.channels.map((c) => c.id), id, on));
+      void client.cancelQueries({ queryKey: key });
+      client.setQueryData<ChannelsRead>(key, (data) => data && { ...data, selected: saved.channels });
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const failure = read.data ? undefined : (read.error as ApiError | null);
+  return (
+    <ChannelPickerView
+      connection={connection}
+      channels={read.data?.channels ?? null}
+      selected={read.data?.selected ?? []}
+      error={failure ? { message: failure.message, reconnect: failure.data?.code === "slack-reconnect" } : null}
+      saving={saving}
+      onToggle={(id, on) => void toggle(id, on)}
+      onRetry={() => void read.refetch()}
+    />
+  );
+}
+
+/** Slack connections and the channels that count. It is absent where the server has no Slack app configured. */
+export function SlackSection() {
+  const connections = useQuery({
+    queryKey: slackConnectionsKey,
+    queryFn: ({ signal }) => apiRead<{ connections: SlackConnection[] }>("/slack/connections", signal),
+  });
+  // Slack's callback returns here with the outcome in the address. Show it once, then drop it.
+  useEffect(() => showSlackOutcome(window.location, window.history, toast), []);
+  const failure = connections.data ? undefined : (connections.error as ApiError | null);
+  if (failure?.status === 404) return null;
+  const list = connections.data?.connections;
+
+  return (
+    <Section title="Slack" description="Links you post in the channels you pick are saved to your library.">
+      <div className={`flex items-center justify-between gap-3 p-4 ${list?.length ? "border-b" : ""}`}>
+        <p className="text-sm text-muted-foreground">{list?.length ? "Connect another workspace." : "Connect a workspace to save links from Slack."}</p>
+        <Button asChild>
+          <a href={INSTALL_URL}>
+            <SlackMark />
+            Add to Slack
+          </a>
+        </Button>
+      </div>
+      {failure ? (
+        <p role="alert" className="border-t p-4 text-sm text-destructive">{failure.message}</p>
+      ) : !list ? (
+        <p className="border-t p-4 text-sm text-muted-foreground" aria-busy="true">Loading…</p>
+      ) : (
+        list.length > 0 && (
+          <ul aria-label="Slack workspaces" className="divide-y">
+            {list.map((connection) => (
+              <li key={`${connection.teamId}/${connection.slackUserId}`} className="flex flex-col gap-3 p-4">
+                <h3 className="truncate text-sm font-medium">{connection.teamName}</h3>
+                <ChannelPicker connection={connection} />
+              </li>
+            ))}
+          </ul>
+        )
+      )}
     </Section>
   );
 }
