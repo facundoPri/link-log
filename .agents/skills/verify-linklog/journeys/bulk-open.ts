@@ -149,11 +149,17 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await note("ambiguous-log", retryLog);
   await shot("05-retry-opened");
 
+  // A toast sits over the bar's right end at 1280px and over all of it at 320px: the sweep would measure the toast, and a click
+  // on Clear selection would hit it.
+  const toastsGone = () => check("No toast covers the bar", async () => (await page.locator("[data-sonner-toast]").count()) === 0, { timeout: 20_000 });
+
   await step("The selection bar fits at desktop, phone and the narrowest phone");
+  await toastsGone();
   await widthSweep({ page, check, shot, note }, "selection-bar");
   await check("Selection is kept after the sweep", () => bar.getByText("2 selected").isVisible());
 
   await step("Clear selection still works");
+  await toastsGone();
   await bar.getByRole("button", { name: "Clear selection" }).click();
   await check("Selection bar is gone", async () => !(await bar.isVisible()));
   await setMode(null);
