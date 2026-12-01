@@ -10,6 +10,9 @@ import {
 
 export { lensBucket, lensSelectedKeys };
 
+/** A choice's tooltip lists this many options, the likeliest first; autogroup can have dozens of groups. */
+const TOOLTIP_CHOICES = 3;
+
 export function LensVerdict({
   lens,
   result,
@@ -47,20 +50,24 @@ export function LensVerdict({
     const opt = lens.options.find((o) => o.key === a.choice);
     const optLabel = (key: string) =>
       lens.options.find((o) => o.key === key)?.label ?? key;
+    const ranked = Object.entries(a.probabilities).sort((x, y) => y[1] - x[1]);
+    const top = ranked.slice(0, TOOLTIP_CHOICES);
+    const more = ranked.length - top.length;
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <Badge variant="secondary" className={cn("font-normal tabular", text)}>
-            {opt?.label ?? a.choice}
-            <span className="opacity-60">{Math.round(a.confidence * 100)}%</span>
+          <Badge variant="secondary" className={cn("min-w-0 shrink font-normal tabular", text)}>
+            <span className="min-w-0 truncate">{opt?.label ?? a.choice}</span>
+            <span className="shrink-0 opacity-60">{Math.round(a.confidence * 100)}%</span>
           </Badge>
         </TooltipTrigger>
         <TooltipContent>
-          {Object.entries(a.probabilities).map(([k, v]) => (
+          {top.map(([k, v]) => (
             <div key={k} className="tabular">
               {optLabel(k)} · {Math.round(v * 100)}%
             </div>
           ))}
+          {more > 0 && <div className="opacity-70">+{more} more</div>}
         </TooltipContent>
       </Tooltip>
     );

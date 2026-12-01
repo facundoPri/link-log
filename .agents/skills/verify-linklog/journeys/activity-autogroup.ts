@@ -1,0 +1,110 @@
+// activity-autogroup (FAC-559): the rows of an Autogroup run in Activity stay inside their card, name the
+// group in words (never `p:<uuid>`), start with the tab's title or URL, and the token tooltip never covers
+// another row's title. Checked at the panel's default width and at 390 px.
+import type { Page } from "playwright-core";
+import type { Journey } from "../scripts/journey";
+
+const LONG_GROUP = "Quarterly-planning-and-roadmap-reading-list-for-leaders";
+const LONG_TITLE = "A very long tab title about quarterly planning, roadmaps and everything leadership reads before the review";
+
+type Rect = { left: number; right: number; top: number; bottom: number };
+
+/** Layout facts of the open Activity panel, read in the page: nothing here depends on classes. */
+const layout = (page: Page) =>
+  page.evaluate(() => {
+    const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+    const box = dialog.querySelector('[data-slot="collapsible-content"]') as HTMLElement;
+    const card = box.getBoundingClientRect();
+    const outside = [...box.querySelectorAll("*")]
+      .filter((el) => el.getBoundingClientRect().right > card.right + 0.5)
+      .map((el) => el.textContent?.slice(0, 40) ?? el.tagName);
+    const scrollers = [...dialog.querySelectorAll("*")].filter((el) => el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX === "auto");
+    const chips = [...box.querySelectorAll('[data-variant="secondary"]')].map((chip) => {
+      const [name, percent] = [...chip.children] as HTMLElement[];
+      const c = chip.getBoundingClientRect(), p = percent!.getBoundingClientRect();
+      return { name: name!.textContent, truncated: name!.scrollWidth > name!.clientWidth, ellipsis: getComputedStyle(name!).textOverflow, percent: percent!.textContent, percentInside: p.right <= c.right + 0.5 && p.width > 0 };
+    });
+    return { outside, dialogOverflow: dialog.scrollWidth - dialog.clientWidth, scrollers: scrollers.length, chips, text: box.innerText };
+  });
+
+export default (async ({ page, api, step, check, shot, note }) => {
+  const { libraryId } = await api.get("/browser/catalog");
+  const capture = (marker: string) => ({
+    source: "dom", capturedAt: new Date().toISOString(), completeness: "complete", reasons: [], facts: [], description: "", siteName: "",
+    markdown: `# Tab\n\n${marker}`,
+  });
+  const run = Date.now() % 100000;
+  const pinned = `p:a10a9324-7b6c-4a79-af7e-a3f5f06964d${run % 10}`;
+  const empty = `https://reading.example/${run}/untitled`;
+  const request = {
+    requestId: `activity-autogroup-${run}`, libraryId, sessionId: "journey", kind: "autogroup", catalogVersion: "v1",
+    destinations: [
+      { key: pinned, name: LONG_GROUP, description: "Plans and roadmaps" },
+      { key: "g:local-1", name: "Cooking", description: "Recipes" },
+    ],
+    targets: [
+      { targetKey: "t0", url: `https://reading.example/${run}/long`, title: LONG_TITLE, capture: capture(`jev:group=${LONG_GROUP}`) },
+      { targetKey: "t1", url: empty, title: "", capture: capture(`jev:group=${LONG_GROUP}`) },
+      { targetKey: "t2", url: `https://reading.example/${run}/short`, title: "Short title", capture: capture(`jev:group=${LONG_GROUP}`) },
+    ],
+  };
+
+  await step("Run an Autogroup evaluation like the extension does, with a long group name and a tab without a title");
+  const { batchId } = await api.send("POST", "/browser/evaluations", request);
+  await check("API: every tab is evaluated", async () => {
+    const b = (await api.library()).batches.find((x: { id: string }) => x.id === batchId);
+    return b && b.active === 0 && b.done === 3;
+  }, { timeout: 60_000 });
+  const jobs = (await api.get(`/batches/${batchId}`)).jobs as { title: string; result: string }[];
+  await check("API: the empty title falls back to the URL", () => jobs.some((j) => j.title === empty) && jobs.some((j) => j.title === LONG_TITLE));
+  await check("API: the stored answer is the page's group key, as the extension needs it", () => jobs.every((j) => JSON.parse(j.result).answer.choice === pinned));
+
+  const sheet = page.getByRole("dialog", { name: "Activity" });
+  const row = (title: string) => sheet.getByText(title, { exact: true });
+  const rect = (title: string) => row(title).evaluate((el): Rect => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
+
+  for (const [name, viewport] of [["default", { width: 1280, height: 820 }], ["390", { width: 390, height: 844 }]] as const) {
+    await step(`At ${name} width: open the run in Activity`);
+    await page.setViewportSize(viewport);
+    const activity = page.getByRole("button", { name: /^(Activity|Extracting)/ }).first();
+    // On a phone the sidebar is a drawer behind the toolbar toggle.
+    if (!(await activity.isVisible())) await page.getByRole("button", { name: "Toggle sidebar" }).click();
+    await activity.click();
+    await check("Activity lists the Autogroup run", () => sheet.getByText("Autogroup · open tabs").first().isVisible());
+    const expanded = await sheet.getByText("Autogroup · open tabs").first().getAttribute("aria-expanded").catch(() => null);
+    if (expanded !== "true") await sheet.getByText("Autogroup · open tabs").first().click();
+    await check("every job row shows its title or URL", async () => (await row(LONG_TITLE).isVisible()) && (await row("Short title").isVisible()) && (await row(empty).isVisible()));
+    await check("the chip names the group, with no internal id", async () => {
+      const { text } = await layout(page);
+      return text.includes("%") && !/\b[pg]:[\w-]{4,}/.test(text);
+    });
+
+    await step(`At ${name} width: nothing leaves the card and the chip truncates with its percentage visible`);
+    const facts = await layout(page);
+    await note(`layout-${name}`, facts);
+    await check("no row goes past the card's right edge", () => facts.outside.length === 0);
+    await check("the panel has no horizontal scroll", () => facts.dialogOverflow <= 0 && facts.scrollers === 0);
+    await check("every chip keeps its percentage inside itself", () => facts.chips.length === 3 && facts.chips.every((c) => c.percentInside && /^\d+%$/.test(c.percent ?? "")));
+    if (name === "390") await check("a long group name is cut with an ellipsis", () => facts.chips.some((c) => c.truncated && c.ellipsis === "ellipsis"));
+    await shot(`01-rows-${name}`);
+
+    await step(`At ${name} width: the token tooltip leaves the other rows' titles visible`);
+    const tokens = sheet.getByText(/ tok$/);
+    await check("the rows show their tokens", async () => (await tokens.count()) >= 3);
+    // The second row's tooltip is the one that used to open over the first row's title.
+    const index = 1;
+    const titles = [LONG_TITLE, empty, "Short title"];
+    await tokens.nth(index).hover();
+    const tooltip = page.locator('[data-slot="tooltip-content"]');
+    await check("the tooltip opens", () => tooltip.first().isVisible());
+    const box = await tooltip.first().boundingBox();
+    const others = await Promise.all(titles.filter((_, i) => i !== index).map(rect));
+    await note(`tooltip-${name}`, { box, others });
+    await check("the tooltip covers no other row's title", () =>
+      others.every((o) => box!.x + box!.width <= o.left || box!.x >= o.right || box!.y + box!.height <= o.top || box!.y >= o.bottom));
+    await shot(`02-tooltip-${name}`);
+    await page.mouse.move(0, 0);
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await check("Activity closes", async () => !(await sheet.isVisible()));
+  }
+}) satisfies Journey;

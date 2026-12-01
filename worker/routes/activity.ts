@@ -33,10 +33,11 @@ type UsageTotalsRow = {
   unknown_cost_calls: number;
 };
 /**
- * A job's title: its link's, the deleted link's kept while its batch runs, its browser capture's, or DELETED_LINK
+ * A job's title: its link's, the deleted link's kept while its batch runs, its browser capture's (each falling back to
+ * its URL when the title is empty), or DELETED_LINK
  * once that was forgotten (a job with neither a link nor a browser target belonged to a deleted link, 0029).
  */
-const JOB_TITLE = `coalesce(l.title,j.link_title,bt.title,CASE WHEN j.id IS NOT NULL AND j.link_id IS NULL AND j.target_id IS NULL THEN '${DELETED_LINK}' END) title`;
+const JOB_TITLE = `coalesce(nullif(l.title,''),nullif(j.link_title,''),nullif(bt.title,''),l.url,bt.url,CASE WHEN j.id IS NOT NULL AND j.link_id IS NULL AND j.target_id IS NULL THEN '${DELETED_LINK}' END) title`;
 // Titles come from the owner's own link or browser capture only.
 const OWNED_TITLE_JOINS =
   "LEFT JOIN links l ON l.id=j.link_id AND l.user_id=?1 LEFT JOIN browser_targets bt ON bt.id=j.target_id AND bt.request_id IN (SELECT request_id FROM browser_requests WHERE user_id=?1)";

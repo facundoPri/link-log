@@ -20,6 +20,7 @@ import { useLibrary, useWriteLibrary } from "../library";
 import type { Library } from "../types";
 import type { Batch, Job, Lens, OcrUsage } from "../types";
 import { LensVerdict } from "./LensVerdict";
+import { activityLens } from "../lib/activity-lens";
 import { jobProgress } from "../failures";
 import { relativeTime } from "../lib/time";
 import { usd, tokens, duration } from "../lib/format";
@@ -135,7 +136,7 @@ function useActivityActions() {
 function BatchJobs({ batch }: { batch: Batch }) {
   const { data: jobs = [], error } = useBatchJobs(batch.id);
   const { cancelJob, retryFailed } = useActivityActions();
-  const lens = configLens(batch);
+  const lens = activityLens(batch);
   return (
     <div className="space-y-1 px-2 pb-2">
       {error && <p className="text-xs text-destructive">{error.message}</p>}
@@ -146,7 +147,7 @@ function BatchJobs({ batch }: { batch: Batch }) {
         return (
           <div key={j.id} className="rounded-md px-2 py-1.5">
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate text-xs">
+              <span className="min-w-12 flex-1 basis-0 truncate text-xs">
                 {j.title}
               </span>
               {j.usage && !(batch.kind === "extract" && j.usage.ocr) && (
@@ -163,7 +164,7 @@ function BatchJobs({ batch }: { batch: Batch }) {
                         .join(" · ")}
                     </span>
                   </TooltipTrigger>
-                  <TooltipContent>
+                  <TooltipContent side="left" sideOffset={4}>
                     {[
                       j.usage.model,
                       j.usage.duration_ms
@@ -176,19 +177,21 @@ function BatchJobs({ batch }: { batch: Batch }) {
                 </Tooltip>
               )}
               {answer && lens ? (
-                <LensVerdict
-                  lens={lens}
-                  result={{
-                    lens_id: lens.id,
-                    answer,
-                    lens_version: lens.version,
-                    content_version: 0,
-                    model: result?.model ?? "",
-                    evaluated_at: "",
-                    batch_id: batch.id,
-                  }}
-                  size="sm"
-                />
+                <span className="flex min-w-0 max-w-[45%] shrink justify-end">
+                  <LensVerdict
+                    lens={lens}
+                    result={{
+                      lens_id: lens.id,
+                      answer,
+                      lens_version: lens.version,
+                      content_version: 0,
+                      model: result?.model ?? "",
+                      evaluated_at: "",
+                      batch_id: batch.id,
+                    }}
+                    size="sm"
+                  />
+                </span>
               ) : answer && !lens ? (
                 <span className="text-xs text-muted-foreground">Done</span>
               ) : j.status === "done" ? (
@@ -322,7 +325,7 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
             </div>
           </div>
         )}
-        <div className="flex-1 space-y-0.5 overflow-y-auto px-4 pb-4">
+        <div className="flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-4 pb-4">
           {sorted.map((b) => (
             <Collapsible key={b.id}>
               <div className="rounded-lg border">
