@@ -455,7 +455,7 @@ describe("6. for people: exec --wait and LINKLOG_SLOT=force", () => {
     const child = `console.log(JSON.stringify([process.env.LINKLOG_SLOT, process.env.TEST_UI_PORT])); await Bun.sleep(2500);`;
     const forced = Bun.spawn(["bun", SLOTS(tree), "exec", "--kind", "test-browser", "--", "bun", "-e", child], { cwd: tree, env: env({ extra: { LINKLOG_SLOT: "force" } }), stdout: "pipe", stderr: "pipe" });
     spawned.push(forced);
-    for (let i = 0; i < 100 && ledger().leases.length < 3; i++) await Bun.sleep(50);
+    for (let i = 0; i < 200 && ledger().leases.find((l) => l.forced)?.state !== "running"; i++) await Bun.sleep(50);
     const status = slotsCli(tree, ["status"]).out;
     expect(status).toMatch(/FORCED/);
     const f = ledger().leases.find((l) => l.forced)!;
