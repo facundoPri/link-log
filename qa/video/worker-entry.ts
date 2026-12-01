@@ -6,8 +6,9 @@
 //    answered by the fake in fake-slack.ts while SLACK_CLIENT_ID is a qa-fake one;
 //  - env.BROWSER: a fake Browser Rendering binding whose quickAction answers from the same catalog;
 //  - the YouTube transcript source: two fixture videos (qa/video/youtube.ts) have a transcript and none; other ids fail like an unreachable YouTube;
-//  - the Workflow step: with QA_FAST_RETRIES=1 every retry backoff is 1 s (product timing otherwise).
-import worker, { LinkWorkflow as ProductWorkflow } from "../../worker/index";
+//  - the Workflow step: with QA_FAST_RETRIES=1 every retry backoff is 1 s (product timing otherwise). The Slack
+//    import Workflow keeps product timing: a minute between history pages.
+import worker, { LinkWorkflow as ProductWorkflow, SlackImportWorkflow as ProductSlackImport } from "../../worker/index";
 import { exceedsFixtureWindow, fixtureJev } from "../../worker/ai/fixture";
 import { FIXTURE_IP, fixtureFor, type BrowserSpec, type PreviewSpec } from "./fixtures";
 import { installQaYoutube } from "./youtube";
@@ -172,6 +173,13 @@ export class LinkWorkflow extends ProductWorkflow {
   }
   override async run(event: WorkflowEvent<{ id: string }>, step: WorkflowStep) {
     return super.run(event, (this.env as QaEnv).QA_FAST_RETRIES === "1" ? fastStep(step) : step);
+  }
+}
+
+/** The product's Slack import, with slack.com answered by the fake (its pacing and Retry-After waits unchanged). */
+export class SlackImportWorkflow extends ProductSlackImport {
+  constructor(ctx: ExecutionContext, env: QaEnv) {
+    super(ctx as never, qaEnv(env));
   }
 }
 

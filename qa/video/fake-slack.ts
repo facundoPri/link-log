@@ -8,6 +8,9 @@
 //  - apps.uninstall: checks the app's client id and secret and answers ok. A team id containing REVOKED answers
 //    token_revoked (the app was already removed), and one containing RATELIMITED answers 429 ratelimited, so a
 //    manual run can see both disconnect outcomes.
+//  - conversations.history: FAKE_HISTORY's messages of a channel the bot is in, newest first, at most 15 per call
+//    (Slack's cap for apps outside the Marketplace), honoring latest, oldest, inclusive and cursor, with has_more.
+//    In a team whose id contains RATELIMITED, the first call for each page answers 429 with Retry-After: 30.
 // Bot tokens are `xoxb-fake-<team id>`; anything else gets invalid_auth.
 
 /** Configuration the QA Worker runs with (qa/video/wrangler.qa.jsonc) and the tests use. */
@@ -32,12 +35,71 @@ const PAGE = 2;
 export const fakeSlackCode = (team: string, teamName: string, user: string, nonce: string = crypto.randomUUID()) =>
   ["FAKE", team, teamName, user, nonce].map(encodeURIComponent).join(".");
 
+/** A message as conversations.history returns it. `team` defaults to the calling workspace. */
+export type FakeMessage = { type: "message"; ts: string; user?: string; text: string; subtype?: string; bot_id?: string; team?: string };
+
+/** The fake history's clock: 2026-11-01T00:00:00Z, one message per hour after it. */
+const HISTORY_START = 1_793_491_200;
+const ts = (hour: number) => `${HISTORY_START + hour * 3600}.000100`;
+const article = (path: string) => `https://article.qa.example/slack/history/${path}`;
+const said = (hour: number, user: string, text: string, extra: Partial<FakeMessage> = {}): FakeMessage => ({ type: "message", ts: ts(hour), user, text, ...extra });
+
+/**
+ * #read-later's past messages, oldest first (the fake returns them newest first): 33 messages, three pages of 15.
+ * U_A1 posts 22 links in 21 messages, `repeat` three times; U_B1, a bot and a channel join post the rest.
+ */
+export const FAKE_HISTORY: Record<string, FakeMessage[]> = {
+  C0READ1: [
+    said(0, "U_A1", `first one <${article("first")}|worth reading>`),
+    said(1, "U_B1", `<${article("from-b")}>`),
+    said(2, "B_BOT", `<${article("from-bot")}>`, { subtype: "bot_message", bot_id: "B0BOT", user: undefined }),
+    said(3, "U_A1", `again <${article("repeat")}>`),
+    said(4, "U_A1", "<@U_A1> has joined the channel", { subtype: "channel_join" }),
+    said(5, "U_A1", "no link in this one"),
+    said(6, "U_A1", `two at once: <${article("two-a")}> and ${article("two-b")}`),
+    ...Array.from({ length: 26 }, (_, i) => {
+      const hour = 7 + i;
+      if (hour === 20 || hour === 31) return said(hour, "U_A1", `<${article("repeat")}|the same one>`);
+      return hour % 4 === 0 ? said(hour, "U_B1", `<${article(`b-${hour}`)}>`) : said(hour, "U_A1", `<${article(`a-${hour}`)}>`);
+    }),
+  ],
+};
+
 export type FakeSlackOptions = {
   clientId?: string;
   clientSecret?: string;
-  /** True the first time a code is seen (the QA Worker counts in R2, so it holds across isolates). */
+  /** True the first time a code (or a rate-limited history page) is seen (the QA Worker counts in R2, so it holds across isolates). */
   firstUse: (code: string) => Promise<boolean>;
+  /** A channel's past messages, oldest first. FAKE_HISTORY's unless set. */
+  history?: (channel: string) => FakeMessage[];
 };
+
+const HISTORY_LIMIT = 15;
+
+async function history(form: URLSearchParams, team: string, options: FakeSlackOptions) {
+  const channel = FAKE_CHANNELS.find((c) => c.id === form.get("channel"));
+  if (!channel) return Response.json({ ok: false, error: "channel_not_found" });
+  if (!channel.bot) return Response.json({ ok: false, error: "not_in_channel" });
+  const cursor = form.get("cursor");
+  const latest = Number(cursor ? atob(cursor) : (form.get("latest") ?? Infinity)), oldest = Number(form.get("oldest") ?? 0);
+  const inclusive = form.get("inclusive") === "true" && !cursor;
+  if (team.includes("RATELIMITED") && (await options.firstUse(`history ${team} ${channel.id} ${latest}`)))
+    return Response.json({ ok: false, error: "ratelimited" }, { status: 429, headers: { "retry-after": "30" } });
+  const limit = Math.min(Number(form.get("limit") ?? 100) || 100, HISTORY_LIMIT);
+  const inRange = (options.history ?? ((id) => FAKE_HISTORY[id] ?? []))(channel.id)
+    .filter((m) => (inclusive ? Number(m.ts) <= latest : Number(m.ts) < latest) && Number(m.ts) > oldest)
+    .reverse();
+  // A member's message carries their own workspace: this one, unless the fake history says otherwise.
+  const messages = inRange.slice(0, limit).map((m) => (m.user && !m.team ? { ...m, team } : m));
+  const more = inRange.length > limit;
+  return Response.json({
+    ok: true,
+    messages,
+    has_more: more,
+    pin_count: 0,
+    response_metadata: { next_cursor: more ? btoa(messages.at(-1)!.ts) : "" },
+  });
+}
 
 const page = <T>(items: T[], cursor: string | null) => {
   const start = Number(cursor || 0);
@@ -81,6 +143,7 @@ export async function fakeSlack(request: Request, options: FakeSlackOptions): Pr
     const { items, response_metadata } = page(FAKE_CHANNELS.filter(visible), form.get("cursor"));
     return Response.json({ ok: true, channels: items.map((c) => ({ ...shape(c), is_member: c.bot })), response_metadata });
   }
+  if (method === "conversations.history") return history(form, token, options);
   if (method === "apps.uninstall") {
     if (form.get("client_id") !== options.clientId || form.get("client_secret") !== options.clientSecret) return Response.json({ ok: false, error: "invalid_client_id" });
     if (token.includes("REVOKED")) return Response.json({ ok: false, error: "token_revoked" });

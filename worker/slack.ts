@@ -100,6 +100,41 @@ export async function pickableChannels(token: string, slackUserId: string): Prom
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** Messages per conversations.history call: Slack's cap for apps outside the Marketplace. */
+export const HISTORY_PAGE = 15;
+
+export type HistoryMessage = MessageEvent & { ts: string };
+export type HistoryPage = { messages: HistoryMessage[]; hasMore: boolean } | { retryAfter: number };
+
+/**
+ * One page of a channel's messages posted before `latest` (a Slack ts, exclusive), newest first. A 429 answers
+ * Slack's Retry-After in seconds instead of throwing; any other refusal throws SlackApiError.
+ */
+export async function channelHistory(token: string, channel: string, latest: string): Promise<HistoryPage> {
+  const query = new URLSearchParams({ channel, latest, inclusive: "false", limit: String(HISTORY_PAGE) });
+  let res: Response;
+  try {
+    res = await fetch(`${API}/conversations.history?${query}`, { headers: { authorization: `Bearer ${token}` } });
+  } catch {
+    throw new SlackApiError("conversations.history", "unreachable");
+  }
+  if (res.status === 429) return { retryAfter: Math.max(1, Number(res.headers.get("retry-after")) || 60) };
+  const body = (await res.json().catch(() => null)) as (SlackResponse & { messages?: HistoryMessage[]; has_more?: boolean }) | null;
+  if (!body?.ok) throw new SlackApiError("conversations.history", typeof body?.error === "string" ? body.error : "invalid_response");
+  return { messages: (body.messages ?? []).filter((m) => typeof m?.ts === "string"), hasMore: !!body.has_more };
+}
+
+/** A Slack ts ("1793491200.000100") in Unix milliseconds. */
+export const tsMillis = (ts: string) => {
+  const [seconds = "0", fraction = ""] = ts.split(".");
+  return Number(seconds) * 1000 + Number(fraction.padEnd(3, "0").slice(0, 3));
+};
+/** Unix milliseconds as a Slack ts, to the millisecond. */
+export const millisTs = (ms: number) => `${Math.floor(ms / 1000)}.${String(ms % 1000).padStart(3, "0")}`;
+
+/** Links saved from one message, as the upload API allows per request. */
+export const MAX_MESSAGE_LINKS = 100;
+
 /** What uninstalling the app needs: the app's credentials (from SlackConfig, or the operator's environment). */
 export type SlackApp = Pick<SlackConfig, "clientId" | "clientSecret">;
 

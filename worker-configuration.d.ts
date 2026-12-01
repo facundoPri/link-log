@@ -12,6 +12,7 @@ interface __BaseEnv_Env {
 	ASSETS: Fetcher;
 	APP_ENV: string;
 	PROCESS_LINK: Workflow<Parameters<import("./worker/index").LinkWorkflow['run']>[0]['payload']>;
+	SLACK_IMPORT: Workflow<Parameters<import("./worker/index").SlackImportWorkflow['run']>[0]['payload']>;
 }
 declare namespace Cloudflare {
 	interface GlobalProps {

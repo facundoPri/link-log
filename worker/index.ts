@@ -5,7 +5,8 @@ import { dispatch, recover } from "./jobs";
 import { consumeJevJobs } from "./jev-queue";
 import { isJevQueue } from "./job-routing";
 import { LinkWorkflow } from "./workflow";
-export { LinkWorkflow };
+import { SlackImportWorkflow } from "./slack-import";
+export { LinkWorkflow, SlackImportWorkflow };
 
 const app = createApp();
 
