@@ -3,7 +3,7 @@ import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstac
 import { toast } from "sonner";
 import { api, apiRead } from "./api";
 import { libraryKey, POLL_MS, useWriteLibrary } from "./library";
-import type { Batch, Job, Library, Usage, UsageTotals } from "./types";
+import type { Batch, Job, Library, Settings, Usage, UsageTotals } from "./types";
 
 export const batchJobsKey = (batchId: string) => ["batch", batchId] as const;
 
@@ -142,4 +142,50 @@ export function useInvalidateUsage() {
     void client.invalidateQueries({ queryKey: usageTotalsKey });
     void client.invalidateQueries({ queryKey: usageSummaryKey });
   }, [client]);
+}
+
+export const settingsKey = ["settings"] as const;
+
+/** The user's settings. One cache entry serves Settings, Activity and the run toast, so a change shows everywhere at once. */
+export function useSettings() {
+  return useQuery({
+    queryKey: settingsKey,
+    queryFn: ({ signal }) => apiRead<Settings>("/settings", signal),
+    // Kept while no view reads it, for as long as the account's client lives.
+    gcTime: Infinity,
+  });
+}
+
+/** Whether to show the AI cost in dollars. Off until the setting has loaded: money never flashes up and then goes away. */
+export const useShowCosts = () => useSettings().data?.showCosts ?? false;
+
+/**
+ * Saves settings. The cache takes the new value first, so what depends on it changes at once; a refused save
+ * puts the old value back, unless a newer choice has replaced it meanwhile, and throws for the caller to report.
+ */
+export async function saveSettings(client: QueryClient, next: Settings, put: (next: Settings) => Promise<Settings> = (body) => api<Settings>("/settings", "PUT", body)) {
+  await client.cancelQueries({ queryKey: settingsKey });
+  const before = client.getQueryData<Settings>(settingsKey);
+  client.setQueryData(settingsKey, next);
+  try {
+    await put(next);
+  } catch (error) {
+    if (client.getQueryData<Settings>(settingsKey)?.showCosts === next.showCosts && before) client.setQueryData(settingsKey, before);
+    throw error;
+  }
+}
+
+/** The one client helper for the settings write. */
+export function useWriteSettings() {
+  const client = useQueryClient();
+  return useCallback(
+    async (next: Settings) => {
+      try {
+        await saveSettings(client, next);
+      } catch (e) {
+        toast.error((e as Error).message);
+      }
+    },
+    [client],
+  );
 }

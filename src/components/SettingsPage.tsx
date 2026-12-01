@@ -4,7 +4,7 @@ import { ArrowLeft, ChevronRight, Copy, KeyRound, Loader2, LogOut } from "lucide
 import { toast } from "sonner";
 import { apiKeysRead } from "../api";
 import { announceUnauthorized, authClient } from "../auth-client";
-import { useInvalidateUsage, useUsageSummary } from "../entities";
+import { useInvalidateUsage, useSettings, useShowCosts, useUsageSummary, useWriteSettings } from "../entities";
 import { relativeTime } from "../lib/time";
 import { featureCost, featureUnits, minutesUntil } from "../lib/usage-format";
 import { uploadCurl } from "../lib/upload-curl";
@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -73,6 +74,7 @@ function Section({ title, description, children }: { title: string; description?
 /** Settings: the account basics, this browser's extension settings, usage and the owner's API keys. */
 export function SettingsPage({ account, onSignOut, onBack }: { account: { email: string }; onSignOut: () => void; onBack: () => void }) {
   const usage = useUsageSummary();
+  const showCosts = useShowCosts();
   // Shared: the key list manages the keys and Usage names the same keys, so its rows can tell them apart.
   const keys = useApiKeys();
   return (
@@ -99,7 +101,7 @@ export function SettingsPage({ account, onSignOut, onBack }: { account: { email:
         <Section title="Browser" description="Settings for the Browser view and the Linklog extension in this browser.">
           <LoadSettings />
         </Section>
-        <UsageSection usage={usage.data ?? null} error={usage.data ? "" : (usage.error?.message ?? "")} keys={keys.data ?? null} />
+        <UsageSection usage={usage.data ?? null} error={usage.data ? "" : (usage.error?.message ?? "")} keys={keys.data ?? null} showCosts={showCosts} />
         <ApiKeys keys={keys.data ?? null} loadError={keys.data ? "" : (keys.error?.message ?? "")} monthly={usage.data ? Object.fromEntries(usage.data.month.apiKeys.map((k) => [k.id, k.links])) : null} />
       </div>
     </div>
@@ -122,8 +124,11 @@ function LinksWindow({ quota }: { quota: QuotaUsage }) {
   );
 }
 
-/** What each feature used this month. Nothing here is capped. */
-function FeatureTable({ month }: { month: Usage["month"] }) {
+/**
+ * What each feature used this month. Nothing here is capped. Money shows only with "Show costs" on, and only the AI
+ * cost: rendering and OCR have no amount (a dash), and the total is the AI cost.
+ */
+export function FeatureTable({ month, showCosts }: { month: Usage["month"]; showCosts: boolean }) {
   const total = featureCost(month.total);
   return (
     <table aria-label="Usage by feature" className="mt-2 w-full text-sm">
@@ -132,7 +137,7 @@ function FeatureTable({ month }: { month: Usage["month"] }) {
           <th scope="col" className="pb-1 font-normal">Feature</th>
           <th scope="col" className="pb-1 text-right font-normal">Runs</th>
           <th scope="col" className="hidden pb-1 pl-3 text-right font-normal sm:table-cell">Units</th>
-          <th scope="col" className="pb-1 pl-3 text-right font-normal">Est. cost</th>
+          {showCosts && <th scope="col" className="pb-1 pl-3 text-right font-normal">Est. cost</th>}
         </tr>
       </thead>
       <tbody className="divide-y">
@@ -146,31 +151,45 @@ function FeatureTable({ month }: { month: Usage["month"] }) {
               </th>
               <td className="py-1.5 text-right tabular-nums">{f.runs}</td>
               <td className="hidden py-1.5 pl-3 text-right tabular-nums text-muted-foreground sm:table-cell">{units || "—"}</td>
-              <td className="py-1.5 pl-3 text-right tabular-nums">
-                {cost}
-              </td>
+              {showCosts && <td className="py-1.5 pl-3 text-right tabular-nums">{cost}</td>}
             </tr>
           );
         })}
       </tbody>
-      <tfoot>
-        <tr className="border-t font-medium">
-          <th scope="row" className="pt-2 text-left font-medium">Total</th>
-          <td />
-          <td className="hidden sm:table-cell" />
-          <td className="pt-2 pl-3 text-right tabular-nums">
-            {total}
-          </td>
-        </tr>
-      </tfoot>
+      {showCosts && (
+        <tfoot>
+          <tr className="border-t font-medium">
+            <th scope="row" className="pt-2 text-left font-medium">Est. AI cost</th>
+            <td />
+            <td className="hidden sm:table-cell" />
+            <td className="pt-2 pl-3 text-right tabular-nums">{total}</td>
+          </tr>
+        </tfoot>
+      )}
     </table>
   );
 }
 
-/** `keys`: the owner's API keys (null while loading), to show the start of a key's secret and tell apart keys that share a name. */
-function UsageSection({ usage, error, keys }: { usage: Usage | null; error: string; keys: ApiKey[] | null }) {
+/** The Show costs switch: off for everyone until they turn it on. It saves at once and changes Activity without a reload. */
+function ShowCostsRow({ showCosts }: { showCosts: boolean }) {
+  const settings = useSettings();
+  const write = useWriteSettings();
   return (
-    <Section title="Usage" description="Links you can save per hour, and what your work cost this month. Duplicates do not count.">
+    <div className="flex items-center justify-between gap-4 border-b p-4">
+      <div className="min-w-0">
+        <Label htmlFor="show-costs" className="text-sm font-medium">Show costs</Label>
+        <p className="text-xs text-muted-foreground">Show what AI work (auto-tagging, lenses and browser evaluations) costs, in Activity and below. Page rendering and image reading are never shown in dollars.</p>
+      </div>
+      <Switch id="show-costs" checked={showCosts} disabled={!settings.data} onCheckedChange={(checked) => void write({ showCosts: checked })} />
+    </div>
+  );
+}
+
+/** `keys`: the owner's API keys (null while loading), to show the start of a key's secret and tell apart keys that share a name. */
+function UsageSection({ usage, error, keys, showCosts }: { usage: Usage | null; error: string; keys: ApiKey[] | null; showCosts: boolean }) {
+  return (
+    <Section title="Usage" description={`Links you can save per hour, and what your work ${showCosts ? "cost" : "used"} this month. Duplicates do not count.`}>
+      <ShowCostsRow showCosts={showCosts} />
       {error ? (
         <p className="p-4 text-sm text-destructive">{error}</p>
       ) : !usage ? (
@@ -208,7 +227,7 @@ function UsageSection({ usage, error, keys }: { usage: Usage | null; error: stri
               })}
             </ul>
             <h4 className="mt-5 text-sm">By feature</h4>
-            <FeatureTable month={usage.month} />
+            <FeatureTable month={usage.month} showCosts={showCosts} />
           </div>
         </>
       )}

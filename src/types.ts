@@ -134,8 +134,6 @@ export type OcrUsage = {
   input_tokens: number;
   output_tokens: number;
   model: string | null;
-  usd: number | null;
-  unknown_cost_calls: number;
 };
 export type BatchUsage = {
   input_tokens: number;
@@ -193,6 +191,11 @@ export type UsageEvent = {
   created_at: string;
   error: string | null;
 };
+/** The signed-in user's display settings (`GET`/`PUT /api/settings`). */
+export type Settings = {
+  /** Show AI cost in dollars. Off until the user turns it on. Rendering and OCR cost never show. */
+  showCosts: boolean;
+};
 export type UsageTotals = {
   usd: number | null;
   input_tokens: number;
@@ -211,8 +214,11 @@ export type FeatureUsage = {
   inputTokens: number;
   outputTokens: number;
   browserMs: number;
-  /** Estimated cost of the priced calls. `unknownCostCalls` counts calls without a price: a pricing gap, logged and never shown. */
-  usd: number;
+  /**
+   * Estimated cost of the priced calls; null for a feature that is never priced to the user (page rendering and OCR).
+   * `unknownCostCalls` counts calls without a price: a pricing gap, logged and never shown.
+   */
+  usd: number | null;
   unknownCostCalls: number;
 };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's cost per feature. */
@@ -228,6 +234,7 @@ export type Usage = {
     web: number;
     apiKeys: { id: string; name: string; links: number; status: "active" | "revoked" | "deleted" }[];
     features: FeatureUsage[];
+    /** The AI cost only: rendering and OCR are not in it. */
     total: { usd: number; unknownCostCalls: number };
   };
 };

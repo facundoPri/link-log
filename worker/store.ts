@@ -8,7 +8,7 @@ import type {
   BatchUsage,
   MediaItem,
 } from "../src/types";
-import { OCR_USAGE_COLUMNS } from "./usage";
+import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "./usage";
 import { fixtureJevAllowed } from "./config";
 import { badRequest } from "./http/context";
 import { browserRunAvailable } from "./adapters/browser-run";
@@ -57,7 +57,7 @@ export async function library(env: Env, userId: string) {
       Omit<LensResult, "answer"> & { link_id: string; answer: string }
     >(),
     env.DB.prepare(
-      `SELECT batch_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,max(model) model,sum(estimated_usd) usd,sum(estimated_usd IS NULL) unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=?1 AND status IN ('done','failed') GROUP BY batch_id`,
+      `SELECT batch_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,max(model) model,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=?1 AND status IN ('done','failed') GROUP BY batch_id`,
     ).bind(userId).all<{
       batch_id: string;
       input_tokens: number | null;
@@ -70,8 +70,6 @@ export async function library(env: Env, userId: string) {
       ocr_input_tokens: number | null;
       ocr_output_tokens: number | null;
       ocr_model: string | null;
-      ocr_usd: number | null;
-      ocr_unknown_cost_calls: number;
     }>(),
     env.DB.prepare(`SELECT link_id,media_key,position,kind,url,preview_url,ocr_state,ocr_text,ocr_error,ocr_model FROM media_items WHERE link_id IN (${ownedLinks}) ORDER BY position`).bind(userId).all<MediaItem & {link_id: string}>(),
     env.DB.prepare(`SELECT link_id,url FROM hidden_related_links WHERE link_id IN (${ownedLinks}) ORDER BY hidden_at`).bind(userId).all<{link_id: string; url: string}>(),
@@ -109,8 +107,6 @@ export async function library(env: Env, userId: string) {
       input_tokens: row.ocr_input_tokens ?? 0,
       output_tokens: row.ocr_output_tokens ?? 0,
       model: row.ocr_model,
-      usd: row.ocr_usd,
-      unknown_cost_calls: row.ocr_unknown_cost_calls,
     };
   }
   const tagsById = new Map(tags.results.map((t) => [t.id, t]));
