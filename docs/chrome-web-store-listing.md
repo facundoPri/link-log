@@ -208,7 +208,7 @@ Connect text: the shipped `connect.html` (consent card and "Page content" row), 
 | Connect disclosure | Long description |
 | --- | --- |
 | Reads nothing until you accept | "Nothing until you click 'Accept and connect'" |
-| URL and title of every open tab, in every window, and your tab groups, only while a Linklog page is open | "the URL and title of every open tab, in every Chrome window, and your tab groups" |
+| URL and title of every open tab, in every window, and your tab groups, only while a Linklog page is open | "the URL and title of every open tab, in every Chrome window, and your tab groups, only while a Linklog page is open" |
 | Sends the tabs of Linklog's window to the Linklog page | "The tabs of Linklog's window are shown to your Linklog page." |
 | Page text and preview only if page content is allowed | "Page text and previews only if you also click 'Allow page content'" |
 | Lens evaluation or auto-grouping: URL, title and text go to your library, whose server sends them to a remote AI provider; auto-grouping also sends the group names and descriptions | "Page text leaves your browser only when a lens ... evaluates a tab, or when you auto-group tabs. Then the tab's URL, title and text go to your Linklog library, whose server sends them to a remote AI provider ... Auto-grouping also sends the names and descriptions of the groups you chose." |
