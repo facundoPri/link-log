@@ -202,3 +202,21 @@ test("a Browser job already inside a Workflow at deploy finishes there; its rese
   expect(calls.n).toBe(1);
   expect(usage(s, batchId)).toBe(1);
 });
+
+// FAC-559: every Activity row says what it is about: the title, or the URL when the title is empty.
+test("Activity jobs show the tab's title, or its URL when the title is empty, and the same for a link", async () => {
+  const { s } = await browserSetup();
+  const libraryId = (await s.api("/browser/catalog")).data.libraryId as string;
+  const { batchId } = (await s.api("/browser/evaluations", "POST", {
+    requestId: "req-titles", libraryId, sessionId: "s", kind: "lens",
+    lens: { id: "bl", fingerprint: lensFingerprint({ type: "noul", question: "Relevant?", options: [], levels: [], criteria: { yes: "", no: "" } } as never) },
+    targets: [{ ...targets(["titled"])[0]!, title: "A tab title" }, { ...targets(["bare"])[0]!, title: "" }],
+  })).data as { batchId: string };
+  const titles = async (id: string) => ((await s.api(`/batches/${id}`)).data.jobs as { title: string }[]).map((j) => j.title).sort();
+  expect(await titles(batchId)).toEqual(["A tab title", "https://x.dev/bare"]);
+
+  const [link] = (await s.api("/import", "POST", { urls: ["https://untitled.example/page"] })).data.links as { id: string }[];
+  s.db.query("UPDATE links SET title='' WHERE id=?").run(link!.id);
+  const tagged = (s.db.query("SELECT batch_id FROM jobs WHERE link_id=?").get(link!.id) as { batch_id: string }).batch_id;
+  expect(await titles(tagged)).toEqual(["https://untitled.example/page"]);
+});
