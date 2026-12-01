@@ -1,0 +1,215 @@
+{
+  "journey": "/Users/facundopri/orca/workspaces/link-log/fac-359-receipt-retention/.agents/skills/verify-linklog/journeys/activity-autogroup.ts",
+  "ui": "http://127.0.0.1:3410",
+  "commit": "83bbe53",
+  "startedAt": "2026-12-01T22:24:21.680Z",
+  "status": "passed",
+  "steps": [
+    {
+      "ms": 768,
+      "text": "Run an Autogroup evaluation like the extension does, with a long group name and a tab without a title"
+    },
+    {
+      "ms": 2017,
+      "text": "At default width: open the run in Activity"
+    },
+    {
+      "ms": 3836,
+      "text": "At default width: nothing leaves the card and the chip truncates with its percentage visible"
+    },
+    {
+      "ms": 3879,
+      "text": "At default width: the token tooltip leaves the other rows' titles visible"
+    },
+    {
+      "ms": 5260,
+      "text": "At 390 width: open the run in Activity"
+    },
+    {
+      "ms": 10119,
+      "text": "At 390 width: nothing leaves the card and the chip truncates with its percentage visible"
+    },
+    {
+      "ms": 10153,
+      "text": "At 390 width: the token tooltip leaves the other rows' titles visible"
+    },
+    {
+      "ms": 10892,
+      "text": "Make the run 8 days old, as if it was evaluated more than 7 days ago, and wait for the cron"
+    },
+    {
+      "ms": 28862,
+      "text": "Reload and open the run in Activity: its rows say Deleted tab"
+    }
+  ],
+  "checks": [
+    {
+      "name": "API: every tab is evaluated",
+      "ok": true,
+      "ms": 1203
+    },
+    {
+      "name": "API: the empty title falls back to the URL",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "API: the stored answer is the page's group key, as the extension needs it",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "Activity lists the Autogroup run",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "every job row shows its title or URL",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "the chip names the group, with no internal id",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "no row goes past the card's right edge",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "the panel has no horizontal scroll",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "every chip keeps its percentage inside itself",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "the rows show their tokens",
+      "ok": true,
+      "ms": 4
+    },
+    {
+      "name": "the tooltip opens",
+      "ok": true,
+      "ms": 608
+    },
+    {
+      "name": "the tooltip covers no other row's title",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Activity closes",
+      "ok": true,
+      "ms": 608
+    },
+    {
+      "name": "Activity lists the Autogroup run",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "every job row shows its title or URL",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "the chip names the group, with no internal id",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "no row goes past the card's right edge",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "the panel has no horizontal scroll",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "every chip keeps its percentage inside itself",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "a long group name is cut with an ellipsis",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "the rows show their tokens",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "the tooltip opens",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "the tooltip covers no other row's title",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "Activity closes",
+      "ok": true,
+      "ms": 607
+    },
+    {
+      "name": "API: every tab's job reads Deleted tab, without a verdict",
+      "ok": true,
+      "ms": 17935
+    },
+    {
+      "name": "D1: no url, title, page facts or answer is left on the run's targets",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "D1: the run's usage events stay with their jobs",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "API: each job still reports its tokens",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "Activity lists the Autogroup run",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "name": "three rows read Deleted tab and none shows its old title or URL",
+      "ok": true,
+      "ms": 310
+    },
+    {
+      "name": "the console has no errors",
+      "ok": true,
+      "ms": 1
+    }
+  ],
+  "artifacts": [
+    "layout-default.json",
+    "01-rows-default.png",
+    "tooltip-default.json",
+    "02-tooltip-default.png",
+    "layout-390.json",
+    "01-rows-390.png",
+    "tooltip-390.json",
+    "02-tooltip-390.png",
+    "03-deleted-tabs.png",
+    "console-errors.json",
+    "video.webm"
+  ]
+}
