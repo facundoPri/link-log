@@ -667,12 +667,14 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
           bg: cs.backgroundColor,
           shadow: cs.boxShadow,
           iconColor: icon ? getComputedStyle(icon).color : null,
-          border: probe("var(--border)").bg,
+          // Tailwind's ring-foreground/20: the foreground colour mixed to 20% opacity.
+          ringColor: probe("color-mix(in oklab, var(--foreground) 20%, transparent)").bg,
           foreground: probe("var(--foreground)").fg,
+          muted: probe("var(--muted-foreground)").fg,
           accent: probe("var(--accent)").bg,
         };
       });
-    const ring = (s: { shadow: string; border: string }) => s.shadow.includes("inset") && s.shadow.includes(s.border) && /\b1px\b/.test(s.shadow) && !/\b[2-9]px\b/.test(s.shadow.replace(/rgba?\([^)]*\)/g, ""));
+    const ring = (s: { shadow: string; ringColor: string }) => s.shadow.includes("inset") && s.shadow.includes(s.ringColor) && /\b1px\b/.test(s.shadow) && !/\b[2-9]px\b/.test(s.shadow.replace(/rgba?\([^)]*\)/g, ""));
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.evaluate(() => {
       localStorage.setItem("linklog.sidebar", "rail");
@@ -685,13 +687,20 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     await page.mouse.move(700, 400, { steps: 3 });
     const active = await look(allLinks);
     await check("Library rail: the active item keeps the accent background", async () => active.bg === active.accent);
-    await check("Library rail: the active item has a 1px inset ring in the border colour", async () => ring(active));
+    await check("Library rail: the active item has a 1px inset ring, foreground at 20%", async () => ring(active));
     await check("Library rail: the active item's icon is the foreground colour", async () => active.iconColor === active.foreground);
     await untagged.hover();
     // A hovered ghost button tints with the accent (half strength in dark mode) and fades in, so poll until it has.
     await check("Library rail: a hovered item has an accent background and no ring", async () => {
       const h = await look(untagged);
       return h.bg !== "rgba(0, 0, 0, 0)" && !ring(h);
+    });
+    await check("Library rail: a hovered icon stays muted-foreground; an idle one is too", async () => {
+      const h = await look(untagged);
+      await page.mouse.move(700, 400, { steps: 3 });
+      const idle = await look(untagged);
+      await untagged.hover();
+      return h.iconColor === h.muted && idle.iconColor === idle.muted && active.iconColor !== h.iconColor;
     });
     await check("Library rail: active and hovered differ", async () => ring(active) && !ring(await look(untagged)));
     await shot("22-rail-active-vs-hover");
@@ -706,13 +715,24 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     const other = railButton(/^Unnamed group, 1$/);
     await group.click();
     await other.hover();
-    await check("Browser mode: the active group has a 1px inset ring in the border colour", async () => ring(await look(group)));
+    await check("Browser mode: the active group has a 1px inset ring, foreground at 20%", async () => ring(await look(group)));
     await check("Browser mode: a hovered group has an accent background and no ring", async () => {
       const h = await look(other);
       return h.bg !== "rgba(0, 0, 0, 0)" && !ring(h);
     });
     await check("Browser mode: the active group is pressed, the hovered one is not", async () =>
       (await group.getAttribute("aria-pressed")) === "true" && (await other.getAttribute("aria-pressed")) === "false");
+    const dot = (b: typeof group) => b.locator("span[aria-hidden]").evaluate((el) => getComputedStyle(el).backgroundColor);
+    await check("Browser mode: the colour dots keep their colour, active, hovered or idle", async () => {
+      const [on, hover] = [await dot(group), await dot(other)];
+      await group.click();
+      await page.mouse.move(700, 400, { steps: 3 });
+      const off = await dot(group);
+      const idle = await dot(other);
+      await group.click();
+      await other.hover();
+      return on === off && hover === idle;
+    });
     await shot("23-browser-rail-active-vs-hover");
     await group.click();
     await page.mouse.move(700, 400, { steps: 3 });
@@ -757,6 +777,11 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
       const atTop = await fade();
       await check(`${name}: the middle scrolls at 900×560`, async () => atTop.scrolls);
       await check(`${name}: at the top only the bottom edge fades`, async () => atTop.topPx === 0 && atTop.bottomPx === 16);
+      await check(`${name}: scroll-padding-block is 16px, so a focused item never lands under the fade`, async () =>
+        mid().evaluate((el) => {
+          const cs = getComputedStyle(el);
+          return cs.scrollPaddingTop === "16px" && cs.scrollPaddingBottom === "16px";
+        }));
       await shot(`24-${name === "Rail" ? "rail" : "sidebar"}-fade-bottom`);
       await scrollTo(40);
       await settle();

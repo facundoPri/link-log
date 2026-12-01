@@ -32,7 +32,7 @@ export function RailButton({
         <Button
           variant="ghost"
           size="icon"
-          className="relative size-8 shrink-0 text-sidebar-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground data-[active=true]:shadow-[inset_0_0_0_1px_var(--border)]"
+          className="relative size-8 shrink-0 text-muted-foreground hover:text-muted-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground data-[active=true]:hover:text-foreground data-[active=true]:ring-1 data-[active=true]:ring-inset data-[active=true]:ring-foreground/20"
           aria-label={shown === null ? label : `${label}, ${shown}`}
           aria-pressed={pressed}
           data-active={active}
