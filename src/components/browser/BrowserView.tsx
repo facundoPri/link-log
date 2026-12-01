@@ -280,12 +280,11 @@ export function BrowserView({
               onCheckedChange={() => pickMany(visible.map((t) => t.tabInstanceId), !allPicked)}
             />
           )}
-          <h1 className="flex min-w-14 items-center gap-2 text-sm font-medium">
-            {/* The name gives way first (and hides under 360px); the count never clips. */}
-            <span className="truncate max-[359px]:hidden">Browser</span>
+          <h1 className="sr-only flex min-w-0 items-center gap-2 text-sm font-medium @min-[38rem]:not-sr-only">
+            {/* Name and count stay together; they hide together when the toolbar is too narrow for both. */}
+            <span className="min-w-24 truncate">Browser</span>
             <span className="shrink-0 font-normal tabular text-muted-foreground">
-              <span className="max-[359px]:hidden">· </span>
-              {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
+              · {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
             </span>
           </h1>
           {showsRefreshing(browser.refreshing, snapshot) && <RefreshingSign />}
@@ -337,7 +336,7 @@ export function BrowserView({
               </Button>
             )}
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex items-center gap-2">
             {CONTENT_FILTER_IDS.filter((f) => contentCounts[f] > 0 || contentFilter === f).map((f) => (
               <Tooltip key={f}>
                 <TooltipTrigger asChild>
@@ -345,6 +344,7 @@ export function BrowserView({
                     variant={contentFilter === f ? "secondary" : "ghost"}
                     size="sm"
                     aria-pressed={contentFilter === f}
+                    className={contentFilter === f ? "px-2" : "px-2 @max-[22.5rem]:hidden"}
                     aria-label={CONTENT_FILTERS[f].toggle(contentCounts[f])}
                     onClick={() => toggleContentFilter(f)}
                   >
@@ -355,7 +355,7 @@ export function BrowserView({
                 <TooltipContent>{CONTENT_FILTERS[f].tooltip}</TooltipContent>
               </Tooltip>
             ))}
-            <div className="relative">
+            <div className="relative w-32 min-w-16 shrink @2xl:w-56">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 ref={search}
@@ -363,7 +363,7 @@ export function BrowserView({
                 placeholder="Search tabs"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="h-8 w-32 min-w-24 pl-8 pr-7 @2xl:w-56"
+                className="h-8 w-full pl-8 pr-7"
               />
               {query ? (
                 <button aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" onClick={() => setQuery("")}>

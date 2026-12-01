@@ -22,12 +22,14 @@ export function dragEdge(
   document.body.style.userSelect = "none";
   let width = panel.getBoundingClientRect().width;
   let frame = 0;
+  let moved = false;
   const paint = () => {
     frame = 0;
     panel.style.width = `${width}px`;
     onFrame?.(width);
   };
   const move = (ev: PointerEvent) => {
+    moved = true;
     width = widthAt(ev);
     if (!frame) frame = requestAnimationFrame(paint);
   };
@@ -40,6 +42,8 @@ export function dragEdge(
     document.body.style.cursor = "";
     document.body.style.userSelect = "";
     delete panel.dataset.dragging;
+    // A click that never moved keeps what was stored: the rendered width may be a cap (FAC-568), not the saved one.
+    if (!moved) return;
     panel.style.width = `${width}px`;
     commit(width);
   };

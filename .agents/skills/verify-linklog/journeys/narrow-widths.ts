@@ -1,77 +1,209 @@
-// narrow-widths: the list header keeps its count whole at 390 and 320 px, "Deselect all" becomes an icon at 320, and the link
-// panel at its maximum width leaves the list toolbar visible at 1100 px (FAC-527, FAC-580, FAC-568).
-import type { Journey } from "../scripts/journey";
+// narrow-widths: the Library and Browser headers at 390, 320 and 1100 px with the panel at its maximum (FAC-527, FAC-580, FAC-568).
+// Every toolbar control is inside the viewport, whole and not overlapping another; name and count show together ("All links · N",
+// "Browser · N tabs") or not at all; "Deselect all" is whole with any count; the panel's stored width survives the cap.
+import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
+import type { Page } from "playwright-core";
 import { settle } from "../scripts/helpers";
+import type { Journey } from "../scripts/journey";
+
+const TABS = 60;
+
+/** In the page (it uses nothing from this file): what is wrong with the header row, as a list of sentences. */
+function headerProblems() {
+  const problems: string[] = [];
+  const h1 = document.querySelector("h1")!;
+  const row = h1.parentElement!;
+  const vw = innerWidth;
+  const rr = row.getBoundingClientRect();
+  if (row.scrollWidth > row.clientWidth + 1) problems.push(`the row scrolls: ${row.scrollWidth} > ${row.clientWidth}`);
+  const boxes: { name: string; r: DOMRect }[] = [];
+  for (const el of row.querySelectorAll<HTMLElement>("button, input, [role=checkbox]")) {
+    if (el.closest(".overflow-hidden")) continue; // filter chips
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    const name = el.getAttribute("aria-label") ?? el.textContent?.trim() ?? el.tagName;
+    boxes.push({ name, r });
+    if (r.left < -0.5 || r.right > vw + 0.5) problems.push(`"${name}" is outside the viewport (${Math.round(r.left)}..${Math.round(r.right)} of ${vw})`);
+    if (r.right > rr.right + 0.5 || r.left < rr.left - 0.5) problems.push(`"${name}" is outside the header row`);
+  }
+  for (let i = 0; i < boxes.length; i++)
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i].r, b = boxes[j].r;
+      if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) problems.push(`"${boxes[i].name}" overlaps "${boxes[j].name}"`);
+    }
+  // The heading: whole (name at least 6rem, count not clipped, right of the checkbox and left of the search) or hidden.
+  const hr = h1.getBoundingClientRect();
+  const [name, count] = [h1.children[0] as HTMLElement, h1.children[1] as HTMLElement];
+  const shown = hr.width > 8 && hr.height > 8;
+  if (shown) {
+    if (name.getBoundingClientRect().width < 95) problems.push(`the name is ${Math.round(name.getBoundingClientRect().width)}px wide, under 96`);
+    if (count.scrollWidth > count.clientWidth + 1 || count.getBoundingClientRect().right > hr.right + 1) problems.push(`the count "${count.textContent}" is clipped`);
+    if (!/^· \d+/.test(count.textContent!.trim())) problems.push(`the count reads "${count.textContent}"`);
+    for (const b of boxes) if (Math.min(hr.right, b.r.right) - Math.max(hr.left, b.r.left) > 1 && Math.min(hr.bottom, b.r.bottom) - Math.max(hr.top, b.r.top) > 1) problems.push(`the heading overlaps "${b.name}"`);
+  }
+  return { shown, title: h1.textContent?.replace(/\s+/g, " ").trim(), problems, viewport: vw };
+}
+
+/** In the page: is the "Deselect all" in the selection bar (text at 360px and up, icon below) whole and inside the bar? */
+function deselectProblems() {
+  const bar = document.querySelector<HTMLElement>('[aria-label="Selected link actions"]')!;
+  const br = bar.getBoundingClientRect();
+  const el = [...bar.querySelectorAll<HTMLElement>("*")].find((e) => (e.getAttribute("aria-label") === "Deselect all" || e.textContent === "Deselect all") && e.getBoundingClientRect().width > 0);
+  if (!el) return { problems: ["Deselect all is not shown"] };
+  const r = el.getBoundingClientRect();
+  const line = el.closest<HTMLElement>(".truncate")!;
+  const lr = line.getBoundingClientRect();
+  const problems: string[] = [];
+  if (r.right > lr.right + 0.5 || line.scrollWidth > line.clientWidth + 1) problems.push(`clipped: right ${Math.round(r.right)} of ${Math.round(lr.right)}, scroll ${line.scrollWidth} > ${line.clientWidth}`);
+  if (r.left < br.left || r.right > br.right) problems.push("outside the bar");
+  const icon = el.tagName.toLowerCase() === "svg";
+  if (icon !== innerWidth < 360) problems.push(`${icon ? "an icon" : "text"} at ${innerWidth}px`);
+  return { problems, line: line.textContent, icon };
+}
+
+function fakeBridge() {
+  if (!sessionStorage.getItem("fakeBridge")) return;
+  const mark = () => (document.documentElement.dataset.linklogBridge = "1");
+  if (document.documentElement) mark();
+  else document.addEventListener("DOMContentLoaded", mark);
+  const post = (body: Record<string, unknown>) => window.postMessage({ channel: "linklog-bridge", from: "extension", ...body }, location.origin);
+  const reply = (id: string, result: unknown) => post({ response: { id, ok: true, result } });
+  const tabs = Array.from({ length: Number(sessionStorage.getItem("fakeTabs")) }, (_, i) => ({
+    tabId: i + 1, tabInstanceId: `t-${i + 1}`, documentRevision: 1, windowId: 1, index: i, groupId: null, title: `Needle tab ${i + 1}`, url: `https://article.qa.example/tab-${i + 1}`, favIconUrl: null,
+    status: "unloaded", active: false, pinned: false, audible: false, discarded: true, frozen: false,
+    content: "sleeping", sleep: "unloaded", capturedAt: null, load: null, firstSeenAt: Date.now(),
+  }));
+  window.addEventListener("message", (event) => {
+    const data = event.data;
+    if (!data || data.channel !== "linklog-bridge" || data.from !== "page") return;
+    const { id, command } = data.request;
+    if (command === "hello") return reply(id, { protocol: Number(sessionStorage.getItem("fakeProtocol")), extensionVersion: "fake", installationId: "fake", browserSessionId: "fake", windowId: 1, capabilities: ["tabs", "groups", "capture"], contentAccess: true });
+    if (command === "snapshot") return reply(id, { revision: 1, windowId: 1, tabs, groups: [], linklogTabs: 1, loadRun: null });
+    if (command === "results") return reply(id, { results: {} });
+    if (command === "pending") return reply(id, { requests: [] });
+    if (command === "previews") return reply(id, { previews: [] });
+    reply(id, {});
+  });
+}
 
 export default (async ({ page, api, fixture, step, check, shot, note }) => {
-  const urls = ["one", "two", "three"].map((p) => fixture("article", p));
-
-  await step("Seed three links");
-  for (const url of urls) await api.send("POST", "/links", { url });
-  const links = await check("API: links settled", async () => {
-    const found = await Promise.all(urls.map((u) => api.link(u)));
-    return found.every((l) => l && !l.processing) && found;
-  }, { timeout: 60_000 });
-
+  await page.route("https://api.github.com/**", (route) => route.fulfill({ status: 404, body: "{}" }));
+  await page.addInitScript(fakeBridge);
   const resize = async (width: number, height = 820) => {
     await page.setViewportSize({ width, height });
     await settle(page);
   };
-  const title = page.getByRole("heading", { level: 1 });
-  // In the page: the count (last child of the heading) is whole when nothing clips it and it stays inside the heading.
-  const countWhole = () =>
-    title.evaluate((h) => {
-      const c = h.lastElementChild as HTMLElement;
-      const hr = h.getBoundingClientRect();
-      const cr = c.getBoundingClientRect();
-      const m = { text: c.textContent?.trim() ?? "", clipped: c.scrollWidth > c.clientWidth, right: Math.round(cr.right), headingRight: Math.round(hr.right), viewport: innerWidth };
-      return m.clipped || cr.right > hr.right + 1 || cr.right > m.viewport || !/\d/.test(m.text) ? false : m;
-    });
+  const header = async (label: string) => {
+    await settle(page);
+    const m = await page.evaluate(headerProblems);
+    await note(label, m);
+    await check(`${label}: no control is cut off, off screen or overlapping, and the title is whole or hidden (${m.shown ? m.title : "hidden"})`, async () => {
+      if (m.problems.length) throw new Error(m.problems.join("; "));
+      return true;
+    }, { timeout: 500 });
+    return m;
+  };
+  const noSideScroll = (label: string) => check(`${label}: the page does not scroll sideways`, () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 
+  await step("Seed links");
+  const seed = async (target: number) => {
+    const have = (await api.library()).links.length;
+    for (let i = have; i < target; i += 20)
+      await Promise.all(Array.from({ length: Math.min(20, target - i) }, (_, k) => api.send("POST", "/links", { url: fixture("article", `n${target}-${i + k}`) })));
+    return (await api.library()).links.length;
+  };
+  let total = await seed(3);
+
+  await step("Library at 390 and 320 px");
   for (const width of [390, 320]) {
-    await step(`${width}px: the header count is whole`);
     await resize(width);
     await page.reload();
-    await check(`Header shows the count at ${width}px`, () => title.isVisible());
-    const m = await check(`The count is whole at ${width}px`, countWhole);
-    await note(`count-${width}`, m);
-    await check(`The count uses tabular numbers at ${width}px`, () => title.evaluate((h) => getComputedStyle(h.lastElementChild!).fontVariantNumeric.includes("tabular-nums")));
-    await check(`The page does not scroll sideways at ${width}px`, () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-    await shot(`header-${width}`);
+    await check(`Library header is listed at ${width}px`, () => page.getByRole("button", { name: "Add link" }).first().isVisible());
+    await header(`library-${width}`);
+    await noSideScroll(`library-${width}`);
+    await shot(`library-${width}`);
+    await page.getByRole("textbox", { name: "Search links" }).fill("article");
+    await header(`library-${width}-search`);
+    await page.getByRole("textbox", { name: "Search links" }).fill("");
   }
 
-  await step("320px: select all, the mobile bar's Deselect all is an icon with an aria-label");
-  await page.getByRole("checkbox", { name: /^Select all \d+ links$/ }).click();
-  const bar = page.getByLabel("Selected link actions");
-  await check("The bar says everything is selected", () => bar.getByText(/All \d+ selected/).isVisible());
-  const icon = bar.getByRole("img", { name: "Deselect all" });
-  await check("Deselect all is an icon at 320px", () => icon.isVisible());
-  await check("The text label is gone at 320px", async () => !(await bar.getByText("Deselect all", { exact: true }).isVisible()));
-  await shot("deselect-320");
-  await resize(390);
-  await check("At 390px Deselect all is text again", async () => (await bar.getByText("Deselect all", { exact: true }).isVisible()) && !(await icon.isVisible()));
-  await shot("deselect-390");
-  await page.getByRole("button", { name: "Clear selection" }).click();
+  const deselect = async (n: number) => {
+    total = await seed(n);
+    for (const width of [390, 320]) {
+      await resize(width);
+      await page.reload();
+      await check(`${total} links are listed at ${width}px`, () => page.getByRole("checkbox", { name: `Select all ${total} links` }).isVisible(), { timeout: 30_000 });
+      await page.getByRole("checkbox", { name: `Select all ${total} links` }).click();
+      const bar = page.getByLabel("Selected link actions");
+      await check(`The bar says all ${total} are selected`, () => bar.getByText(`${total} selected`).first().isVisible());
+      await settle(page);
+      const d = await page.evaluate(deselectProblems);
+      await note(`deselect-${total}-${width}`, d);
+      await check(`Deselect all is whole with ${total} selected at ${width}px`, async () => {
+        if (d.problems.length) throw new Error(d.problems.join("; "));
+        return true;
+      }, { timeout: 500 });
+      await header(`library-${width}-${total}-selected`);
+      await shot(`deselect-${total}-${width}`);
+      await page.getByRole("button", { name: "Clear selection" }).click();
+    }
+  };
+  await step("Deselect all with every link selected: 3, 84 and 204");
+  await deselect(Math.max(total, 3));
+  await deselect(84);
+  await deselect(204);
 
-  await step("1100px, panel at its maximum: the toolbar stays visible beside it");
+  await step("Library at 1100 px with the panel at its maximum, with and without a search");
   await resize(1100);
   await page.evaluate(() => localStorage.setItem("linklog.inspector", "720"));
   await page.reload();
-  await page.getByText(links[0].title, { exact: true }).first().click();
+  const title = (await api.library()).links[0].title;
+  await check("A row is listed", () => page.getByText(title, { exact: true }).first().isVisible());
+  await page.getByText(title, { exact: true }).first().click();
   const aside = page.locator("aside").filter({ has: page.getByRole("separator", { name: "Resize inspector" }) });
   await check("The panel is open", () => aside.isVisible());
   await settle(page);
-  const geometry = await check("Toolbar controls end before the panel starts, and the list keeps 420px", async () => {
-    const box = async (loc: ReturnType<typeof page.locator>) => (await loc.boundingBox())!;
-    const panel = await box(aside);
-    const add = await box(page.getByRole("button", { name: "Add link" }).first());
-    const search = await box(page.getByRole("textbox", { name: "Search links" }));
-    const main = await box(page.locator("main"));
-    const ok = add.x + add.width <= panel.x + 1 && search.x + search.width <= panel.x + 1 && main.width >= 420 - 1;
-    return ok && { panel: panel.width, addRight: add.x + add.width, searchRight: search.x + search.width, panelLeft: panel.x, list: main.width };
+  const geo = await check("The panel leaves the list 420px or more", async () => {
+    const [panel, main] = await Promise.all([aside.boundingBox(), page.locator("main").boundingBox()]);
+    return main!.width >= 419 && { panel: panel!.width, list: main!.width };
   });
-  await note("panel-1100", geometry);
-  await check("Add link and Search are visible", async () => (await page.getByRole("button", { name: "Add link" }).first().isVisible()) && (await page.getByRole("textbox", { name: "Search links" }).isVisible()));
+  await note("panel-1100", geo);
+  await header("library-1100-panel");
+  await page.getByRole("textbox", { name: "Search links" }).fill("article");
+  await header("library-1100-panel-search");
   await shot("panel-max-1100");
+
+  await step("The stored width survives the cap: a click on the edge and a narrower window keep 720");
+  await page.getByRole("textbox", { name: "Search links" }).fill("");
+  const handle = page.getByRole("separator", { name: "Resize inspector" });
+  const hb = (await handle.boundingBox())!;
+  await page.mouse.click(hb.x + hb.width / 2, hb.y + 200);
+  await check("Stored width is still 720 after a click on the edge", () => page.evaluate(() => localStorage.getItem("linklog.inspector") === "720"));
+  await resize(1500);
+  await check("At 1500px the panel is back at 720", async () => Math.abs((await aside.boundingBox())!.width - 720) <= 1);
+  await resize(1100);
+  await check("At 1100px it is capped again", async () => (await aside.boundingBox())!.width < 700);
   await page.evaluate(() => localStorage.removeItem("linklog.inspector"));
+
+  await step("Browser with 60 tabs at 390, 320 and 1100 px");
+  await page.evaluate((protocol) => {
+    sessionStorage.setItem("fakeBridge", "1");
+    sessionStorage.setItem("fakeProtocol", String(protocol));
+    sessionStorage.setItem("fakeTabs", String(60));
+  }, PROTOCOL_VERSION);
+  const openBrowser = async (p: Page) => {
+    await p.reload();
+    await p.getByRole("button", { name: /^Browser/ }).click();
+    await check(`${TABS} tabs are listed`, () => p.getByText("Needle tab 1", { exact: true }).first().isVisible());
+  };
+  for (const width of [390, 320, 1100]) {
+    await resize(width);
+    await openBrowser(page);
+    await header(`browser-${width}`);
+    await noSideScroll(`browser-${width}`);
+    await shot(`browser-${width}`);
+    await page.getByRole("textbox", { name: "Search tabs" }).fill("Needle tab 1");
+    await header(`browser-${width}-search`);
+    await shot(`browser-${width}-search`);
+  }
 }) satisfies Journey;

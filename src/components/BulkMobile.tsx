@@ -54,7 +54,7 @@ export function BulkMobileBar({
             <span className="block truncate text-[12px] text-muted-foreground">
               {allVisibleSelected ? (
                 <>
-                  All {visibleCount} selected · <span className="font-medium text-foreground underline underline-offset-2 max-[359px]:hidden">Deselect all</span>
+                  <span className="max-[359px]:hidden">All {visibleCount} selected · </span><span className="font-medium text-foreground underline underline-offset-2 max-[359px]:hidden">Deselect all</span>
                   <SquareMinus role="img" aria-label="Deselect all" className="hidden size-3.5 align-text-bottom text-foreground max-[359px]:inline" />
                 </>
               ) : (
