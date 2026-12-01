@@ -4,7 +4,7 @@ import remarkGfm from "remark-gfm";
 import { cn } from "../lib/utils";
 
 export const markdownClasses = cn(
-  "text-[13px] leading-6",
+  "min-w-0 text-[13px] leading-6 [overflow-wrap:anywhere]",
   "[&_h1]:text-sm [&_h1]:font-semibold [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:font-medium",
   "[&_p]:my-2 [&_a]:underline [&_a]:underline-offset-2",
   "[&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4",
