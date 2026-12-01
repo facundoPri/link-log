@@ -361,5 +361,34 @@ export async function cleanupBrowser(env: Env, now = Date.now()) {
     ),
   ];
   if (statements.length) await env.DB.batch(statements);
-  return { snapshots: finished.results.length, expired: stale.results.length };
+  return { snapshots: finished.results.length, expired: stale.results.length, forgotten: await forgetBrowserReceipts(env, cutoff) };
+}
+
+const UNFINISHED_JOB = "SELECT 1 FROM jobs a WHERE a.target_id=browser_targets.id AND a.status IN ('queued','running','waiting')";
+
+/**
+ * Blanks the receipt of tabs evaluated before `cutoff` (FAC-359): the target's url, title, page facts and answer, and
+ * the verdict on its job. The rows stay: deleting a target would cascade to its job, and usage_events.job_id would
+ * go NULL, so Activity and Usage would lose them. usage_events and browser_requests are not touched. A target with an
+ * unfinished job waits for a later tick, because the job still reads its url and page facts. At most 500 a run; the
+ * ids travel as one JSON parameter, since D1 allows 100 bound parameters per statement.
+ */
+async function forgetBrowserReceipts(env: Env, cutoff: string) {
+  const due = await env.DB.prepare(
+    `SELECT id FROM browser_targets WHERE url<>'' AND created_at<? AND NOT EXISTS (${UNFINISHED_JOB}) ORDER BY created_at LIMIT 500`,
+  )
+    .bind(cutoff)
+    .all<{ id: string }>();
+  if (!due.results.length) return 0;
+  const ids = JSON.stringify(due.results.map((r) => r.id));
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE jobs SET result=NULL,jev_outcome=NULL WHERE status IN ('done','failed') AND target_id IN (SELECT value FROM json_each(?))`,
+    ).bind(ids),
+    env.DB.prepare(
+      `UPDATE browser_targets SET url='',title='',capture_meta='{}',answer=NULL,model=NULL WHERE id IN (SELECT value FROM json_each(?)) AND NOT EXISTS (${UNFINISHED_JOB})`,
+    ).bind(ids),
+  ]);
+  console.log(JSON.stringify({ event: "browser_targets_forgotten", targets: due.results.length }));
+  return due.results.length;
 }

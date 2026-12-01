@@ -6,6 +6,8 @@ import { INTERRUPTED_USAGE } from "./usage";
 export const LINK_DELETED = "Cancelled: link deleted";
 /** What Activity names a job whose link was deleted, once its title is forgotten. */
 export const DELETED_LINK = "Deleted link";
+/** What Activity names a job whose evaluated tab's receipt the cron blanked after 7 days (FAC-359). */
+export const DELETED_TAB = "Deleted tab";
 const LINK_DELETED_AFTER_JEV = `${LINK_DELETED}. Jev was already called (may have been billed).`;
 
 /**

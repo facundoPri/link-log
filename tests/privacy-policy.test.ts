@@ -16,3 +16,10 @@ test("Slack is in the list of where data goes", () => {
   const rows = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => text(m[1]!));
   expect(rows.some((r) => r.startsWith("Slack"))).toBe(true);
 });
+
+test("a tab you evaluated is kept for 7 days, then Activity shows 'Deleted tab' (FAC-359)", () => {
+  const rows = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => [...m[1]!.matchAll(/<t[dh]>([\s\S]*?)<\/t[dh]>/g)].map((c) => text(c[1]!)));
+  const row = rows.find(([what]) => what?.startsWith("URL, title, description, site name"));
+  expect(row?.[1]).toBe("7 days. After that, Activity shows \"Deleted tab\", and Usage keeps the provider, model and token counts.");
+  expect(html).not.toContain("Until your account is deleted</td></tr>\n<tr><td>Sessions");
+});
