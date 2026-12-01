@@ -9,11 +9,15 @@ Linklog is a personal link library: a React UI (Bun server on the UI port, proxy
 
 The instance runs the QA Worker from `qa/video/worker-entry.ts`. It is the product Worker with fakes at its external edges. DNS, preview fetches, Browser Rendering Markdown and Jev answer from the fixture catalog in `qa/video/fixtures.ts`, and every other outbound fetch is refused. A run therefore costs nothing and cannot reach a real site. Use a fixture URL whenever a journey saves a link. Any other host is treated as unreachable.
 
+Testing a PR or a feature and not sure where to start? Read "How to test each thing" below: it picks the tool and lists what every test must show.
+
 All commands run from the repo root. `V` below stands for `.agents/skills/verify-linklog/scripts/verify.ts`, run as `bun $V up` (or the command written out). Keep `bun` out of the variable: zsh does not split `$V`, so `V="bun …"; $V` fails.
 
 ## Launch
 
 An instance is a heavy run: the machine runs two at once. `up` takes a free slot, or exits 75 when none is free; then do not wait or retry, and report `needs heavy run at <sha>` to your coordinator. With a lease from your coordinator, run `bun scripts/slots.ts attach <id>` first and `release <id>` last. The lease fixes the ports (3400/9100 or 3410/9110); never pass port flags. Never export `LINKLOG_SLOT` yourself. Read `docs/agents/heavy-runs.md`.
+
+To test a pull request, `bun scripts/qa-up.ts <PR>` does the next three steps in the current worktree: it checks out the PR head (the worktree must be clean), runs `bun install --frozen-lockfile`, and runs that PR's `verify.ts up`, which takes the lease. It exits 75 when no slot is free, with "needs heavy run at <sha>"; do not wait or retry. Flags for `up` go after `--`: `qa-up 85 -- --fast-retries`.
 
 ```sh
 bun install --frozen-lockfile        # once per checkout; a stale node_modules fails with "Could not resolve "hono""
@@ -59,7 +63,7 @@ A journey is a TypeScript file that default-exports an async function. `V run <f
 V run .agents/skills/verify-linklog/journeys/add-link.ts            # proven reference journey; runs headless (only the owner makes it headed)
 ```
 
-Write a new journey next to `add-link.ts` and copy its shape. The context it receives (types in `scripts/journey.ts`):
+Write a new journey next to `add-link.ts` and copy its shape. Shared steps live in `scripts/helpers.ts` (see "Journey helpers"). The context it receives (types in `scripts/journey.ts`):
 
 | Field | Use |
 |---|---|
@@ -114,6 +118,40 @@ To show a change fixes something, run the same journey on `origin/main` and on t
 3. Run it on the branch the same way, then `git worktree remove ../<slug>-before`.
 
 PR screenshots live on an orphan branch, never on `main`: `git worktree add --orphan -b <ticket>-evidence <dir>`, files under `<ticket>/before/` and `<ticket>/after/`, linked as `https://raw.githubusercontent.com/<owner>/<repo>/<ticket>-evidence/<ticket>/<file>`. Pushing it creates a remote branch; say so in the PR.
+
+## How to test each thing
+
+Pick the tool by what the change touches. Do not write a throwaway Playwright script: if no journey covers the feature, commit one.
+
+| Thing | Test it with |
+|---|---|
+| Web UI or API | A repo journey in `journeys/`, found through `features/README.md`, run on the instance `qa-up <PR>` started. If none covers the feature, write a new journey next to `add-link.ts` and commit it with the PR, so the next worker reuses it. |
+| Chrome extension | `bun run test:browser` for the real extension (read `docs/agents/browser-extension-testing.md` first). For the web app's side of the Browser view, a journey with the faked bridge: `installExtensionBridge` and `connectExtension`, as in `bulk-open.ts`. |
+| Store listing or production | ego-lite (the `ego-browser` skill) with the owner's logged-in session, from the `desktop` pool (`bun scripts/slots.ts request --kind desktop`). Only when the ticket or the owner asks for it. |
+| Visual change | `break`, then `interface-review`, at 1280, 390 and 320 px. `widthSweep` captures and checks those three widths. |
+| Bug | `diagnosing-bugs` to reproduce it and find the cause (`triage-production` first when it happened in production), then the journey that fails before the fix and passes after ("Before and after for a PR"). |
+
+Always required, whatever the thing is:
+
+1. **Evidence per acceptance criterion.** Each criterion of the ticket has a result and at least one file that shows it. A criterion you did not test is written down as "not covered", with the reason, so nobody reads silence as a pass.
+2. **The width sweep** for any UI change: 1280, 390 and 320 px, with no horizontal overflow. `widthSweep` does it and keeps a capture at each width.
+3. **Look at your own captures.** Open every screenshot you will publish, and a few frames of each video, before you publish them. A green check next to a capture of a blank page or a half-drawn dialog proves nothing.
+
+### Publish the evidence
+
+1. Write `criteria.json` in the evidence dir (the folder a journey run printed as `evidence:`). The header of `scripts/qa-publish.ts` shows its shape: one entry per criterion with `criterion`, `result` (`pass`, `fail` or `not covered`), `evidence` (file names in that folder) and an optional `note`. Put text evidence (ARIA snapshots, JSON) in the note.
+2. `bun scripts/qa-publish.ts <evidence-dir> <PR> --dry-run` validates it and prints the plan and the comment. Read it.
+3. Run it again without `--dry-run`. It converts each webm to mp4 and gif with ffmpeg, uploads the images with `gh pr-image` (it takes images, not video, so the gif is what the comment shows) and posts one comment, criterion by criterion.
+
+Never use `screencapture`, or any capture of the whole screen: it records the owner's other windows. Capture with `shot`, `page.screenshot` or the journey's video. `qa-publish` takes only files that resolve inside the evidence dir, and refuses absolute paths, `..` and symlinks that lead out.
+
+### Journey helpers
+
+`scripts/helpers.ts`, imported as `from "../scripts/helpers"`:
+
+- `widthSweep(ctx, name)` resizes to 1280, 390 and 320, calls `settle`, saves `<name>-<width>.png`, and fails a check named "no horizontal overflow at N px" when the document is wider than the viewport. The measurement and the offending elements go to `<name>-<width>-overflow.json`. It restores the viewport.
+- `settle(page)` waits for animations to finish, so a dialog that is closing or a drawer that is sliding in is not in the next capture or measurement. Use it instead of `waitForTimeout`.
+- `installExtensionBridge(page, fakeBridge)` injects a fake extension and answers GitHub's release lookup offline. `connectExtension(page, { protocol: PROTOCOL_VERSION, ... })` checks the page is signed in as Demo A, hands the fake its mode and reloads; `{ openBrowser: true }` also opens the Browser view, and `null` means no extension. Keep importing `PROTOCOL_VERSION` in the journey: CI selects journeys by that import.
 
 ## Cleanup
 

@@ -1,5 +1,6 @@
 import type { Page } from "playwright-core";
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
+import { connectExtension, installExtensionBridge, settle, widthSweep } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 
 type FakeMode = { caps: string[]; open: "partial" | "disconnect-once" };
@@ -45,16 +46,9 @@ function fakeBridge() {
 
 export default (async ({ page, api, fixture, step, check, shot, aria, note }) => {
   const urls = [fixture("article", "one"), fixture("article", "two")];
-  await page.addInitScript(fakeBridge);
-  // The Connect screen asks GitHub for the expected extension release; CI must not reach the internet.
-  await page.route("https://api.github.com/**", (route) => route.fulfill({ status: 404, body: "{}" }));
+  await installExtensionBridge(page, fakeBridge);
   const setMode = async (mode: FakeMode | null) => {
-    await page.evaluate((m) => {
-      sessionStorage.removeItem("fakeOpenLog");
-      if (m) sessionStorage.setItem("fakeBridge", JSON.stringify(m));
-      else sessionStorage.removeItem("fakeBridge");
-    }, mode && { ...mode, protocol: PROTOCOL_VERSION });
-    await page.reload();
+    await connectExtension(page, mode && { ...mode, protocol: PROTOCOL_VERSION });
     await note(`bridge-${mode ? mode.open : "none"}`, await page.evaluate(() => ({ marker: document.documentElement.dataset.linklogBridge ?? null, mode: sessionStorage.getItem("fakeBridge") })));
   };
   const bar = page.locator('[aria-label="Selected link actions"]');
@@ -97,6 +91,7 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
     return (await row.getAttribute("aria-disabled")) === "true" && /Install or enable the Linklog extension/.test((await row.textContent()) ?? "");
   });
   await page.keyboard.press("Escape");
+  await settle(page);
   await shot("01-no-extension");
   await aria("01-no-extension");
 
@@ -154,7 +149,17 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await note("ambiguous-log", retryLog);
   await shot("05-retry-opened");
 
+  // A toast sits over the bar's right end at 1280px and over all of it at 320px: the sweep would measure the toast, and a click
+  // on Clear selection would hit it.
+  const toastsGone = () => check("No toast covers the bar", async () => (await page.locator("[data-sonner-toast]").count()) === 0, { timeout: 20_000 });
+
+  await step("The selection bar fits at desktop, phone and the narrowest phone");
+  await toastsGone();
+  await widthSweep({ page, check, shot, note }, "selection-bar");
+  await check("Selection is kept after the sweep", () => bar.getByText("2 selected").isVisible());
+
   await step("Clear selection still works");
+  await toastsGone();
   await bar.getByRole("button", { name: "Clear selection" }).click();
   await check("Selection bar is gone", async () => !(await bar.isVisible()));
   await setMode(null);
