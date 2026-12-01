@@ -233,6 +233,8 @@ export type Usage = {
     links: number;
     web: number;
     apiKeys: { id: string; name: string; links: number; status: "active" | "revoked" | "deleted" }[];
+    /** Links saved from Slack messages, per workspace, under the name stored with those Links. */
+    slack: { teamId: string; name: string; links: number }[];
     features: FeatureUsage[];
     /** The AI cost only: rendering and OCR are not in it. */
     total: { usd: number; unknownCostCalls: number };

@@ -4,13 +4,20 @@
 //   GET /slack/connections                      → the user's Slack connections (never a token)
 //   GET|PUT /slack/connections/:team/:user/channels → the channels they can pick, and which ones count
 // Without the Slack configuration every one of them answers 404.
+// The events route is public, signed by Slack instead (slackEventRoutes, mounted before the private API):
+//   POST /slack/events                          → saves the links of a message to its author's library
 import { Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { isLocalEnv } from "../config";
 import { HttpError, badRequest, notFound, ownerOf, type AppContext, type AppEnv } from "../http/context";
-import { LIMITS, chargeOrThrow } from "../limits";
+import { MAX_BODY_BYTES, readBoundedBytes } from "../http/middleware";
+import { LIMITS, LimitError, chargeOrThrow } from "../limits";
+import { addLinks } from "../links";
 import { json } from "../store";
-import { AUTHORIZE_URL, BOT_SCOPES, SlackApiError, exchangeCode, openToken, pickableChannels, sealToken, slackConfig, type Channel } from "../slack";
+import {
+  AUTHORIZE_URL, BOT_SCOPES, SlackApiError, countedMessage, exchangeCode, messageLinks, openToken, pickableChannels, sealToken, slackConfig, slackSigned,
+  type Channel, type MessageEvent,
+} from "../slack";
 
 const STATE_COOKIE = "linklog_slack_state";
 const COOKIE_PATH = "/api/slack";
@@ -137,3 +144,51 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     if (!done.meta.changes) throw notFound("Slack connection");
     return json({ channels });
   });
+
+/** Links saved from one message, as the upload API allows per request. */
+const MAX_MESSAGE_LINKS = 100;
+const received = () => new Response(null, { status: 200 });
+
+/**
+ * Slack's Events API. Only Slack's signature authenticates a request: there is no session or API key, and no user
+ * id comes from the request. A message lands only in the library of the Linklog user linked to its author
+ * (team_id, event.user), and only from a channel that user chose. Everything else answers 200 and is dropped
+ * unread, as Slack expects; a 429 (writes budget) or 5xx makes Slack deliver it again. A redelivery saves Duplicates.
+ */
+export const slackEventRoutes = new Hono<AppEnv>().post("/slack/events", async (c) => {
+  const slack = requireSlack(c);
+  if (Number(c.req.header("content-length") || 0) > MAX_BODY_BYTES) throw new HttpError(413, "Request too large.");
+  const raw = await readBoundedBytes(c.req.raw, MAX_BODY_BYTES);
+  if (!(await slackSigned(slack.signingSecret, c.req.header("x-slack-request-timestamp") ?? "", c.req.header("x-slack-signature") ?? "", raw))) {
+    log("slack_event_rejected");
+    return json({ error: "Invalid signature." }, 401);
+  }
+  let envelope: { type?: unknown; challenge?: unknown; team_id?: unknown; event?: MessageEvent } | null;
+  try {
+    envelope = JSON.parse(new TextDecoder().decode(raw));
+  } catch {
+    throw badRequest("Body is not valid JSON.");
+  }
+  if (envelope?.type === "url_verification") return json({ challenge: envelope.challenge });
+  const team = envelope?.team_id, event = envelope?.event;
+  if (envelope?.type !== "event_callback" || typeof team !== "string" || !event || !countedMessage(event, team)) return received();
+  const urls = messageLinks(typeof event.text === "string" ? event.text : "", MAX_MESSAGE_LINKS);
+  if (!urls.length) return received();
+
+  const connection = await c.env.DB.prepare("SELECT user_id,team_name,channels FROM slack_connections WHERE team_id=? AND slack_user_id=?")
+    .bind(team, event.user)
+    .first<{ user_id: string; team_name: string; channels: string }>();
+  if (!connection || !(JSON.parse(connection.channels) as string[]).includes(event.channel)) return received();
+
+  // Charged before addLinks knows whether the links are Duplicates, so a redelivery spends 1 write too.
+  await chargeOrThrow(c.env.DB, [{ key: `writes:${connection.user_id}`, limit: LIMITS.writesPerUser, cost: 1, code: "writes" }]);
+  if (urls.length > MAX_MESSAGE_LINKS) log("slack_links_truncated", { saved: String(MAX_MESSAGE_LINKS) });
+  try {
+    await addLinks(c.env, connection.user_id, urls.slice(0, MAX_MESSAGE_LINKS), { source: { source: "slack", teamId: team, teamName: connection.team_name } });
+  } catch (error) {
+    // Slack would retry a 429 within minutes, long before the hourly links window resets: the message is dropped.
+    if (!(error instanceof LimitError && error.code === "links")) throw error;
+    log("slack_links_limited");
+  }
+  return received();
+});

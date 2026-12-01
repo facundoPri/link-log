@@ -96,7 +96,7 @@ function kindIcon(kind: Batch["kind"] | "query") {
   );
 }
 
-type BatchConfig = { lens?: Lens; source?: "api"; apiKeyName?: string };
+type BatchConfig = { lens?: Lens; source?: "api" | "slack"; apiKeyName?: string; teamName?: string };
 function config(b: Batch): BatchConfig {
   try {
     return JSON.parse(b.config) as BatchConfig;
@@ -106,10 +106,11 @@ function config(b: Batch): BatchConfig {
 }
 const configLens = (b: Batch) => config(b).lens;
 
-function label(b: Batch) {
-  // Links sent with an API key name the key; batches without a source are Web.
+export function batchLabel(b: Batch) {
+  // Links sent with an API key name the key, links from Slack their workspace; batches without a source are Web.
   if (b.kind === "extract") {
-    const { source, apiKeyName } = config(b);
+    const { source, apiKeyName, teamName } = config(b);
+    if (source === "slack") return `Extract context · Slack · ${teamName ?? ""}`;
     return source === "api" ? `Extract context · API · ${apiKeyName ?? ""}` : "Extract context";
   }
   if (b.kind === "preview") return "Fetch preview";
@@ -353,7 +354,7 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
                   {kindIcon(b.kind)}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium">
-                      {label(b)}
+                      {batchLabel(b)}
                     </span>
                     <span className="block text-2xs text-muted-foreground">
                       {relativeTime(b.created_at)}

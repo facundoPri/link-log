@@ -7,7 +7,7 @@ import { activityRoutes } from "../routes/activity";
 import { browserRoutes } from "../routes/browser";
 import { linkRoutes } from "../routes/links";
 import { publicApiRoutes } from "../routes/public-api";
-import { slackConnectRoutes } from "../routes/slack";
+import { slackConnectRoutes, slackEventRoutes } from "../routes/slack";
 import { taxonomyRoutes } from "../routes/taxonomy";
 import { usageSummaryRoutes } from "../routes/usage-summary";
 import { settingsRoutes } from "../routes/settings";
@@ -24,10 +24,11 @@ const PUBLIC_API_BASE_PATH = "/api/v1";
  *  3. /api/v1/* is the public API: a verified Bearer API key, the same per-user write quota as the
  *     private API and a bounded JSON body, then its routes; anything else under it is 404, never
  *     the private group.
- *  4. Everything else under /api is private by default: same-origin JSON writes, a valid session,
+ *  4. POST /api/slack/events is Slack's: a valid Slack signature over the raw body, no session or API key.
+ *  5. Everything else under /api is private by default: same-origin JSON writes, a valid session,
  *     the per-user write quota and a bounded JSON body, then the route modules. Ownership is
  *     enforced again in every query (see worker/store.ts and the routes).
- *  5. Non-API paths are static assets (the public SPA shell; no library data).
+ *  6. Non-API paths are static assets (the public SPA shell; no library data).
  */
 export function createApp() {
   const app = new Hono<AppEnv>();
@@ -49,6 +50,8 @@ export function createApp() {
   publicApi.route("/", publicApiRoutes);
   publicApi.all("*", () => json({ error: "Not found." }, 404));
   app.route(PUBLIC_API_BASE_PATH, publicApi);
+
+  app.route("/api", slackEventRoutes);
 
   const privateApi = new Hono<AppEnv>();
   privateApi.use("*", sameOriginWrites, requireSession, writeQuotaAndBody);

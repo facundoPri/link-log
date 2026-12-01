@@ -10,6 +10,7 @@ const month: Usage["month"] = {
   links: 3,
   web: 3,
   apiKeys: [],
+  slack: [],
   features: [
     { key: "extract", label: "Extract (preview)", runs: 3, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: 0, unknownCostCalls: 0 },
     { key: "content", label: "Content (browser)", runs: 3, inputTokens: 0, outputTokens: 0, browserMs: 36_000, usd: null, unknownCostCalls: 0 },

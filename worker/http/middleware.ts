@@ -69,7 +69,12 @@ export const MAX_BODY_BYTES = 2_100_000;
  * Content-Length, which chunked requests omit); larger bodies stop reading and answer 413.
  */
 export async function readBounded(request: Request, max: number) {
-  if (!request.body) return "";
+  return new TextDecoder().decode(await readBoundedBytes(request, max));
+}
+
+/** `readBounded`, as the exact bytes received (a signature covers those, not their decoding). */
+export async function readBoundedBytes(request: Request, max: number) {
+  if (!request.body) return new Uint8Array();
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -89,7 +94,7 @@ export async function readBounded(request: Request, max: number) {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(bytes);
+  return bytes;
 }
 
 /** A bounded JSON object body ({} for GET and HEAD). */

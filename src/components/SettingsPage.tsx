@@ -225,6 +225,12 @@ function UsageSection({ usage, error, keys, showCosts }: { usage: Usage | null; 
                   </li>
                 );
               })}
+              {usage.month.slack.map((workspace) => (
+                <li key={workspace.teamId} className="flex items-center justify-between gap-3">
+                  <span className="truncate">Slack: {workspace.name}</span>
+                  <span className="tabular-nums">{workspace.links}</span>
+                </li>
+              ))}
             </ul>
             <h4 className="mt-5 text-sm">By feature</h4>
             <FeatureTable month={usage.month} showCosts={showCosts} />
