@@ -84,6 +84,17 @@ const IMPORT_COLUMNS = "channel_id,status,reason,messages_read,links_found";
 // `reason` says why a failed import stopped, in words for the user. `linksFound` counts the Links it added.
 const importView = (row: ImportRow) => ({ channelId: row.channel_id, status: row.status, reason: row.reason, messagesRead: row.messages_read, linksFound: row.links_found });
 
+const ORPHANED = "The import stopped unexpectedly.";
+/** Marks a running import failed when its instance no longer runs it; a newer run under another instance is kept. */
+async function failOrphan(db: D1Database, team: string, user: string, channel: string, instanceId: string) {
+  log("slack_import_orphaned");
+  await db.prepare("UPDATE slack_imports SET status='failed',reason=?,updated_at=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=? AND status='running'")
+    .bind(ORPHANED, new Date().toISOString(), team, user, channel, instanceId)
+    .run();
+}
+/** A running import updates its row at least once a minute, except while it waits out a quota or Retry-After. */
+const STALE_MS = 5 * 60_000;
+
 /** The caller's import of a channel, as the routes answer it: 404 for none, or someone else's. */
 async function importOf(c: AppContext, team: string, user: string, channel: string) {
   const row = await c.env.DB.prepare(`SELECT ${IMPORT_COLUMNS} FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=? AND user_id=?`)
@@ -189,9 +200,16 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     const { team, user } = c.req.param();
     const connection = await c.env.DB.prepare("SELECT 1 FROM slack_connections WHERE team_id=? AND slack_user_id=? AND user_id=?").bind(team, user, ownerOf(c)).first();
     if (!connection) throw notFound("Slack connection");
-    const { results } = await c.env.DB.prepare(`SELECT ${IMPORT_COLUMNS} FROM slack_imports WHERE team_id=? AND slack_user_id=? AND user_id=? ORDER BY started_at,channel_id`)
+    const { results } = await c.env.DB.prepare(`SELECT ${IMPORT_COLUMNS},instance_id,updated_at FROM slack_imports WHERE team_id=? AND slack_user_id=? AND user_id=? ORDER BY started_at,channel_id`)
       .bind(team, user, ownerOf(c))
-      .all<ImportRow>();
+      .all<ImportRow & { instance_id: string; updated_at: string }>();
+    // A run whose instance died would show as running forever, with its Import button disabled. One that hasn't
+    // written for a while is checked: if its instance ended or is gone, it is failed, and the row offers the button.
+    for (const row of results) {
+      if (row.status !== "running" || Date.parse(row.updated_at) > Date.now() - STALE_MS || (await instanceAlive(c.env, row.instance_id))) continue;
+      await failOrphan(c.env.DB, team, user, row.channel_id, row.instance_id);
+      Object.assign(row, { status: "failed", reason: ORPHANED });
+    }
     return json({ imports: results.map(importView) });
   })
   // One import per channel at a time: starting while one runs answers 409. A finished or stopped import starts again
@@ -209,10 +227,7 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     // A running import whose instance no longer runs it (errored, terminated, or gone after a deploy) would answer 409
     // forever: it is marked failed, then started again from its checkpoint.
     if (before?.status === "running" && !(await instanceAlive(c.env, before.instance_id))) {
-      log("slack_import_orphaned");
-      await db.prepare("UPDATE slack_imports SET status='failed',reason=?,updated_at=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=? AND status='running'")
-        .bind("The import stopped unexpectedly.", now, ...key, before.instance_id)
-        .run();
+      await failOrphan(db, team, user, channel, before.instance_id);
       before.status = "failed";
     }
     const started = await db.prepare(

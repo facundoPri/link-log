@@ -585,6 +585,40 @@ describe("GET /api/slack/connections/:team/:user/imports", () => {
     expect((await read(B)).status).toBe(404);
   });
 
+  const staleFor = (minutes: number) =>
+    db.sqlite.query("UPDATE slack_imports SET updated_at=?").run(new Date(Date.now() - minutes * 60_000).toISOString());
+  const listed = async () => ((await (await read(A)).json()) as { imports: { status: string; reason: string | null }[] }).imports[0];
+
+  test("a running import not updated for over 5 minutes whose instance ended comes back failed, with a reason", async () => {
+    startRow();
+    staleFor(6);
+    instances["run1-0"] = "errored";
+    expect(await listed()).toMatchObject({ status: "failed", reason: "The import stopped unexpectedly." });
+    expect(row()).toMatchObject({ status: "failed" });
+  });
+
+  test("one whose instance doesn't exist any more comes back failed too", async () => {
+    startRow();
+    staleFor(6);
+    expect(await listed()).toMatchObject({ status: "failed" });
+  });
+
+  test("a stale import whose instance is still alive (waiting out a quota) stays running", async () => {
+    startRow();
+    staleFor(30);
+    instances["run1-0"] = "waiting";
+    expect(await listed()).toMatchObject({ status: "running", reason: null });
+  });
+
+  test("a running import updated in the last 5 minutes is not checked", async () => {
+    startRow();
+    staleFor(4);
+    (env as unknown as { SLACK_IMPORT: { get: unknown } }).SLACK_IMPORT.get = async () => {
+      throw new Error("must not be called");
+    };
+    expect(await listed()).toMatchObject({ status: "running" });
+  });
+
   test("works when the bot token can't be read: progress never needs Slack", async () => {
     startRow();
     db.sqlite.query("UPDATE slack_connections SET bot_token='sealed-with-another-secret'").run();
