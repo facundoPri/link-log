@@ -335,7 +335,30 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await check("Still the rail after a short drag", isRail);
   await check("The last width is not lost", async () => Math.abs(Number(await storedWidth()) - 200) <= 1);
 
+  await step("Rail: dragging out to 140px and holding shows 168px, not the stored 200px");
+  {
+    const { x, y } = await grab();
+    const left = (await aside.boundingBox())!.x;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(left + 90, y, { steps: 4 });
+    // One move across 120px: the frame that switches rail to sidebar is the last one painted, so only React can overwrite it.
+    await page.mouse.move(left + 140, y);
+    // Hold still: the sidebar must stay where the drag painted it, not jump to the stored width.
+    const held = await sampleWidths(page, 400);
+    await note("held-widths", held);
+    await check("Held at 140px the sidebar measures 168px on every frame", async () => held.every((w) => w === 168));
+    await check("It already shows the labels", () => aside.getByText("All links", { exact: true }).isVisible());
+    await page.mouse.up();
+  }
+  await check("Released at 140px it is still 168px", async () => (await sampleWidths(page, 400)).every((w) => w === 168));
+  await check("168 is saved and the mode is open", async () => (await storedWidth()) === "168" && (await storedMode()) === "open");
+  await drag((await aside.boundingBox())!.x + 200);
+  await toggle.click();
+  await check("On the rail for the keyboard step", isRail);
+
   await step("Keyboard: Enter on the handle toggles the rail, → expands it, ← and → resize");
+  await page.keyboard.press("Shift"); // a key press makes the next focus a keyboard focus, which :focus-visible needs
   await handle.focus();
   await check("The focused handle shows the 3px ring line", async () => (await line()).width === 3);
   await page.keyboard.press("Enter");

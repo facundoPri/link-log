@@ -159,9 +159,10 @@ export function App({
     rail: parseRail(localStorage.getItem("linklog.sidebar")),
     width: parseStored(localStorage.getItem("linklog.sidebar.width")),
   }));
-  // While the edge is dragged from the rail, past 120px the expanded sidebar is shown; null otherwise.
-  const [dragRail, setDragRail] = useState<boolean | null>(null);
-  const railShown = dragRail ?? sidebarState.rail;
+  // While the edge is dragged, what it shows: the rail or the sidebar, and the width the drag painted when it switched
+  // (React must write that, not the stored width). Null otherwise.
+  const [dragShown, setDragShown] = useState<{ rail: boolean; width: number } | null>(null);
+  const railShown = dragShown?.rail ?? sidebarState.rail;
   const inspectorAside = useRef<HTMLElement>(null);
   const [inspectorWidth, setInspectorWidth] = useState(() => storedInspectorWidth(localStorage.getItem("linklog.inspector")));
   const search = useRef<HTMLInputElement>(null);
@@ -958,7 +959,7 @@ export function App({
           ref={sidebarAside}
           data-rail={railShown || undefined}
           className="group/sidebar relative shrink-0 border-r bg-sidebar transition-[width] duration-200 ease-out-strong motion-reduce:transition-none data-dragging:transition-none"
-          style={{ width: shownWidth({ ...sidebarState, rail: railShown }) }}
+          style={{ width: dragShown?.width ?? shownWidth(sidebarState) }}
         >
           <div className="h-full overflow-hidden">{railShown ? sidebarRail : sidebar}</div>
           <div
@@ -988,12 +989,12 @@ export function App({
                 (ev) => (drag = dragState(ev.clientX - left, from.rail)).width,
                 () => {
                   aside?.removeAttribute("data-collapse");
-                  setDragRail(null);
+                  setDragShown(null);
                   setSidebarState(settleDrag(from, drag));
                 },
-                () => {
+                (painted) => {
                   aside?.toggleAttribute("data-collapse", drag.holding);
-                  setDragRail(drag.rail);
+                  setDragShown((cur) => (cur?.rail === drag.rail ? cur : { rail: drag.rail, width: painted }));
                 },
               );
             }}
