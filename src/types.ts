@@ -250,3 +250,8 @@ export type ApiKey = {
   lastUsedAt: string | null;
   status: "active" | "revoked";
 };
+
+/** One Slack identity linked to the user, as `GET /api/slack/connections` lists it. Never a token. */
+export type SlackConnection = { teamId: string; teamName: string; slackUserId: string; channels: string[]; installedAt: number };
+/** A channel the connection's Slack user and Linklog's bot are both in, from the channels route. */
+export type SlackChannel = { id: string; name: string; isPrivate: boolean };

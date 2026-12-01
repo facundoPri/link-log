@@ -1,0 +1,184 @@
+import { describe, expect, mock, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { saveSlackChannels } from "../src/api";
+import { ChannelPickerView, SlackSection, slackChannelsKey, slackConnectionsKey } from "../src/components/SettingsPage";
+import { nextSelection, showSlackOutcome } from "../src/lib/slack-settings";
+import type { SlackChannel, SlackConnection } from "../src/types";
+
+const acme: SlackConnection = { teamId: "T1", teamName: "Acme", slackUserId: "U1", channels: [], installedAt: 1 };
+const globex: SlackConnection = { teamId: "T2", teamName: "Globex", slackUserId: "U9", channels: ["C2"], installedAt: 2 };
+const channel = (id: string, name: string, isPrivate = false): SlackChannel => ({ id, name, isPrivate });
+
+function render(seed: (client: QueryClient) => void) {
+  const client = new QueryClient();
+  seed(client);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <SlackSection />
+    </QueryClientProvider>,
+  );
+}
+
+describe("Settings › Slack section", () => {
+  test("is in the page with an Add to Slack link that navigates to /api/slack/install", () => {
+    const html = render((c) => c.setQueryData(slackConnectionsKey, { connections: [] }));
+    expect(html).toContain('aria-label="Slack"');
+    expect(html).toMatch(/<a [^>]*href="\/api\/slack\/install"[^>]*>[\s\S]*Add to Slack/);
+    expect(html).toContain("<svg");
+  });
+
+  test("with no connections it renders the button only", () => {
+    const html = render((c) => c.setQueryData(slackConnectionsKey, { connections: [] }));
+    expect(html).not.toContain("<ul");
+    expect(html).not.toContain("invite @Linklog");
+  });
+
+  test("two connections render both workspace names", () => {
+    const html = render((c) => c.setQueryData(slackConnectionsKey, { connections: [acme, globex] }));
+    expect(html).toContain("Acme");
+    expect(html).toContain("Globex");
+  });
+
+  test("shows the channels a connection already picked as checked, from the channels read", () => {
+    const html = render((c) => {
+      c.setQueryData(slackConnectionsKey, { connections: [acme] });
+      c.setQueryData(slackChannelsKey(acme), { channels: [channel("C1", "links"), channel("C2", "random")], selected: ["C2"] });
+    });
+    expect(html).toContain("links");
+    expect(html).toMatch(/aria-checked="true"[^>]*>[\s\S]*?random|random[\s\S]*?aria-checked="true"/);
+    expect(html).toContain("Missing a channel? ");
+    expect(html).toContain("/invite @Linklog");
+  });
+
+  test("renders nothing while Slack isn't configured on the server (the connections read answered 404)", () => {
+    // Static rendering starts a fetch for an errored query unless retryOnMount is off.
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    client.getQueryCache().build(client, { queryKey: slackConnectionsKey }).setState({
+      status: "error",
+      error: Object.assign(new Error("Not found."), { status: 404 }),
+      data: undefined,
+    } as never);
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <SlackSection />
+      </QueryClientProvider>,
+    );
+    expect(html).toBe("");
+  });
+});
+
+describe("channel picker", () => {
+  const view = (props: Partial<Parameters<typeof ChannelPickerView>[0]> = {}) =>
+    renderToStaticMarkup(
+      <ChannelPickerView
+        workspace="Acme"
+        channels={[channel("C1", "links"), channel("G1", "secret", true)]}
+        selected={["G1"]}
+        error={null}
+        saving={false}
+        onToggle={() => {}}
+        onRetry={() => {}}
+        {...props}
+      />,
+    );
+
+  test("one checkbox per channel, named by the channel, checked for the selected ones", () => {
+    const html = view();
+    expect(html.match(/role="checkbox"/g)).toHaveLength(2);
+    expect(html).toContain("links");
+    expect(html).toContain("secret");
+    expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+  });
+
+  test("a 409 slack-reconnect shows Connect again, which points to /api/slack/install", () => {
+    const html = view({ channels: null, error: { message: "Linklog can no longer read this Slack connection.", reconnect: true } });
+    expect(html).toMatch(/<a [^>]*href="\/api\/slack\/install"[^>]*>Connect again</);
+    expect(html).not.toContain('role="checkbox"');
+  });
+
+  test("another error shows its message and a Retry button", () => {
+    const html = view({ channels: null, error: { message: "Slack didn't send the channel list. Try again.", reconnect: false } });
+    expect(html).toContain("Slack didn&#x27;t send the channel list. Try again.");
+    expect(html).toContain("Retry");
+    expect(html).not.toContain("Connect again");
+  });
+
+  test("while loading it says so, and the invite hint is always there", () => {
+    const html = view({ channels: null });
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain("/invite @Linklog");
+  });
+
+  test("with no channels it points at the invite", () => {
+    expect(view({ channels: [], selected: [] })).toContain("No channels yet");
+  });
+});
+
+describe("picking channels", () => {
+  test("ticking adds the channel and unticking removes it", () => {
+    expect(nextSelection(["C1"], ["C1", "C2"], "C2", true)).toEqual(["C1", "C2"]);
+    expect(nextSelection(["C1", "C2"], ["C1", "C2"], "C1", false)).toEqual(["C2"]);
+  });
+
+  test("channels that left the list are dropped, because the server refuses ids outside it", () => {
+    expect(nextSelection(["CGONE", "C1"], ["C1", "C2"], "C2", true)).toEqual(["C1", "C2"]);
+  });
+
+  test("saveSlackChannels PUTs the ids to the connection's channels route", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = mock(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return Response.json({ channels: ["C1"] });
+    }) as never;
+    try {
+      expect(await saveSlackChannels({ teamId: "T/1", slackUserId: "U1" }, ["C1"])).toEqual({ channels: ["C1"] });
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(calls[0]!.url).toBe("/api/slack/connections/T%2F1/U1/channels");
+    expect(calls[0]!.init.method).toBe("PUT");
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ channels: ["C1"] });
+  });
+});
+
+describe("?slack= outcomes", () => {
+  const run = (search: string) => {
+    const toasts: [string, string][] = [];
+    const replaced: string[] = [];
+    const location = { pathname: "/settings", search, hash: "#x" };
+    showSlackOutcome(location, { replaceState: (_s, _t, url) => void replaced.push(String(url)) }, {
+      success: (m) => void toasts.push(["success", m]),
+      error: (m) => void toasts.push(["error", m]),
+      message: (m) => void toasts.push(["message", m]),
+    });
+    return { toasts, replaced };
+  };
+
+  const cases: [string, string][] = [
+    ["connected", "success"],
+    ["invalid", "error"],
+    ["taken", "error"],
+    ["failed", "error"],
+    ["denied", "message"],
+  ];
+  for (const [outcome, kind] of cases)
+    test(`${outcome} shows one ${kind} toast and the query param is gone afterwards`, () => {
+      const { toasts, replaced } = run(`?slack=${outcome}`);
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0]![0]).toBe(kind);
+      expect(toasts[0]![1].length).toBeGreaterThan(0);
+      expect(replaced).toEqual(["/settings#x"]);
+    });
+
+  test("denied says Linklog wasn't added to Slack", () => {
+    expect(run("?slack=denied").toasts[0]![1]).toBe("Linklog wasn't added to Slack.");
+  });
+
+  test("other params stay, and an unknown value or no param does nothing", () => {
+    expect(run("?slack=connected&x=1").replaced).toEqual(["/settings?x=1#x"]);
+    expect(run("?slack=nonsense")).toEqual({ toasts: [], replaced: [] });
+    expect(run("")).toEqual({ toasts: [], replaced: [] });
+  });
+});
