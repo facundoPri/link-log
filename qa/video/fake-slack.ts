@@ -10,7 +10,8 @@
 //    manual run can see both disconnect outcomes.
 //  - conversations.history: FAKE_HISTORY's messages of a channel the bot is in, newest first, at most 15 per call
 //    (Slack's cap for apps outside the Marketplace), honoring latest, oldest, inclusive and cursor, with has_more.
-//    In a team whose id contains RATELIMITED, the first call for each page answers 429 with Retry-After: 30.
+//    In a team whose id contains RATELIMITED, the first call for each page answers 429 with Retry-After: 30. In one
+//    containing REVOKED, the first page answers and every later call gets token_revoked (removed mid-import).
 // Bot tokens are `xoxb-fake-<team id>`; anything else gets invalid_auth.
 
 /** Configuration the QA Worker runs with (qa/video/wrangler.qa.jsonc) and the tests use. */
@@ -83,6 +84,7 @@ async function history(form: URLSearchParams, team: string, options: FakeSlackOp
   const cursor = form.get("cursor");
   const latest = Number(cursor ? atob(cursor) : (form.get("latest") ?? Infinity)), oldest = Number(form.get("oldest") ?? 0);
   const inclusive = form.get("inclusive") === "true" && !cursor;
+  if (team.includes("REVOKED") && !(await options.firstUse(`history ${team} ${channel.id}`))) return Response.json({ ok: false, error: "token_revoked" });
   if (team.includes("RATELIMITED") && (await options.firstUse(`history ${team} ${channel.id} ${latest}`)))
     return Response.json({ ok: false, error: "ratelimited" }, { status: 429, headers: { "retry-after": "30" } });
   const limit = Math.min(Number(form.get("limit") ?? 100) || 100, HISTORY_LIMIT);
