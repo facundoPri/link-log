@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { memo, type Ref } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cn } from "../lib/utils";
@@ -31,7 +31,7 @@ const components: Components = {
 };
 
 /** Extracted page content rendered as GitHub-flavored Markdown (library and Browser inspectors). */
-export function MarkdownView({ markdown, ref }: { markdown: string; ref?: Ref<HTMLDivElement> }) {
+export const MarkdownView = memo(function MarkdownView({ markdown, ref }: { markdown: string; ref?: Ref<HTMLDivElement> }) {
   return (
     <div ref={ref} className={markdownClasses}>
       <Markdown remarkPlugins={[remarkGfm]} components={components}>
@@ -39,4 +39,4 @@ export function MarkdownView({ markdown, ref }: { markdown: string; ref?: Ref<HT
       </Markdown>
     </div>
   );
-}
+});
