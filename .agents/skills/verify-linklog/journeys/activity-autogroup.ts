@@ -51,6 +51,8 @@ export default (async ({ page, api, step, check, shot, note }) => {
     ],
   };
 
+  await api.send("PUT", "/settings", { showCosts: true });
+
   await step("Run an Autogroup evaluation like the extension does, with a long group name and a tab without a title");
   const { batchId } = await api.send("POST", "/browser/evaluations", request);
   await check("API: every tab is evaluated", async () => {
@@ -91,8 +93,21 @@ export default (async ({ page, api, step, check, shot, note }) => {
     if (name !== "default") await check("a long group name is cut with an ellipsis", () => facts.chips.some((c) => c.truncated && c.ellipsis === "ellipsis"));
     await shot(`01-rows-${name}`);
 
-    await step(`At ${name} width: the tokens column lines up from row to row`);
     const jobsBox = sheet.locator('[data-slot="collapsible-content"]');
+    await step(`At ${name} width, costs on: nothing intrudes into the row padding, and the cost cell goes below 360px`);
+    const rows = await jobsBox.evaluate((box) => [...box.querySelectorAll(":scope > div > div")].map((r) => {
+      const rr = r.getBoundingClientRect();
+      const pad = parseFloat(getComputedStyle(r).paddingRight);
+      const inner = r.querySelector(":scope > div")!;
+      const over = [...inner.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > rr.right - pad + 0.5);
+      return { over: over.map((el) => el.textContent?.slice(0, 20)), pad };
+    }));
+    await note(`padding-${name}`, rows);
+    await check("no part of a row goes into its right padding", () => rows.length >= 3 && rows.every((r) => r.over.length === 0 && r.pad > 0));
+    const costs = await jobsBox.getByText(/^\$/).evaluateAll((els) => els.map((el) => getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0));
+    await check(name === "320" ? "at 320 px the cost cell is hidden" : "the cost cell is shown", () => costs.length >= 3 && costs.every((shown) => shown === (name !== "320")));
+
+    await step(`At ${name} width: the tokens column lines up from row to row`);
     const cells = await jobsBox.getByText(/ tok$/).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, align: getComputedStyle(el).textAlign, nums: getComputedStyle(el).fontVariantNumeric }; }));
     await note(`tokens-${name}`, cells);
     await check("every row's tokens cell has the same width and right edge, right-aligned with tabular digits", () =>

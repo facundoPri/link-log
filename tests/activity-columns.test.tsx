@@ -2,7 +2,7 @@
 // group chip's tooltip is bounded to the viewport.
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { JobUsage, USAGE_CELL } from "../src/components/ActivitySheet";
+import { COST_CELL_NARROW, JobUsage, statusCellWidth, USAGE_CELL } from "../src/components/ActivitySheet";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 
 const usage = { input_tokens: 900, output_tokens: 350, usd: 0.0012, model: "m", duration_ms: 1000 } as never;
@@ -25,4 +25,15 @@ test("a row without usage keeps the column's width with an empty spacer", () => 
   const html = render(<JobUsage usage={undefined} showCosts={false} />);
   expect(html).toContain(USAGE_CELL);
   expect(html).toContain("aria-hidden");
+});
+
+test("the cost cell is hidden in a sheet narrower than 360px, and the tooltip keeps the cost", () => {
+  const found = cells(render(<JobUsage usage={usage} showCosts />));
+  expect(found[1]!.cls).toContain(COST_CELL_NARROW);
+  expect(COST_CELL_NARROW).toBe("@max-[360px]:hidden");
+  expect(found[0]!.cls).not.toContain(COST_CELL_NARROW);
+});
+
+test("the status cell is 56px wide, enough for \"Cancelled\"", () => {
+  expect(statusCellWidth(false)).toBe("w-14");
 });

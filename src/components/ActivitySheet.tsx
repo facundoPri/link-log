@@ -160,6 +160,12 @@ function useActivityActions() {
 /** One cell of the tokens column: the same width in every row, so the numbers line up. */
 export const USAGE_CELL = "w-14 shrink-0 text-right";
 
+/** In a sheet narrower than 360px the cost cell goes (the row tooltip and the total keep the cost). */
+export const COST_CELL_NARROW = "@max-[360px]:hidden";
+
+/** The status cell's width: 56px holds "Cancelled" whole; with a verdict chip the cell is wider. */
+export const statusCellWidth = (withVerdict: boolean) => (withVerdict ? "w-[min(9rem,32%)]" : "w-14");
+
 /** A job's tokens (and cost, with costs on) in fixed-width cells; a job without usage keeps the same width. */
 export function JobUsage({ usage, showCosts }: { usage: Job["usage"] | undefined; showCosts: boolean }) {
   const cell = cn(USAGE_CELL, "text-2xs tabular text-muted-foreground");
@@ -168,7 +174,7 @@ export function JobUsage({ usage, showCosts }: { usage: Job["usage"] | undefined
   const cells = (
     <>
       <span className={cell}>{used}</span>
-      {showCosts && <span className={cell}>{cost}</span>}
+      {showCosts && <span className={cn(cell, COST_CELL_NARROW)}>{cost}</span>}
     </>
   );
   if (!usage)
@@ -183,7 +189,7 @@ export function JobUsage({ usage, showCosts }: { usage: Job["usage"] | undefined
         <span className="flex shrink-0 gap-1">{cells}</span>
       </TooltipTrigger>
       <TooltipContent side="left" sideOffset={4} collisionPadding={8} className="max-w-[calc(100vw-1rem)] break-words">
-        {[usage.model, usage.duration_ms ? duration(usage.duration_ms) : null].filter(Boolean).join(" · ")}
+        {[usage.model, usage.duration_ms ? duration(usage.duration_ms) : null, money(usage.usd, showCosts)].filter(Boolean).join(" · ")}
       </TooltipContent>
     </Tooltip>
   );
@@ -212,7 +218,7 @@ function BatchJobs({ batch }: { batch: Batch }) {
                 </span>
               </LabelTip>
               {hasUsage && <JobUsage usage={shownUsage(j)} showCosts={showCosts} />}
-              <span className={cn("flex shrink-0 items-center justify-end gap-1", lens ? "w-[min(9rem,32%)]" : "w-12")}>
+              <span className={cn("flex shrink-0 items-center justify-end gap-1", statusCellWidth(!!lens))}>
                 {answer && lens ? (
                   <span className="flex min-w-0 flex-1 justify-end">
                     <LensVerdict
@@ -343,7 +349,7 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
   );
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full sm:max-w-md">
+      <SheetContent side="right" className="@container w-full sm:max-w-md">
         <SheetHeader>
           <SheetTitle>Activity</SheetTitle>
           <SheetDescription>
