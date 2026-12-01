@@ -917,7 +917,7 @@ export function App({
   return (
     <TooltipProvider delayDuration={400}>
     <div
-      className="flex h-dvh overflow-hidden"
+      className="group/app flex h-dvh overflow-hidden"
       onDragEnter={(e) => {
         // Like paste: Browser's own dialogs (Autogroup review, Open links, confirms) keep what the user is doing.
         if (view === "browser" && overlayOpen()) return;
@@ -1157,7 +1157,7 @@ export function App({
       {showInspector && !narrow && (
         <aside
           ref={inspectorAside}
-          className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-2 duration-200"
+          className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-2 duration-200 group-has-[[data-dragging]]/app:transition-none"
           style={{ width: inspectorWidth }}
         >
           <div

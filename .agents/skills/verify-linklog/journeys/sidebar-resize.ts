@@ -403,6 +403,66 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await handle.dblclick();
   await check("Double-click on the rail expands to 216px", async () => (await width()) === 216);
 
+  await step("Link panel (FAC-578): it animates in, follows its own edge with no transition, and stays put while the sidebar is dragged");
+  await page.getByText("gone.qa.example").first().click();
+  const panelHandle = page.getByRole("separator", { name: "Resize inspector" });
+  const panel = panelHandle.locator("..");
+  const panelState = () =>
+    panel.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { left: Math.round(el.getBoundingClientRect().left), width: Math.round(el.getBoundingClientRect().width), transition: cs.transitionProperty, transitionMs: cs.transitionDuration, animation: cs.animationName, animationMs: cs.animationDuration };
+    });
+  await check("The panel is open", () => panelHandle.isVisible());
+  await check("Opening it animates in 200ms", async () => {
+    const p = await panel.evaluate((el) => ({ name: getComputedStyle(el).animationName, ms: getComputedStyle(el).animationDuration }));
+    return p.name !== "none" && p.ms === "0.2s";
+  });
+  await check("At rest its width keeps a 200ms transition", async () => (await panelState()).transitionMs === "0.2s" && (await panelState()).transition !== "none");
+  await check("The opening animation has finished", () => panel.evaluate((el) => el.getAnimations().every((a) => a.playState === "finished")));
+  {
+    const box = (await panelHandle.boundingBox())!;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + box.width / 2, y);
+    await page.mouse.down();
+    const lag: number[] = [];
+    for (const x of [940, 900, 860, 900, 930, 880]) {
+      await page.mouse.move(x, y);
+      // Two frames later the panel's edge must be at the pointer.
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      lag.push(Math.abs((await panelState()).left - x));
+    }
+    await note("panel-edge-lag-px", lag);
+    await check("Dragging its own edge turns the transition off", async () => (await panelState()).transition === "none");
+    await check("Its edge is within 1px of the pointer, frame after frame", async () => lag.every((d) => d <= 1));
+    await page.mouse.up();
+  }
+  await check("Released, the transition is back to 200ms", async () => (await panelState()).transitionMs === "0.2s" && (await panelState()).transition !== "none");
+  {
+    const before = await panelState();
+    const frames = page.evaluate(
+      () =>
+        new Promise<number[]>((resolve) => {
+          const panelEl = document.querySelectorAll("aside")[1]!;
+          const out: number[] = [];
+          const t0 = performance.now();
+          const tick = () => {
+            out.push(Math.round(panelEl.getBoundingClientRect().left));
+            if (performance.now() - t0 < 900) requestAnimationFrame(tick);
+            else resolve(out);
+          };
+          tick();
+        }),
+    );
+    await drag((await aside.boundingBox())!.x + 180);
+    await drag((await aside.boundingBox())!.x + 216);
+    const lefts = await frames;
+    await check("The panel does not move while the sidebar edge is dragged", async () => lefts.every((l) => l === before.left));
+  }
+  await check("The sidebar edge is dragged back to 216", async () => (await width()) === 216);
+  await page.getByRole("button", { name: "Close inspector" }).click();
+  await check("Closing the panel removes it", async () => (await panelHandle.count()) === 0);
+  await shot("14-link-panel-open");
+
   await step("Reload keeps both states");
   await drag((await aside.boundingBox())!.x + 184);
   await page.reload();
