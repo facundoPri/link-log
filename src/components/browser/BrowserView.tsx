@@ -4,6 +4,7 @@ import {
   ExternalLink,
   Globe,
   ListChecks,
+  Loader2,
   Lock,
   Moon,
   PanelLeft,
@@ -283,6 +284,12 @@ export function BrowserView({
             <span className="font-normal tabular text-muted-foreground">
               · {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
             </span>
+            {browser.refreshing && (
+              <span role="status" className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground">
+                <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />
+                Refreshing
+              </span>
+            )}
           </h1>
           <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden md:flex">
             {ws.groupFilter.map((g) => {

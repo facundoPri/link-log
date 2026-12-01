@@ -40,6 +40,13 @@ export type BrowserWorkspace = ReturnType<typeof useBrowserWorkspace>;
 
 export function useBrowserWorkspace(library: Library, inBrowser: boolean, loaded: boolean, startRun: StartRun) {
   const browser = useBrowser();
+  // Every entry into Browser catches the list up with Chrome; the list on screen stays until the answer lands.
+  const { refresh } = browser;
+  const wasInBrowser = useRef(inBrowser);
+  useEffect(() => {
+    if (inBrowser && !wasInBrowser.current) void refresh();
+    wasInBrowser.current = inBrowser;
+  }, [inBrowser, refresh]);
   const browserLenses = useMemo(() => library.lenses.filter((l) => l.scope === "browser"), [library.lenses]);
   const [activeIds, setActiveIds] = useState<string[]>(readActive);
   const [groupFilter, setGroupFilter] = useState<GroupFilter[]>([]);

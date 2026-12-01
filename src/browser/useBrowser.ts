@@ -32,6 +32,8 @@ export type BrowserState = ReturnType<typeof useBrowser>;
 const BRIDGE_READY_MS = 2500;
 /** The handshake can wake a suspended service worker. */
 const HELLO_TIMEOUT_MS = 5000;
+/** The quiet "Refreshing" sign stays at least this long. */
+const REFRESH_MIN_MS = 600;
 
 /**
  * Connection to the extension for this page's Chrome window. A lost connection
@@ -48,6 +50,7 @@ export function useBrowser() {
   const [catalog, setCatalog] = useState<BrowserCatalog | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [resultsVersion, setResultsVersion] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const snapshotRef = useRef<WindowSnapshot | null>(null);
   snapshotRef.current = snapshot;
   const connecting = useRef(false);
@@ -142,6 +145,23 @@ export function useBrowser() {
   const connectRef = useRef(connect);
   connectRef.current = connect;
 
+  /**
+   * Catches the list up with Chrome now (on entering Browser) while the current one stays on screen: a fresh
+   * snapshot when the handshake is live, otherwise the handshake again. It never clears the snapshot.
+   */
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      // Held for a beat, so a fast answer reads as a refresh and not as a flicker.
+      await Promise.all([
+        protocolMatched.current ? refreshSnapshot() : connectRef.current(),
+        new Promise((done) => setTimeout(done, REFRESH_MIN_MS)),
+      ]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshSnapshot]);
+
   useEffect(() => {
     const c = client.current!;
     const offEvents = c.onEvent((e) => {
@@ -172,7 +192,7 @@ export function useBrowser() {
     const visible = () => {
       if (document.visibilityState === "visible") {
         // Back to the foreground: reconcile anything the page missed.
-        if (snapshotRef.current) void refreshSnapshot();
+        if (snapshotRef.current && protocolMatched.current) void refreshSnapshot();
         else void connectRef.current();
       }
     };
@@ -203,6 +223,8 @@ export function useBrowser() {
     update: connection === "connected" ? extensionUpdate(installedVersion) : null,
     snapshot,
     stale: connection !== "connected",
+    refreshing,
+    refresh,
     catalog,
     setCatalog,
     refreshCatalog,
