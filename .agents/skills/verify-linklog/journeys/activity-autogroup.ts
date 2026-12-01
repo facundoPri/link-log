@@ -1,6 +1,8 @@
 // activity-autogroup (FAC-559): the rows of an Autogroup run in Activity stay inside their card, name the
 // group in words (never `p:<uuid>`), start with the tab's title or URL, and the token tooltip never covers
-// another row's title. Checked at the panel's default width and at 390 px.
+// another row's title. FAC-565/FAC-566: the group chip's tooltip stays inside the viewport and off the other
+// rows' titles, the tokens column has the same width and right edge in every row, and a title's tooltip opens
+// only when the title is cut off. Checked at 1280, 390 and 320 px.
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
 
@@ -63,7 +65,7 @@ export default (async ({ page, api, step, check, shot, note }) => {
   const row = (title: string) => sheet.getByText(title, { exact: true });
   const rect = (title: string) => row(title).evaluate((el): Rect => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
 
-  for (const [name, viewport] of [["default", { width: 1280, height: 820 }], ["390", { width: 390, height: 844 }]] as const) {
+  for (const [name, viewport] of [["default", { width: 1280, height: 820 }], ["390", { width: 390, height: 844 }], ["320", { width: 320, height: 640 }]] as const) {
     await step(`At ${name} width: open the run in Activity`);
     await page.setViewportSize(viewport);
     const activity = page.getByRole("button", { name: /^(Activity|Extracting)/ }).first();
@@ -85,8 +87,44 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await check("no row goes past the card's right edge", () => facts.outside.length === 0);
     await check("the panel has no horizontal scroll", () => facts.dialogOverflow <= 0 && facts.scrollers === 0);
     await check("every chip keeps its percentage inside itself", () => facts.chips.length === 3 && facts.chips.every((c) => c.percentInside && /^\d+%$/.test(c.percent ?? "")));
-    if (name === "390") await check("a long group name is cut with an ellipsis", () => facts.chips.some((c) => c.truncated && c.ellipsis === "ellipsis"));
+    if (name !== "default") await check("a long group name is cut with an ellipsis", () => facts.chips.some((c) => c.truncated && c.ellipsis === "ellipsis"));
     await shot(`01-rows-${name}`);
+
+    await step(`At ${name} width: the tokens column lines up from row to row`);
+    const cells = await sheet.getByText(/ tok$/).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, align: getComputedStyle(el).textAlign, nums: getComputedStyle(el).fontVariantNumeric }; }));
+    await note(`tokens-${name}`, cells);
+    await check("every row's tokens cell has the same width and right edge, right-aligned with tabular digits", () =>
+      cells.length >= 3 && cells.every((c) => Math.abs(c.width - cells[0]!.width) < 0.5 && Math.abs(c.right - cells[0]!.right) < 0.5 && ["right", "end"].includes(c.align) && c.nums.includes("tabular-nums")));
+
+    await step(`At ${name} width: the title's tooltip opens only when the title is cut off`);
+    const tip = page.locator('[data-slot="tooltip-content"]');
+    const cut = await Promise.all([LONG_TITLE, empty, "Short title"].map((t) => row(t).evaluate((el) => el.scrollWidth > el.clientWidth)));
+    await note(`cut-${name}`, cut);
+    await check("the long title is cut off at this width", () => cut[0] === true);
+    await check("the short title is not cut off", () => cut[2] === false);
+    await row(LONG_TITLE).hover();
+    await check("the cut-off title opens a tooltip with its full text", async () => (await tip.filter({ hasText: LONG_TITLE }).first().isVisible()));
+    await shot(`03-title-tip-${name}`);
+    await page.mouse.move(0, 0);
+    await check("the title tooltip closes", async () => (await tip.count()) === 0);
+    await row("Short title").hover();
+    await page.waitForTimeout(400);
+    await check("a title that fits opens no tooltip", async () => (await tip.count()) === 0);
+    await page.mouse.move(0, 0);
+
+    await step(`At ${name} width: the group chip's tooltip stays inside the viewport and off the other rows' titles`);
+    const chip = sheet.locator('[data-variant="secondary"]').nth(1);
+    await chip.hover();
+    await check("the chip tooltip opens", () => tip.first().isVisible());
+    const chipTip = await tip.first().boundingBox();
+    const titleRects = await Promise.all([LONG_TITLE, empty, "Short title"].map(rect));
+    const view = page.viewportSize()!;
+    await note(`chip-tooltip-${name}`, { chipTip, titleRects, view });
+    await check("the tooltip is inside the viewport", () => chipTip!.x >= 0 && chipTip!.y >= 0 && chipTip!.x + chipTip!.width <= view.width && chipTip!.y + chipTip!.height <= view.height);
+    await check("the tooltip covers no other row's title", () =>
+      titleRects.filter((_, i) => i !== 1).every((o) => chipTip!.x + chipTip!.width <= o.left || chipTip!.x >= o.right || chipTip!.y + chipTip!.height <= o.top || chipTip!.y >= o.bottom));
+    await shot(`04-chip-tooltip-${name}`);
+    await page.mouse.move(0, 0);
 
     await step(`At ${name} width: the token tooltip leaves the other rows' titles visible`);
     const tokens = sheet.getByText(/ tok$/);
