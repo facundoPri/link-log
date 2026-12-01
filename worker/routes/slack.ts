@@ -3,9 +3,11 @@
 //   GET /slack/callback                         → creates or updates the Slack connection, then /settings?slack=<result>
 //   GET /slack/connections                      → the user's Slack connections (never a token)
 //   GET|PUT /slack/connections/:team/:user/channels → the channels they can pick, and which ones count
+//   DELETE /slack/connections/:team/:user       → disconnects it; the workspace's last one also uninstalls the app
 // Without the Slack configuration every one of them answers 404.
 // The events route is public, signed by Slack instead (slackEventRoutes, mounted before the private API):
-//   POST /slack/events                          → saves the links of a message to its author's library
+//   POST /slack/events                          → saves the links of a message to its author's library, and
+//                                                  forgets a workspace Slack removed the app from
 import { Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { isLocalEnv } from "../config";
@@ -15,7 +17,8 @@ import { LIMITS, LimitError, chargeOrThrow } from "../limits";
 import { addLinks } from "../links";
 import { json } from "../store";
 import {
-  AUTHORIZE_URL, BOT_SCOPES, SlackApiError, countedMessage, exchangeCode, messageLinks, openToken, pickableChannels, sealToken, slackConfig, slackSigned,
+  AUTHORIZE_URL, BOT_SCOPES, SlackApiError, countedMessage, disconnectSlack, exchangeCode, forgetWorkspace, messageLinks, openToken, pickableChannels, sealToken,
+  slackConfig, slackSigned,
   type Channel, type MessageEvent,
 } from "../slack";
 
@@ -143,7 +146,30 @@ export const slackConnectRoutes = new Hono<AppEnv>()
       .run();
     if (!done.meta.changes) throw notFound("Slack connection");
     return json({ channels });
+  })
+  // `installedAt` is the one GET /slack/connections listed: it names the installation the user means, so a stale
+  // disconnect never removes (or uninstalls) a newer one. FAC-322 refetches the list on "already-disconnected".
+  // Someone else's connection answers "already-disconnected" too, never 404, so it can't reveal who is linked.
+  .delete("/slack/connections/:team/:user", async (c) => {
+    const slack = requireSlack(c);
+    const installedAt = c.get("body").installedAt;
+    if (typeof installedAt !== "number" || !Number.isSafeInteger(installedAt) || installedAt < 0)
+      throw badRequest("Send `installedAt`: the connection's installedAt from GET /api/slack/connections.");
+    const { team, user } = c.req.param();
+    const result = await disconnectSlack(c.env.DB, slack, c.get("config").secret, { teamId: team, slackUserId: user, userId: ownerOf(c), installedAt });
+    switch (result.status) {
+      case "unreadable":
+        throw new HttpError(409, "Linklog can no longer read this Slack connection. Add Linklog to Slack again, then disconnect.", "slack-reconnect");
+      case "failed":
+        log("slack_uninstall_failed", { error: result.error });
+        throw new HttpError(502, "Slack didn't confirm removing Linklog from the workspace. Try again.", "slack-unavailable");
+      default:
+        return json({ status: result.status });
+    }
   });
+
+/** A message, or one of the events that remove the app from a workspace. */
+type SlackEvent = MessageEvent & { tokens?: { oauth?: unknown; bot?: unknown } };
 
 /** Links saved from one message, as the upload API allows per request. */
 const MAX_MESSAGE_LINKS = 100;
@@ -163,7 +189,7 @@ export const slackEventRoutes = new Hono<AppEnv>().post("/slack/events", async (
     log("slack_event_rejected");
     return json({ error: "Invalid signature." }, 401);
   }
-  let envelope: { type?: unknown; challenge?: unknown; team_id?: unknown; event?: MessageEvent } | null;
+  let envelope: { type?: unknown; challenge?: unknown; team_id?: unknown; event_time?: unknown; event?: SlackEvent } | null;
   try {
     envelope = JSON.parse(new TextDecoder().decode(raw));
   } catch {
@@ -171,7 +197,15 @@ export const slackEventRoutes = new Hono<AppEnv>().post("/slack/events", async (
   }
   if (envelope?.type === "url_verification") return json({ challenge: envelope.challenge });
   const team = envelope?.team_id, event = envelope?.event;
-  if (envelope?.type !== "event_callback" || typeof team !== "string" || !event || !countedMessage(event, team)) return received();
+  if (envelope?.type !== "event_callback" || typeof team !== "string" || !event) return received();
+  // The app was removed from the workspace (Slack sends both, in any order). Only installations from before the
+  // end of the event's second go, so a delayed event leaves a newer one in place.
+  if (event.type === "app_uninstalled" || (event.type === "tokens_revoked" && Array.isArray(event.tokens?.bot) && event.tokens.bot.length)) {
+    const eventTime = envelope.event_time;
+    if (typeof eventTime === "number" && Number.isSafeInteger(eventTime)) log("slack_workspace_removed", { event: event.type, rows: String(await forgetWorkspace(c.env.DB, team, eventTime)) });
+    return received();
+  }
+  if (!countedMessage(event, team)) return received();
   const urls = messageLinks(typeof event.text === "string" ? event.text : "", MAX_MESSAGE_LINKS);
   if (!urls.length) return received();
 

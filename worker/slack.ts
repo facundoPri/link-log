@@ -22,9 +22,9 @@ export const AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";
 export const BOT_SCOPES = ["channels:history", "groups:history", "channels:read", "groups:read"];
 
 // Rotating BETTER_AUTH_SECRET makes every sealed token unreadable: those users add Linklog to Slack again.
-export const sealToken = (config: AppConfig, token: string) => symmetricEncrypt({ key: config.secret, data: token });
+export const sealToken = (config: Pick<AppConfig, "secret">, token: string) => symmetricEncrypt({ key: config.secret, data: token });
 /** The bot token, or null when it can't be decrypted (sealed under another secret, or corrupt). */
-export const openToken = (config: AppConfig, sealed: string) => symmetricDecrypt({ key: config.secret, data: sealed }).then((t) => t || null, () => null);
+export const openToken = (config: Pick<AppConfig, "secret">, sealed: string) => symmetricDecrypt({ key: config.secret, data: sealed }).then((t) => t || null, () => null);
 
 /** Slack answered `ok: false`, or could not be reached. `error` is Slack's error name, safe to log. */
 export class SlackApiError extends Error {
@@ -98,6 +98,80 @@ export async function pickableChannels(token: string, slackUserId: string): Prom
     .filter((c) => botIn.has(c.id))
     .map((c) => ({ id: c.id, name: c.name ?? c.id, isPrivate: !!c.is_private }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** What uninstalling the app needs: the app's credentials (from SlackConfig, or the operator's environment). */
+export type SlackApp = Pick<SlackConfig, "clientId" | "clientSecret">;
+
+/** Removes the app from the workspace whose bot token this is. Slack then sends app_uninstalled. */
+export async function uninstallApp(app: SlackApp, token: string) {
+  await slackCall("apps.uninstall", {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: app.clientId, client_secret: app.clientSecret }),
+  });
+}
+
+// Slack's answers for a token that no longer works: the app is already gone from that workspace.
+const ALREADY_REVOKED = new Set(["invalid_auth", "token_revoked", "account_inactive"]);
+
+/** One installation of one Slack connection, as its owner saw it: `installedAt` is the version. */
+export type ConnectionVersion = { teamId: string; slackUserId: string; userId: string; installedAt: number };
+
+export type Disconnect =
+  | { status: "disconnected" }
+  /**
+   * Nothing was deleted or uninstalled: that installation is gone, was re-installed since, or belongs to another
+   * Linklog user. The last case answers the same, so a caller can't tell whether a Slack identity is linked.
+   */
+  | { status: "already-disconnected" }
+  /** The workspace's last connection, and its bot token can't be decrypted: the app can't be uninstalled. */
+  | { status: "unreadable" }
+  /** The workspace's last connection, and Slack refused or didn't answer apps.uninstall. The row is kept. */
+  | { status: "failed"; error: string };
+
+/**
+ * Deletes one Slack connection. When it is its workspace's last one, the app is uninstalled from the workspace
+ * first, so Linklog stops receiving its messages. The last-connection check and the delete are one statement,
+ * versioned by installed_at, so two owners disconnecting a workspace's last two connections at once uninstall
+ * exactly once (D1 runs one statement at a time), and a re-install that lands meanwhile is kept.
+ */
+export async function disconnectSlack(db: D1Database, app: SlackApp, secret: string, c: ConnectionVersion): Promise<Disconnect> {
+  const key = [c.teamId, c.slackUserId, c.userId, c.installedAt];
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const shared = await db
+      .prepare(
+        `DELETE FROM slack_connections WHERE team_id=?1 AND slack_user_id=?2 AND user_id=?3 AND installed_at=?4
+           AND (SELECT count(*) FROM slack_connections WHERE team_id=?1) > 1`,
+      )
+      .bind(...key)
+      .run();
+    if (shared.meta.changes) return { status: "disconnected" };
+    const row = await db
+      .prepare("SELECT user_id,installed_at,bot_token,(SELECT count(*) FROM slack_connections WHERE team_id=?1) n FROM slack_connections WHERE team_id=?1 AND slack_user_id=?2")
+      .bind(c.teamId, c.slackUserId)
+      .first<{ user_id: string; installed_at: number; bot_token: string; n: number }>();
+    if (!row || row.user_id !== c.userId || row.installed_at !== c.installedAt) return { status: "already-disconnected" };
+    // Another connection appeared between the two statements: it is no longer the last one.
+    if (row.n > 1) continue;
+    const token = await openToken({ secret }, row.bot_token);
+    if (!token) return { status: "unreadable" };
+    try {
+      await uninstallApp(app, token);
+    } catch (error) {
+      if (!(error instanceof SlackApiError)) throw error;
+      if (!ALREADY_REVOKED.has(error.error)) return { status: "failed", error: error.error };
+    }
+    await db.prepare("DELETE FROM slack_connections WHERE team_id=? AND slack_user_id=? AND user_id=? AND installed_at=?").bind(...key).run();
+    return { status: "disconnected" };
+  }
+  throw new Error("Slack disconnect: the workspace's connections kept changing.");
+}
+
+/** Deletes a workspace's connections installed before the end of `eventTime`'s second (Slack's app_uninstalled). */
+export async function forgetWorkspace(db: D1Database, teamId: string, eventTime: number) {
+  const { meta } = await db.prepare("DELETE FROM slack_connections WHERE team_id=? AND installed_at<?").bind(teamId, (eventTime + 1) * 1000).run();
+  return meta.changes;
 }
 
 const enc = new TextEncoder();
