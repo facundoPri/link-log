@@ -29,7 +29,7 @@ export function showSlackOutcome(
 
 /** The ids to save after ticking or unticking `id`. Ids no longer in `listed` are dropped: the server refuses them. */
 export function nextSelection(selected: string[], listed: string[], id: string, on: boolean) {
-  const kept = new Set(selected.filter((s) => listed.includes(s)));
+  const kept = new Set(selected);
   if (on) kept.add(id);
   else kept.delete(id);
   return listed.filter((s) => kept.has(s));

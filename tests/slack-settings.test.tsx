@@ -2,7 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { saveSlackChannels } from "../src/api";
-import { ChannelPickerView, SlackSection, slackChannelsKey, slackConnectionsKey } from "../src/components/SettingsPage";
+import { ChannelPickerView, SettingsPage, SlackSection, slackChannelsKey, slackConnectionsKey } from "../src/components/SettingsPage";
 import { nextSelection, showSlackOutcome } from "../src/lib/slack-settings";
 import type { SlackChannel, SlackConnection } from "../src/types";
 
@@ -180,5 +180,17 @@ describe("?slack= outcomes", () => {
     expect(run("?slack=connected&x=1").replaced).toEqual(["/settings?x=1#x"]);
     expect(run("?slack=nonsense")).toEqual({ toasts: [], replaced: [] });
     expect(run("")).toEqual({ toasts: [], replaced: [] });
+  });
+});
+
+describe("Settings page", () => {
+  test("mounts the toaster itself: the library's is not on this page, so ?slack= toasts need one here", () => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('aria-label="Notifications');
+    expect(html).toContain('aria-label="Slack"');
   });
 });

@@ -17,6 +17,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Toaster } from "@/components/ui/sonner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -107,6 +108,7 @@ export function SettingsPage({ account, onSignOut, onBack }: { account: { email:
         <ApiKeys keys={keys.data ?? null} loadError={keys.data ? "" : (keys.error?.message ?? "")} monthly={usage.data ? Object.fromEntries(usage.data.month.apiKeys.map((k) => [k.id, k.links])) : null} />
         <SlackSection />
       </div>
+      <Toaster position="bottom-right" />
     </div>
   );
 }
@@ -506,6 +508,7 @@ export function ChannelPickerView({
   onToggle: (id: string, on: boolean) => void;
   onRetry: () => void;
 }) {
+  const ticked = new Set(selected);
   return (
     <div className="flex flex-col gap-2">
       {error ? (
@@ -531,7 +534,7 @@ export function ChannelPickerView({
             const id = `slack-channel-${workspace}-${channel.id}`;
             return (
               <li key={channel.id} className="flex items-center gap-2">
-                <Checkbox id={id} checked={selected.includes(channel.id)} disabled={saving} onCheckedChange={(on) => onToggle(channel.id, on === true)} />
+                <Checkbox id={id} checked={ticked.has(channel.id)} disabled={saving} onCheckedChange={(on) => onToggle(channel.id, on === true)} />
                 <Label htmlFor={id} className="font-normal">
                   {channel.isPrivate ? <Lock className="size-3 text-muted-foreground" aria-label="Private" /> : "#"}
                   {channel.name}
