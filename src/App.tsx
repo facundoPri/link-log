@@ -31,6 +31,7 @@ import { BATCH_WORDS, cancelledNote, deleteInChunks, deleteLink as deleteOneLink
 import { actionStates, BULK_ACTIONS, lacksContent, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
+import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, storedInspectorWidth } from "./lib/inspector-width";
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { batchJobsOptions, useRunningJobs } from "./entities";
@@ -139,12 +140,8 @@ export function App({
     const saved = new Set(library.links.flatMap((link) => [link.original_url, link.url]));
     return pendingUrls.filter((url) => !saved.has(url));
   }, [pendingUrls, library.links]);
-  const inspectorW = useRef(400);
-  const [inspectorWidth, setInspectorWidth] = useState(() => {
-    const v = Number(localStorage.getItem("linklog.inspector"));
-    inspectorW.current = v >= 320 && v <= 720 ? v : 400;
-    return inspectorW.current;
-  });
+  const inspectorAside = useRef<HTMLElement>(null);
+  const [inspectorWidth, setInspectorWidth] = useState(() => storedInspectorWidth(localStorage.getItem("linklog.inspector")));
   const search = useRef<HTMLInputElement>(null);
   // Batches started from the selection surface; the ones that settle with failures get a results card.
   const selectionBatches = useRef(new Set<string>());
@@ -1073,6 +1070,7 @@ export function App({
       </main>
       {showInspector && !narrow && (
         <aside
+          ref={inspectorAside}
           className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-2 duration-200"
           style={{ width: inspectorWidth }}
         >
@@ -1082,35 +1080,44 @@ export function App({
             aria-label="Resize inspector"
             className="absolute inset-y-0 -left-1 z-20 w-1.5 cursor-col-resize hover:bg-brand/40 active:bg-brand/60"
             onDoubleClick={() => {
-              inspectorW.current = 400;
-              setInspectorWidth(400);
-              localStorage.setItem("linklog.inspector", "400");
+              setInspectorWidth(DEFAULT_INSPECTOR_WIDTH);
+              localStorage.setItem("linklog.inspector", String(DEFAULT_INSPECTOR_WIDTH));
             }}
             onPointerDown={(e) => {
               e.preventDefault();
               const handle = e.currentTarget;
+              const aside = inspectorAside.current;
+              if (!aside) return;
               handle.setPointerCapture(e.pointerId);
               document.body.style.cursor = "col-resize";
               document.body.style.userSelect = "none";
-              const move = (ev: PointerEvent) => {
-                const w = Math.min(
-                  Math.max(window.innerWidth - ev.clientX, 320),
-                  Math.min(720, window.innerWidth * 0.6),
-                );
-                inspectorW.current = w;
-                setInspectorWidth(w);
+              // The drag writes the width straight to the DOM, once per frame; React hears about it only when the drag ends.
+              let width = aside.getBoundingClientRect().width;
+              let frame = 0;
+              const paint = () => {
+                frame = 0;
+                aside.style.width = `${width}px`;
               };
-              const up = () => {
+              const move = (ev: PointerEvent) => {
+                width = clampInspectorWidth(ev.clientX, window.innerWidth);
+                if (!frame) frame = requestAnimationFrame(paint);
+              };
+              const end = () => {
                 handle.removeEventListener("pointermove", move);
+                handle.removeEventListener("pointerup", end);
+                handle.removeEventListener("pointercancel", end);
+                handle.removeEventListener("lostpointercapture", end);
+                if (frame) cancelAnimationFrame(frame);
                 document.body.style.cursor = "";
                 document.body.style.userSelect = "";
-                localStorage.setItem(
-                  "linklog.inspector",
-                  String(inspectorW.current),
-                );
+                aside.style.width = `${width}px`;
+                setInspectorWidth(width);
+                localStorage.setItem("linklog.inspector", String(width));
               };
               handle.addEventListener("pointermove", move);
-              handle.addEventListener("pointerup", up, { once: true });
+              handle.addEventListener("pointerup", end);
+              handle.addEventListener("pointercancel", end);
+              handle.addEventListener("lostpointercapture", end);
             }}
           />
           {inspector}
