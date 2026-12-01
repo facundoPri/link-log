@@ -162,7 +162,7 @@ describe("importing a channel", () => {
     }
     // The library shows them in Slack's order: newest message first.
     expect(saved.map((l) => l.last_saved_at)).toEqual([...saved.map((l) => l.last_saved_at)].sort().reverse());
-    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length, checkpoint: FAKE_HISTORY.C0READ1![0]!.ts });
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN_URLS.length, checkpoint: FAKE_HISTORY.C0READ1![0]!.ts });
   });
 
   test("a URL posted three times keeps its oldest posting as created_at and its newest as last_saved_at", async () => {
@@ -235,7 +235,7 @@ describe("restarts", () => {
     expect(new Set(run.ran).size).toBe(run.ran.length);
     expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
     expect(counter(`links:${A.userId}`)).toBe(22);
-    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length });
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN_URLS.length });
   });
 
   test("a new instance resumes from the checkpoint: it reads only messages older than it", async () => {
@@ -261,7 +261,7 @@ describe("restarts", () => {
     await importChannel(env, params, engine().step);
     expect(row()).toMatchObject({ status: "running", instance_id: "run1-1" });
     for (let i = 0; i < created.length; i++) await importChannel(env, created[i]!.params, engine().step, { stepBudget: 10 });
-    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length });
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN_URLS.length });
     expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
   });
 });
@@ -273,7 +273,7 @@ describe("quotas", () => {
     await importChannel(env, startRow(), run.step);
     expect(run.sleeps.filter(([name]) => name.startsWith("quota"))).toHaveLength(1);
     expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
-    expect(row()).toMatchObject({ status: "done", links_found: OWN.length });
+    expect(row()).toMatchObject({ status: "done", links_found: OWN_URLS.length });
   });
 
   test("a spent writes quota waits for the next minute; each message charges 1 write", async () => {
@@ -429,7 +429,7 @@ describe("Cancel", () => {
     historyCalls = [];
     await importChannel(env, created.at(-1)!.params, engine().step);
     expect(historyCalls[0]!.get("latest")).toBe(checkpoint!);
-    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length });
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN_URLS.length });
     expect(savedUrls()).toEqual([...OWN_URLS].sort());
     expect(counter(`links:${A.userId}`)).toBe(OWN_URLS.length);
     expect(counter(`writes:${A.userId}`)).toBe(KEPT.length + 2);
@@ -548,7 +548,46 @@ describe("the QA fake", () => {
 describe("retried steps", () => {
   test("a step retried after its writes landed counts its messages and links once", async () => {
     await importChannel(env, startRow(), engine({ retried: (name) => name.startsWith("add-") || name.startsWith("page-") }).step);
-    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length, checkpoint: FAKE_HISTORY.C0READ1![0]!.ts });
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN_URLS.length, checkpoint: FAKE_HISTORY.C0READ1![0]!.ts });
     expect(savedUrls()).toEqual([...OWN_URLS].sort());
+  });
+});
+
+describe("linksFound", () => {
+  test("counts the Links the import added, not Duplicates or a URL posted again", async () => {
+    expect((await call("/api/links", { body: { url: article("first") }, cookie: A.cookie })).status).toBe(201);
+    await importChannel(env, startRow(), engine().step);
+    expect(row()).toMatchObject({ status: "done", links_found: OWN_URLS.length - 1 });
+  });
+});
+
+describe("GET /api/slack/connections/:team/:user/imports", () => {
+  const read = (who: User, team = TEAM, user = A_SLACK) => call(`/api/slack/connections/${team}/${user}/imports`, { cookie: who.cookie });
+
+  test("lists the connection's imports with their progress and reason", async () => {
+    startRow();
+    db.sqlite.query("UPDATE slack_imports SET messages_read=15,links_found=12").run();
+    const now = new Date().toISOString();
+    db.sqlite
+      .query("INSERT INTO slack_imports(team_id,slack_user_id,channel_id,user_id,status,reason,instance_id,started_at,updated_at) VALUES(?,?,?,?,'failed','Slack can''t find this channel anymore.','x-0',?,?)")
+      .run(TEAM, A_SLACK, "G0PRIV1", A.userId, now, now);
+    const res = await read(A);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { imports: unknown[] }).imports).toEqual([
+      { channelId: CHANNEL, status: "running", reason: null, messagesRead: 15, linksFound: 12 },
+      { channelId: "G0PRIV1", status: "failed", reason: "Slack can't find this channel anymore.", messagesRead: 0, linksFound: 0 },
+    ]);
+  });
+
+  test("a connection without imports lists none; someone else's answers 404", async () => {
+    const res = await read(A);
+    expect(((await res.json()) as { imports: unknown[] }).imports).toEqual([]);
+    expect((await read(B)).status).toBe(404);
+  });
+
+  test("works when the bot token can't be read: progress never needs Slack", async () => {
+    startRow();
+    db.sqlite.query("UPDATE slack_connections SET bot_token='sealed-with-another-secret'").run();
+    expect((await read(A)).status).toBe(200);
   });
 });

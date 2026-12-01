@@ -154,7 +154,8 @@ async function runImport(env: Env, params: SlackImportParams, step: WorkflowStep
               source: { source: "slack", teamId, teamName: row.team_name, channelId },
               savedAt: tsMillis(message.ts),
             });
-            const saved = results.filter((r) => "id" in r).length;
+            // New Links only: a Duplicate, or a URL this import saved from a newer message, was already counted or saved.
+            const saved = results.filter((r) => "created" in r && r.created).length;
             await progress(message.ts, unrecorded, saved);
             return { saved };
           } catch (error) {
