@@ -109,7 +109,7 @@ export function renderComment(root: string, criteria: Criterion[], items: Map<st
     const shown = c.evidence.map((name) => {
       const item = items.get(name)!;
       const video = item.convertFrom ? `\n_Full-quality video, kept locally: \`${relative(root, join(root, ".publish", `${basename(item.file, ".gif")}.mp4`))}\` in ${basename(root)}_` : "";
-      return markdown(item.file) + video;
+      return markdown(item.file) + (video ? `\n${video}` : "");
     });
     return [`### ${i + 1}. ${c.criterion}: ${RESULTS[c.result]}`, c.note ?? "", ...shown].filter(Boolean).join("\n\n");
   });

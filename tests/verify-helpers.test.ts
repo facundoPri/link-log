@@ -73,9 +73,13 @@ const fakeCtx = (page: ReturnType<typeof fakePage>): never => ({
   page: page as never,
   async check(name: string, fn: () => unknown) {
     page.events.push(`check ${name}`);
-    const v = await fn();
-    if (!v) throw new Error(`${name}: still false`);
-    return v;
+    try {
+      const v = await fn();
+      if (v) return v;
+      throw new Error("still false");
+    } catch (e) {
+      throw new Error(`${name}: ${(e as Error).message}`); // as the real check reports a failure
+    }
   },
   async shot(name: string) {
     page.events.push(`shot ${name}`);
@@ -108,7 +112,7 @@ describe("widthSweep", () => {
 
   test("a page wider than the viewport fails the check and keeps the measurement with the offenders", async () => {
     const page = fakePage({ overflow: (w) => (w === 320 ? { viewport: 320, scrollWidth: 412, offenders: ['div[aria-label="Selected link actions"]'] } : { viewport: w, scrollWidth: w, offenders: [] }) });
-    await expect(widthSweep(fakeCtx(page), "library")).rejects.toThrow(/no horizontal overflow at 320px/);
+    await expect(widthSweep(fakeCtx(page), "library")).rejects.toThrow(/no horizontal overflow at 320px: the document is 412px wide in a 320px viewport; reaching past the edge: div\[aria-label="Selected link actions"\]/);
     const noted = page.events.find((e) => e.startsWith("note library-320-overflow"));
     expect(noted).toContain("412");
     expect(noted).toContain("Selected link actions");

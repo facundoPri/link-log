@@ -79,7 +79,15 @@ export async function widthSweep(ctx: SweepContext, name: string, opts: { widths
       const fits = m.scrollWidth <= m.viewport + 1;
       if (!fits) await ctx.note(`${name}-${width}-overflow`, m);
       await ctx.shot(`${name}-${width}`);
-      await ctx.check(`${name}: no horizontal overflow at ${width}px`, () => fits);
+      await ctx.check(
+        `${name}: no horizontal overflow at ${width}px`,
+        () => {
+          // The message is what the journey report and the CI log show.
+          if (!fits) throw new Error(`the document is ${m.scrollWidth}px wide in a ${m.viewport}px viewport${m.offenders.length ? `; reaching past the edge: ${m.offenders.join(", ")}` : ""}`);
+          return true;
+        },
+        { timeout: 500 }, // measured and settled already: do not poll for 15 s
+      );
     }
   } finally {
     if (before) await page.setViewportSize(before);
