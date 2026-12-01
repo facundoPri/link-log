@@ -6,9 +6,14 @@
 //   bun .agents/skills/verify-linklog/scripts/verify.ts run <journey.ts> [--run DIR] [--headed]
 //   bun .agents/skills/verify-linklog/scripts/verify.ts down [--run DIR]
 // Runs live in .cache/verify-linklog/<run>/; `down` deletes the instance state and keeps evidence/ and logs/.
+// Heavy-run slots (FAC-572): `up` runs under a lease (LINKLOG_SLOT, <root>/.cache/slot, else a free slot taken as an `auto`
+// lease; exit 75 when none is free), takes its ports from it and gives `serve` the LINKLOG_SLOT marker. `run` and `doctor`
+// mark the lease as seen; `down` releases an `auto` lease. With CI set none of this applies.
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
+import { slotPorts } from "../../../../scripts/ports";
+import { EXIT_BUSY, assertPortsFree, attach, find, release, requireLease, SlotBusy, startTime, touch } from "../../../../scripts/slots";
 
 const ROOT = resolve(realpathSync(import.meta.dir), "../../../..");
 const BASE = resolve(ROOT, ".cache/verify-linklog");
@@ -19,6 +24,8 @@ const SOURCES = ["src", "worker", "migrations", "qa/video", "scripts"];
 type Account = { label: string; email: string; password: string; cookie: string };
 export type Session = {
   pid: number;
+  /** `serve`'s start time: a recorded pid that now has another start time was reused by an unrelated process. */
+  pidStarted?: string;
   runDir: string;
   ui: string;
   api: string;
@@ -102,6 +109,32 @@ export function loadSession(runDir = runDirArg()): Session {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+const slotOf = (runDir: string) => {
+  try {
+    return readFileSync(join(runDir, "slot"), "utf8").trim() || null;
+  } catch {
+    return null;
+  }
+};
+/** Marks the run's lease as seen, so a coordinator's lease with no live process is not reaped while its worker is busy. */
+function touchLease(runDir: string) {
+  const id = slotOf(runDir);
+  if (!id) return;
+  try {
+    touch(id);
+  } catch {} // already ended: the run goes on, and the next `up` takes a fresh lease
+}
+/** The run dir of a live instance on this lease, if any. */
+function instanceOn(id: string) {
+  if (!existsSync(BASE)) return null;
+  for (const name of readdirSync(BASE)) {
+    const dir = join(BASE, name);
+    if (slotOf(dir) !== id || !existsSync(join(dir, "session.json"))) continue;
+    if (alive(loadSession(dir).pid)) return dir;
+  }
+  return null;
+}
+
 function newestSource(since: number) {
   let newest: { path: string; mtime: number } | null = null;
   const walk = (dir: string) => {
@@ -117,44 +150,62 @@ function newestSource(since: number) {
   return newest as { path: string; mtime: number } | null;
 }
 
-/** Parent side of `up`: picks ports, starts `serve` detached, returns once the instance is usable. */
+/** Parent side of `up`: takes a lease, picks ports, starts `serve` detached, returns once the instance is usable. */
 async function up() {
-  let ui = Number(opt("--ui-port")) || 0;
-  let api = Number(opt("--api-port")) || 0;
-  if (!ui || !api) {
-    // Wrangler also takes api + 1000 for its inspector.
-    for (let k = 0; k < 20 && !ui; k++) {
-      const [u, a] = [3400 + k * 10, 9100 + k * 10];
-      if (!(await portBusy(u)) && !(await portBusy(a)) && !(await portBusy(a + 1000))) [ui, api] = [u, a];
+  const guard = requireLease("verify", { root: ROOT });
+  const lease = guard?.lease;
+  const giveUp = () => (guard?.owned ? release(lease!.id) : undefined);
+  try {
+    const running = lease && instanceOn(lease.id);
+    if (running) throw new Error(`Lease ${lease.id} already runs an instance (${rel(running)}). Run \`down\` first.`);
+    let ui = Number(opt("--ui-port")) || 0;
+    let api = Number(opt("--api-port")) || 0;
+    if (lease && (!ui || !api)) {
+      ({ ui, api } = slotPorts(lease.index ?? 0).verify); // the lease owns this block (wrangler also takes api + 1000)
+    } else if (!ui || !api) {
+      for (let k = 0; k < 20 && !ui; k++) {
+        const [u, a] = [3400 + k * 10, 9100 + k * 10];
+        if (!(await portBusy(u)) && !(await portBusy(a)) && !(await portBusy(a + 1000))) [ui, api] = [u, a];
+      }
+      if (!ui) throw new Error("No free port pair between 3400/9100 and 3590/9290. Pass --ui-port and --api-port.");
     }
-    if (!ui) throw new Error("No free port pair between 3400/9100 and 3590/9290. Pass --ui-port and --api-port.");
-  }
-  const runDir = join(BASE, `${stamp()}-${ui}`);
-  mkdirSync(join(runDir, "logs"), { recursive: true });
-  const log = openSync(join(runDir, "logs/verify.log"), "a");
-  const child = spawn(process.execPath, [import.meta.path, "serve", "--run", runDir, "--ui-port", String(ui), "--api-port", String(api), ...args.filter((a, i) => a === "--fast-retries" || a === "--var" || args[i - 1] === "--var")], {
-    cwd: ROOT,
-    detached: true,
-    stdio: ["ignore", log, log],
-  });
-  child.unref();
-  let exited: number | null = null;
-  child.on("exit", (code) => (exited = code ?? 1));
-  const deadline = Date.now() + 180_000;
-  while (Date.now() < deadline) {
-    if (existsSync(join(runDir, "session.json"))) {
-      const s = loadSession(runDir);
-      writeFileSync(POINTER, rel(runDir));
-      console.log(`READY ${s.ui}\nrun: ${rel(runDir)}\naccounts: ${s.accounts.map((a) => a.email).join(", ")}\nlogs: ${rel(join(runDir, "logs"))}`);
-      process.exit(0);
+    if (lease) assertPortsFree([ui, api, api + 1000]); // before any run dir or process exists
+    const runDir = join(BASE, `${stamp()}-${ui}`);
+    mkdirSync(join(runDir, "logs"), { recursive: true });
+    if (lease) writeFileSync(join(runDir, "slot"), lease.id);
+    const log = openSync(join(runDir, "logs/verify.log"), "a");
+    const serveScript = process.env.LINKLOG_VERIFY_SERVE || import.meta.path; // the override is for tests
+    const child = spawn(process.execPath, [serveScript, "serve", "--run", runDir, "--ui-port", String(ui), "--api-port", String(api), ...args.filter((a, i) => a === "--fast-retries" || a === "--var" || args[i - 1] === "--var")], {
+      cwd: ROOT,
+      detached: true,
+      // The marker is how cleanup finds every process of this lease, orphans included.
+      env: lease ? { ...process.env, LINKLOG_SLOT: lease.id } : process.env,
+      stdio: ["ignore", log, log],
+    });
+    child.unref();
+    let exited: number | null = null;
+    child.on("exit", (code) => (exited = code ?? 1));
+    if (lease) attach(lease.id, [child.pid!], ROOT);
+    const deadline = Date.now() + 180_000;
+    while (Date.now() < deadline) {
+      if (existsSync(join(runDir, "session.json"))) {
+        const s = loadSession(runDir);
+        writeFileSync(POINTER, rel(runDir));
+        console.log(`READY ${s.ui}\nrun: ${rel(runDir)}\naccounts: ${s.accounts.map((a) => a.email).join(", ")}\nlogs: ${rel(join(runDir, "logs"))}${lease ? `\nslot: ${lease.id}${lease.forced ? " (forced)" : ""}` : ""}`);
+        process.exit(0);
+      }
+      if (exited !== null) break;
+      await Bun.sleep(300);
     }
-    if (exited !== null) break;
-    await Bun.sleep(300);
+    const tail = readFileSync(join(runDir, "logs/verify.log"), "utf8").split("\n").slice(-25).join("\n");
+    console.error(`The instance did not become ready${exited !== null ? ` (serve exited ${exited})` : " within 180 s"}.\n${tail}\nMore: ${rel(join(runDir, "logs"))}`);
+    await stopGroup(child.pid!);
+    giveUp();
+    process.exit(1);
+  } catch (e) {
+    giveUp();
+    throw e;
   }
-  const tail = readFileSync(join(runDir, "logs/verify.log"), "utf8").split("\n").slice(-25).join("\n");
-  console.error(`The instance did not become ready${exited !== null ? ` (serve exited ${exited})` : " within 180 s"}.\n${tail}\nMore: ${rel(join(runDir, "logs"))}`);
-  await stopGroup(child.pid!);
-  process.exit(1);
 }
 
 /** Child side of `up`: owns the stack until SIGTERM, or until the stack or the run dir disappears. */
@@ -197,6 +248,7 @@ async function serve() {
     if (library.status !== 200) throw new Error(`GET /api/library as ${accounts[0]!.email} → ${library.status}`);
     const session: Session = {
       pid: process.pid,
+      pidStarted: startTime(process.pid) ?? undefined,
       runDir,
       ui: env.ui,
       api: env.api,
@@ -239,6 +291,7 @@ async function doctor() {
     console.log(`✗ session      ${(e as Error).message}`);
     process.exit(1);
   }
+  touchLease(runDir);
   rows.push([alive(s.pid), "process", `serve pid ${s.pid} ${alive(s.pid) ? "alive" : "is gone"}`]);
   const [uiPort, apiPort] = [Number(new URL(s.ui).port), Number(new URL(s.api).port)];
   const ours = await groupPids(s.pid);
@@ -268,29 +321,38 @@ async function doctor() {
 
 async function down() {
   const runDir = runDirArg();
+  const slot = slotOf(runDir);
   if (existsSync(join(runDir, "session.json"))) {
     const s = loadSession(runDir);
-    // SIGTERM lets serve stop the stack its own way first; the group sweep catches anything that outlived it.
-    if (alive(s.pid)) {
-      process.kill(s.pid, "SIGTERM");
-      for (let i = 0; i < 100 && alive(s.pid); i++) await Bun.sleep(200);
+    // A pid that is alive with another start time was reused by an unrelated process: leave it, and its group, alone.
+    const reused = alive(s.pid) && !!s.pidStarted && startTime(s.pid) !== s.pidStarted;
+    if (!reused) {
+      // SIGTERM lets serve stop the stack its own way first; the group sweep catches anything that outlived it.
+      if (alive(s.pid)) {
+        process.kill(s.pid, "SIGTERM");
+        for (let i = 0; i < 100 && alive(s.pid); i++) await Bun.sleep(200);
+      }
+      await stopGroup(s.pid);
+      const ports = [Number(new URL(s.ui).port), Number(new URL(s.api).port)];
+      const left = (await Promise.all(ports.map(listenerPids))).flat();
+      if (left.length) console.error(`Still listening on ${ports.join("/")}: pids ${left.join(", ")} (outside this run's process group; left alone).`);
     }
-    await stopGroup(s.pid);
-    const ports = [Number(new URL(s.ui).port), Number(new URL(s.api).port)];
-    const left = (await Promise.all(ports.map(listenerPids))).flat();
-    if (left.length) console.error(`Still listening on ${ports.join("/")}: pids ${left.join(", ")} (outside this run's process group; left alone).`);
   }
   // Instance state holds live session tokens and sign-in links; evidence and logs stay.
   for (const name of readdirSync(runDir)) if (!["evidence", "logs"].includes(name)) rmSync(join(runDir, name), { recursive: true, force: true });
   if (existsSync(POINTER) && resolve(ROOT, readFileSync(POINTER, "utf8").trim()) === runDir) rmSync(POINTER);
   const evidence = join(runDir, "evidence");
   console.log(`Down. Kept: ${rel(join(runDir, "logs"))}${existsSync(evidence) ? `, ${rel(evidence)} (${readdirSync(evidence).length} journey runs)` : ""}`);
+  // An `auto` lease belongs to this run and ends with it; a coordinator's lease is theirs to release. Releasing the
+  // lease runs `down` for its other runs, so the slots cleanup (which calls this) must not release again.
+  if (slot && !process.env.LINKLOG_SLOT_CLEANUP && find(slot)?.auto) release(slot);
 }
 
 async function run() {
   const file = args[1];
   if (!file || !existsSync(resolve(file))) throw new Error("Usage: verify.ts run <journey.ts> [--run DIR] [--headed]");
   const s = loadSession();
+  touchLease(s.runDir);
   const stale = newestSource(s.startedAt);
   if (stale) throw new Error(`${rel(stale.path)} changed after launch; the instance runs older code. Run down, then up.`);
   const { runJourney } = await import("./journey");
@@ -309,6 +371,10 @@ if (import.meta.main) {
     process.exit(2);
   }
   await command().catch((e) => {
+    if (e instanceof SlotBusy) {
+      console.error((e as Error).message); // the message says not to wait or retry
+      process.exit(EXIT_BUSY);
+    }
     console.error(`✗ ${(e as Error).message}`);
     process.exit(1);
   });

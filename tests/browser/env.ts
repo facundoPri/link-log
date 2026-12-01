@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium, type BrowserContext, type Worker } from "playwright-core";
+import { headed } from "../../scripts/headed";
 
 export const ROOT = resolve(import.meta.dir, "../..");
 export const OUT = resolve(ROOT, ".cache/browser-test");
@@ -175,7 +176,7 @@ export async function launch(name: string, extension = true, consent = true): Pr
   await rm(dir, { recursive: true, force: true });
   const context = await chromium.launchPersistentContext(dir, {
     executablePath: EXE,
-    headless: process.env.HEADED ? false : true,
+    headless: !headed(process.env.HEADED),
     viewport: { width: 1280, height: 820 },
     args: extension ? [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`] : [],
   });

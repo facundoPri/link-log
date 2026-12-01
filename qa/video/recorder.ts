@@ -4,6 +4,7 @@
 import { mkdir, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
+import { headed } from "../../scripts/headed";
 import { BAR_HEIGHT, overlayScript, type OverlayState } from "./overlay";
 import { fixtureUrl, type FixtureName } from "./fixtures";
 import type { EnvOptions } from "./env";
@@ -123,7 +124,7 @@ const locate = (page: Page, t: Target) => (typeof t === "string" ? page.locator(
 const short = (e: unknown) => String((e as Error)?.message ?? e).split("\n").filter((l) => l.trim()).slice(0, 2).join(" ").slice(0, 300);
 
 export async function launchBrowser(): Promise<Browser> {
-  return chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !process.env.HEADED });
+  return chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed(process.env.HEADED) });
 }
 
 /** Records one scenario. Never throws: the outcome is in the result (and the manifest). */
