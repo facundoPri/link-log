@@ -689,7 +689,11 @@ try {
     const oldInstance = await inSw(ctx, async () => (await chrome.storage.session.get("instances")).instances as Record<string, any>, 0);
     await inSw(ctx, async (id: number) => chrome.tabs.remove(id), t.id!);
     const [newId] = await createTabs(ctx, W1, [t.url!]);
-    const inst = await inSw(ctx, async () => (await chrome.storage.session.get("instances")).instances as Record<string, any>, 0);
+    // The background applies tab events one at a time (FAC-414), so the new tab's instance appears a moment later.
+    const inst = await waitFor("the new tab's instance", async () => {
+      const all = await inSw(ctx, async () => (await chrome.storage.session.get("instances")).instances as Record<string, any>, 0);
+      return all[String(newId)] ? all : null;
+    });
     assert(before === 1, "row missing");
     assert(inst[String(newId)].tabInstanceId !== oldInstance[String(t.id)].tabInstanceId, "instance reused");
     await settle(ctx, lensA.id, 28);
