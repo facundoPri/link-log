@@ -188,7 +188,7 @@ export function JobUsage({ usage, showCosts }: { usage: Job["usage"] | undefined
       <TooltipTrigger asChild>
         <span className="flex shrink-0 gap-1">{cells}</span>
       </TooltipTrigger>
-      <TooltipContent side="left" sideOffset={4} collisionPadding={8} className="max-w-[calc(100vw-1rem)] break-words">
+      <TooltipContent side="bottom" align="end" sideOffset={4} className="break-words">
         {[usage.model, usage.duration_ms ? duration(usage.duration_ms) : null, money(usage.usd, showCosts)].filter(Boolean).join(" · ")}
       </TooltipContent>
     </Tooltip>
