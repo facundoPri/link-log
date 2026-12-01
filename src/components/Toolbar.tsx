@@ -156,7 +156,7 @@ export function Toolbar({
             onCheckedChange={onToggleAll}
           />
         )}
-        <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">
+        <h1 className="flex min-w-7 items-center gap-2 text-sm font-medium">
           {/* The name gives way first (and hides under 360px); the count never clips. */}
           <span className="truncate max-[359px]:hidden">
             {lens
@@ -182,7 +182,7 @@ export function Toolbar({
               placeholder="Search"
               value={query}
               onChange={(e) => onQuery(e.target.value)}
-              className="h-8 w-32 min-w-24 pl-8 pr-7 @2xl:w-56"
+              className="h-8 w-32 min-w-24 max-[359px]:min-w-20 pl-8 pr-7 @2xl:w-56"
             />
             {query ? (
               <button

@@ -280,7 +280,7 @@ export function BrowserView({
               onCheckedChange={() => pickMany(visible.map((t) => t.tabInstanceId), !allPicked)}
             />
           )}
-          <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">
+          <h1 className="flex min-w-14 items-center gap-2 text-sm font-medium">
             {/* The name gives way first (and hides under 360px); the count never clips. */}
             <span className="truncate max-[359px]:hidden">Browser</span>
             <span className="shrink-0 font-normal tabular text-muted-foreground">
