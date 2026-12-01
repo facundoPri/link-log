@@ -8,7 +8,8 @@ import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
 
-// A stand-in for the extension, only to connect Browser mode: no tabs, no groups.
+// A stand-in for the extension that connects Browser mode with a window of six tabs: three in a titled blue group,
+// one in an untitled red group, two ungrouped. Tab and group shapes follow journeys/extension-version.ts.
 function fakeBridge() {
   if (!sessionStorage.getItem("fakeBridge")) return;
   const mark = () => (document.documentElement.dataset.linklogBridge = "1");
@@ -21,7 +22,16 @@ function fakeBridge() {
     if (!data || data.channel !== "linklog-bridge" || data.from !== "page") return;
     const { id, command } = data.request;
     if (command === "hello") return reply(id, { protocol: Number(sessionStorage.getItem("fakeProtocol")), extensionVersion: "fake", installationId: "fake", browserSessionId: "fake", windowId: 1, capabilities: ["tabs", "groups", "lenses", "capture"], contentAccess: true });
-    if (command === "snapshot") return reply(id, { revision: 1, windowId: 1, tabs: [], groups: [], linklogTabs: 0, loadRun: null });
+    if (command === "snapshot") {
+      const tab = (tabId: number, groupId: number | null, title: string) => ({
+        tabId, tabInstanceId: `t-${tabId}`, documentRevision: 1, windowId: 1, index: tabId, groupId, title, url: `https://article.qa.example/rail-${tabId}`,
+        favIconUrl: null, status: "complete", active: false, pinned: false, audible: false, discarded: false, frozen: false, content: "available",
+        firstSeenAt: 1, sleep: null, capturedAt: null, load: null,
+      });
+      const group = (groupId: number, title: string, color: string) => ({ groupId, windowId: 1, title, color, collapsed: false, description: "", pinnedId: null });
+      const tabs = [tab(1, 10, "Research one"), tab(2, 10, "Research two"), tab(3, 10, "Research three"), tab(4, 11, "Untitled group tab"), tab(5, null, "Loose one"), tab(6, null, "Loose two")];
+      return reply(id, { revision: 1, windowId: 1, tabs, groups: [group(10, "Research", "blue"), group(11, "", "red")], linklogTabs: 0, loadRun: null });
+    }
     if (command === "results") return reply(id, { results: {} });
     if (command === "pending") return reply(id, { requests: [] });
     if (command === "previews") return reply(id, { previews: [] });
@@ -549,6 +559,87 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     (await railButton(/^All links/).isVisible()) && (await railButton(/^Activity/).isVisible()) && (await railButton(/^demo-a@/).isVisible()));
   await check("The rail shows no library tags or lenses in Browser mode", async () => (await railButton(new RegExp(`^${shortTag}`)).count()) === 0);
   await shot("15-browser-rail");
+
+  await step("Browser rail: groups are colour dots, lenses are toggle icons, the row menus stay in the expanded sidebar");
+  const rows = () => page.locator("[data-tab-id]").evaluateAll((els) => els.map((el) => el.textContent ?? ""));
+  const research = railButton(/^Research, 3$/);
+  const untitled = railButton(/^Unnamed group, 1$/);
+  const ungrouped = railButton(/^Ungrouped, 2$/);
+  const lensIcon = railButton(new RegExp(`^${browserLens}$`));
+  const stored = () => page.evaluate(() => localStorage.getItem("linklog.browser.activeLenses") ?? "[]");
+  await check("The window's six tabs are listed", async () => (await rows()).length === 6);
+  await check("Each group is a button named with its tab count, and Ungrouped follows", async () =>
+    (await research.isVisible()) && (await untitled.isVisible()) && (await ungrouped.isVisible()));
+  await check("The group dot has the group's colour (blue, then red)", async () => {
+    const dot = (b: typeof research) => b.locator("span[aria-hidden]").evaluate((el) => getComputedStyle(el).backgroundColor);
+    const [blue, red] = [await dot(research), await dot(untitled)];
+    return blue !== red && blue !== "rgba(0, 0, 0, 0)" && red !== "rgba(0, 0, 0, 0)";
+  });
+  await check("The browser lens is an icon button, not pressed yet", async () => (await lensIcon.getAttribute("aria-pressed")) === "false");
+  await check("Library lenses and tags stay off the rail", async () => (await railButton(new RegExp(`^${lensName}`)).count()) === 0);
+  await check("Rows have no menus and the rail has no create buttons", async () =>
+    (await aside.getByRole("button", { name: /options for|^New (group|browser lens)/ }).count()) === 0);
+  await check("Every button on the Browser rail has an accessible name", async () =>
+    (await aside.getByRole("button").evaluateAll((els) => els.every((el) => (el.getAttribute("aria-label") ?? "").length > 0))) === true);
+
+  await step("Hover and focus show a group's name and its tab count");
+  await research.hover();
+  await waitTip("Research");
+  await check("The tooltip carries the count: 3", () => tip.filter({ hasText: /Research\s*3/ }).first().isVisible());
+  await shot("17-browser-rail-group-tooltip");
+  await noTip();
+  await untitled.focus();
+  await waitTip("Unnamed group");
+  await check("Focus shows the count too: 1", () => tip.filter({ hasText: /Unnamed group\s*1/ }).first().isVisible());
+  await noTip();
+
+  await step("A group dot toggles the filter; the expanded sidebar shows the same state");
+  await research.click();
+  await check("The dot is pressed", async () => (await research.getAttribute("aria-pressed")) === "true");
+  await check("Only the group's three tabs are listed", async () => (await rows()).length === 3 && (await rows()).every((r) => r.includes("Research")));
+  await shot("18-browser-rail-group-filter");
+  await untitled.click();
+  await check("A second dot adds to the filter: four tabs", async () => (await rows()).length === 4);
+  await untitled.click();
+  await research.click();
+  await check("Clicking again turns the filter off", async () => (await research.getAttribute("aria-pressed")) === "false" && (await rows()).length === 6);
+  await ungrouped.click();
+  await check("Ungrouped filters to the two loose tabs", async () => (await rows()).length === 2 && (await ungrouped.getAttribute("aria-pressed")) === "true");
+  await ungrouped.click();
+  await research.click();
+
+  await step("A lens icon toggles the lens");
+  await lensIcon.hover();
+  await waitTip(browserLens);
+  await noTip();
+  await lensIcon.click();
+  await check("The icon is pressed", async () => (await lensIcon.getAttribute("aria-pressed")) === "true");
+  await check("The lens is on: it is stored as active", async () => (await stored()).length > 2);
+  await shot("19-browser-rail-lens-on");
+
+  await step("Expand back: the sidebar shows the same filter and lens state");
+  await toggle.click();
+  await check("Expanded", async () => (await width()) === 168);
+  await check("The Research row is active", async () => (await aside.getByRole("button", { name: /^Research/ }).getAttribute("data-active")) === "true");
+  await check("The lens row is pressed", async () => (await aside.getByRole("button", { name: new RegExp(`^${browserLens}`) }).getAttribute("aria-pressed")) === "true");
+  await shot("20-browser-expanded-same-state");
+  await toggle.click();
+  await check("Back on the rail", isRail);
+  await check("The rail still shows both", async () =>
+    (await research.getAttribute("aria-pressed")) === "true" && (await lensIcon.getAttribute("aria-pressed")) === "true");
+  await lensIcon.click();
+  await research.click();
+  await check("Lens off again", async () => (await lensIcon.getAttribute("aria-pressed")) === "false" && (await stored()) === "[]");
+  await check("Filter off again", async () => (await research.getAttribute("aria-pressed")) === "false");
+
+  await step("Browser rail at tablet width (900px)");
+  await page.setViewportSize({ width: 900, height: 820 });
+  await check("Still the rail, with the group dots", async () => (await width()) === 48 && (await research.isVisible()));
+  await research.hover();
+  await waitTip("Research");
+  await shot("21-browser-rail-tablet-900");
+  await noTip();
+  await page.setViewportSize({ width: 1280, height: 820 });
   await railButton(/^All links/).click();
   await check("The All links icon leaves Browser mode", async () => (await title()).startsWith("All links"));
 

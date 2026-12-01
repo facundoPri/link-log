@@ -63,7 +63,7 @@ describe("SidebarRail", () => {
     expect(html).toContain('aria-label="Tagging 14 links…"');
     expect(html).toContain("animate-pulse");
   });
-  test("in Browser mode the rail keeps the views and the footer; its groups come with FAC-561 S3", () => {
+  test("in Browser mode the rail keeps the views and the footer and drops the library tags (the groups are tests/browser-rail.test.tsx)", () => {
     const html = render({ view: "browser" });
     expect(html).toContain('aria-label="Browser');
     expect(html).not.toContain("Design systems");

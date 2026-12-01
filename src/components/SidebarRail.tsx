@@ -9,7 +9,7 @@ import { TagDot } from "./TagChip";
 import { cn } from "../lib/utils";
 
 /** A 32×32 rail button: its name is the aria-label, and the tooltip to its right adds the count. */
-function RailButton({
+export function RailButton({
   label,
   count,
   active,
@@ -48,13 +48,13 @@ function RailButton({
   );
 }
 
-const Rule = () => <div role="separator" className="mx-2 my-1 h-px shrink-0 self-stretch bg-border" />;
+export const Rule = () => <div role="separator" className="mx-2 my-1 h-px shrink-0 self-stretch bg-border" />;
 
 /**
  * The 48px sidebar: the same views, tags, lenses, Activity and account as the expanded one, as icons.
  * The logo, views and footer stay put and the tags and lenses between them scroll. Creating and editing
- * (New tag, New lens, row menus) is for the expanded sidebar. In Browser mode the middle is empty until
- * the rail shows the browser's groups and lenses (FAC-561 S3).
+ * (New tag, New lens, row menus) is for the expanded sidebar. In Browser mode the middle is `browserPanel`: the
+ * window's groups and the browser lenses (FAC-561 S3).
  */
 export function SidebarRail({
   library,
@@ -62,6 +62,7 @@ export function SidebarRail({
   tagIds,
   activeBatch,
   browserCount,
+  browserPanel,
   account,
   onView,
   onToggleTag,
@@ -76,6 +77,8 @@ export function SidebarRail({
   activeBatch: { label: string } | null;
   /** Tabs in this window, or null while the extension isn't connected. */
   browserCount: number | null;
+  /** Browser mode's groups and lenses, in place of tags and lenses. */
+  browserPanel?: ReactNode;
   account: { email: string };
   onView: (v: View) => void;
   onToggleTag: (id: string) => void;
@@ -116,7 +119,9 @@ export function SidebarRail({
           ))}
       </nav>
       <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-y-auto pb-2">
-        {!browser && (
+        {browser ? (
+          browserPanel
+        ) : (
           <>
             {library.tags.length > 0 && <Rule />}
             {library.tags.map((t) => (

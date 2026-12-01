@@ -21,6 +21,7 @@ import { lensBucket, lensSelectedKeys } from "./components/LensVerdict";
 import { LensHeader } from "./components/LensHeader";
 import { ActivitySheet } from "./components/ActivitySheet";
 import { BrowserView } from "./components/browser/BrowserView";
+import { BrowserRail } from "./components/browser/BrowserRail";
 import { BrowserSidebar } from "./components/browser/BrowserSidebar";
 import { tabDomain, useBrowserWorkspace } from "./browser/useBrowserWorkspace";
 import { useSavedLookup } from "./browser/saved";
@@ -769,6 +770,7 @@ export function App({
       tagIds={tagIds}
       activeBatch={activeBatchLabel}
       browserCount={browserCount}
+      browserPanel={<BrowserRail ws={ws} onEditDestination={browserActions.editDestination} />}
       account={account}
       onView={selectView}
       onToggleTag={pickTag}
