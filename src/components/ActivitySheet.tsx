@@ -20,6 +20,7 @@ import { useLibrary, useWriteLibrary } from "../library";
 import type { Library } from "../types";
 import type { Batch, Job, Lens, UsageTotals } from "../types";
 import { LensVerdict } from "./LensVerdict";
+import { LabelTip } from "./LabelTip";
 import { activityLens } from "../lib/activity-lens";
 import { jobProgress } from "../failures";
 import { relativeTime } from "../lib/time";
@@ -156,11 +157,51 @@ function useActivityActions() {
   };
 }
 
+/** One cell of the tokens column: the same width in every row, so the numbers line up. */
+export const USAGE_CELL = "w-14 shrink-0 text-right";
+
+/** In a sheet narrower than 360px the cost cell goes (the row tooltip and the total keep the cost). */
+export const COST_CELL_NARROW = "@max-[360px]:hidden";
+
+/** The status cell's width: 56px holds "Cancelled" whole; with a verdict chip the cell is wider. */
+export const statusCellWidth = (withVerdict: boolean) => (withVerdict ? "w-[min(9rem,32%)]" : "w-14");
+
+/** A job's tokens (and cost, with costs on) in fixed-width cells; a job without usage keeps the same width. */
+export function JobUsage({ usage, showCosts }: { usage: Job["usage"] | undefined; showCosts: boolean }) {
+  const cell = cn(USAGE_CELL, "text-2xs tabular text-muted-foreground");
+  const used = usage && (usage.input_tokens || usage.output_tokens) ? `${tokens(usage.input_tokens + usage.output_tokens)} tok` : "";
+  const cost = (usage && money(usage.usd, showCosts)) || "";
+  const cells = (
+    <>
+      <span className={cell}>{used}</span>
+      {showCosts && <span className={cn(cell, COST_CELL_NARROW)}>{cost}</span>}
+    </>
+  );
+  if (!usage)
+    return (
+      <span className="flex shrink-0 gap-1" aria-hidden>
+        {cells}
+      </span>
+    );
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="flex shrink-0 gap-1">{cells}</span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" align="end" sideOffset={4} className="break-words">
+        {[usage.model, usage.duration_ms ? duration(usage.duration_ms) : null, money(usage.usd, showCosts)].filter(Boolean).join(" · ")}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
 function BatchJobs({ batch }: { batch: Batch }) {
   const { data: jobs = [], error } = useBatchJobs(batch.id);
   const showCosts = useShowCosts();
   const { cancelJob, retryFailed } = useActivityActions();
   const lens = activityLens(batch);
+  const shownUsage = (j: Job) => (j.usage && !(batch.kind === "extract" && j.usage.ocr) ? j.usage : undefined);
+  const hasUsage = jobs.some((j) => shownUsage(j));
   return (
     <div className="space-y-1 px-2 pb-2">
       {error && <p className="text-xs text-destructive">{error.message}</p>}
@@ -171,84 +212,65 @@ function BatchJobs({ batch }: { batch: Batch }) {
         return (
           <div key={j.id} className="rounded-md px-2 py-1.5">
             <div className="flex items-center gap-2">
-              <span className="min-w-12 flex-1 basis-0 truncate text-xs">
-                {j.title}
+              <LabelTip text={j.title} side="bottom">
+                <span className="min-w-12 flex-1 basis-0 text-xs">
+                  <span data-label className="block truncate">{j.title}</span>
+                </span>
+              </LabelTip>
+              {hasUsage && <JobUsage usage={shownUsage(j)} showCosts={showCosts} />}
+              <span className={cn("flex shrink-0 items-center justify-end gap-1", statusCellWidth(!!lens))}>
+                {answer && lens ? (
+                  <span className="flex min-w-0 flex-1 justify-end">
+                    <LensVerdict
+                      lens={lens}
+                      result={{
+                        lens_id: lens.id,
+                        answer,
+                        lens_version: lens.version,
+                        content_version: 0,
+                        model: result?.model ?? "",
+                        evaluated_at: "",
+                        batch_id: batch.id,
+                      }}
+                      size="sm"
+                      tipSide="bottom"
+                      tipAlign="end"
+                    />
+                  </span>
+                ) : answer && !lens ? (
+                  <span className="text-xs text-muted-foreground">Done</span>
+                ) : j.status === "done" ? (
+                  <Check className="size-3.5 text-muted-foreground" />
+                ) : j.step === "Cancelled" ? (
+                  <span className="text-xs text-muted-foreground">
+                    Cancelled
+                  </span>
+                ) : j.status === "failed" ? (
+                  <CircleAlert className="size-3.5 text-destructive" />
+                ) : j.status === "waiting" ? (
+                  <Clock className="size-3.5 text-muted-foreground" />
+                ) : (
+                  <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
+                )}
+                {["queued", "running", "waiting"].includes(j.status) && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        className="-my-0.5 shrink-0"
+                        aria-label="Cancel"
+                        onClick={() => void cancelJob(j)}
+                      >
+                        <X className="size-3" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {batch.kind === "extract" ? "Cancel (also cancels what waits for it)" : "Cancel"}
+                    </TooltipContent>
+                  </Tooltip>
+                )}
               </span>
-              {j.usage && !(batch.kind === "extract" && j.usage.ocr) && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="shrink-0 text-2xs tabular text-muted-foreground">
-                      {[
-                        j.usage.input_tokens || j.usage.output_tokens
-                          ? `${tokens(j.usage.input_tokens + j.usage.output_tokens)} tok`
-                          : null,
-                        money(j.usage.usd, showCosts),
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent side="left" sideOffset={4}>
-                    {[
-                      j.usage.model,
-                      j.usage.duration_ms
-                        ? duration(j.usage.duration_ms)
-                        : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </TooltipContent>
-                </Tooltip>
-              )}
-              {answer && lens ? (
-                <span className="flex min-w-0 max-w-[45%] shrink justify-end">
-                  <LensVerdict
-                    lens={lens}
-                    result={{
-                      lens_id: lens.id,
-                      answer,
-                      lens_version: lens.version,
-                      content_version: 0,
-                      model: result?.model ?? "",
-                      evaluated_at: "",
-                      batch_id: batch.id,
-                    }}
-                    size="sm"
-                  />
-                </span>
-              ) : answer && !lens ? (
-                <span className="text-xs text-muted-foreground">Done</span>
-              ) : j.status === "done" ? (
-                <Check className="size-3.5 text-muted-foreground" />
-              ) : j.step === "Cancelled" ? (
-                <span className="text-xs text-muted-foreground">
-                  Cancelled
-                </span>
-              ) : j.status === "failed" ? (
-                <CircleAlert className="size-3.5 text-destructive" />
-              ) : j.status === "waiting" ? (
-                <Clock className="size-3.5 text-muted-foreground" />
-              ) : (
-                <Loader2 className="size-3.5 animate-spin text-muted-foreground" />
-              )}
-              {["queued", "running", "waiting"].includes(j.status) && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      className="-my-0.5 shrink-0"
-                      aria-label="Cancel"
-                      onClick={() => void cancelJob(j)}
-                    >
-                      <X className="size-3" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {batch.kind === "extract" ? "Cancel (also cancels what waits for it)" : "Cancel"}
-                  </TooltipContent>
-                </Tooltip>
-              )}
             </div>
             {batch.kind === "extract" && j.usage?.ocr && (
               <div className="mt-1 text-2xs text-muted-foreground">
@@ -327,7 +349,7 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
   );
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-full sm:max-w-md">
+      <SheetContent side="right" className="@container w-full sm:max-w-md">
         <SheetHeader>
           <SheetTitle>Activity</SheetTitle>
           <SheetDescription>
