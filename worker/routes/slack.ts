@@ -64,6 +64,20 @@ async function channelsOrThrow(token: string, slackUserId: string): Promise<Chan
   }
 }
 
+/**
+ * Whether a Slack import's Workflow instance may still run it. Only an instance that ended (errored, terminated,
+ * complete) or doesn't exist is not; an instance whose status can't be read counts as alive, so a start never runs
+ * two instances of one import.
+ */
+async function instanceAlive(env: Env, id: string) {
+  try {
+    const { status } = await (await env.SLACK_IMPORT.get(id)).status();
+    return !["errored", "terminated", "complete"].includes(status);
+  } catch (error) {
+    return !/not.?found/i.test(String(error));
+  }
+}
+
 /** The caller's import of a channel, as the routes answer it: 404 for none, or someone else's. */
 async function importOf(c: AppContext, team: string, user: string, channel: string) {
   const row = await c.env.DB.prepare("SELECT status,reason,messages_read,links_found FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=? AND user_id=?")
@@ -175,7 +189,16 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     const params: SlackImportParams = { teamId: team, slackUserId: user, channelId: channel, run: crypto.randomUUID(), generation: 0 };
     const instanceId = importInstanceId(params);
     const key = [team, user, channel];
-    const before = await db.prepare("SELECT status FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=?").bind(...key).first<{ status: string }>();
+    const before = await db.prepare("SELECT status,instance_id FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=?").bind(...key).first<{ status: string; instance_id: string }>();
+    // A running import whose instance no longer runs it (errored, terminated, or gone after a deploy) would answer 409
+    // forever: it is marked failed, then started again from its checkpoint.
+    if (before?.status === "running" && !(await instanceAlive(c.env, before.instance_id))) {
+      log("slack_import_orphaned");
+      await db.prepare("UPDATE slack_imports SET status='failed',reason=?,updated_at=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=? AND status='running'")
+        .bind("The import stopped unexpectedly.", now, ...key, before.instance_id)
+        .run();
+      before.status = "failed";
+    }
     const started = await db.prepare(
       `INSERT INTO slack_imports(team_id,slack_user_id,channel_id,user_id,status,instance_id,started_at,updated_at) VALUES(?,?,?,?,'running',?,?,?)
        ON CONFLICT(team_id,slack_user_id,channel_id) DO UPDATE SET status='running',reason=NULL,instance_id=excluded.instance_id,started_at=excluded.started_at,updated_at=excluded.updated_at

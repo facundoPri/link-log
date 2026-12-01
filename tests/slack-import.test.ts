@@ -16,6 +16,8 @@ type User = { userId: string; cookie: string };
 let db: TestD1, env: Env, call: ReturnType<typeof client>;
 let A: User, B: User;
 let created: { id: string; params: SlackImportParams }[];
+/** What SLACK_IMPORT.get(id).status() reports per instance id; an id not listed doesn't exist. */
+let instances: Record<string, string>;
 let historyCalls: URLSearchParams[];
 let history: ((channel: string) => FakeMessage[]) | undefined;
 /** When set, conversations.history answers this instead of the fake (a Slack refusal, an outage). */
@@ -31,12 +33,22 @@ stayInsideWindows(60, 3600);
 beforeEach(async () => {
   db = await TestD1.migrated();
   created = [];
+  instances = {};
   historyCalls = [];
   history = undefined;
   historyAnswer = undefined;
   ({ env } = makeEnv(db, {
     ...FAKE_SLACK_ENV,
-    SLACK_IMPORT: { create: async (options: { id: string; params: SlackImportParams }) => void created.push(options) },
+    SLACK_IMPORT: {
+      create: async (options: { id: string; params: SlackImportParams }) => {
+        created.push(options);
+        instances[options.id] = "queued";
+      },
+      get: async (id: string) => {
+        if (!(id in instances)) throw new Error("instance.not_found");
+        return { status: async () => ({ status: instances[id] }) };
+      },
+    },
   }));
   call = client(env);
   A = await testSession(env, "a@example.test");
@@ -319,6 +331,36 @@ describe("POST /api/slack/connections/:team/:user/channels/:channel/import", () 
     expect(((await again.json()) as { code: string }).code).toBe("slack-import-running");
     expect(created).toHaveLength(1);
   });
+
+  test.each(["running", "queued", "waiting", "paused"])("an instance that is still %s keeps the 409", async (status) => {
+    await start(A);
+    instances[created[0]!.id] = status;
+    expect((await start(A)).status).toBe(409);
+    expect(created).toHaveLength(1);
+  });
+
+  test("an instance whose status can't be read keeps the 409: never two instances for one import", async () => {
+    await start(A);
+    (env as unknown as { SLACK_IMPORT: { get: unknown } }).SLACK_IMPORT.get = async () => {
+      throw new Error("internal error");
+    };
+    expect((await start(A)).status).toBe(409);
+    expect(created).toHaveLength(1);
+  });
+
+  test.each([["errored"], ["terminated"], ["complete"], ["missing"]])(
+    "a running import whose instance is %s is marked failed and started again from its checkpoint",
+    async (status) => {
+      await start(A);
+      db.sqlite.query("UPDATE slack_imports SET checkpoint='1793520000.000100',messages_read=9").run();
+      if (status === "missing") delete instances[created[0]!.id];
+      else instances[created[0]!.id] = status;
+      const again = await start(A);
+      expect(again.status).toBe(202);
+      expect(created).toHaveLength(2);
+      expect(row()).toMatchObject({ status: "running", instance_id: created[1]!.id, checkpoint: "1793520000.000100", messages_read: 9 });
+    },
+  );
 
   test("a channel that isn't allowed answers 409; someone else's connection answers 404", async () => {
     const res = await start(A, "C0LINKS");
