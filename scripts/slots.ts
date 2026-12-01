@@ -49,7 +49,8 @@ export type Lease = {
 };
 /** A notification for a lease's owner. `grant` marks the handoff whose delivery sets the lease's `notifiedAt`. */
 type Pending = { leaseId: string; args: string[]; grant: boolean };
-type Message = Pending & { id: string; resends: number };
+/** `sendingSince` (real time) marks an entry a sweep has taken to send; after SENDING_STALE_MS its sender is presumed dead. */
+type Message = Pending & { id: string; resends: number; sendingSince?: number };
 type Ledger = {
   version: 1;
   capacity: number;
@@ -73,6 +74,9 @@ const FORCED_ALARM = 30 * MIN;
 const MAX_EXTEND_MIN = 30;
 const LOCK_STALE_MS = 30_000;
 const KILL_GRACE_MS = 5_000;
+/** A grant still unannounced this long after it was saved lost its message (the sender died); it is queued again. */
+const LOST_GRANT_MS = MIN;
+const SENDING_STALE_MS = MIN;
 
 export class SlotError extends Error {}
 /** The lock could not be taken, or was broken while held: nothing this command did was saved. */
@@ -325,10 +329,11 @@ function promote(tx: Tx, s: Ledger) {
   for (const kind of ["verify", "desktop"] as const) {
     for (let head = queue(s, kind)[0], index = freeIndex(s, kind); head && index !== null; head = queue(s, kind)[0], index = freeIndex(s, kind)) {
       grant(tx, head, index);
-      notify(tx, s, head, "handoff", `Slot granted: ${head.label}`, `${head.id}; start the worker now; expires unclaimed in 10 min`);
+      notify(tx, s, head, "handoff", ...grantMessage(head));
     }
   }
 }
+const grantMessage = (l: Lease) => [`Slot granted: ${l.label}`, `${l.id}; start the worker now; expires unclaimed in 10 min`] as const;
 function staleReason(l: Lease, t: number) {
   const live = l.procs.some(isAlive);
   if (l.auto && l.procs.length > 0 && !live) return "none of its processes is alive";
@@ -370,6 +375,17 @@ function maintain(tx: Tx, s: Ledger) {
     }
   }
   promote(tx, s);
+  requeueLostGrants(tx, s);
+}
+/** A grant saved but never announced (the sender died, or could not record the outcome) goes to the outbox. */
+function requeueLostGrants(tx: Tx, s: Ledger) {
+  for (const l of s.leases) {
+    if (l.state !== "granted" || l.notifiedAt || !l.owner.startsWith("bot:") || tx.t - at(l.grantedAt) < LOST_GRANT_MS) continue;
+    if (s.outbox.some((m) => m.grant && m.leaseId === l.id)) continue;
+    const [subject, body] = grantMessage(l);
+    s.outbox.push({ id: Math.random().toString(16).slice(2), leaseId: l.id, grant: true, resends: 0, args: ["--to", l.owner, "--type", "handoff", "--subject", subject, "--body", body] });
+    record(tx, "grant_requeued", l);
+  }
 }
 
 /** Load the ledger under the lock, run `fn` and save, even when `fn` throws (its error is rethrown after saving). */
@@ -442,7 +458,10 @@ export function request(opts: { kind: Kind; owner: string; label: string; maxMin
       s.leases.push(l);
       record(tx, "requested", l);
       const index = queue(s, l.kind)[0] === l ? freeIndex(s, l.kind) : null;
-      if (index !== null) grant(tx, l, index);
+      if (index !== null) {
+        grant(tx, l, index);
+        l.notifiedAt = l.grantedAt; // told by this command's own output
+      }
     }
     return l.state === "queued" ? { granted: false, lease: l, position: queue(s, l.kind).indexOf(l) + 1 } : { granted: true, lease: l };
   });
@@ -526,23 +545,33 @@ export function touch(id: string) {
   });
 }
 
-/** Re-send the outbox outside the lock, then record each outcome. Returns what was resent. */
+/**
+ * Take the outbox under the lock, so two sweeps never send the same entry, and drop a grant whose lease is no longer
+ * waiting to be claimed. Deliver outside the lock, then record: failures go back to the outbox. Returns what was resent.
+ */
 function resend(t: number) {
-  const results = load().outbox.map((m) => ({ id: m.id, ok: deliver(m.args) }));
-  if (!results.length) return [];
+  const claimed = withLedger((s) => {
+    s.outbox = s.outbox.filter((m) => !m.grant || active(s, m.leaseId)?.state === "granted");
+    const free = s.outbox.filter((m) => !m.sendingSince || Date.now() - m.sendingSince > SENDING_STALE_MS);
+    for (const m of free) m.sendingSince = Date.now();
+    return free.map((m) => ({ ...m }));
+  });
+  if (!claimed.length) return [];
+  const results = claimed.map((m) => ({ m, ok: deliver(m.args) }));
   return withLedger((s) => {
     const resent: string[] = [];
-    for (const { id, ok } of results) {
-      const m = s.outbox.find((x) => x.id === id);
-      if (!m) continue;
+    for (const { m: sent, ok } of results) {
+      const m = s.outbox.find((x) => x.id === sent.id);
       if (ok) {
-        s.outbox = s.outbox.filter((x) => x !== m);
-        const l = m.grant ? active(s, m.leaseId) : undefined;
+        s.outbox = s.outbox.filter((x) => x.id !== sent.id);
+        const l = sent.grant ? active(s, sent.leaseId) : undefined;
         if (l) l.notifiedAt = iso(t);
-        resent.push(`resent ${m.leaseId}`);
-      } else if (++m.resends === 2) {
-        s.attention.push(`a message to ${m.args[1]} about ${m.leaseId} failed to send three times`);
+        resent.push(`resent ${sent.leaseId}`);
+        continue;
       }
+      if (!m) continue; // its lease ended meanwhile
+      delete m.sendingSince;
+      if (++m.resends === 2) s.attention.push(`a message to ${m.args[1]} about ${m.leaseId} failed to send three times`);
     }
     return resent;
   });

@@ -54,7 +54,7 @@ function request(owner: string, label: string, opts: Opts & { kind?: string; max
 }
 
 type Lease = { id: string; owner: string; label: string; kind: string; state: string; index: number | null; forced: boolean; procs: { pid: number; started: string }[]; notifiedAt: string | null };
-type State = { version: number; capacity: number; leases: Lease[] };
+type State = { version: number; capacity: number; leases: Lease[]; outbox: unknown[] };
 const state = (): State => JSON.parse(readFileSync(join(slots, "state.json"), "utf8"));
 const writeState = (s: State) => writeFileSync(join(slots, "state.json"), JSON.stringify(s));
 const lease = (id: string) => state().leases.find((l) => l.id === id);
@@ -279,6 +279,53 @@ describe("notifications", () => {
     expect(lease(c.id)?.notifiedAt).not.toBeNull();
     expect(notifications().filter((n) => flag(n, "--type") === "handoff")).toHaveLength(1);
   }, 15_000);
+});
+
+describe("resending", () => {
+  const handoffs = () => notifications().filter((n) => flag(n, "--type") === "handoff");
+
+  test("a saved grant whose message was lost (the sender died before recording) is sent by the next sweep, once", () => {
+    const a = request("bot:QA", "LL-1");
+    request("bot:QA", "LL-2");
+    const c = request("bot:Eng", "LL-3");
+    // The notifier kills the slots process that runs it: the grant is saved, nothing is delivered or recorded.
+    run(["release", a.id], { extra: { LINKLOG_SLOT_NOTIFY_CMD: "kill -9 $PPID #" } });
+    expect(lease(c.id)).toMatchObject({ state: "granted", notifiedAt: null });
+    expect(state().outbox).toHaveLength(0);
+
+    run(["sweep"], { now: T0 + 2 * MIN });
+    expect(handoffs().map((n) => flag(n, "--to"))).toEqual(["bot:Eng"]);
+    expect(lease(c.id)?.notifiedAt).not.toBeNull();
+    run(["sweep"], { now: T0 + 3 * MIN });
+    expect(handoffs()).toHaveLength(1);
+  });
+
+  test("two concurrent sweeps deliver one outbox entry once", async () => {
+    const a = request("bot:QA", "LL-1");
+    request("bot:QA", "LL-2");
+    request("bot:Eng", "LL-3");
+    run(["release", a.id], { extra: { SLOT_NOTIFY_EXIT: "1" } });
+    expect(state().outbox).toHaveLength(1);
+    const sweeps = [0, 1].map(() =>
+      Bun.spawn(["bun", SCRIPT, "sweep"], { env: env({ now: T0 + MIN, extra: { SLOT_NOTIFY_SLEEP_MS: "1000" } }), stdout: "pipe", stderr: "pipe" }),
+    );
+    expect(await Promise.all(sweeps.map((p) => p.exited))).toEqual([0, 0]);
+    expect(handoffs()).toHaveLength(2); // the failed first send, then exactly one resend
+    expect(state().outbox).toHaveLength(0);
+  }, 15_000);
+
+  test("an outbox grant is not delivered once its lease is gone or already running", () => {
+    const a = request("bot:QA", "LL-1");
+    const p = sleeper();
+    run(["attach", a.id, "--pid", String(p.pid)]);
+    const s = state();
+    const grant = (leaseId: string) => ({ id: leaseId, leaseId, grant: true, resends: 0, args: ["--to", "bot:QA", "--type", "handoff", "--subject", "Slot granted: x", "--body", leaseId] });
+    s.outbox = [grant("s-gone"), grant(a.id)];
+    writeState(s);
+    run(["sweep"], { now: T0 + MIN });
+    expect(handoffs()).toHaveLength(0);
+    expect(state().outbox).toHaveLength(0);
+  });
 });
 
 describe("touch", () => {
