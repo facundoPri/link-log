@@ -2,10 +2,10 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut } from "lucide-react";
 import { toast } from "sonner";
-import { apiKeysRead, apiRead, saveSlackChannels } from "../api";
+import { apiKeysRead, apiRead, disconnectSlack, saveSlackChannels } from "../api";
 import { announceUnauthorized, authClient } from "../auth-client";
 import { useInvalidateUsage, useSettings, useShowCosts, useUsageSummary, useWriteSettings } from "../entities";
-import { nextSelection, showSlackOutcome } from "../lib/slack-settings";
+import { nextSelection, runDisconnect, showSlackOutcome } from "../lib/slack-settings";
 import { relativeTime } from "../lib/time";
 import { featureCost, featureUnits, minutesUntil } from "../lib/usage-format";
 import { uploadCurl } from "../lib/upload-curl";
@@ -594,6 +594,18 @@ export function SlackSection() {
     queryKey: slackConnectionsKey,
     queryFn: ({ signal }) => apiRead<{ connections: SlackConnection[] }>("/slack/connections", signal),
   });
+  const client = useQueryClient();
+  const [disconnecting, setDisconnecting] = useState<SlackConnection | null>(null);
+  const disconnect = (connection: SlackConnection) =>
+    runDisconnect(connection, {
+      send: disconnectSlack,
+      refresh: () => {
+        void client.invalidateQueries({ queryKey: slackConnectionsKey });
+        client.removeQueries({ queryKey: slackChannelsKey(connection) });
+      },
+      reconnect: () => window.location.assign(INSTALL_URL),
+      toaster: { success: (m) => toast.success(m), message: (m) => toast(m), error: (m, action) => toast.error(m, action && { action }) },
+    });
   // Slack's callback returns here with the outcome in the address. Show it once, then drop it.
   useEffect(() => showSlackOutcome(window.location, window.history, toast), []);
   const failure = connections.data ? undefined : (connections.error as ApiError | null);
@@ -620,13 +632,34 @@ export function SlackSection() {
           <ul aria-label="Slack workspaces" className="divide-y">
             {list.map((connection) => (
               <li key={`${connection.teamId}/${connection.slackUserId}`} className="flex flex-col gap-3 p-4">
-                <h3 className="truncate text-sm font-medium">{connection.teamName}</h3>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="truncate text-sm font-medium">{connection.teamName}</h3>
+                  <Button variant="ghost" size="sm" aria-label={`Disconnect ${connection.teamName}`} onClick={() => setDisconnecting(connection)}>
+                    Disconnect
+                  </Button>
+                </div>
                 <ChannelPicker connection={connection} />
               </li>
             ))}
           </ul>
         )
       )}
+      <AlertDialog open={!!disconnecting} onOpenChange={(o) => !o && setDisconnecting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect “{disconnecting?.teamName}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Linklog stops saving links from this workspace. Links already saved stay in your library. If you are the last person in the workspace using Linklog, Linklog is also removed from it in Slack.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={() => disconnecting && void disconnect(disconnecting)}>
+              Disconnect
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Section>
   );
 }

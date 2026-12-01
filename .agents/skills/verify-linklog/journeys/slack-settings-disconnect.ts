@@ -1,0 +1,80 @@
+// slack-settings-disconnect (FAC-322): the whole Settings › Slack path on the QA fakes. Demo A connects from Settings,
+// picks #read-later, a message posted there is saved and Usage names the workspace; then Disconnect: Cancel sends
+// nothing, a stale list gets "already disconnected" and refreshes, a connection Linklog can't read offers Connect
+// again, and Confirm deletes the connection, uninstalls the app (its last connection) and stops later messages.
+import { messageEvent, postSlackEvent } from "../../../../qa/video/slack-events";
+import type { Journey } from "../scripts/journey";
+import { answerSlackAuthorize } from "../scripts/slack";
+
+export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
+  const stamp = Date.now() % 1_000_000;
+  const team = `T0QX${stamp}`, teamName = `QA Disconnect UI ${stamp}`;
+  const mine = async () => (await api.get("/slack/connections")).connections.find((c: { teamId: string }) => c.teamId === team);
+  const uninstalls = async () => ((await (await fetch(`${ui}/api/__qa/slack-calls?method=apps.uninstall`)).json()) as { calls: number }).calls;
+  const hasLink = async (url: string) => (await api.library()).links.some((l: { original_url: string }) => l.original_url === url);
+  const post = (url: string) => postSlackEvent(ui, messageEvent({ team, user: "U_A1", channel: "C0READ1", text: `<${url}>` }));
+  const slack = page.getByRole("region", { name: "Slack" });
+  const workspace = slack.getByRole("listitem").filter({ has: page.getByRole("heading", { name: teamName }) });
+  const urls = { before: fixture("article", "disconnect-before"), after: fixture("article", "disconnect-after") };
+
+  await step("Connect from Settings and pick #read-later");
+  await page.goto(`${ui}/settings`);
+  await answerSlackAuthorize(page, { team, teamName, user: "U_A1" });
+  await slack.getByRole("link", { name: "Add to Slack" }).click();
+  await check("the workspace is listed", () => workspace.isVisible());
+  await workspace.getByRole("checkbox", { name: /read-later/ }).click();
+  await check("API: #read-later is saved", async () => (await mine())?.channels.join() === "C0READ1");
+
+  await step("A message posted in #read-later is saved and Usage names the workspace");
+  await check("the events route answers 200", async () => (await post(urls.before)).status === 200);
+  await check("API: the link is in the library", () => hasLink(urls.before));
+  await page.reload();
+  await check(`Usage shows "Slack: ${teamName}" with 1`, async () =>
+    (await page.getByRole("list", { name: "Links saved by source" }).getByRole("listitem").filter({ hasText: `Slack: ${teamName}` }).textContent())?.endsWith("1"));
+  await shot("01-before-disconnect");
+
+  await step("Disconnect, then Cancel: nothing is sent");
+  const before = await mine();
+  await workspace.getByRole("button", { name: `Disconnect ${teamName}` }).click();
+  const dialog = page.getByRole("alertdialog");
+  await check("the confirmation names the workspace", () => dialog.getByText(`Disconnect “${teamName}”?`).isVisible());
+  await shot("02-confirm");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await check("the dialog closes and the connection is unchanged", async () => !(await dialog.isVisible()) && (await workspace.isVisible()) && (await mine())?.installedAt === before.installedAt);
+
+  await step("A connection Linklog can't read (409 slack-reconnect) offers Connect again, and keeps the connection");
+  const unreadable = (route: import("playwright-core").Route) =>
+    route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Linklog can no longer read this Slack connection. Add Linklog to Slack again, then disconnect.", code: "slack-reconnect" }) });
+  await page.route("**/api/slack/connections/*/*", (route) => (route.request().method() === "DELETE" ? unreadable(route) : route.fallback()));
+  await workspace.getByRole("button", { name: `Disconnect ${teamName}` }).click();
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await check("the toast shows the message with a Connect again button", async () =>
+    (await page.getByText("Linklog can no longer read this Slack connection.").isVisible()) && (await page.getByRole("button", { name: "Connect again" }).isVisible()));
+  await check("the connection is still listed and stored", async () => (await workspace.isVisible()) && !!(await mine()));
+  await shot("03-connect-again");
+  await page.unroute("**/api/slack/connections/*/*");
+
+  await step("A stale list: another tab already disconnected it, so this tab says so and refreshes");
+  const other = await page.context().newPage();
+  await other.goto(`${ui}/settings`);
+  const otherWorkspace = other.getByRole("region", { name: "Slack" }).getByRole("listitem").filter({ has: other.getByRole("heading", { name: teamName }) });
+  const calls = await uninstalls();
+  await otherWorkspace.getByRole("button", { name: `Disconnect ${teamName}` }).click();
+  await other.getByRole("alertdialog").getByRole("button", { name: "Disconnect" }).click();
+  await check("the other tab: disconnected", async () => (await other.getByText(`Disconnected ${teamName}.`).isVisible()) && !(await mine()));
+  await check("apps.uninstall was called once: it was the workspace's last connection", async () => (await uninstalls()) === calls + 1);
+  await workspace.getByRole("button", { name: `Disconnect ${teamName}` }).click();
+  await dialog.getByRole("button", { name: "Disconnect" }).click();
+  await check("this tab says it was already disconnected and the workspace is gone from the list", async () =>
+    (await page.getByText(`${teamName} was already disconnected.`).isVisible()) && (await workspace.count()) === 0);
+  await check("nothing was uninstalled twice", async () => (await uninstalls()) === calls + 1);
+  await shot("04-already-disconnected");
+  await other.close();
+
+  await step("After Disconnect a message from the channel saves nothing");
+  await check("the events route still answers 200", async () => (await post(urls.after)).status === 200);
+  await page.waitForTimeout(1500);
+  await check("API: the link was not saved", async () => !(await hasLink(urls.after)));
+  await check("the links saved before stay in the library", () => hasLink(urls.before));
+  await note("connections", (await api.get("/slack/connections")).connections.filter((c: { teamId: string }) => c.teamId === team));
+}) satisfies Journey;

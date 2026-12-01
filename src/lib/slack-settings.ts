@@ -1,3 +1,5 @@
+import type { SlackConnection } from "../types";
+
 /** What Slack's callback sent the browser back with (`/settings?slack=<result>`, worker/routes/slack.ts), and how Settings says it. */
 const OUTCOMES = {
   connected: { kind: "success", message: "Linklog was added to Slack. Pick the channels that count." },
@@ -33,4 +35,32 @@ export function nextSelection(selected: string[], listed: string[], id: string, 
   if (on) kept.add(id);
   else kept.delete(id);
   return listed.filter((s) => kept.has(s));
+}
+
+/** A toast button, like sonner's `action`. */
+type ToastAction = { label: string; onClick: () => void };
+
+/**
+ * Disconnects a connection and says how it went. "Already disconnected" is not a failure: the list the user saw was
+ * stale (another tab, a re-install, or a connection that is not theirs), so it refreshes. A connection Linklog can
+ * no longer read offers Connect again. On any failure the list stays as it is.
+ */
+export async function runDisconnect(
+  connection: SlackConnection,
+  deps: {
+    send: (connection: SlackConnection) => Promise<{ status: string }>;
+    refresh: () => void;
+    reconnect: () => void;
+    toaster: { success: (message: string) => unknown; message: (message: string) => unknown; error: (message: string, action?: ToastAction) => unknown };
+  },
+) {
+  try {
+    const { status } = await deps.send(connection);
+    if (status === "already-disconnected") deps.toaster.message(`${connection.teamName} was already disconnected.`);
+    else deps.toaster.success(`Disconnected ${connection.teamName}.`);
+    deps.refresh();
+  } catch (error) {
+    const { message, data } = error as Error & { data?: { code?: string } };
+    deps.toaster.error(message, data?.code === "slack-reconnect" ? { label: "Connect again", onClick: deps.reconnect } : undefined);
+  }
 }

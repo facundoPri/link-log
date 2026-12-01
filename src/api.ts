@@ -39,3 +39,7 @@ export const apiKeysRead = (signal: AbortSignal) => authClient.apiKey.list({ fet
 /** Saves which channels of a Slack connection count. The server stores only ids from the channel list. */
 export const saveSlackChannels = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">, channels: string[]) =>
   api<{ channels: string[] }>(`/slack/connections/${encodeURIComponent(teamId)}/${encodeURIComponent(slackUserId)}/channels`, "PUT", { channels });
+
+/** Disconnects a Slack connection. `installedAt` is the one the connections list showed: it names the installation the user means. */
+export const disconnectSlack = ({ teamId, slackUserId, installedAt }: Pick<SlackConnection, "teamId" | "slackUserId" | "installedAt">) =>
+  api<{ status: "disconnected" | "already-disconnected" }>(`/slack/connections/${encodeURIComponent(teamId)}/${encodeURIComponent(slackUserId)}`, "DELETE", { installedAt });
