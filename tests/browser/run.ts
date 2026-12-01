@@ -1439,6 +1439,47 @@ try {
     await L.keyboard.press("Escape");
   });
 
+  section("Entering Browser");
+  await check("entering Browser refreshes the tabs without a reload, keeping the list on screen (FAC-558)", async () => {
+    const callsBefore = await calls();
+    const closing = Number(await L.locator("[data-tab-id]").last().getAttribute("data-tab-id"));
+    const leave = async () => {
+      await L.locator("aside").getByRole("button", { name: /^All links/ }).click();
+      await waitFor("left Browser", async () => (await L.locator("h1", { hasText: "Browser" }).count()) === 0);
+    };
+    await leave();
+    // A page the lenses can't read, so the new row costs no AI call; and a tab that closes meanwhile.
+    const [added] = await createTabs(ctx, W1, ["chrome://version/"]);
+    await inSw(ctx, async (id: number) => chrome.tabs.remove(id), closing);
+    // Samples from before the click: the list never empties, no connect or reconnect state shows, and the quiet indicator appears.
+    await L.evaluate(() => {
+      type Rec = { timer: ReturnType<typeof setInterval>; minRows: number; refreshing: boolean; banner: boolean };
+      const w = window as unknown as { __entry: Rec };
+      const rec: Rec = (w.__entry = { timer: 0 as unknown as Rec["timer"], minRows: Infinity, refreshing: false as boolean, banner: false as boolean });
+      rec.timer = setInterval(() => {
+        const rows = document.querySelectorAll("[data-tab-id]").length;
+        if (document.querySelector("h1")?.textContent?.startsWith("Browser")) rec.minRows = Math.min(rec.minRows, rows);
+        if ([...document.querySelectorAll("[role=status]")].some((e) => /Refreshing/.test(e.textContent ?? ""))) rec.refreshing = true;
+        if (/Reconnecting|Connect the Linklog extension|Not connected yet/.test(document.querySelector("main")?.textContent ?? "")) rec.banner = true;
+      }, 5);
+    });
+    await L.locator("aside").getByRole("button", { name: /^Browser/ }).click();
+    await waitFor("new tab listed", async () => (await L.locator(`[data-tab-id="${added}"]`).count()) === 1, 5000);
+    await waitFor("closed tab gone", async () => (await L.locator(`[data-tab-id="${closing}"]`).count()) === 0, 5000);
+    await waitFor("indicator hidden again", async () => (await L.locator("[role=status]", { hasText: "Refreshing" }).count()) === 0, 5000);
+    const rec = await L.evaluate(() => {
+      const w = window as unknown as { __entry: { timer: ReturnType<typeof setInterval>; minRows: number; refreshing: boolean; banner: boolean } };
+      clearInterval(w.__entry.timer);
+      return { minRows: w.__entry.minRows, refreshing: w.__entry.refreshing, banner: w.__entry.banner };
+    });
+    assert(rec.minRows > 0, `the list was empty while entering Browser (${rec.minRows} rows)`);
+    assert(!rec.banner, "a connect or reconnecting state showed while entering Browser");
+    assert(rec.refreshing, "no Refreshing indicator while the tabs were read");
+    assert((await calls()) === callsBefore, `entering Browser made ${(await calls()) - callsBefore} AI calls`);
+    await inSw(ctx, async (id: number) => chrome.tabs.remove(id), added!);
+    return `new row listed, closed row gone, never fewer than ${rec.minRows} rows, 0 new calls`;
+  });
+
   section("Accounts");
   await check("sign-out makes the extension forget this account; the next account sees none of it", async () => {
     const catA = await api<{ libraryId: string; groups: unknown[] }>("/browser/catalog");

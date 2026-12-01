@@ -17,6 +17,7 @@ import {
   type LensFilter,
 } from "@linklog/browser-protocol";
 import type { Lens, Library } from "../../types";
+import { RefreshingSign } from "./RefreshingSign";
 import { tabDomain, type BrowserWorkspace } from "../../browser/useBrowserWorkspace";
 import { useSavedLookup } from "../../browser/saved";
 import type { useBrowserActions } from "../../browser/useBrowserActions";
@@ -284,6 +285,7 @@ export function BrowserView({
               · {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
             </span>
           </h1>
+          {browser.refreshing && <RefreshingSign />}
           <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden md:flex">
             {ws.groupFilter.map((g) => {
               const group = groups.find((x) => x.groupId === g);
