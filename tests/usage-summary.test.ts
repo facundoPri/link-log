@@ -246,7 +246,7 @@ describe("this month's usage by feature", () => {
     seedCall(tag, "jev", { input: 100, output: 8, status: "started" }); // not finished: not counted yet
 
     const m = await featuresOf(A);
-    expect(feature(m, "content")).toMatchObject({ runs: 3, browserMs: 15000, inputTokens: 0, unknownCostCalls: 1 });
+    expect(feature(m, "content")).toMatchObject({ runs: 3, browserMs: 15000, inputTokens: 0, unknownCostCalls: 0 }); // a rendering call with no estimate is not an AI gap
     // Browser Rendering and OCR keep their runs, units and unpriced-call counts, but never a dollar amount.
     expect(feature(m, "content").usd).toBeNull();
     expect(feature(m, "ocr")).toMatchObject({ runs: 1, inputTokens: 1200, outputTokens: 200, usd: null, unknownCostCalls: 0 });
@@ -254,14 +254,15 @@ describe("this month's usage by feature", () => {
     expect(feature(m, "autotag")).toMatchObject({ runs: 1, inputTokens: 500, outputTokens: 8, usd: 0, unknownCostCalls: 1 });
     expect(feature(m, "extract")).toMatchObject({ runs: 1, usd: 0, unknownCostCalls: 0 });
     expect(m.total.usd).toBe(0.042); // the AI calls only: no rendering and no OCR in the total
-    expect(m.total.unknownCostCalls).toBe(2);
+    expect(m.total.unknownCostCalls).toBe(1); // the unpriced Jev call only
   });
 
-  test("a call of a service no feature knows is shown as Other, so the total never hides spend", async () => {
+  test("a call of a service no feature knows is shown as Other with its units and no dollars: it is never AI", async () => {
     seedCall(seedRun(A.userId, "extract"), "video-asr", { provider: "cloudflare", input: 10, usd: 0.5 });
+    seedCall(seedRun(A.userId, "extract"), "video-asr", { provider: "cloudflare", input: 5, status: "failed" }); // no estimate
     const m = await featuresOf(A);
-    expect(m.features.at(-1)).toMatchObject({ key: "other", label: "Other", runs: 1, inputTokens: 10, usd: 0.5 });
-    expect(m.total.usd).toBe(0.5);
+    expect(m.features.at(-1)).toMatchObject({ key: "other", label: "Other", runs: 2, inputTokens: 15, usd: null, unknownCostCalls: 0 });
+    expect(m.total).toEqual({ usd: 0, unknownCostCalls: 0 });
   });
 
   test("a previous month and another user's work are excluded", async () => {

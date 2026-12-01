@@ -85,4 +85,41 @@ describe("dollar amounts are AI cost only", () => {
       jev: [0.042, 0.042],
     });
   });
+
+  test("a call of a service nothing recognizes has no dollar amount, in the list and the totals", async () => {
+    const { batchId, jobId, linkId } = seedMixedRun();
+    db.sqlite.query("INSERT INTO usage_events(id,user_id,batch_id,job_id,link_id,provider,service,operation,status,estimated_usd,created_at) VALUES(?,?,?,?,?,'cloudflare','video-asr','op','done',0.5,?)")
+      .run(crypto.randomUUID(), A.userId, batchId, jobId, linkId, new Date().toISOString());
+    const { totals, events } = await get<{ totals: UsageTotals; events: UsageEvent[] }>("/api/usage");
+    expect(totals.usd).toBeCloseTo(0.042, 12);
+    expect(events.find((e) => e.service === "video-asr")).toMatchObject({ estimated_usd: null, usd: null });
+  });
+});
+
+describe("unknown-cost calls are AI calls only", () => {
+  /** A finished call with no estimate. */
+  const unpriced = (service: string) => {
+    const { batchId, jobId, linkId } = seedMixedRun();
+    db.sqlite.query("DELETE FROM usage_events WHERE batch_id=?").run(batchId);
+    db.sqlite.query("UPDATE batches SET kind='autotag' WHERE id=?").run(batchId); // an AI call belongs to an AI run
+    db.sqlite.query("INSERT INTO usage_events(id,user_id,batch_id,job_id,link_id,provider,service,operation,status,estimated_usd,created_at) VALUES(?,?,?,?,?,'p',?,'op','failed',NULL,?)")
+      .run(crypto.randomUUID(), A.userId, batchId, jobId, linkId, service, new Date().toISOString());
+    return { batchId, jobId };
+  };
+  const counts = async (batchId: string, jobId: string) => ({
+    batch: (await get<{ batches: Batch[] }>("/api/library")).batches.find((b) => b.id === batchId)!.usage!.unknown_cost_calls,
+    job: (await get<{ jobs: Job[] }>(`/api/batches/${batchId}`)).jobs.find((j) => j.id === jobId)!.usage!.unknown_cost_calls,
+    total: (await get<{ totals: UsageTotals }>("/api/usage")).totals.unknown_cost_calls,
+    month: (await get<{ month: { total: { unknownCostCalls: number } } }>("/api/usage/summary")).month.total.unknownCostCalls,
+  });
+
+  test.each([["browser-markdown"], ["browser-content"], ["image-ocr"], ["video-asr"]])("an unpriced %s call does not count", async (service) => {
+    const { batchId, jobId } = unpriced(service);
+    expect(await counts(batchId, jobId)).toEqual({ batch: 0, job: 0, total: 0, month: 0 });
+  });
+
+  test("an unpriced AI call counts in Activity, the batch rows and the month", async () => {
+    const { batchId, jobId } = unpriced("jev");
+    expect(await counts(batchId, jobId)).toEqual({ batch: 1, job: 1, total: 1, month: 1 });
+  });
 });

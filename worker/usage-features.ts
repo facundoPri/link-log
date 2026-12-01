@@ -6,7 +6,8 @@ import type { FeatureUsage } from "../src/types";
 //
 // Usage rows (`usage_events`) carry the tokens, browser time and estimated cost of every provider call;
 // `jobs` and `batches` give the runs. Cost comes from `priceUsage`: a call it cannot price is counted
-// in `unknownCostCalls` (logged as `usage_unpriced`, not shown to users), never as free.
+// in `unknownCostCalls` (logged as `usage_unpriced`, not shown to users), never as free. Only AI calls (service
+// `jev`) are counted: rendering and OCR have no price to be missing (FAC-563).
 export type UsageFeatureKey = "extract" | "content" | "lens" | "autotag" | "ocr" | "autogroup";
 
 type FeatureDefinition = {
@@ -81,7 +82,8 @@ export async function monthUsage(db: D1Database, userId: string, start: string, 
   ]);
   const blank = (key: string, label: string, priced = true): FeatureUsage => ({ key, label, runs: 0, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: priced ? 0 : null, unknownCostCalls: 0 });
   const rows = new Map<string, FeatureUsage>(USAGE_FEATURES.map((f) => [f.key, blank(f.key, f.label, f.priced)]));
-  const other = blank(OTHER.key, OTHER.label);
+  // A service nothing recognizes is never AI, so it has no price either.
+  const other = blank(OTHER.key, OTHER.label, false);
   for (const f of USAGE_FEATURES) if (f.kinds.length) rows.get(f.key)!.runs = jobs.results.filter((r) => f.kinds.includes(r.kind)).reduce((sum, r) => sum + r.n, 0);
   for (const e of events.results) {
     if (FREE_SERVICES.includes(e.service)) continue;
@@ -92,7 +94,7 @@ export async function monthUsage(db: D1Database, userId: string, start: string, 
     row.outputTokens += e.output ?? 0;
     row.browserMs += e.browser_ms ?? 0;
     if (row.usd !== null) row.usd += e.usd ?? 0;
-    row.unknownCostCalls += e.unknown;
+    if (row.usd !== null) row.unknownCostCalls += e.unknown;
   }
   const features = [...rows.values(), ...(other.runs ? [other] : [])];
   return { features, total: { usd: features.reduce((sum, f) => sum + (f.usd ?? 0), 0), unknownCostCalls: features.reduce((sum, f) => sum + f.unknownCostCalls, 0) } };

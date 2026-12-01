@@ -3,7 +3,7 @@ import type { Job, JobUsage, UsageEvent } from "../../src/types";
 import { json, library } from "../store";
 import { enqueue, NothingToRun, cancelJob, JobFinished, cancelDependents, promoteWaiting, startNext } from "../jobs";
 import { restoredContentStateSql } from "../content-state";
-import { AI_USD, OCR_USAGE_COLUMNS } from "../usage";
+import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "../usage";
 import { badRequest, ownerOf, type AppEnv } from "../http/context";
 import { ownedBatch } from "./shared";
 import { DELETED_LINK } from "../delete-links";
@@ -95,7 +95,7 @@ export const activityRoutes = new Hono<AppEnv>()
       env.DB.prepare(`SELECT j.*,${JOB_TITLE},CASE WHEN j.status='waiting' THEN (SELECT b.kind FROM jobs a JOIN batches b ON b.id=a.batch_id WHERE a.link_id=j.link_id AND a.status IN ('queued','running','waiting') AND a.id<>j.id ORDER BY a.status='waiting',a.created_at LIMIT 1) END waiting_for FROM jobs j ${OWNED_TITLE_JOINS} WHERE j.batch_id=?2 ORDER BY j.created_at`)
         .bind(userId, batch.id).all<Job>(),
       env.DB.prepare(
-        `SELECT job_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,sum(duration_ms) duration_ms,max(model) model,${AI_USD} usd,sum(estimated_usd IS NULL) unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=? AND batch_id=? AND status IN ('done','failed') GROUP BY job_id`,
+        `SELECT job_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,sum(duration_ms) duration_ms,max(model) model,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=? AND batch_id=? AND status IN ('done','failed') GROUP BY job_id`,
       ).bind(userId, batch.id).all<JobUsageRow>(),
     ]);
     const byJob = new Map<string, JobUsage>();
@@ -127,7 +127,7 @@ export const activityRoutes = new Hono<AppEnv>()
         `SELECT u.id,u.batch_id,u.job_id,u.link_id,u.provider,u.service,u.model,u.operation,u.status,u.input_tokens,u.output_tokens,u.browser_ms,u.estimated_usd,u.rate_snapshot,u.created_at,u.duration_ms,u.error,${JOB_TITLE} FROM usage_events u LEFT JOIN jobs j ON j.id=u.job_id ${OWNED_TITLE_JOINS.replace("l.id=j.link_id", "l.id=u.link_id")} WHERE u.user_id=?1 ORDER BY u.created_at DESC LIMIT 1000`,
       ).bind(userId).all<UsageEvent>(),
       env.DB.prepare(
-        `SELECT sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,count(*) calls,${AI_USD} usd,sum(estimated_usd IS NULL) unknown_cost_calls FROM usage_events WHERE user_id=? AND status IN ('done','failed')`,
+        `SELECT sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,count(*) calls,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls FROM usage_events WHERE user_id=? AND status IN ('done','failed')`,
       ).bind(userId).all<UsageTotalsRow>(),
     ]);
     const totals = { usd: null as number | null, input_tokens: 0, output_tokens: 0, browser_ms: 0, calls: 0, unknown_cost_calls: 0 };

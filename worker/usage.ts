@@ -14,6 +14,8 @@ export const BROWSER_USD_PER_HOUR = 0.09;
  * Metering is unchanged: each call still stores its own `estimated_usd`.
  */
 export const AI_USD = "sum(CASE WHEN service='jev' THEN estimated_usd END)";
+/** AI calls the user could be billed for with no estimate: a pricing gap. Rendering and OCR calls never count. */
+export const AI_UNKNOWN_COST_CALLS = "sum(service='jev' AND estimated_usd IS NULL)";
 export const OCR_USAGE_COLUMNS = "sum(service='image-ocr') ocr_images,sum(CASE WHEN service='image-ocr' THEN input_tokens ELSE 0 END) ocr_input_tokens,sum(CASE WHEN service='image-ocr' THEN output_tokens ELSE 0 END) ocr_output_tokens,max(CASE WHEN service='image-ocr' THEN model END) ocr_model";
 /**
  * The estimate for a call cut short before it reported its units (a crash, a cancel, an abandoned attempt):
