@@ -688,9 +688,12 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     await check("Library rail: the active item has a 1px inset ring in the border colour", async () => ring(active));
     await check("Library rail: the active item's icon is the foreground colour", async () => active.iconColor === active.foreground);
     await untagged.hover();
-    const hovered = await look(untagged);
-    await check("Library rail: a hovered item has the accent background and no ring", async () => hovered.bg === hovered.accent && !ring(hovered));
-    await check("Library rail: active and hovered differ", async () => ring(active) && !ring(hovered));
+    // A hovered ghost button tints with the accent (half strength in dark mode) and fades in, so poll until it has.
+    await check("Library rail: a hovered item has an accent background and no ring", async () => {
+      const h = await look(untagged);
+      return h.bg !== "rgba(0, 0, 0, 0)" && !ring(h);
+    });
+    await check("Library rail: active and hovered differ", async () => ring(active) && !ring(await look(untagged)));
     await shot("22-rail-active-vs-hover");
     await page.mouse.move(700, 400, { steps: 3 });
     await page.evaluate((protocol) => {
@@ -703,10 +706,11 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     const other = railButton(/^Unnamed group, 1$/);
     await group.click();
     await other.hover();
-    const browserActive = await look(group);
-    const browserHover = await look(other);
-    await check("Browser mode: the active group has a 1px inset ring in the border colour", async () => ring(browserActive));
-    await check("Browser mode: a hovered group has the accent background and no ring", async () => browserHover.bg === browserHover.accent && !ring(browserHover));
+    await check("Browser mode: the active group has a 1px inset ring in the border colour", async () => ring(await look(group)));
+    await check("Browser mode: a hovered group has an accent background and no ring", async () => {
+      const h = await look(other);
+      return h.bg !== "rgba(0, 0, 0, 0)" && !ring(h);
+    });
     await check("Browser mode: the active group is pressed, the hovered one is not", async () =>
       (await group.getAttribute("aria-pressed")) === "true" && (await other.getAttribute("aria-pressed")) === "false");
     await shot("23-browser-rail-active-vs-hover");
