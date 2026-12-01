@@ -19,7 +19,7 @@ let A: User, B: User;
 // pending sign-in link until the 5-minute cron purges it after expiry; the other four hold no user data.
 const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits"];
 
-type Fk = { from: string; table: string; to: string };
+type Fk = { id: number; from: string; table: string; to: string };
 const tables = () =>
   (db.sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
 const fksOf = (table: string) => db.sqlite.query(`PRAGMA foreign_key_list("${table}")`).all() as Fk[];
@@ -27,10 +27,14 @@ const fksOf = (table: string) => db.sqlite.query(`PRAGMA foreign_key_list("${tab
 /** SQL condition selecting the rows of `table` that belong to the user (bound as ?1), following foreign keys up to `user`. */
 function ownedBy(table: string): string | null {
   if (table === "user") return `"user".id=?1`;
-  const parts = fksOf(table).flatMap((fk) => {
+  // A composite foreign key (slack_imports to slack_connections) lists one row per column, under one id.
+  const keys = Map.groupBy(fksOf(table), (fk) => fk.id);
+  const parts = [...keys.values()].flatMap((cols) => {
+    const fk = cols[0]!;
     if (fk.table === "user") return [`"${table}"."${fk.from}"=?1`];
     const parent = ownedBy(fk.table);
-    return parent ? [`"${table}"."${fk.from}" IN (SELECT "${fk.to}" FROM "${fk.table}" WHERE ${parent})`] : [];
+    const list = (names: string[], of = "") => `(${names.map((n) => `${of}"${n}"`).join(",")})`;
+    return parent ? [`${list(cols.map((c) => c.from), `"${table}".`)} IN (SELECT ${cols.map((c) => `"${c.to}"`).join(",")} FROM "${fk.table}" WHERE ${parent})`] : [];
   });
   return parts.length ? parts.join(" OR ") : null;
 }
@@ -90,6 +94,7 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("INSERT INTO lens_results(link_id,lens_id,answer,lens_version,content_version,model,evaluated_at,batch_id) VALUES(?,?,'{}',1,1,'m',?,?)").run(link.id, lensId, now, batchId);
   db.sqlite.query("INSERT INTO provider_leases(job_id,expires_at,pool) VALUES(?,?,'p')").run(jobId, Date.now() + 60_000);
   db.sqlite.query("INSERT INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,created_at,installed_at) VALUES('T0ACME',?,?,'Acme','sealed','UBOT',?,?)").run(`U_${tag}`, who.userId, now, Date.now());
+  db.sqlite.query("INSERT INTO slack_imports(team_id,slack_user_id,channel_id,user_id,status,instance_id,started_at,updated_at) VALUES('T0ACME',?,'C0READ1',?,'running','run-0',?,?)").run(`U_${tag}`, who.userId, now, now);
   db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,?,1)").run(`slack-install:${who.userId}`, Math.floor(Date.now() / 1000 / 3600) * 3600);
   return { linkId: link.id as string };
 }

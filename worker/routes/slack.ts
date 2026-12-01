@@ -4,6 +4,7 @@
 //   GET /slack/connections                      → the user's Slack connections (never a token)
 //   GET|PUT /slack/connections/:team/:user/channels → the channels they can pick, and which ones count
 //   DELETE /slack/connections/:team/:user       → disconnects it; the workspace's last one also uninstalls the app
+//   POST /slack/connections/:team/:user/channels/:channel/import → imports an allowed channel's past messages
 // Without the Slack configuration every one of them answers 404.
 // The events route is public, signed by Slack instead (slackEventRoutes, mounted before the private API):
 //   POST /slack/events                          → saves the links of a message to its author's library, and
@@ -15,9 +16,10 @@ import { HttpError, badRequest, notFound, ownerOf, type AppContext, type AppEnv 
 import { MAX_BODY_BYTES, readBoundedBytes } from "../http/middleware";
 import { LIMITS, LimitError, chargeOrThrow } from "../limits";
 import { addLinks } from "../links";
+import { importInstanceId, type SlackImportParams } from "../slack-import";
 import { json } from "../store";
 import {
-  AUTHORIZE_URL, BOT_SCOPES, SlackApiError, countedMessage, disconnectSlack, exchangeCode, forgetWorkspace, messageLinks, openToken, pickableChannels, sealToken,
+  AUTHORIZE_URL, BOT_SCOPES, MAX_MESSAGE_LINKS, SlackApiError, countedMessage, disconnectSlack, exchangeCode, forgetWorkspace, messageLinks, openToken, pickableChannels, sealToken,
   slackConfig, slackSigned,
   type Channel, type MessageEvent,
 } from "../slack";
@@ -147,6 +149,39 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     if (!done.meta.changes) throw notFound("Slack connection");
     return json({ channels });
   })
+  // One import per channel at a time: starting while one runs answers 409. A finished or stopped import starts again
+  // from its checkpoint, so it reads only messages older than the ones it already handled.
+  .post("/slack/connections/:team/:user/channels/:channel/import", async (c) => {
+    requireSlack(c);
+    const { team, user, selected } = await ownedConnection(c);
+    const channel = c.req.param("channel");
+    if (!selected.includes(channel)) throw new HttpError(409, "Allow this channel in Linklog before importing its past messages.", "slack-channel-not-allowed");
+    const userId = ownerOf(c), db = c.env.DB, now = new Date().toISOString();
+    const params: SlackImportParams = { teamId: team, slackUserId: user, channelId: channel, run: crypto.randomUUID(), generation: 0 };
+    const instanceId = importInstanceId(params);
+    const key = [team, user, channel];
+    const before = await db.prepare("SELECT status FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=?").bind(...key).first<{ status: string }>();
+    const started = await db.prepare(
+      `INSERT INTO slack_imports(team_id,slack_user_id,channel_id,user_id,status,instance_id,started_at,updated_at) VALUES(?,?,?,?,'running',?,?,?)
+       ON CONFLICT(team_id,slack_user_id,channel_id) DO UPDATE SET status='running',reason=NULL,instance_id=excluded.instance_id,started_at=excluded.started_at,updated_at=excluded.updated_at
+       WHERE slack_imports.status<>'running'`,
+    ).bind(...key, userId, instanceId, now, now).run();
+    if (!started.meta.changes) throw new HttpError(409, "This channel is already being imported.", "slack-import-running");
+    try {
+      await c.env.SLACK_IMPORT.create({ id: instanceId, params });
+    } catch (error) {
+      // Nothing runs this import: put it back as it was, so it can be started again.
+      await (before
+        ? db.prepare("UPDATE slack_imports SET status=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=?").bind(before.status, ...key, instanceId)
+        : db.prepare("DELETE FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=?").bind(...key, instanceId)
+      ).run();
+      throw error;
+    }
+    const row = await db.prepare("SELECT status,messages_read,links_found FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=?")
+      .bind(...key)
+      .first<{ status: string; messages_read: number; links_found: number }>();
+    return json({ import: { channelId: channel, status: row?.status ?? "running", messagesRead: row?.messages_read ?? 0, linksFound: row?.links_found ?? 0 } }, 202);
+  })
   // `installedAt` is the one GET /slack/connections listed: it names the installation the user means, so a stale
   // disconnect never removes (or uninstalls) a newer one. FAC-322 refetches the list on "already-disconnected".
   // Someone else's connection answers "already-disconnected" too, never 404, so it can't reveal who is linked.
@@ -171,8 +206,6 @@ export const slackConnectRoutes = new Hono<AppEnv>()
 /** A message, or one of the events that remove the app from a workspace. */
 type SlackEvent = MessageEvent & { tokens?: { oauth?: unknown; bot?: unknown } };
 
-/** Links saved from one message, as the upload API allows per request. */
-const MAX_MESSAGE_LINKS = 100;
 const received = () => new Response(null, { status: 200 });
 
 /**

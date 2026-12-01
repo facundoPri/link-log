@@ -30,7 +30,10 @@
       { "queue": "linklog-jev", "max_batch_size": 8, "max_batch_timeout": 1, "max_retries": 3, "max_concurrency": 1 }
     ]
   },
-  "workflows": [{ "binding": "PROCESS_LINK", "name": "linklog-process-link", "class_name": "LinkWorkflow" }],
+  "workflows": [
+    { "binding": "PROCESS_LINK", "name": "linklog-process-link", "class_name": "LinkWorkflow" },
+    { "binding": "SLACK_IMPORT", "name": "linklog-slack-import", "class_name": "SlackImportWorkflow" }
+  ],
   "send_email": [{ "name": "EMAIL" }],
   "vars": {
     "JEV_PROVIDER": "fixture",

@@ -1,0 +1,329 @@
+// FAC-323 (slice 323a): importing a Slack channel's past messages. The Workflow reads conversations.history one page
+// of 15 at a time, newest first, saves the connection user's own links at their message's time, and checkpoints the
+// oldest message it handled, so a restart or a new run resumes there. The fake history (qa/video/fake-slack.ts)
+// pages and rate-limits as Slack does for an app outside the Marketplace.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { WorkflowStep } from "cloudflare:workers";
+import { FAKE_HISTORY, FAKE_SLACK_ENV, fakeSlack, type FakeMessage } from "../qa/video/fake-slack";
+import { importChannel, type SlackImportParams } from "../worker/slack-import";
+import { millisTs, sealToken, tsMillis } from "../worker/slack";
+import { TestD1 } from "./support/d1";
+import { client, makeEnv } from "./support/env";
+import { testSession } from "./support/auth.test-instance";
+import { setUsed, stayInsideWindows } from "./support/quota";
+
+type User = { userId: string; cookie: string };
+let db: TestD1, env: Env, call: ReturnType<typeof client>;
+let A: User, B: User;
+let created: { id: string; params: SlackImportParams }[];
+let historyCalls: URLSearchParams[];
+let history: ((channel: string) => FakeMessage[]) | undefined;
+const realFetch = globalThis.fetch;
+
+const TEAM = "T0ACME", A_SLACK = "U_A1", CHANNEL = "C0READ1";
+const article = (path: string) => `https://article.qa.example/slack/history/${path}`;
+const HOUR_MS = 3_600_000;
+const historyStart = tsMillis(FAKE_HISTORY.C0READ1![0]!.ts);
+
+stayInsideWindows(60, 3600);
+beforeEach(async () => {
+  db = await TestD1.migrated();
+  created = [];
+  historyCalls = [];
+  history = undefined;
+  ({ env } = makeEnv(db, {
+    ...FAKE_SLACK_ENV,
+    SLACK_IMPORT: { create: async (options: { id: string; params: SlackImportParams }) => void created.push(options) },
+  }));
+  call = client(env);
+  A = await testSession(env, "a@example.test");
+  B = await testSession(env, "b@example.test");
+  await connect(TEAM, A_SLACK, A, [CHANNEL, "G0PRIV1"]);
+  const used = new Set<string>();
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input as RequestInfo, init);
+    if (new URL(request.url).pathname === "/api/conversations.history") historyCalls.push(new URL(request.url).searchParams);
+    return fakeSlack(request, { ...FAKE_SLACK_ENV, clientId: FAKE_SLACK_ENV.SLACK_CLIENT_ID, clientSecret: FAKE_SLACK_ENV.SLACK_CLIENT_SECRET, firstUse: async (code) => !used.has(code) && !!used.add(code), history });
+  }) as typeof fetch;
+});
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+/** A Slack connection as the install leaves it, its bot token sealed, installed after the fake history. */
+async function connect(team: string, slackUser: string, who: User, channels: string[], installedAt = Date.now()) {
+  const sealed = await sealToken({ secret: String(env.BETTER_AUTH_SECRET) }, `xoxb-fake-${team}`);
+  db.sqlite
+    .query("INSERT INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,channels,created_at,installed_at) VALUES(?,?,?,?,?,?,?,?,?)")
+    .run(team, slackUser, who.userId, team === TEAM ? "Acme" : team, sealed, `UBOT${team}`, JSON.stringify(channels), new Date().toISOString(), installedAt);
+}
+
+/**
+ * A Workflow engine that runs steps inline and keeps their results, as Cloudflare does: running again with the same
+ * engine replays finished steps (a restart). `crashAfter` steps, the next step throws, like an evicted Worker.
+ * A sleep is recorded; `onSleep` can move the world on meanwhile (a quota window resetting).
+ */
+function engine(options: { crashAfter?: number; onSleep?: (name: string, duration: string) => void } = {}) {
+  const results = new Map<string, unknown>();
+  const sleeps: [string, string][] = [];
+  const ran: string[] = [];
+  let left = options.crashAfter ?? Infinity;
+  const step = {
+    async do(name: string, a: unknown, b?: unknown) {
+      const fn = (b ?? a) as () => Promise<unknown>;
+      if (results.has(name)) return structuredClone(results.get(name));
+      if (left-- <= 0) throw new Error("evicted");
+      ran.push(name);
+      const result = await fn();
+      results.set(name, structuredClone(result));
+      return result;
+    },
+    async sleep(name: string, duration: string) {
+      if (results.has(name)) return;
+      sleeps.push([name, duration]);
+      options.onSleep?.(name, duration);
+      results.set(name, undefined);
+    },
+  } as unknown as WorkflowStep;
+  return {
+    step,
+    sleeps,
+    ran,
+    crashes: (n: number) => void (left = n),
+    healthy: () => void (left = Infinity),
+  };
+}
+
+/** Starts an import of `channel` the way the route does, without the route: a running row for run `run`. */
+function startRow(run = "run1", team = TEAM) {
+  const now = new Date().toISOString();
+  db.sqlite
+    .query("INSERT INTO slack_imports(team_id,slack_user_id,channel_id,user_id,status,instance_id,started_at,updated_at) VALUES(?,?,?,?,'running',?,?,?) ON CONFLICT DO UPDATE SET status='running',instance_id=excluded.instance_id")
+    .run(team, A_SLACK, CHANNEL, A.userId, `${run}-0`, now, now);
+  return { teamId: team, slackUserId: A_SLACK, channelId: CHANNEL, run, generation: 0 } satisfies SlackImportParams;
+}
+
+type Stamped = { original_url: string; created_at: string; last_saved_at: string };
+const library = (who = A) =>
+  db.sqlite.query("SELECT original_url,created_at,last_saved_at FROM links WHERE user_id=? ORDER BY last_saved_at DESC,id").all(who.userId) as Stamped[];
+const row = () =>
+  db.sqlite.query("SELECT status,messages_read,links_found,checkpoint,instance_id FROM slack_imports WHERE slack_user_id=? AND channel_id=?").get(A_SLACK, CHANNEL) as {
+    status: string; messages_read: number; links_found: number; checkpoint: string | null; instance_id: string;
+  };
+const counter = (key: string) => (db.sqlite.query("SELECT count FROM app_rate_limits WHERE key=?").get(key) as { count: number } | null)?.count ?? 0;
+const iso = (ts: string) => new Date(tsMillis(ts)).toISOString();
+
+/** U_A1's links in #read-later's fake history, with the ts of each posting, oldest first. */
+const OWN = FAKE_HISTORY.C0READ1!.flatMap((m) =>
+  m.user === "U_A1" && !m.subtype ? [...m.text.matchAll(/https:\/\/article\.qa\.example\/slack\/history\/[\w-]+/g)].map((u) => ({ url: u[0], ts: m.ts })) : [],
+);
+const OWN_URLS = [...new Set(OWN.map((o) => o.url))];
+
+describe("importing a channel", () => {
+  test("saves the connection user's own links, decoded, each at its message's time; other members, bots and joins save nothing", async () => {
+    const run = engine();
+    await importChannel(env, startRow(), run.step);
+    const saved = library();
+    expect(saved.map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
+    expect(OWN_URLS).toHaveLength(22);
+    expect(saved.some((l) => /from-b|from-bot|\/b-\d/.test(l.original_url))).toBe(false);
+    expect(library(B)).toEqual([]);
+    for (const link of saved) {
+      const postings = OWN.filter((o) => o.url === link.original_url).map((o) => o.ts);
+      expect(link.created_at).toBe(iso(postings[0]!));
+      expect(link.last_saved_at).toBe(iso(postings.at(-1)!));
+    }
+    // The library shows them in Slack's order: newest message first.
+    expect(saved.map((l) => l.last_saved_at)).toEqual([...saved.map((l) => l.last_saved_at)].sort().reverse());
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length, checkpoint: FAKE_HISTORY.C0READ1![0]!.ts });
+  });
+
+  test("a URL posted three times keeps its oldest posting as created_at and its newest as last_saved_at", async () => {
+    await importChannel(env, startRow(), engine().step);
+    const repeat = library().find((l) => l.original_url === article("repeat"))!;
+    const postings = OWN.filter((o) => o.url === article("repeat")).map((o) => o.ts);
+    expect(postings).toHaveLength(3);
+    expect(repeat).toMatchObject({ created_at: iso(postings[0]!), last_saved_at: iso(postings[2]!) });
+  });
+
+  test("a Link saved before the import keeps its created_at, and its last_saved_at when that is more recent", async () => {
+    const recent = await call("/api/links", { body: { url: article("first") }, cookie: A.cookie });
+    expect(recent.status).toBe(201);
+    const before = library().find((l) => l.original_url === article("first"))!;
+    await importChannel(env, startRow(), engine().step);
+    expect(library().find((l) => l.original_url === article("first"))).toEqual(before);
+  });
+
+  test("each batch is a Slack batch of that channel, with an Extraction for every new Link", async () => {
+    await importChannel(env, startRow(), engine().step);
+    const configs = db.sqlite.query("SELECT DISTINCT config FROM batches WHERE user_id=?").all(A.userId) as { config: string }[];
+    expect(configs.map((c) => JSON.parse(c.config))).toEqual([{ source: "slack", teamId: TEAM, teamName: "Acme", channelId: CHANNEL }]);
+    expect((db.sqlite.query("SELECT count(*) n FROM jobs j JOIN links l ON l.id=j.link_id WHERE l.user_id=?").get(A.userId) as { n: number }).n).toBe(22);
+  });
+
+  test("only messages from before the connection are read: the first page ends at installed_at", async () => {
+    db.sqlite.query("DELETE FROM slack_connections").run();
+    const installedAt = historyStart + 10 * HOUR_MS + 500;
+    await connect(TEAM, A_SLACK, A, [CHANNEL], installedAt);
+    await importChannel(env, startRow(), engine().step);
+    expect(historyCalls[0]!.get("latest")).toBe(millisTs(installedAt));
+    const urls = library().map((l) => l.original_url).sort();
+    expect(urls).toEqual(OWN.filter((o) => tsMillis(o.ts) < installedAt).map((o) => o.url).filter((u, i, all) => all.indexOf(u) === i).sort());
+    expect(row()).toMatchObject({ status: "done", messages_read: 11 });
+  });
+});
+
+describe("pacing", () => {
+  test("one history call per minute, each page of 15 starting before the oldest message already handled", async () => {
+    const run = engine();
+    await importChannel(env, startRow(), run.step);
+    expect(historyCalls.map((q) => q.get("limit"))).toEqual(["15", "15", "15"]);
+    const newestFirst = [...FAKE_HISTORY.C0READ1!].reverse();
+    expect(historyCalls.slice(1).map((q) => q.get("latest"))).toEqual([newestFirst[14]!.ts, newestFirst[29]!.ts]);
+    expect(historyCalls.every((q) => q.get("inclusive") === "false" && !q.has("cursor"))).toBe(true);
+    // A pause of a minute between two calls, none after the last page.
+    expect(run.sleeps.map(([, d]) => d)).toEqual(["1 minute", "1 minute"]);
+  });
+
+  test("a 429 waits Slack's Retry-After, then reads the same page again", async () => {
+    db.sqlite.query("DELETE FROM slack_connections").run();
+    await connect("T0RATELIMITED", A_SLACK, A, [CHANNEL]);
+    const run = engine();
+    await importChannel(env, startRow("run1", "T0RATELIMITED"), run.step);
+    expect(run.sleeps.filter(([, d]) => d === "30 seconds")).toHaveLength(3);
+    expect(historyCalls).toHaveLength(6);
+    expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
+  });
+});
+
+describe("restarts", () => {
+  test("a Worker restart replays the finished steps and resumes: every link saved once, links charged once", async () => {
+    const run = engine({ crashAfter: 9 });
+    const params = startRow();
+    await expect(importChannel(env, params, run.step)).rejects.toThrow("evicted");
+    run.crashes(9);
+    await expect(importChannel(env, params, run.step)).rejects.toThrow("evicted");
+    run.healthy();
+    await importChannel(env, params, run.step);
+    expect(new Set(run.ran).size).toBe(run.ran.length);
+    expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
+    expect(counter(`links:${A.userId}`)).toBe(22);
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length });
+  });
+
+  test("a new instance resumes from the checkpoint: it reads only messages older than it", async () => {
+    const params = startRow();
+    await expect(importChannel(env, params, engine({ crashAfter: 12 }).step)).rejects.toThrow("evicted");
+    const { checkpoint, messages_read } = row();
+    expect(checkpoint).not.toBeNull();
+    historyCalls = [];
+    await importChannel(env, params, engine().step);
+    expect(historyCalls[0]!.get("latest")).toBe(checkpoint!);
+    expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
+    expect(row()).toMatchObject({ status: "done", messages_read: 33 });
+    expect(messages_read).toBeLessThan(33);
+  });
+
+  test("near the step limit, the import continues in a new instance from the checkpoint", async () => {
+    const params = startRow();
+    await importChannel(env, params, engine().step, { stepBudget: 10 });
+    expect(created.map((c) => c.id)).toEqual(["run1-1"]);
+    expect(created[0]!.params).toEqual({ ...params, generation: 1 });
+    expect(row()).toMatchObject({ status: "running", instance_id: "run1-1" });
+    // The instance it replaced does nothing more.
+    await importChannel(env, params, engine().step);
+    expect(row()).toMatchObject({ status: "running", instance_id: "run1-1" });
+    for (let i = 0; i < created.length; i++) await importChannel(env, created[i]!.params, engine().step, { stepBudget: 10 });
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length });
+    expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
+  });
+});
+
+describe("quotas", () => {
+  test("a spent links quota pauses the import until the window resets; nothing is dropped", async () => {
+    setUsed(db, `links:${A.userId}`, 495, 3600);
+    const run = engine({ onSleep: (name) => name.startsWith("quota") && db.sqlite.query("DELETE FROM app_rate_limits WHERE key=?").run(`links:${A.userId}`) });
+    await importChannel(env, startRow(), run.step);
+    expect(run.sleeps.filter(([name]) => name.startsWith("quota"))).toHaveLength(1);
+    expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
+    expect(row()).toMatchObject({ status: "done", links_found: OWN.length });
+  });
+
+  test("a spent writes quota waits for the next minute; each message charges 1 write", async () => {
+    setUsed(db, `writes:${A.userId}`, 115, 60);
+    const run = engine({ onSleep: (name) => name.startsWith("quota") && db.sqlite.query("DELETE FROM app_rate_limits WHERE key=?").run(`writes:${A.userId}`) });
+    await importChannel(env, startRow(), run.step);
+    expect(run.sleeps.filter(([name]) => name.startsWith("quota")).length).toBeGreaterThanOrEqual(1);
+    expect(library().map((l) => l.original_url).sort()).toEqual([...OWN_URLS].sort());
+  });
+
+  test("reading never charges: a channel with no links of the user's spends no write", async () => {
+    history = () => FAKE_HISTORY.C0READ1!.filter((m) => m.user !== "U_A1");
+    await importChannel(env, startRow(), engine().step);
+    expect(counter(`writes:${A.userId}`)).toBe(0);
+    expect(row()).toMatchObject({ status: "done", links_found: 0 });
+  });
+});
+
+describe("running it again", () => {
+  test("creates no new Link, charges no link and changes no order", async () => {
+    await importChannel(env, startRow(), engine().step);
+    const first = library();
+    db.sqlite.query("DELETE FROM slack_imports").run();
+    await importChannel(env, startRow("run2"), engine().step);
+    expect(library()).toEqual(first);
+    expect(counter(`links:${A.userId}`)).toBe(22);
+  });
+
+  test("a finished import resumed from its checkpoint reads one empty page and saves nothing", async () => {
+    await importChannel(env, startRow(), engine().step);
+    historyCalls = [];
+    await importChannel(env, startRow("run2"), engine().step);
+    expect(historyCalls).toHaveLength(1);
+    expect(row()).toMatchObject({ status: "done", messages_read: 33 });
+  });
+});
+
+describe("POST /api/slack/connections/:team/:user/channels/:channel/import", () => {
+  const start = (who: User, channel = CHANNEL, team = TEAM, user = A_SLACK) => call(`/api/slack/connections/${team}/${user}/channels/${channel}/import`, { body: {}, cookie: who.cookie });
+
+  test("starts a Workflow instance for an allowed channel and answers 202 with the running import", async () => {
+    const res = await start(A);
+    expect(res.status).toBe(202);
+    expect((await res.json()) as unknown).toEqual({ import: { channelId: CHANNEL, status: "running", messagesRead: 0, linksFound: 0 } });
+    expect(created).toHaveLength(1);
+    expect(created[0]!.params).toMatchObject({ teamId: TEAM, slackUserId: A_SLACK, channelId: CHANNEL, generation: 0 });
+    expect(created[0]!.id).toBe(`${created[0]!.params.run}-0`);
+    expect(row()).toMatchObject({ status: "running", instance_id: created[0]!.id });
+  });
+
+  test("a second start while it runs answers 409 and starts nothing", async () => {
+    await start(A);
+    const again = await start(A);
+    expect(again.status).toBe(409);
+    expect(((await again.json()) as { code: string }).code).toBe("slack-import-running");
+    expect(created).toHaveLength(1);
+  });
+
+  test("a channel that isn't allowed answers 409; someone else's connection answers 404", async () => {
+    const res = await start(A, "C0LINKS");
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe("slack-channel-not-allowed");
+    expect((await start(B)).status).toBe(404);
+    expect(created).toHaveLength(0);
+  });
+
+  test("starting a finished import again resumes from its checkpoint", async () => {
+    await start(A);
+    await importChannel(env, created[0]!.params, engine().step);
+    const { checkpoint } = row();
+    expect((await start(A)).status).toBe(202);
+    expect(row()).toMatchObject({ status: "running", checkpoint, instance_id: created[1]!.id });
+  });
+
+  test("when the instance can't be created, the import is left as it was and the route fails", async () => {
+    (env as unknown as { SLACK_IMPORT: unknown }).SLACK_IMPORT = { create: async () => { throw new Error("workflows unavailable"); } };
+    expect((await start(A)).status).toBe(500);
+    expect(row()).toBeNull();
+  });
+});
