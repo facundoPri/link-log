@@ -41,8 +41,9 @@ What you can do
 
 What the extension reads, and when
 • Nothing until you click "Accept and connect" on its Connect page.
-• Then: the URL and title of every open tab, in every Chrome window, and your tab groups. The tabs of Linklog's window are shown to your Linklog page.
+• Then, only while a Linklog page is open: the URL and title of every open tab, in every Chrome window, and your tab groups. The tabs of Linklog's window are shown to your Linklog page. When you close Linklog, the extension stops reading tabs.
 • Page text and previews only if you also click "Allow page content". You can remove that access on the same page.
+• You can stop at any time with "Stop reading tabs" on the Connect page: the extension deletes what it stored on your device and reads nothing until you accept again.
 • Page text leaves your browser only when a lens you turned on evaluates a tab, or when you auto-group tabs. Then the tab's URL, title and text go to your Linklog library, whose server sends them to a remote AI provider for the answer. Auto-grouping also sends the names and descriptions of the groups you chose.
 • Linklog reloads a tab (to load its content) or puts it to sleep only when you ask.
 • The name, color and description of groups you link to Linklog, and which Linklog library linked them, stay on your device, so they can be linked again after a restart.
@@ -107,7 +108,7 @@ One entry per permission in the 0.3.0 manifest: the four `permissions`, the two 
 **`tabs`**
 
 ```
-Browser view lists the user's open tabs so they can review them. The extension needs "tabs" to read each tab's URL, title and icon, and to group, move, open, put to sleep and close the tabs the user selects. Nothing is read until the user accepts the disclosure on the extension's Connect page. Tab URLs, titles, icons and groups are shown to the user's Linklog page. They leave the browser only when the user turns on a lens, auto-groups tabs or saves a tab: then the URL goes to the user's Linklog library, and for lenses and auto-grouping so do the title and the page text.
+Browser view lists the user's open tabs so they can review them. The extension needs "tabs" to read each tab's URL, title and icon, and to group, move, open, put to sleep and close the tabs the user selects. Nothing is read until the user accepts the disclosure on the extension's Connect page. After that, tabs are read only while a Linklog page is open. The user can withdraw consent at any time with 'Stop reading tabs' on the Connect page, which deletes all stored data. Tab URLs, titles, icons and groups are shown to the user's Linklog page. They leave the browser only when the user turns on a lens, auto-groups tabs or saves a tab: then the URL goes to the user's Linklog library, and for lenses and auto-grouping so do the title and the page text.
 ```
 
 **`tabGroups`**
@@ -207,7 +208,7 @@ Connect text: the shipped `connect.html` (consent card and "Page content" row), 
 | Connect disclosure | Long description |
 | --- | --- |
 | Reads nothing until you accept | "Nothing until you click 'Accept and connect'" |
-| URL and title of every open tab, in every window, and your tab groups | "the URL and title of every open tab, in every Chrome window, and your tab groups" |
+| URL and title of every open tab, in every window, and your tab groups, only while a Linklog page is open | "the URL and title of every open tab, in every Chrome window, and your tab groups" |
 | Sends the tabs of Linklog's window to the Linklog page | "The tabs of Linklog's window are shown to your Linklog page." |
 | Page text and preview only if page content is allowed | "Page text and previews only if you also click 'Allow page content'" |
 | Lens evaluation or auto-grouping: URL, title and text go to your library, whose server sends them to a remote AI provider; auto-grouping also sends the group names and descriptions | "Page text leaves your browser only when a lens ... evaluates a tab, or when you auto-group tabs. Then the tab's URL, title and text go to your Linklog library, whose server sends them to a remote AI provider ... Auto-grouping also sends the names and descriptions of the groups you chose." |
