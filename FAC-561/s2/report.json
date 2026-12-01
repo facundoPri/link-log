@@ -1,0 +1,732 @@
+{
+  "journey": "/Users/facundopri/orca/workspaces/link-log/fac-561-s2-icon-rail/.agents/skills/verify-linklog/journeys/sidebar-resize.ts",
+  "ui": "http://127.0.0.1:3400",
+  "commit": "f4c8c1b+dirty",
+  "startedAt": "2026-12-01T20:40:19.465Z",
+  "status": "passed",
+  "steps": [
+    {
+      "ms": 1812,
+      "text": "Desktop: the sidebar starts at 216px with an accessible handle"
+    },
+    {
+      "ms": 2194,
+      "text": "The handle: a 1px line like the border, 9px grab area on the border, col-resize"
+    },
+    {
+      "ms": 2956,
+      "text": "Drag the edge to 190px: it follows the pointer with no transition"
+    },
+    {
+      "ms": 3467,
+      "text": "Drag to 140px (past 168, above 120): it stops at 168px and does not collapse"
+    },
+    {
+      "ms": 3675,
+      "text": "Truncated labels get a tooltip to the right, labels that fit get none (FAC-577)"
+    },
+    {
+      "ms": 7590,
+      "text": "Drag far to the left (below 120): the edge turns red while held and releasing collapses to the rail"
+    },
+    {
+      "ms": 8477,
+      "text": "Rail: every control has a name, and creating is for the expanded sidebar"
+    },
+    {
+      "ms": 8493,
+      "text": "Rail: hovering or focusing an icon shows its name and count to the right"
+    },
+    {
+      "ms": 10925,
+      "text": "Rail: each icon goes where its row goes"
+    },
+    {
+      "ms": 12062,
+      "text": "Expand with the toolbar toggle: it animates 200ms and returns to the last width"
+    },
+    {
+      "ms": 12811,
+      "text": "⌘\\ switches to the rail and back (Ctrl+\\ too)"
+    },
+    {
+      "ms": 14085,
+      "text": "Rail: drag the edge to the right past 120 to expand"
+    },
+    {
+      "ms": 14662,
+      "text": "Rail: a drag that stays below 120 keeps the rail"
+    },
+    {
+      "ms": 15148,
+      "text": "Keyboard: Enter on the handle toggles the rail, → expands it, ← and → resize"
+    },
+    {
+      "ms": 33440,
+      "text": "Double-click the edge: back to 216px, also from the rail"
+    },
+    {
+      "ms": 34625,
+      "text": "Reload keeps both states"
+    },
+    {
+      "ms": 35954,
+      "text": "A stored \"closed\" from before the rail migrates to the rail; garbage width falls back to 216"
+    },
+    {
+      "ms": 36417,
+      "text": "Reduced motion: the width does not animate"
+    },
+    {
+      "ms": 37453,
+      "text": "Tablet (900px) behaves like desktop"
+    },
+    {
+      "ms": 38712,
+      "text": "Browser mode: the lens row keeps its switch and truncates only the name"
+    },
+    {
+      "ms": 40323,
+      "text": "Phone width (390px): no handle and no rail, the Sheet still shows the full sidebar"
+    }
+  ],
+  "checks": [
+    {
+      "name": "API: the failing link is flagged",
+      "ok": true,
+      "ms": 1276
+    },
+    {
+      "name": "Handle is visible",
+      "ok": true,
+      "ms": 318
+    },
+    {
+      "name": "Sidebar is 216px wide",
+      "ok": true,
+      "ms": 13
+    },
+    {
+      "name": "Handle is focusable and exposes the range",
+      "ok": true,
+      "ms": 4
+    },
+    {
+      "name": "At rest the line is 1px and the same colour as the border",
+      "ok": true,
+      "ms": 5
+    },
+    {
+      "name": "The grab area is 9px wide and centred on the border",
+      "ok": true,
+      "ms": 7
+    },
+    {
+      "name": "The cursor is col-resize",
+      "ok": true,
+      "ms": 25
+    },
+    {
+      "name": "On hover the line is 3px in the ring colour",
+      "ok": true,
+      "ms": 323
+    },
+    {
+      "name": "Off the handle it is a 1px border again",
+      "ok": true,
+      "ms": 316
+    },
+    {
+      "name": "While dragging the width follows the pointer to 190px",
+      "ok": true,
+      "ms": 5
+    },
+    {
+      "name": "While dragging the line is 3px in the ring colour and the width does not animate",
+      "ok": true,
+      "ms": 318
+    },
+    {
+      "name": "Sidebar rests at 190px",
+      "ok": true,
+      "ms": 7
+    },
+    {
+      "name": "aria-valuenow is 190",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Width saved in linklog.sidebar.width",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "Sidebar is 168px",
+      "ok": true,
+      "ms": 7
+    },
+    {
+      "name": "It is not the rail",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "The long tag label is truncated at 168px",
+      "ok": true,
+      "ms": 10
+    },
+    {
+      "name": "Tooltip shows qa-tag-name-far-too-long-for-the-sidebar",
+      "ok": true,
+      "ms": 615
+    },
+    {
+      "name": "The tooltip is to the right of the sidebar",
+      "ok": true,
+      "ms": 98
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 318
+    },
+    {
+      "name": "Tooltip shows qa-tag-name-far-too-long-for-the-sidebar",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 306
+    },
+    {
+      "name": "Needs attention is in the sidebar",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "Tooltip shows Needs attention",
+      "ok": true,
+      "ms": 605
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 303
+    },
+    {
+      "name": "All links fits, so it has no tooltip",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Tooltip shows demo-a@linklog.test",
+      "ok": true,
+      "ms": 604
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 302
+    },
+    {
+      "name": "Activity fits, so it has no tooltip",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Held below 120px the sidebar stays at 168px",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "The edge is red",
+      "ok": true,
+      "ms": 307
+    },
+    {
+      "name": "Released: the sidebar is the 48px rail",
+      "ok": true,
+      "ms": 320
+    },
+    {
+      "name": "The rail is remembered",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "The width before the drag is kept",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "The edge is back to the border",
+      "ok": true,
+      "ms": 11
+    },
+    {
+      "name": "Every rail button has an aria-label",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "The logo shows no text",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "No New tag, New lens or New group",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "Tags are dots and lenses are icons",
+      "ok": true,
+      "ms": 6
+    },
+    {
+      "name": "Tooltip shows All links",
+      "ok": true,
+      "ms": 607
+    },
+    {
+      "name": "The tooltip carries the count",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "The tooltip is to the right of the rail",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 303
+    },
+    {
+      "name": "Tooltip shows qa-rail-tag",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 303
+    },
+    {
+      "name": "Tooltip shows demo-a@linklog.test",
+      "ok": true,
+      "ms": 606
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 303
+    },
+    {
+      "name": "Untagged opens the untagged view",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Untagged is the active icon",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Needs attention opens its view",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "All links opens the library",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "A tag dot filters by that tag",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "Clicking it again removes the filter",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "A lens icon opens the lens",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "The rail is still the rail",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "Activity opens",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "The account opens the same menu as the sidebar",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "The width passed through values between 48 and 168",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "It ends at 168px",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "Computed transition is 200ms with --ease-out-strong",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "The sidebar shows its labels again",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "The mode is open",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Ctrl+\\ collapses to the rail",
+      "ok": true,
+      "ms": 306
+    },
+    {
+      "name": "Ctrl+\\ again expands to 168px",
+      "ok": true,
+      "ms": 305
+    },
+    {
+      "name": "⌘\\ collapses to the rail",
+      "ok": true,
+      "ms": 307
+    },
+    {
+      "name": "⌘\\ again expands to 168px",
+      "ok": true,
+      "ms": 305
+    },
+    {
+      "name": "Nothing hides the sidebar: it is always on screen",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Back on the rail",
+      "ok": true,
+      "ms": 305
+    },
+    {
+      "name": "Below 120px it is still the rail",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "Past 120px it follows the pointer, already showing the labels",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "Released at 200px",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "200 is saved and the mode is open",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "On the rail",
+      "ok": true,
+      "ms": 306
+    },
+    {
+      "name": "Still the rail after a short drag",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "The last width is not lost",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "The focused handle shows the 3px ring line",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "Enter expands to the last width",
+      "ok": true,
+      "ms": 308
+    },
+    {
+      "name": "Enter again collapses to the rail",
+      "ok": true,
+      "ms": 309
+    },
+    {
+      "name": "← on the rail does nothing",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "→ on the rail expands it",
+      "ok": true,
+      "ms": 308
+    },
+    {
+      "name": "← narrows by 8px",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "← stops at 168 and does not collapse",
+      "ok": true,
+      "ms": 308
+    },
+    {
+      "name": "→ stops at 216",
+      "ok": true,
+      "ms": 309
+    },
+    {
+      "name": "A keyboard step animates",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "Tab reaches the handle from the page",
+      "ok": true,
+      "ms": 15946
+    },
+    {
+      "name": "Double-click returns to 216px",
+      "ok": true,
+      "ms": 307
+    },
+    {
+      "name": "216 is saved",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "On the rail",
+      "ok": true,
+      "ms": 306
+    },
+    {
+      "name": "Double-click on the rail expands to 216px",
+      "ok": true,
+      "ms": 305
+    },
+    {
+      "name": "Expanded: still 184px after a reload",
+      "ok": true,
+      "ms": 58
+    },
+    {
+      "name": "aria-valuenow is 184",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "Rail",
+      "ok": true,
+      "ms": 307
+    },
+    {
+      "name": "Rail: still the rail after a reload",
+      "ok": true,
+      "ms": 45
+    },
+    {
+      "name": "The rail is not animated on load",
+      "ok": true,
+      "ms": 216
+    },
+    {
+      "name": "Expanding after the reload returns to 184px",
+      "ok": true,
+      "ms": 309
+    },
+    {
+      "name": "closed is the rail",
+      "ok": true,
+      "ms": 66
+    },
+    {
+      "name": "It is stored as rail now",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "Expanded garbage width is 216px",
+      "ok": true,
+      "ms": 307
+    },
+    {
+      "name": "Collapsing jumps straight to 48px",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "Expanding jumps straight to 216px",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "name": "Handle is there",
+      "ok": true,
+      "ms": 314
+    },
+    {
+      "name": "Collapses to the rail",
+      "ok": true,
+      "ms": 308
+    },
+    {
+      "name": "Icons still navigate",
+      "ok": true,
+      "ms": 26
+    },
+    {
+      "name": "Expands again",
+      "ok": true,
+      "ms": 305
+    },
+    {
+      "name": "Sidebar is 168px",
+      "ok": true,
+      "ms": 52
+    },
+    {
+      "name": "The browser lens row is listed",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "Its name is truncated",
+      "ok": true,
+      "ms": 3
+    },
+    {
+      "name": "The switch is whole: 24px wide and inside the sidebar",
+      "ok": true,
+      "ms": 6
+    },
+    {
+      "name": "Tooltip shows qa-browser-lens-with-a-very-long-name",
+      "ok": true,
+      "ms": 606
+    },
+    {
+      "name": "No tooltip is left open",
+      "ok": true,
+      "ms": 303
+    },
+    {
+      "name": "Browser mode collapses to the rail too",
+      "ok": true,
+      "ms": 308
+    },
+    {
+      "name": "The rail keeps the views, Activity and the account",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "The rail shows no library tags or lenses in Browser mode",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "The All links icon leaves Browser mode",
+      "ok": true,
+      "ms": 1
+    },
+    {
+      "name": "No handle",
+      "ok": true,
+      "ms": 14
+    },
+    {
+      "name": "No sidebar column",
+      "ok": true,
+      "ms": 2
+    },
+    {
+      "name": "The Sheet opens with the full sidebar",
+      "ok": true,
+      "ms": 5
+    },
+    {
+      "name": "The Sheet shows labels, not the rail",
+      "ok": true,
+      "ms": 22
+    },
+    {
+      "name": "The Sheet has no handle",
+      "ok": true,
+      "ms": 7
+    },
+    {
+      "name": "The Sheet finished sliding in",
+      "ok": true,
+      "ms": 630
+    },
+    {
+      "name": "No page errors",
+      "ok": true,
+      "ms": 0
+    }
+  ],
+  "artifacts": [
+    "01-desktop-216.png",
+    "02-handle-hover.png",
+    "labels-at-168.json",
+    "03-desktop-168.png",
+    "04-truncated-tooltip.png",
+    "05-collapse-held.png",
+    "06-rail.png",
+    "rail-buttons.json",
+    "07-rail-tooltip.png",
+    "08-rail-account-menu.png",
+    "toggle-expand-widths.json",
+    "09-expanded-168.png",
+    "10-rail-drag-expanding.png",
+    "11-rail-after-reload.png",
+    "12-tablet-900-rail.png",
+    "13-tablet-900-expanded.png",
+    "14-browser-lens-168.png",
+    "15-browser-rail.png",
+    "16-mobile-390.png",
+    "video.webm"
+  ]
+}
