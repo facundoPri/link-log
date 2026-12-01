@@ -99,3 +99,21 @@ test("a failed init keeps the session fresh, so the retry still re-binds pinned 
   await next.init();
   expect(again).not.toHaveBeenCalled();
 });
+
+test("reset drops a finished or running start, and a start running during it never counts", async () => {
+  const gate = Promise.withResolvers<string>();
+  let calls = 0;
+  const start = createStart(() => (++calls === 1 ? gate.promise : Promise.resolve("again")), { now: () => 0 });
+  const stale = start.get();
+  start.reset();
+  expect(start.state()).toBe("idle");
+  gate.resolve("old");
+  expect(await stale).toBe("old");
+  expect(start.state()).toBe("idle");
+  expect(await start.get()).toBe("again");
+  expect(start.state()).toBe("done");
+  start.reset();
+  expect(start.state()).toBe("idle");
+  expect(await start.get()).toBe("again");
+  expect(calls).toBe(3);
+});

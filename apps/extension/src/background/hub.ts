@@ -86,9 +86,34 @@ export class Hub {
     private groups: GroupMetaStore,
   ) {}
 
+
   async load() {
-    this.revision = (await this.kv.get<number>("revision")) ?? 0;
-    for (const o of (await this.kv.get<string[]>("linklogOrigins")) ?? []) this.linklogOrigins.add(o);
+    const kv = this.kv;
+    const [revision, origins] = await Promise.all([kv.get<number>("revision"), kv.get<string[]>("linklogOrigins")]);
+    // A load that was running when the hub was reset belongs to a stopped start: it must not bring old data back.
+    if (kv !== this.kv) return;
+    this.revision = revision ?? 0;
+    for (const o of origins ?? []) this.linklogOrigins.add(o);
+  }
+
+  /**
+   * Forgets everything this browser session learned and rebinds the hub to new stores, as when
+   * the user stops Linklog reading tabs (FAC-361). Connections are the caller's: it closes them.
+   */
+  reset(kv: KV, registry: TabRegistry, groups: GroupMetaStore) {
+    if (this.timer) clearTimeout(this.timer);
+    if (this.settleTimer) clearTimeout(this.settleTimer);
+    this.timer = this.settleTimer = null;
+    this.loadingSince.clear();
+    this.revision = 0;
+    this.granted = false;
+    this.grants = [];
+    this.linklogOrigins = new Set(LINKLOG_ORIGINS);
+    this.kv = kv;
+    this.registry = registry;
+    this.groups = groups;
+    this.cache = null;
+    this.loader = null;
   }
 
   /** Monotonic across service-worker restarts within the browser session. */

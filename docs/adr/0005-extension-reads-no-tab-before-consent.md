@@ -19,5 +19,6 @@ Packaged builds (`--package`, the same ZIP for the store and GitHub) bridge only
 
 - Users who update from 0.2.x go idle until they accept. Connect does not open on update, so they find out from Browser view or the popup. Their old `storage.local` data stays untouched and unread.
 - Any new feature that reads tabs must run after the consent gate. If it reads something new, the disclosure and the store's Privacy tab must change with it.
-- `test:browser` seeds the flag, except for one check that proves the gate.
+- The user can take the consent back on the Connect page (**Stop reading tabs**, FAC-361). The background stops in place, not with `chrome.runtime.reload()` (it left an unpacked extension disabled): the gate closes, the bridge ports are cut, the stores are replaced and `storage.session` and `storage.local` are cleared, so the extension is as before consent. Content access is a separate control and stays. Whatever a stopped worker still holds can read but not write.
+- `test:browser` seeds the flag, except for the checks that prove the gate and Stop.
 - `bun run extension:package` fails without an https `EXTENSION_ORIGINS`.

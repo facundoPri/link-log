@@ -13,7 +13,7 @@ There are two ways to install it. The Chrome Web Store is the main one; the GitH
 1. Open the [Linklog page in the Chrome Web Store](https://chromewebstore.google.com/detail/dphcomddfjbbdbhddjloojgpccephpfo), or click **Add to Chrome** in Linklog's Browser view.
 2. Click **Add to Chrome**, then **Add extension**.
 3. Chrome may say **This extension is not trusted by Enhanced Safe Browsing**. This shows up when Enhanced protection is on in Chrome's Safe Browsing settings, and for a while after a developer's first release. Click **Continue to install**. The extension went through the store's review.
-4. A **Connect** page opens. Read what the extension asks for and accept. Until you accept, the extension reads no tab. After you accept, it reads your tabs only while a Linklog page is open in Chrome.
+4. A **Connect** page opens. Read what the extension asks for and accept. Until you accept, the extension reads no tab. After you accept, it reads your tabs only while a Linklog page is open in Chrome. To undo it, click **Stop reading tabs** on the same page: the extension forgets everything it stored and asks again before reading.
 5. Go back to [Linklog](https://linklog.facundopri.com) and open **Browser**. It connects on its own.
 
 ### Updates

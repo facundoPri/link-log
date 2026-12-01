@@ -28,6 +28,11 @@ export function status(): Promise<Status | StartFailed | null> {
   return chrome.runtime.sendMessage({ type: "status" }).catch(() => null);
 }
 
+/** "Stop reading tabs" (FAC-361): resolves once the background emptied its storage. */
+export function withdraw(): Promise<{ ok: boolean } | null> {
+  return chrome.runtime.sendMessage({ type: "withdraw" }).catch(() => null);
+}
+
 export async function openLinklog() {
   // A tab whose Linklog page is connected right now; otherwise open the configured URL.
   const s = await status();

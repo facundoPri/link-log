@@ -11,3 +11,11 @@ export function connectionAfterError(error: unknown, current: Connection): Conne
   if (message === START_FAILED || /reloaded/.test(message)) return "reload";
   return current === "connected" ? "reconnecting" : "missing";
 }
+
+/**
+ * The extension withdrew consent ("Stop reading tabs", FAC-361): what the page shows from before
+ * is dropped, or Browser view would keep listing the old tabs under a "Reconnecting" banner.
+ */
+export function forgetsTabs(error: unknown): boolean {
+  return (error as Error).message === CONSENT_REQUIRED;
+}

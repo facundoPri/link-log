@@ -2,7 +2,7 @@
 // Fresh profile. Phase 1: no consent. Opens ordinary tabs and a fake Linklog page on the
 // production origin (served by Playwright routing), asks the bridge for hello/snapshot/openPermissions,
 // and dumps the extension's storage. Phase 2: clicks "Accept and connect" on the Connect page,
-// then repeats.
+// then repeats. Phase 3 (FAC-361): clicks "Stop reading tabs", then accepts again.
 import { chromium, type Page } from "playwright-core";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
@@ -70,6 +70,25 @@ const after = {
   storageInstances: Object.values(((await storage()).session as any).instances ?? {}).map((i: any) => i.docKey),
   localKeys: Object.keys((await storage()).local),
 };
+// Phase 3: Stop reading tabs. Storage must be {session: {}, local: {}}, the bridge must refuse again
+// (hello and snapshot answer CONSENT_REQUIRED) and Connect must show the consent card.
+await connect.screenshot({ path: join(shots, "connect-before-stop.png"), fullPage: true });
+await connect.click("#stop");
+await new Promise((r) => setTimeout(r, 2500));
+await connect.screenshot({ path: join(shots, "connect-after-stop.png"), fullPage: true });
+const stopped = {
+  connectVisible: await connect.evaluate(() => ({ consent: !document.getElementById("consent")!.classList.contains("hidden"), permissions: !document.getElementById("permissions")!.classList.contains("hidden") })),
+  hello: await ask(ll, "hello", { libraryScope: "local:probe" }),
+  snapshot: summarize(await ask(ll, "snapshot")),
+  storage: await storage(),
+};
+await connect.click("#accept");
+await new Promise((r) => setTimeout(r, 2000));
+const acceptedAgain = {
+  hello: await ask(ll, "hello", { libraryScope: "local:probe" }),
+  snapshot: summarize(await ask(ll, "snapshot")),
+  localKeys: Object.keys((await storage()).local),
+};
 // Worker restart keeps consent: stop the worker via a reload of the extension? Simpler: check consent key persists.
-console.log(JSON.stringify({ before: { ...before, snapshot: summarize(before.snapshot) }, openPermissions, connectTabsOpened: connectTabs.length, pagesBeforeOpen, popupText, declinedText, after, extensionNetworkRequests: requests }, null, 1));
+console.log(JSON.stringify({ before: { ...before, snapshot: summarize(before.snapshot) }, openPermissions, connectTabsOpened: connectTabs.length, pagesBeforeOpen, popupText, declinedText, after, stopped, acceptedAgain, extensionNetworkRequests: requests }, null, 1));
 await ctx.close();

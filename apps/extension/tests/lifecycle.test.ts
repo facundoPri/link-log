@@ -1,10 +1,11 @@
 import { expect, mock, spyOn, test } from "bun:test";
+import { CONSENT_REQUIRED } from "@linklog/browser-protocol";
 import { fakeChrome } from "./fake-chrome";
 import { listenForChanges } from "../src/background/events";
 import type { Connection } from "../src/background/hub";
 import { createLifecycle } from "../src/background/lifecycle";
 import { memoryKV } from "../src/background/kv";
-import { statusReply } from "../src/background/replies";
+import { answerBridge, statusReply } from "../src/background/replies";
 import { createServices } from "../src/background/services";
 import { createStart } from "../src/background/start";
 
@@ -32,7 +33,7 @@ function boot({ consent = true, session = memoryKV(), local = memoryKV() } = {})
   Object.assign(chrome, {
     windows: events.windows,
     storage: { session: { setAccessLevel: async () => {} } },
-    permissions: { ...events.permissions, getAll: async () => ({ origins: [] }), contains: async () => false },
+    permissions: { ...events.permissions, getAll: async () => ({ origins: [] }), contains: async () => false, remove: mock(async () => true) },
   });
   fake.addTab(99, LINKLOG, 1, { active: true });
   const sessionSet = spyOn(session, "set");
@@ -45,6 +46,8 @@ function boot({ consent = true, session = memoryKV(), local = memoryKV() } = {})
     start,
     reconcile: services.reconcile,
     consentKnown: Promise.resolve(),
+    stop: () => (start.reset(), services.reset()),
+    wipe: async () => (session.data.clear(), local.data.clear()),
   });
   const changes = listenForChanges(lifecycle, services);
   if (consent) void lifecycle.grant();
@@ -158,7 +161,14 @@ test("a task that waited for the start is dropped if Linklog closed meanwhile", 
   const t = boot({ consent: false });
   const gate = Promise.withResolvers<void>();
   const start = createStart(async () => (await gate.promise, t.services.init()), { now: () => 0 });
-  const lifecycle = createLifecycle({ hub: t.services.hub, start, reconcile: t.services.reconcile, consentKnown: Promise.resolve() });
+  const lifecycle = createLifecycle({
+    hub: t.services.hub,
+    start,
+    reconcile: t.services.reconcile,
+    consentKnown: Promise.resolve(),
+    stop: () => {},
+    wipe: async () => {},
+  });
   const page = t.open();
   void lifecycle.grant();
   void lifecycle.connect(page);
@@ -249,4 +259,164 @@ test("a restored pinned group is re-bound even when Linklog first connects long 
   await t.lifecycle.connect(t.open());
   expect(t.services.groups.view(31, "local:lib").pinnedId).toBe("p1");
   now.mockRestore();
+});
+
+// Stop reading tabs (FAC-361): withdrawing consent returns the extension to a fresh install.
+
+/** Linklog open with two tabs read, consent and a pinned group hint stored. */
+async function accepted(t: ReturnType<typeof boot>) {
+  await t.local.set({ consent: true });
+  t.fake.addTab(1, "https://a.dev/");
+  t.fake.addTab(2, "https://b.dev/");
+  t.fake.groups.set(7, { id: 7, windowId: 1, title: "Research", color: "blue", collapsed: false } as chrome.tabGroups.TabGroup);
+  const page = t.open();
+  await t.lifecycle.connect(page);
+  await t.services.groups.set(7, { pinnedId: "p1", description: "Papers" }, "local:lib");
+  await t.idle();
+  return page;
+}
+
+test("Stop empties session and local storage, like before consent", async () => {
+  const t = boot();
+  await accepted(t);
+  expect([...(t.session as ReturnType<typeof memoryKV>).data.keys()].length).toBeGreaterThan(0);
+  expect(await t.local.keys("")).toEqual(expect.arrayContaining(["consent", "installationId", "pinnedHints"]));
+  await t.lifecycle.withdraw();
+  expect(await t.session.keys("")).toEqual([]);
+  expect(await t.local.keys("")).toEqual([]);
+  expect(t.lifecycle.consented()).toBe(false);
+});
+
+test("after Stop every bridge request but openPermissions answers CONSENT_REQUIRED", async () => {
+  const t = boot();
+  const page = await accepted(t);
+  await t.lifecycle.withdraw();
+  const sent: unknown[] = [];
+  page.port.postMessage = (m: unknown) => void sent.push(m);
+  const ask = (command: string) =>
+    answerBridge({ id: command, command, args: {} } as never, page, t.lifecycle.consented(), t.start, t.services.hub);
+  for (const command of ["hello", "snapshot", "loadContent"]) await ask(command);
+  expect(sent).toEqual(["hello", "snapshot", "loadContent"].map((id) => ({ id, ok: false, error: CONSENT_REQUIRED })));
+  sent.length = 0;
+  await ask("openPermissions");
+  expect(sent).toEqual([{ id: "openPermissions", ok: true, result: {} }]);
+  expect(t.init).toHaveBeenCalledTimes(1);
+});
+
+test("Stop disconnects every bridge port", async () => {
+  const t = boot();
+  const page = await accepted(t);
+  const other = t.open(98);
+  await t.lifecycle.connect(other);
+  const disconnect = mock(() => {});
+  const otherDisconnect = mock(() => {});
+  (page.port as { disconnect?: () => void }).disconnect = disconnect;
+  (other.port as { disconnect?: () => void }).disconnect = otherDisconnect;
+  await t.lifecycle.withdraw();
+  expect(disconnect).toHaveBeenCalledTimes(1);
+  expect(otherDisconnect).toHaveBeenCalledTimes(1);
+  expect(t.services.hub.connections.size).toBe(0);
+});
+
+test("a task queued before Stop never runs, not even after Accept again", async () => {
+  const t = boot();
+  await accepted(t);
+  const gate = Promise.withResolvers<void>();
+  const queued = mock(async () => void (await t.session.set({ queued: true })));
+  t.lifecycle.run(async () => void (await gate.promise));
+  t.lifecycle.run(queued);
+  await Bun.sleep(5);
+  await t.lifecycle.withdraw();
+  void t.lifecycle.grant();
+  await t.lifecycle.connect(t.open());
+  gate.resolve();
+  await t.idle();
+  expect(queued).not.toHaveBeenCalled();
+  expect(await t.session.keys("queued")).toEqual([]);
+});
+
+test("a task already running when Stop comes writes nothing afterwards", async () => {
+  const t = boot();
+  await accepted(t);
+  const gate = Promise.withResolvers<void>();
+  t.lifecycle.run(async () => {
+    await gate.promise;
+    await t.services.registry.observe(50, "https://late.dev/");
+    await t.services.groups.set(7, { pinnedId: "late", description: "" }, "local:lib");
+    await t.services.hub.learnOrigin("https://late.dev/");
+    t.services.hub.nextRevision();
+  });
+  await Bun.sleep(5);
+  await t.lifecycle.withdraw();
+  gate.resolve();
+  await t.idle();
+  expect(await t.session.keys("")).toEqual([]);
+  expect(await t.local.keys("")).toEqual([]);
+});
+
+test("a write by a service built before Stop is dropped, even after the next start", async () => {
+  const t = boot();
+  await accepted(t);
+  const old = t.services.registry;
+  await t.lifecycle.withdraw();
+  await old.observe(60, "https://stale.dev/");
+  expect(await t.session.keys("")).toEqual([]);
+  void t.lifecycle.grant();
+  await t.lifecycle.connect(t.open());
+  await old.observe(61, "https://stale2.dev/");
+  expect(t.services.registry.get(61)).toBeUndefined();
+  expect(JSON.stringify([...(t.session as ReturnType<typeof memoryKV>).data])).not.toContain("stale");
+});
+
+test("a Load run in flight stops saving and writing when Stop comes", async () => {
+  const t = boot();
+  t.fake.loadMs = 60;
+  t.fake.addSleeping(3, "https://c.dev/", "unloaded");
+  t.fake.addSleeping(4, "https://d.dev/", "unloaded");
+  await t.lifecycle.connect(t.open());
+  const tab = t.services.registry.get(3)!;
+  const run = t.services.loader;
+  await run.add([{ tabInstanceId: tab.tabInstanceId, windowId: 1, documentRevision: 0, url: "https://c.dev/", reason: "unloaded" }]);
+  await Bun.sleep(10);
+  await t.lifecycle.withdraw();
+  await Bun.sleep(300);
+  expect(await t.session.keys("")).toEqual([]);
+  expect(t.services.loader.runView(1)).toBeNull();
+  // Stop does not put woken tabs back; the tab Load woke stays awake.
+  expect(t.fake.count("reload", 3)).toBe(1);
+  expect(t.fake.count("discard", 3)).toBe(0);
+});
+
+test("Accept after Stop starts again, with a new browser session and nothing from before", async () => {
+  const t = boot();
+  await accepted(t);
+  const before = (await t.start.get()) as { ids: { browserSessionId: string; installationId: string } };
+  await t.lifecycle.withdraw();
+  expect(t.start.state()).toBe("idle");
+  t.fake.addTab(5, "https://e.dev/");
+  void t.lifecycle.grant();
+  await t.lifecycle.connect(t.open());
+  expect(t.init).toHaveBeenCalledTimes(2);
+  const after = (await t.start.get()) as { ids: { browserSessionId: string; installationId: string } };
+  expect(after.ids.browserSessionId).not.toBe(before.ids.browserSessionId);
+  expect(after.ids.installationId).not.toBe(before.ids.installationId);
+  expect(t.services.registry.get(5)).toBeDefined();
+  expect(t.services.groups.view(7, "local:lib").pinnedId).toBeNull();
+});
+
+test("Stop leaves content access alone and forgets the origins Linklog was seen on", async () => {
+  const t = boot();
+  await accepted(t);
+  await t.services.hub.learnOrigin("https://elsewhere.dev/page");
+  expect(t.services.hub.isLinklog({ url: "https://elsewhere.dev/x" })).toBe(true);
+  await t.lifecycle.withdraw();
+  expect(chrome.permissions.remove).not.toHaveBeenCalled();
+  expect(t.services.hub.isLinklog({ url: "https://elsewhere.dev/x" })).toBe(false);
+});
+
+test("Stop twice, or with nothing started, is harmless", async () => {
+  const t = boot({ consent: false });
+  await t.lifecycle.withdraw();
+  await t.lifecycle.withdraw();
+  expect(t.init).not.toHaveBeenCalled();
 });

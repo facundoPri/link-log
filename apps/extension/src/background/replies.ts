@@ -1,8 +1,8 @@
-import { START_FAILED, type PageRequest } from "@linklog/browser-protocol";
+import { CONSENT_REQUIRED, START_FAILED, type PageRequest } from "@linklog/browser-protocol";
 import { EXTENSION_VERSION, CONTENT_ORIGINS, LINKLOG_ORIGINS } from "../config";
 import type { Status, StartFailed } from "../pages/shared";
 import type { ResultCache } from "./cache";
-import { handle, type Services } from "./commands";
+import { handle, openConnectPage, type Services } from "./commands";
 import type { Connection, Hub } from "./hub";
 
 type Start = { get(): Promise<Services> };
@@ -28,6 +28,17 @@ export async function answerRequest(request: PageRequest, c: Connection, start: 
   } catch (error) {
     hub.send(c, { id: request.id, ok: false, error: (error as Error).message || "The extension could not do that." });
   }
+}
+
+/**
+ * Answers a bridge request, or refuses it until the user has accepted (FAC-305) or after they
+ * stopped (FAC-361). Before consent the page can only open the Connect page; it learns nothing about tabs.
+ */
+export async function answerBridge(request: PageRequest, c: Connection, consented: boolean, start: Start, hub: Hub) {
+  if (consented) return answerRequest(request, c, start, hub);
+  if (request.command !== "openPermissions") return hub.send(c, { id: request.id, ok: false, error: CONSENT_REQUIRED });
+  await openConnectPage(c.port.sender?.tab).catch(() => {});
+  hub.send(c, { id: request.id, ok: true, result: {} });
 }
 
 /**

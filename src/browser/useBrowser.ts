@@ -11,7 +11,7 @@ import {
   type WindowSnapshot,
 } from "@linklog/browser-protocol";
 import { BridgeClient, compatibleBrowser } from "./bridge";
-import { connectionAfterError } from "./connection";
+import { connectionAfterError, forgetsTabs } from "./connection";
 import { catalogQuery } from "./api";
 import { onSignedOut } from "../auth-client";
 import { extensionUpdate } from "./extensionVersion";
@@ -125,6 +125,10 @@ export function useBrowser() {
       setSnapshot(await request("snapshot", {}));
       setResultsVersion((v) => v + 1);
     } catch (error) {
+      if (forgetsTabs(error)) {
+        setSnapshot(null);
+        setHello(null);
+      }
       setConnection((c) => connectionAfterError(error, c));
     } finally {
       connecting.current = false;
