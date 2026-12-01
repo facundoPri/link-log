@@ -31,12 +31,12 @@
       <section class="card hidden" id="consent">
         <header class="card-head">
           <h1>Before Linklog reads your tabs</h1>
-          <p class="muted">This extension shows your open tabs in Linklog's Browser view. It reads nothing until you accept.</p>
+          <p class="muted">This extension shows your open tabs in Linklog's Browser view. It reads nothing until you accept, and afterwards only while a Linklog page is open.</p>
         </header>
         <div class="disclosure">
           <p>If you accept, the extension:</p>
           <ul>
-            <li><b>Reads the address (URL) and title of every open tab, in every Chrome window, and your tab groups.</b> The tab list stays in Chrome's memory until Chrome closes. The name, color and description of groups you link to Linklog, and which Linklog library linked them, stay on this device, so they can be linked again after a restart.</li>
+            <li><b>Reads the address (URL) and title of every open tab, in every Chrome window, and your tab groups, only while a Linklog page is open.</b> When you close Linklog it stops reading; what it already read stays in Chrome's memory until Chrome closes. A Load content run you started finishes even if you close Linklog. The name, color and description of groups you link to Linklog, and which Linklog library linked them, stay on this device, so they can be linked again after a restart.</li>
             <li><b>Sends the tabs of Linklog's window</b> (URLs, titles, icons, groups) to the Linklog page when you open Browser view.</li>
             <li>Only if you also allow page content: <b>reads the text and preview of open pages</b>. When a lens you turned on evaluates a tab, or when you auto-group tabs, its URL, title and text go to your Linklog library, whose server sends them to a remote AI provider for the answer. Auto-grouping also sends the names and descriptions of the groups you chose.</li>
             <li>When you save a tab, sends only its URL. Linklog's server then fetches the page and extracts its content with a remote extraction service, like any link you add.</li>
