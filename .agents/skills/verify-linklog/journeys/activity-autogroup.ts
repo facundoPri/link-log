@@ -106,6 +106,11 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await check("the short title is not cut off", () => cut[2] === false);
     await row(LONG_TITLE).hover();
     await check("the cut-off title opens a tooltip with its full text", async () => (await tip.filter({ hasText: LONG_TITLE }).first().isVisible()));
+    const titleTip = await tip.filter({ hasText: LONG_TITLE }).first().boundingBox();
+    const viewBox = page.viewportSize()!;
+    await note(`title-tooltip-${name}`, { titleTip, viewBox });
+    await check("the title tooltip is fully inside the viewport", () =>
+      titleTip !== null && titleTip.x >= 0 && titleTip.y >= 0 && titleTip.x + titleTip.width <= viewBox.width && titleTip.y + titleTip.height <= viewBox.height);
     await shot(`03-title-tip-${name}`);
     await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
     await check("the title tooltip closes", async () => !(await tip.first().isVisible()));
