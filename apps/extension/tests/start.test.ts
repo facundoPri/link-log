@@ -51,6 +51,21 @@ test("an event burst after a failure reuses the failure instead of hammering sto
   expect(calls).toBe(2);
 });
 
+test("state tells whether the extension started, without starting it", async () => {
+  const gate = Promise.withResolvers<string>();
+  let calls = 0;
+  const start = createStart(() => (++calls === 1 ? gate.promise : Promise.resolve("ok")), { now: () => 0, minGapMs: 0 });
+  expect(start.state()).toBe("idle");
+  const first = start.get();
+  expect(start.state()).toBe("starting");
+  gate.reject(new Error("down"));
+  await expect(first).rejects.toThrow("down");
+  expect(start.state()).toBe("failed");
+  await start.get();
+  expect(start.state()).toBe("done");
+  expect(calls).toBe(2);
+});
+
 /** The chrome.* calls init() makes beyond what fakeChrome covers. */
 function bootChrome() {
   const fake = fakeChrome();

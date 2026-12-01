@@ -30,23 +30,25 @@ export async function answerRequest(request: PageRequest, c: Connection, start: 
   }
 }
 
-/** The status the popup and Connect show. Without `start` (no consent yet) nothing starts. */
-export async function statusReply(start: Start | null, hub: Hub, cache: ResultCache): Promise<Status | StartFailed> {
-  let s: Services | null = null;
-  if (start) {
-    try {
-      s = await start.get();
-    } catch (error) {
-      console.warn("Linklog: could not start", error);
-      return { version: EXTENSION_VERSION, consent: true, error: "start-failed" };
-    }
-  }
+/**
+ * The status the popup and Connect show. It never starts the extension: Connect asks while
+ * Linklog is closed, and a start reads every tab. Until a Linklog page starts it, the ids are absent.
+ */
+export async function statusReply(
+  consent: boolean,
+  start: { state(): "idle" | "starting" | "done" | "failed"; get(): Promise<Services> },
+  hub: Hub,
+  cache: ResultCache,
+): Promise<Status | StartFailed> {
+  if (consent && start.state() === "failed") return { version: EXTENSION_VERSION, consent: true, error: "start-failed" };
+  const s = consent && start.state() === "done" ? await start.get() : null;
   return {
     version: EXTENSION_VERSION,
-    consent: !!start,
+    consent,
     installationId: s?.ids.installationId,
     browserSessionId: s?.ids.browserSessionId,
-    contentAccess: s ? hub.granted : await chrome.permissions.contains({ origins: CONTENT_ORIGINS }),
+    // Read from Chrome: while Linklog is closed the permission events are ignored, so hub.granted can be stale.
+    contentAccess: await chrome.permissions.contains({ origins: CONTENT_ORIGINS }),
     connectedPages: hub.connections.size,
     linklogTabs: [...new Set([...hub.connections.values()].map((c) => c.tabId))],
     origins: [...LINKLOG_ORIGINS],

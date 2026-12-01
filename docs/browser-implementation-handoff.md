@@ -215,6 +215,15 @@ se abre la página **Connect**, donde se concede (o no) el acceso a contenido.
   la extensión queda inactiva hasta Accept (Connect no se abre en `update`); su `storage.local`
   viejo queda sin leer. Un feature nuevo que lea pestañas tiene que correr detrás de este gate.
   `test:browser` siembra el flag salvo en un check que prueba el gate.
+- **Sólo se lee con Linklog abierto (FAC-414).** Además del consentimiento, `lifecycle.ts` exige
+  una conexión del bridge (`hub.connections.size > 0`): sin ninguna, los eventos de pestañas, grupos y
+  permisos se descartan (nada se guarda ni se lee), y `status` no arranca el background. La primera
+  conexión corre `init()`; cada conexión posterior corre `reconcile()` (`tabs.query` + grupos), que
+  recupera lo perdido. Lo leído queda en `storage.session` hasta que Chrome cierre, así que reabrir
+  Linklog reutiliza los resultados de lentes. Las tareas de eventos y el reconcile se serializan. Una
+  corrida de Load content en curso termina aunque Linklog se cierre (decisión del dueño, 2026-12-01):
+  el loader sondea `tabs.get` y no usa eventos. Un feature nuevo que lea pestañas entra por
+  `lifecycle.run`.
 - Obligatorios: `tabs`, `tabGroups`, `storage`, `scripting` y los orígenes de Linklog (bridge). En
   el ZIP empaquetado el bridge cubre sólo `LINKLOG_ORIGINS` (https); `localhost`/`127.0.0.1` existen
   sólo en builds de desarrollo.
