@@ -31,6 +31,8 @@ import { BATCH_WORDS, cancelledNote, deleteInChunks, deleteLink as deleteOneLink
 import { actionStates, BULK_ACTIONS, lacksContent, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
+import { dragEdge } from "./lib/edge-drag";
+import { clampSidebar, parseStored, serialize, stepKey, SIDEBAR_MAX, SIDEBAR_MIN } from "./lib/sidebar-width";
 import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, storedInspectorWidth } from "./lib/inspector-width";
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
@@ -140,6 +142,12 @@ export function App({
     const saved = new Set(library.links.flatMap((link) => [link.original_url, link.url]));
     return pendingUrls.filter((url) => !saved.has(url));
   }, [pendingUrls, library.links]);
+  const sidebarAside = useRef<HTMLElement>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(() => parseStored(localStorage.getItem("linklog.sidebar.width")));
+  const saveSidebarWidth = (width: number) => {
+    setSidebarWidth(clampSidebar(width));
+    localStorage.setItem("linklog.sidebar.width", serialize(width));
+  };
   const inspectorAside = useRef<HTMLElement>(null);
   const [inspectorWidth, setInspectorWidth] = useState(() => storedInspectorWidth(localStorage.getItem("linklog.inspector")));
   const search = useRef<HTMLInputElement>(null);
@@ -916,8 +924,37 @@ export function App({
       }}
     >
       {!mobile && sidebarOpen && (
-        <aside className="w-[216px] shrink-0 border-r bg-sidebar animate-in fade-in slide-in-from-left-2 duration-200">
+        <aside
+          ref={sidebarAside}
+          className="relative shrink-0 border-r bg-sidebar animate-in fade-in slide-in-from-left-2 duration-200"
+          style={{ width: sidebarWidth }}
+        >
           {sidebar}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            aria-valuemin={SIDEBAR_MIN}
+            aria-valuemax={SIDEBAR_MAX}
+            aria-valuenow={sidebarWidth}
+            tabIndex={0}
+            className="absolute inset-y-0 -right-1 z-20 w-1.5 cursor-col-resize outline-none hover:bg-brand/40 focus-visible:bg-brand/60 active:bg-brand/60"
+            onDoubleClick={() => saveSidebarWidth(SIDEBAR_MAX)}
+            onKeyDown={(e) => {
+              const width = stepKey(sidebarWidth, e.key);
+              if (width === sidebarWidth) return;
+              e.preventDefault();
+              saveSidebarWidth(width);
+            }}
+            onPointerDown={(e) =>
+              dragEdge(
+                e,
+                sidebarAside.current,
+                (ev) => clampSidebar(ev.clientX - (sidebarAside.current?.getBoundingClientRect().left ?? 0)),
+                saveSidebarWidth,
+              )
+            }
+          />
         </aside>
       )}
       <Sheet open={mobile && menuOpen} onOpenChange={setMenuOpen}>
@@ -1083,42 +1120,17 @@ export function App({
               setInspectorWidth(DEFAULT_INSPECTOR_WIDTH);
               localStorage.setItem("linklog.inspector", String(DEFAULT_INSPECTOR_WIDTH));
             }}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              const handle = e.currentTarget;
-              const aside = inspectorAside.current;
-              if (!aside) return;
-              handle.setPointerCapture(e.pointerId);
-              document.body.style.cursor = "col-resize";
-              document.body.style.userSelect = "none";
-              // The drag writes the width straight to the DOM, once per frame; React hears about it only when the drag ends.
-              let width = aside.getBoundingClientRect().width;
-              let frame = 0;
-              const paint = () => {
-                frame = 0;
-                aside.style.width = `${width}px`;
-              };
-              const move = (ev: PointerEvent) => {
-                width = clampInspectorWidth(ev.clientX, window.innerWidth);
-                if (!frame) frame = requestAnimationFrame(paint);
-              };
-              const end = () => {
-                handle.removeEventListener("pointermove", move);
-                handle.removeEventListener("pointerup", end);
-                handle.removeEventListener("pointercancel", end);
-                handle.removeEventListener("lostpointercapture", end);
-                if (frame) cancelAnimationFrame(frame);
-                document.body.style.cursor = "";
-                document.body.style.userSelect = "";
-                aside.style.width = `${width}px`;
-                setInspectorWidth(width);
-                localStorage.setItem("linklog.inspector", String(width));
-              };
-              handle.addEventListener("pointermove", move);
-              handle.addEventListener("pointerup", end);
-              handle.addEventListener("pointercancel", end);
-              handle.addEventListener("lostpointercapture", end);
-            }}
+            onPointerDown={(e) =>
+              dragEdge(
+                e,
+                inspectorAside.current,
+                (ev) => clampInspectorWidth(ev.clientX, window.innerWidth),
+                (width) => {
+                  setInspectorWidth(width);
+                  localStorage.setItem("linklog.inspector", String(width));
+                },
+              )
+            }
           />
           {inspector}
         </aside>
