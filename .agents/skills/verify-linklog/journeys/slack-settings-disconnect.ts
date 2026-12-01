@@ -15,6 +15,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   const post = (url: string) => postSlackEvent(ui, messageEvent({ team, user: "U_A1", channel: "C0READ1", text: `<${url}>` }));
   const slack = page.getByRole("region", { name: "Slack" });
   const workspace = slack.getByRole("listitem").filter({ has: page.getByRole("heading", { name: teamName }) });
+  const workspaceButton = (p: typeof page, name: string) => p.getByRole("button", { name: `Disconnect ${name}` });
   const urls = { before: fixture("article", "disconnect-before"), after: fixture("article", "disconnect-after") };
 
   await step("Connect from Settings and pick #read-later");
@@ -76,5 +77,35 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   await page.waitForTimeout(1500);
   await check("API: the link was not saved", async () => !(await hasLink(urls.after)));
   await check("the links saved before stay in the library", () => hasLink(urls.before));
+  await step("At 390 and 320 px a workspace name of 88 characters with no spaces wraps inside the confirmation");
+  const longTeam = `Supercalifragilisticexpialidocious${stamp}WorkspaceNameWithoutAnySpacesAtAllToTestOverflow`;
+  const stub = { connections: [{ teamId: "T0QLONG", teamName: longTeam, slackUserId: "U_A1", channels: [], installedAt: 1 }] };
+  await page.route("**/api/slack/connections", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(stub) }));
+  await page.route("**/api/slack/connections/T0QLONG/**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ channels: [], selected: [] }) }));
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.reload();
+    await workspaceButton(page, longTeam).click();
+    const long = page.getByRole("alertdialog");
+    await check(`${width} px: the title wraps inside the dialog`, async () => {
+      const box = await long.boundingBox(), title = await long.getByRole("heading").boundingBox();
+      return !!box && !!title && title.x >= box.x && title.x + title.width <= box.x + box.width;
+    });
+    await check(`${width} px: Cancel and Disconnect show whole inside the dialog and the viewport`, async () => {
+      const box = await long.boundingBox();
+      const inside = async (name: string) => {
+        const b = await long.getByRole("button", { name }).boundingBox();
+        return !!b && !!box && b.x >= box.x && b.x + b.width <= box.x + box.width && b.x >= 0 && b.x + b.width <= width;
+      };
+      return (await inside("Cancel")) && (await inside("Disconnect"));
+    });
+    await check(`${width} px: no horizontal scroll`, () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await shot(`05-long-name-dialog-${width}`);
+    await long.getByRole("button", { name: "Cancel" }).click();
+  }
+  await page.unroute("**/api/slack/connections");
+  await page.unroute("**/api/slack/connections/T0QLONG/**");
+  await page.setViewportSize({ width: 1280, height: 820 });
+
   await note("connections", (await api.get("/slack/connections")).connections.filter((c: { teamId: string }) => c.teamId === team));
 }) satisfies Journey;

@@ -647,7 +647,7 @@ export function SlackSection() {
       <AlertDialog open={!!disconnecting} onOpenChange={(o) => !o && setDisconnecting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Disconnect “{disconnecting?.teamName}”?</AlertDialogTitle>
+            <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect “{disconnecting?.teamName}”?</AlertDialogTitle>
             <AlertDialogDescription>
               Linklog stops saving links from this workspace. Links already saved stay in your library. If you are the last person in the workspace using Linklog, Linklog is also removed from it in Slack.
             </AlertDialogDescription>
