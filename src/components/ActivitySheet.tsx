@@ -206,7 +206,7 @@ function BatchJobs({ batch }: { batch: Batch }) {
         return (
           <div key={j.id} className="rounded-md px-2 py-1.5">
             <div className="flex items-center gap-2">
-              <LabelTip text={j.title}>
+              <LabelTip text={j.title} side="bottom">
                 <span className="min-w-12 flex-1 basis-0 text-xs">
                   <span data-label className="block truncate">{j.title}</span>
                 </span>
