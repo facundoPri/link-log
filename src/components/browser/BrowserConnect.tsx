@@ -1,7 +1,14 @@
 import { CircleAlert, Download, Globe, Lock, PlugZap, RefreshCw } from "lucide-react";
 import type { BrowserWorkspace } from "../../browser/useBrowserWorkspace";
 import { useQuery } from "@tanstack/react-query";
-import { EXPECTED_EXTENSION_VERSION, extensionDownloadUrl, extensionReleaseUrl, type ExtensionUpdate } from "../../browser/extensionVersion";
+import {
+  EXPECTED_EXTENSION_VERSION,
+  extensionReleaseUrl,
+  githubReleaseUrl,
+  INSTALL_GUIDE_URL,
+  STORE_URL,
+  type ExtensionUpdate,
+} from "../../browser/extensionVersion";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,11 +23,11 @@ export function Banner({ icon, children, action }: { icon: React.ReactNode; chil
   );
 }
 
-/** The expected version's release page, or /latest once GitHub says that release doesn't exist. */
-function useExtensionDownloadUrl(): string {
+/** The expected version's GitHub release page, or /latest once GitHub says that release doesn't exist. */
+function useGithubReleaseUrl(): string {
   const { data } = useQuery({
     queryKey: ["extension-download", EXPECTED_EXTENSION_VERSION],
-    queryFn: () => extensionDownloadUrl(EXPECTED_EXTENSION_VERSION),
+    queryFn: () => githubReleaseUrl(EXPECTED_EXTENSION_VERSION),
     staleTime: Infinity,
     gcTime: Infinity,
     retry: false,
@@ -29,27 +36,30 @@ function useExtensionDownloadUrl(): string {
 }
 
 export function UpdateBanner({ update }: { update: ExtensionUpdate }) {
-  const href = useExtensionDownloadUrl();
+  const href = useGithubReleaseUrl();
   return (
     <Banner
       icon={<Download className="size-3.5" />}
       action={
         <Button size="sm" variant="outline" className="h-7" asChild>
           <a href={href} target="_blank" rel="noreferrer">
-            Download update
+            GitHub release
           </a>
         </Button>
       }
     >
-      Linklog extension {update.installed} is older than this Linklog expects ({update.expected}). Unzip the new release over its
-      folder and click ↻ in chrome://extensions.
+      Linklog extension {update.installed} is older than this Linklog expects ({update.expected}). Chrome updates the Linklog
+      extension on its own within a day. To update now, or if you installed it from GitHub, unzip that release over its folder and
+      click ↻ in chrome://extensions.
     </Banner>
   );
 }
 
-function DownloadLink() {
+const linkClass = "font-medium underline underline-offset-2";
+
+function GithubDownloadLink() {
   return (
-    <a className="font-medium underline underline-offset-2" href={useExtensionDownloadUrl()} target="_blank" rel="noreferrer">
+    <a className={linkClass} href={useGithubReleaseUrl()} target="_blank" rel="noreferrer">
       Download extension {EXPECTED_EXTENSION_VERSION}
     </a>
   );
@@ -106,9 +116,9 @@ export function Connect({ ws }: { ws: BrowserWorkspace }) {
             ? {
                 icon: <CircleAlert className="size-5" />,
                 title: "Update the Linklog extension",
-                body: `${installedVersion ? `The installed extension (${installedVersion})` : "The installed extension"} can't talk to this version of Linklog. Browser view needs extension ${EXPECTED_EXTENSION_VERSION}.`,
+                body: `${installedVersion ? `The installed extension (${installedVersion})` : "The installed extension"} can't talk to this version of Linklog. Browser view needs extension ${EXPECTED_EXTENSION_VERSION}. Chrome updates the Linklog extension on its own within a day. To update now, or if you installed it from GitHub:`,
                 steps: [
-                  <><DownloadLink /> (the .zip under Assets).</>,
+                  <><GithubDownloadLink /> from GitHub (the .zip under Assets).</>,
                   <>Unzip it over the folder you loaded the extension from.</>,
                   <>
                     Open <Kbd>chrome://extensions</Kbd> and click ↻ on the Linklog card.
@@ -122,13 +132,11 @@ export function Connect({ ws }: { ws: BrowserWorkspace }) {
                 title: "Connect the Linklog extension",
                 body: "Browser view shows the tabs and groups of this Chrome window. It needs the Linklog extension.",
                 steps: [
-                  <><DownloadLink /> and unzip it into a folder you'll keep.</>,
-                  <>
-                    Open <Kbd>chrome://extensions</Kbd> and turn on Developer mode.
-                  </>,
-                  <>Click Load unpacked and choose the unzipped folder.</>,
+                  <>Click Add to Chrome and add the extension. If Chrome says it is not trusted by Enhanced Safe Browsing, click Continue to install.</>,
+                  <>Accept on the Linklog Connect page that opens.</>,
                   <>Come back here — Linklog connects on its own.</>,
                 ],
+                store: true,
                 dev: "build it with",
               };
   return (
@@ -137,6 +145,13 @@ export function Connect({ ws }: { ws: BrowserWorkspace }) {
         <div className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">{content.icon}</div>
         <h2 className="text-sm font-medium">{content.title}</h2>
         <p className="text-[13px] text-muted-foreground">{content.body}</p>
+        {"store" in content && (
+          <Button size="sm" className="mt-2" asChild>
+            <a href={STORE_URL} target="_blank" rel="noreferrer">
+              Add to Chrome
+            </a>
+          </Button>
+        )}
         {content.steps && (
           <ol className="mt-2 w-full space-y-1.5 rounded-lg border bg-card p-3 text-left text-[13px]">
             {content.steps.map((s, i) => (
@@ -146,6 +161,15 @@ export function Connect({ ws }: { ws: BrowserWorkspace }) {
               </li>
             ))}
           </ol>
+        )}
+        {"store" in content && (
+          <p className="text-xs text-muted-foreground">
+            Prefer GitHub? <GithubDownloadLink /> and follow the{" "}
+            <a className={linkClass} href={INSTALL_GUIDE_URL} target="_blank" rel="noreferrer">
+              install guide
+            </a>
+            .
+          </p>
         )}
         {"dev" in content && (
           <p className="text-xs text-muted-foreground">

@@ -1,6 +1,6 @@
 ---
 import Logo from "./Logo.astro";
-import { APP_URL, REPO_URL, RELEASES_URL, NAV } from "../data/site";
+import { APP_URL, REPO_URL, STORE_URL, INSTALL_GUIDE_URL, NAV } from "../data/site";
 const isHome = Astro.url.pathname === "/";
 const year = new Date().getFullYear();
 ---
@@ -24,7 +24,8 @@ const year = new Date().getFullYear();
         <p class="caption-3 text-faint">Get started</p>
         <ul class="mt-4 flex flex-col gap-2">
           <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={APP_URL}>Open the app</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={RELEASES_URL}>Chrome extension</a></li>
+          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={STORE_URL}>Chrome extension</a></li>
+          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={INSTALL_GUIDE_URL}>Install guide</a></li>
         </ul>
       </div>
       <div>

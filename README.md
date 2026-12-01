@@ -53,17 +53,23 @@ bun run extension:build   # unpacked extension in apps/extension/dist
 bun run extension:chrome  # Chromium with an isolated profile and the extension loaded
 ```
 
-In Chrome stable: `chrome://extensions` → Developer mode → **Load unpacked** →
-`apps/extension/dist`. Without building, download the zip from the repo's
-[releases](https://github.com/facundoPri/link-log/releases) and load the unzipped folder instead;
-a push to `main` that changes the extension publishes `extension-v<version>` (the version in
+To use Linklog without building anything, install the extension from the
+[Chrome Web Store](https://chromewebstore.google.com/detail/dphcomddfjbbdbhddjloojgpccephpfo) (it
+updates itself), or from the GitHub release ZIP as the alternative. The step-by-step guide, with the
+Enhanced Safe Browsing notice and what to do if you installed both, is
+[docs/install-extension.md](docs/install-extension.md).
+
+To work on the extension, in Chrome stable: `chrome://extensions` → Developer mode → **Load unpacked** →
+`apps/extension/dist`. A push to `main` that changes the extension publishes `extension-v<version>` (the version in
 `apps/extension/package.json`) when that release doesn't exist yet, built with the origins in the
 `EXTENSION_ORIGINS` repository variable. Every PR that changes `apps/extension/` or
 `packages/browser-protocol/` raises that version; CI fails otherwise, and also when that version
 was already released from other extension code (two PRs raising to the same version). Linklog
 expects the version from its own commit: an older extension on the same protocol gets an update
-banner, one on another protocol is blocked. Both link that version's release, or the latest
-release when GitHub has none for it. The extension finds Linklog on `http://localhost` / `http://127.0.0.1`
+banner, one on another protocol is blocked. A store install updates itself, so the banner says Chrome
+will do it within a day and links that version's GitHub release for an update now (or the latest
+release when GitHub has none for it); Connect's main button is the store item and links that
+GitHub release and the install guide as the alternative. The extension finds Linklog on `http://localhost` / `http://127.0.0.1`
 on **any port** (the page identifies itself with `<meta name="linklog-app">`; other local apps
 get no bridge). For another origin, e.g. a deployed Linklog, build with
 `LINKLOG_ORIGINS=https://linklog.example bun run extension:build`. The extension asks for
