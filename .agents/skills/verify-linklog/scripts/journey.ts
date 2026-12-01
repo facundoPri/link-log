@@ -153,10 +153,9 @@ export async function runJourney(file: string, s: Session, dir: string, { headed
       artifact(path);
     },
     d1(sql, ...params) {
-      const dir = join(s.runDir, "state/v3/d1/miniflare-D1DatabaseObject");
-      const file = readdirSync(dir).find((f) => f.endsWith(".sqlite") && f !== "metadata.sqlite");
-      if (!file) throw new Error(`no D1 database in ${dir}`);
-      const db = new Database(join(dir, file));
+      const [path] = [...new Bun.Glob("**/d1/miniflare-D1DatabaseObject/*.sqlite").scanSync({ cwd: join(s.runDir, "state"), absolute: true })].filter((f) => !f.endsWith("/metadata.sqlite"));
+      if (!path) throw new Error(`no D1 database under ${s.runDir}/state`);
+      const db = new Database(path);
       try {
         db.exec("PRAGMA busy_timeout=5000");
         return db.query(sql).all(...params) as Record<string, unknown>[];

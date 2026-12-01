@@ -77,8 +77,11 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     await page.waitForTimeout(500);
     const activity = page.getByRole("button", { name: /^(Activity|Extracting)/ }).first();
     // On a phone the sidebar is a drawer behind the toolbar toggle.
-    if (!(await activity.isVisible())) await page.getByRole("button", { name: "Toggle sidebar" }).click();
-    await activity.click();
+    // The sidebar can be open or closed when the viewport narrows: try the button, and open the drawer if it's off screen.
+    if (!(await activity.isVisible()) || !(await activity.click({ timeout: 3000 }).then(() => true, () => false))) {
+      await page.getByRole("button", { name: "Toggle sidebar" }).click();
+      await activity.click();
+    }
     await check("Activity lists the Autogroup run", () => sheet.getByText("Autogroup · open tabs").first().isVisible());
     const expanded = await sheet.getByText("Autogroup · open tabs").first().getAttribute("aria-expanded").catch(() => null);
     if (expanded !== "true") await sheet.getByText("Autogroup · open tabs").first().click();
@@ -200,8 +203,8 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     const after = (await api.get(`/batches/${batchId}`)).jobs as { title: string; result: string | null; status: string }[];
     return after.length === 3 && after.every((j) => j.title === "Deleted tab" && j.result === null && j.status === "done");
   }, { timeout: 60_000 });
-  const [blank] = d1("SELECT count(*) n, sum(url<>'' OR title<>'' OR capture_meta<>'{}' OR answer IS NOT NULL OR model IS NOT NULL) left FROM browser_targets WHERE request_id=?", request.requestId);
-  await check("D1: no url, title, page facts or answer is left on the run's targets", () => blank!.n === 3 && blank!.left === 0);
+  const [blank] = d1("SELECT count(*) n, sum(url<>'' OR title<>'' OR capture_meta<>'{}' OR answer IS NOT NULL OR model IS NOT NULL) remaining FROM browser_targets WHERE request_id=?", request.requestId);
+  await check("D1: no url, title, page facts or answer is left on the run's targets", () => blank!.n === 3 && blank!.remaining === 0);
   await check("D1: the run's usage events stay with their jobs", () => (d1("SELECT count(*) n FROM usage_events WHERE batch_id=? AND job_id IS NOT NULL", batchId)[0]!.n as number) >= 3);
   const usage = await api.get(`/batches/${batchId}`);
   await check("API: each job still reports its tokens", () => usage.jobs.every((j: { usage: { input_tokens: number } | null }) => j.usage !== null));
