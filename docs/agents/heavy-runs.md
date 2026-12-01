@@ -24,6 +24,7 @@ Keep a long run alive: `touch <id>` marks the lease seen (a coordinator's lease 
 - Your lease id comes in your spec. Your first heavy step in your worktree is `bun <main>/scripts/slots.ts attach <id>`. It writes `<worktree>/.cache/slot`, which is how `verify.ts up` and `test:browser` find the lease. Your last step is `release <id>`, which cleans up your processes and frees the slot.
 - **Never `export LINKLOG_SLOT` in your own shell.** Cleanup (release, reap, `exec` exit) signals every process whose environment carries `LINKLOG_SLOT=<id>`, sparing only itself and its ancestors. A shell with the marker would be killed with the run. The harness sets the marker on its own child processes; you rely on `.cache/slot`.
 - **One run per lease.** A lease runs one stack at a time: `down` the first instance before you start another, and run before/after comparisons in sequence, never side by side. `test:browser` and `verify.ts up` do not run together on one lease.
+- `bun scripts/qa-up.ts <PR>` (check out a PR, install, `verify.ts up`) follows these rules: it adds no lease of its own, and when `up` exits 75 it exits 75 too and prints `needs heavy run at <sha>`.
 - Use the lease's own ports. Do not pass `--ui-port` or `--api-port`, and do not change `TEST_*_PORT`.
 - Do not use `--headed` or `HEADED=1` (see below).
 
