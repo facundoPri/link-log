@@ -533,9 +533,9 @@ export function ChannelPickerView({
           {channels.map((channel) => {
             const id = `slack-channel-${connection.teamId}-${connection.slackUserId}-${channel.id}`;
             return (
-              <li key={channel.id} className="flex items-center gap-2">
-                <Checkbox id={id} checked={ticked.has(channel.id)} disabled={saving} onCheckedChange={(on) => onToggle(channel.id, on === true)} />
-                <Label htmlFor={id} className="font-normal">
+              <li key={channel.id} className="flex items-start gap-2">
+                <Checkbox id={id} className="mt-0.5" checked={ticked.has(channel.id)} disabled={saving} onCheckedChange={(on) => onToggle(channel.id, on === true)} />
+                <Label htmlFor={id} className="min-w-0 font-normal leading-snug [overflow-wrap:anywhere]">
                   {channel.isPrivate ? <Lock className="size-3 text-muted-foreground" aria-label="Private" /> : "#"}
                   {channel.name}
                 </Label>

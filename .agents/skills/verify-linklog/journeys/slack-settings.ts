@@ -66,6 +66,25 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
     (await b.getByText("already linked to another Linklog account").isVisible()) && (await b.getByRole("heading", { name: teamName }).count()) === 0);
   await shot("06-taken", b);
 
+  await step("At 390 px a channel name of 80 characters with only underscores wraps inside the card");
+  const longName = "a_really_long_channel_name_with_underscores_and_words_that_keeps_going_".padEnd(80, "x");
+  const longChannels = (route: import("playwright-core").Route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ channels: [{ id: "C0LONG1", name: longName, isPrivate: false }], selected: [] }) })
+      : route.continue();
+  await page.route("**/api/slack/connections/*/*/channels", longChannels);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.reload();
+  await check("the long name is listed", () => connection.getByText(longName).isVisible());
+  await check("the page has no horizontal scroll", () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await check("the name stays inside the Slack card", async () => {
+    const card = await slack.boundingBox(), label = await connection.getByText(longName).boundingBox();
+    return !!card && !!label && label.x + label.width <= card.x + card.width;
+  });
+  await shot("07-long-channel-name-390");
+  await page.unroute("**/api/slack/connections/*/*/channels", longChannels);
+  await page.setViewportSize({ width: 1280, height: 820 });
+
   await step("A connection Linklog can no longer read (409 slack-reconnect) shows Connect again");
   await page.route("**/api/slack/connections/*/*/channels", (route) =>
     route.request().method() === "GET"
@@ -75,6 +94,6 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
   await page.reload();
   const again = slack.getByRole("link", { name: "Connect again" });
   await check("Connect again points to /api/slack/install", async () => (await again.getAttribute("href")) === "/api/slack/install");
-  await shot("07-connect-again");
+  await shot("08-connect-again");
   await note("connection", await mine());
 }) satisfies Journey;
