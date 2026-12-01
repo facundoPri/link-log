@@ -5,7 +5,7 @@ import type { Journey } from "../scripts/journey";
 
 export default (async ({ page, api, step, check, shot, note }) => {
   await page.setViewportSize({ width: 1280, height: 820 });
-  const longTag = "qa-a-tag-name-that-is-much-too-long-for-the-sidebar";
+  const longTag = "qa-tag-name-far-too-long-for-the-sidebar";
   await api.ensure("/tags", { name: longTag });
   await page.reload();
 
@@ -102,5 +102,6 @@ export default (async ({ page, api, step, check, shot, note }) => {
   const menu = page.getByRole("dialog", { name: "Menu" });
   await check("The Sheet opens with the sidebar", () => menu.getByRole("button", { name: /All links/ }).isVisible());
   await check("The Sheet has no handle", async () => (await menu.getByRole("separator").count()) === 0);
+  await check("The Sheet finished sliding in", async () => (await menu.boundingBox())?.x === 0);
   await shot("04-mobile-390");
 }) satisfies Journey;
