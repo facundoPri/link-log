@@ -23,7 +23,7 @@ export const featureUnits = (f: Pick<FeatureUsage, "inputTokens" | "outputTokens
   [formatTokens(f.inputTokens + f.outputTokens), formatBrowserTime(f.browserMs)].filter(Boolean).join(" · ");
 
 /** The cost cell: the estimated total, or a dash when nothing was billed. */
-export const featureCost = (f: Pick<FeatureUsage, "usd">) => (f.usd > 0 ? formatUsd(f.usd) : "—");
+export const featureCost = (f: Pick<FeatureUsage, "usd">) => (f.usd !== null && f.usd > 0 ? formatUsd(f.usd) : "—");
 
 /** Minutes until a window resets, at least 1. */
 export const minutesUntil = (iso: string, now = Date.now()) => Math.max(1, Math.ceil((Date.parse(iso) - now) / 60_000));

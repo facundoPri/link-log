@@ -15,10 +15,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { api } from "../api";
-import { useBatchJobs, useCancelBatches, useInvalidateBatches, useInvalidateUsage, useUsageTotals } from "../entities";
+import { useBatchJobs, useCancelBatches, useInvalidateBatches, useInvalidateUsage, useShowCosts, useUsageTotals } from "../entities";
 import { useLibrary, useWriteLibrary } from "../library";
 import type { Library } from "../types";
-import type { Batch, Job, Lens, OcrUsage } from "../types";
+import type { Batch, Job, Lens, UsageTotals } from "../types";
 import { LensVerdict } from "./LensVerdict";
 import { activityLens } from "../lib/activity-lens";
 import { jobProgress } from "../failures";
@@ -43,9 +43,31 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-const ocrCost = (ocr: OcrUsage) => (ocr.usd === null ? "—" : usd(ocr.usd));
+/**
+ * Every dollar amount in Activity goes through this: shown only with "Show costs" on, and only an AI cost. The
+ * server returns no amount for page rendering or OCR, so there is none to show for them.
+ */
+export const money = (amount: number | null | undefined, showCosts: boolean) => (showCosts && amount != null ? usd(amount) : null);
 
-function batchUsageTip(b: Batch) {
+/** A batch row's chip: the AI cost with costs on (a dash when it has none), the tokens used with them off. */
+export function batchChip(b: Batch, showCosts: boolean) {
+  if (!b.usage) return null;
+  if (showCosts) return money(b.usage.usd, true) ?? "—";
+  const used = b.usage.input_tokens + b.usage.output_tokens;
+  return used > 0 ? `${tokens(used)} tok` : null;
+}
+
+/** The totals above the list: the AI cost leads with costs on, the tokens used with them off. */
+export function activityHeader(totals: UsageTotals, showCosts: boolean) {
+  const used = `${tokens(totals.input_tokens + totals.output_tokens)} tokens`;
+  const browser = totals.browser_ms ? `${duration(totals.browser_ms)} browser` : "";
+  const calls = `${totals.calls} calls`;
+  return showCosts
+    ? { lead: money(totals.usd, true) ?? "—", detail: [used, browser, calls].filter(Boolean).join(" · ") }
+    : { lead: used, detail: [browser, calls].filter(Boolean).join(" · ") };
+}
+
+export function batchUsageTip(b: Batch) {
   if (!b.usage) return null;
   const parts: string[] = [];
   if (b.usage.input_tokens || b.usage.output_tokens)
@@ -57,7 +79,7 @@ function batchUsageTip(b: Batch) {
   if (b.usage.model && !b.usage.ocr) parts.push(b.usage.model);
   if (b.usage.ocr) {
     const ocr = b.usage.ocr;
-    parts.push(`OCR: ${ocr.images} ${ocr.images === 1 ? "image/preview" : "images/previews"} · ${tokens(ocr.input_tokens)} input · ${tokens(ocr.output_tokens)} output tokens · ${ocrCost(ocr)} · ${ocr.model ?? "model unknown"}`);
+    parts.push(`OCR: ${ocr.images} ${ocr.images === 1 ? "image/preview" : "images/previews"} · ${tokens(ocr.input_tokens)} input · ${tokens(ocr.output_tokens)} output tokens · ${ocr.model ?? "model unknown"}`);
   }
   return parts.join(" · ") || null;
 }
@@ -135,6 +157,7 @@ function useActivityActions() {
 
 function BatchJobs({ batch }: { batch: Batch }) {
   const { data: jobs = [], error } = useBatchJobs(batch.id);
+  const showCosts = useShowCosts();
   const { cancelJob, retryFailed } = useActivityActions();
   const lens = activityLens(batch);
   return (
@@ -158,7 +181,7 @@ function BatchJobs({ batch }: { batch: Batch }) {
                         j.usage.input_tokens || j.usage.output_tokens
                           ? `${tokens(j.usage.input_tokens + j.usage.output_tokens)} tok`
                           : null,
-                        j.usage.usd !== null ? usd(j.usage.usd) : null,
+                        money(j.usage.usd, showCosts),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -230,7 +253,7 @@ function BatchJobs({ batch }: { batch: Batch }) {
               <div className="mt-1 text-2xs text-muted-foreground">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 tabular">
                   <span>OCR · {j.usage.ocr.images} {j.usage.ocr.images === 1 ? "image/preview" : "images/previews"}</span>
-                  <span>{tokens(j.usage.ocr.input_tokens + j.usage.ocr.output_tokens)} tok · {ocrCost(j.usage.ocr)}</span>
+                  <span>{tokens(j.usage.ocr.input_tokens + j.usage.ocr.output_tokens)} tok</span>
                 </div>
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -289,6 +312,7 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
   }, [open, refetch]);
   const { cancelBatch, retryFailed } = useActivityActions();
   const { data: totals } = useUsageTotals(open);
+  const showCosts = useShowCosts();
   const invalidateUsage = useInvalidateUsage();
   const hadActive = useRef(false);
   const activeCount = batches.filter((b) => b.active).length;
@@ -309,22 +333,17 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
             Extraction, auto-tagging, lenses and browser evaluations.
           </SheetDescription>
         </SheetHeader>
-        {totals && (
-          <div className="flex items-center gap-2 border-b px-4 pb-3">
-            <div className="min-w-0 flex-1">
-              <div className="text-lg font-semibold tabular">
-                {totals.usd !== null ? usd(totals.usd) : "—"}
+        {totals && (() => {
+          const header = activityHeader(totals, showCosts);
+          return (
+            <div className="flex items-center gap-2 border-b px-4 pb-3">
+              <div className="min-w-0 flex-1">
+                <div className="text-lg font-semibold tabular">{header.lead}</div>
+                <p className="truncate text-2xs text-muted-foreground">{header.detail}</p>
               </div>
-              <p className="truncate text-2xs text-muted-foreground">
-                {tokens(totals.input_tokens + totals.output_tokens)} tokens
-                {totals.browser_ms
-                  ? ` · ${duration(totals.browser_ms)} browser`
-                  : ""}{" "}
-                · {totals.calls} calls
-              </p>
             </div>
-          </div>
-        )}
+          );
+        })()}
         <div className="flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-4 pb-4">
           {sorted.map((b) => (
             <Collapsible key={b.id}>
@@ -389,11 +408,11 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
                       Done
                     </span>
                   )}
-                  {b.usage && batchUsageTip(b) && (
+                  {b.usage && batchUsageTip(b) && batchChip(b, showCosts) && (
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <span className="shrink-0 text-2xs tabular text-muted-foreground">
-                          {b.usage.usd !== null ? usd(b.usage.usd) : "—"}
+                          {batchChip(b, showCosts)}
                         </span>
                       </TooltipTrigger>
                       <TooltipContent>{batchUsageTip(b)}</TooltipContent>

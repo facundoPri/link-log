@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useReducer, useRef } from "reac
 import { toast } from "sonner";
 import { BATCH_WORDS } from "./batches";
 import { runningBatchToast } from "./bulkActions";
-import { useCancelBatches } from "./entities";
+import { useCancelBatches, useShowCosts } from "./entities";
 import { useInvalidateLibrary, useLibrary } from "./library";
 import { plural, tokens, usd } from "./lib/format";
 import type { Batch } from "./types";
@@ -27,6 +27,17 @@ type Run = {
    */
   listedAfter: number;
 };
+
+/**
+ * What a finished run's toast adds under its title: the tokens used, and the AI cost when the user chose to see
+ * costs. Page rendering and OCR have no dollars to show (the server returns the AI cost only).
+ */
+export function runSummary(batches: Batch[], showCosts: boolean) {
+  const tokenCount = batches.reduce((n, batch) => n + (batch.usage ? batch.usage.input_tokens + batch.usage.output_tokens : 0), 0);
+  const cost = showCosts && batches.every((batch) => batch.usage?.usd != null) ? batches.reduce((n, batch) => n + batch.usage!.usd!, 0) : null;
+  const parts = [cost === null ? null : usd(cost), tokenCount > 0 ? `${tokens(tokenCount)} tokens` : null].filter(Boolean);
+  return parts.length ? parts.join(" · ") : undefined;
+}
 
 /**
  * Progress toasts for the actions this page started. A library action tracks each of its batches as a run of
@@ -66,6 +77,7 @@ export function useSessionRuns({
     return session;
   }, [cancel, invalidateLibrary]);
 
+  const showCosts = useShowCosts();
   const showRuns = useEffectEvent(() => {
     const listed = new Map(data?.batches.map((batch) => [batch.id, batch]));
     for (const [toastId, run] of runs.current) {
@@ -83,9 +95,6 @@ export function useSessionRuns({
       const failed = sumOf((batch) => batch.failed);
       const cancelled = sumOf((batch) => batch.cancelled);
       const finished = sumOf((batch) => batch.done) + failed + cancelled;
-      const usage = batches.every((batch) => batch.usage?.usd != null)
-        ? { usd: sumOf((batch) => batch.usage!.usd!), tokens: sumOf((batch) => batch.usage!.input_tokens + batch.usage!.output_tokens) }
-        : null;
       const words = BATCH_WORDS[batches[0]!.kind];
       if (run.open || awaitingListing || sumOf((batch) => batch.active) > 0) {
         toast.loading(`${words.verb} ${plural(total, words.noun)}…`, {
@@ -105,7 +114,7 @@ export function useSessionRuns({
       else if (failed === 0)
         toast.success(`${words.done} ${plural(total - cancelled, words.noun)}`, {
           id: toastId,
-          description: usage ? `${usd(usage.usd)} · ${tokens(usage.tokens)} tokens` : undefined,
+          description: runSummary(batches, showCosts),
           action: activity,
           cancel: undefined,
         });

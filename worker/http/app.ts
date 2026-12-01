@@ -9,6 +9,7 @@ import { linkRoutes } from "../routes/links";
 import { publicApiRoutes } from "../routes/public-api";
 import { taxonomyRoutes } from "../routes/taxonomy";
 import { usageSummaryRoutes } from "../routes/usage-summary";
+import { settingsRoutes } from "../routes/settings";
 import { HttpError, type AppEnv } from "./context";
 import { requireApiKey, requireSession, sameOriginWrites, withConfig, writeQuotaAndBody } from "./middleware";
 
@@ -55,6 +56,7 @@ export function createApp() {
   privateApi.route("/", activityRoutes);
   privateApi.route("/", browserRoutes);
   privateApi.route("/", usageSummaryRoutes);
+  privateApi.route("/", settingsRoutes);
   privateApi.notFound(() => json({ error: "Not found." }, 404));
   app.route("/api", privateApi);
 

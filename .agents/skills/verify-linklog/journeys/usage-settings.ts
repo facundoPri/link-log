@@ -6,7 +6,7 @@
 // the account totals, so earlier journeys on the same instance do not matter.
 import type { Journey } from "../scripts/journey";
 
-type Feature = { key: string; runs: number; inputTokens: number; outputTokens: number; browserMs: number; usd: number; unknownCostCalls: number };
+type Feature = { key: string; runs: number; inputTokens: number; outputTokens: number; browserMs: number; usd: number | null; unknownCostCalls: number };
 type Usage = {
   quotas: { links: { used: number; max: number; windowSeconds: number; resetsAt: string } };
   month: {
@@ -68,9 +68,9 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
     const u = (await api.get("/usage/summary")) as Usage;
     return feature(u, "autotag").runs - feature(before, "autotag").runs === 1 && feature(u, "lens").runs - feature(before, "lens").runs === 1 && u;
   }, { timeout: 60_000 });
-  await check("Tokens for Autotag and Lenses; Browser time and a cost for Content; the fixture Jev has no price", () =>
+  await check("Tokens for Autotag and Lenses; Browser time and no dollar amount for Content; the fixture Jev has no price", () =>
     feature(after, "autotag").inputTokens > feature(before, "autotag").inputTokens && feature(after, "lens").inputTokens > feature(before, "lens").inputTokens &&
-    feature(after, "content").browserMs > feature(before, "content").browserMs && feature(after, "content").usd > feature(before, "content").usd &&
+    feature(after, "content").browserMs > feature(before, "content").browserMs && feature(after, "content").usd === null &&
     feature(after, "autotag").unknownCostCalls > feature(before, "autotag").unknownCostCalls && after.month.total.unknownCostCalls > 0);
   await note("01b-usage-by-feature", after.month);
 
@@ -81,14 +81,14 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
     const text = (await section.textContent()) ?? "";
     return new RegExp(`Links saved this hour\\s*${after.quotas.links.used} / 500\\s*· resets in \\d+ min`).test(text) && !/\bJobs\b/.test(text);
   });
-  await check("Usage lists each feature with its runs, and a Total", async () => {
+  await check("Usage lists each feature with its runs, and no Total while Show costs is off", async () => {
     const table = section.getByRole("table", { name: "Usage by feature" });
     const row = (name: string) => table.getByRole("row").filter({ hasText: name });
     return (
       (await row("Autotag").textContent())?.includes(String(feature(after, "autotag").runs)) &&
       (await row("Lenses").textContent())?.includes(String(feature(after, "lens").runs)) &&
       (await row("Content").textContent())?.includes(" s") &&
-      (await row("Total").isVisible())
+      (await row("Total").count()) === 0
     );
   });
   await check("Usage lists Web and both keys (the Revoked one marked) with this month's counts", async () => {

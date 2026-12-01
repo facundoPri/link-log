@@ -8,7 +8,13 @@ export const GEMMA_USD_PER_M_OUTPUT = 0.30;
  * for every call whatever our own allowance or discount (FAC-168).
  */
 export const BROWSER_USD_PER_HOUR = 0.09;
-export const OCR_USAGE_COLUMNS = "sum(service='image-ocr') ocr_images,sum(CASE WHEN service='image-ocr' THEN input_tokens ELSE 0 END) ocr_input_tokens,sum(CASE WHEN service='image-ocr' THEN output_tokens ELSE 0 END) ocr_output_tokens,max(CASE WHEN service='image-ocr' THEN model END) ocr_model,sum(CASE WHEN service='image-ocr' THEN estimated_usd END) ocr_usd,sum(service='image-ocr' AND estimated_usd IS NULL) ocr_unknown_cost_calls";
+/**
+ * The only dollars a user is ever shown: the AI calls (service 'jev'). Page rendering and OCR cost money to run
+ * but are never priced to the user (FAC-563), so every `usd` the API returns sums this and nothing else.
+ * Metering is unchanged: each call still stores its own `estimated_usd`.
+ */
+export const AI_USD = "sum(CASE WHEN service='jev' THEN estimated_usd END)";
+export const OCR_USAGE_COLUMNS = "sum(service='image-ocr') ocr_images,sum(CASE WHEN service='image-ocr' THEN input_tokens ELSE 0 END) ocr_input_tokens,sum(CASE WHEN service='image-ocr' THEN output_tokens ELSE 0 END) ocr_output_tokens,max(CASE WHEN service='image-ocr' THEN model END) ocr_model";
 /**
  * The estimate for a call cut short before it reported its units (a crash, a cancel, an abandoned attempt):
  * it may still be billed, so it costs the average of the owner's last 50 finished calls to that service, or

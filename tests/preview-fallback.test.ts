@@ -41,7 +41,9 @@ async function autotag(s: S, id: string) {
 test("automatic: a final content failure with a preview gets the preview as content, is auto-taggable and not in Needs attention", async () => {
   const s = await setup();
   expect((await s.api("/library")).data.settings).toBeUndefined();
-  expect((await s.api("/settings", "PUT", { preview_fallback: false })).status).toBe(404);
+  // /settings exists since FAC-563 (Show costs), but the preview fallback is still not a setting: it stays automatic.
+  expect((await s.api("/settings", "PUT", { preview_fallback: false })).status).toBe(400);
+  expect((await s.api("/settings")).data).toEqual({ showCosts: false });
   fakes.meta = { status: "ready", description: "What the page is about." };
   fakes.content = { throws: "Markdown: HTTP 404" };
   const id = await save(s, "https://fb.example/a");

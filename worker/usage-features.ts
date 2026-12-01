@@ -20,21 +20,26 @@ type FeatureDefinition = {
   kinds: readonly string[];
   /** `usage_events.service` values whose tokens, browser time and cost belong to the feature. */
   services: readonly string[];
+  /**
+   * Whether the feature's cost is shown to the user in dollars. Page rendering and OCR run on Linklog's own
+   * infrastructure and are never priced to the user (FAC-563): their `usd` is null and stays out of the total.
+   */
+  priced: boolean;
 };
 
 export const USAGE_FEATURES: readonly FeatureDefinition[] = [
   // The preview is read with a plain fetch and has no metered call: it is counted as runs only. A retry
   // ("Retry preview", re-extraction) is another run.
-  { key: "extract", label: "Extract (preview)", kinds: ["extract", "preview"], services: [] },
+  { key: "extract", label: "Extract (preview)", kinds: ["extract", "preview"], services: [], priced: true },
   // Browser Rendering Markdown / rendered HTML, billed by browser time. Every call counts, automatic retries included.
-  { key: "content", label: "Content (browser)", kinds: [], services: ["browser-markdown", "browser-content"] },
+  { key: "content", label: "Content (browser)", kinds: [], services: ["browser-markdown", "browser-content"], priced: false },
   // Lens runs on saved Links and on open tabs, billed in Jev tokens.
-  { key: "lens", label: "Lenses", kinds: ["lens", "browser-lens"], services: ["jev"] },
+  { key: "lens", label: "Lenses", kinds: ["lens", "browser-lens"], services: ["jev"], priced: true },
   // One run is one Link autotagged.
-  { key: "autotag", label: "Autotag", kinds: ["autotag"], services: ["jev"] },
+  { key: "autotag", label: "Autotag", kinds: ["autotag"], services: ["jev"], priced: true },
   // Images read with the vision model, billed in tokens.
-  { key: "ocr", label: "OCR (images)", kinds: [], services: ["image-ocr"] },
-  { key: "autogroup", label: "Autogroup (tabs)", kinds: ["browser-autogroup"], services: ["jev"] },
+  { key: "ocr", label: "OCR (images)", kinds: [], services: ["image-ocr"], priced: false },
+  { key: "autogroup", label: "Autogroup (tabs)", kinds: ["browser-autogroup"], services: ["jev"], priced: true },
 ];
 
 /** Metered services that cost nothing and belong to no feature (images are fetched from public CDNs). */
@@ -74,8 +79,8 @@ export async function monthUsage(db: D1Database, userId: string, start: string, 
       .bind(userId, start, end)
       .all<RunRow>(),
   ]);
-  const blank = (key: string, label: string): FeatureUsage => ({ key, label, runs: 0, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: 0, unknownCostCalls: 0 });
-  const rows = new Map<string, FeatureUsage>(USAGE_FEATURES.map((f) => [f.key, blank(f.key, f.label)]));
+  const blank = (key: string, label: string, priced = true): FeatureUsage => ({ key, label, runs: 0, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: priced ? 0 : null, unknownCostCalls: 0 });
+  const rows = new Map<string, FeatureUsage>(USAGE_FEATURES.map((f) => [f.key, blank(f.key, f.label, f.priced)]));
   const other = blank(OTHER.key, OTHER.label);
   for (const f of USAGE_FEATURES) if (f.kinds.length) rows.get(f.key)!.runs = jobs.results.filter((r) => f.kinds.includes(r.kind)).reduce((sum, r) => sum + r.n, 0);
   for (const e of events.results) {
@@ -86,9 +91,9 @@ export async function monthUsage(db: D1Database, userId: string, start: string, 
     row.inputTokens += e.input ?? 0;
     row.outputTokens += e.output ?? 0;
     row.browserMs += e.browser_ms ?? 0;
-    row.usd += e.usd ?? 0;
+    if (row.usd !== null) row.usd += e.usd ?? 0;
     row.unknownCostCalls += e.unknown;
   }
   const features = [...rows.values(), ...(other.runs ? [other] : [])];
-  return { features, total: { usd: features.reduce((sum, f) => sum + f.usd, 0), unknownCostCalls: features.reduce((sum, f) => sum + f.unknownCostCalls, 0) } };
+  return { features, total: { usd: features.reduce((sum, f) => sum + (f.usd ?? 0), 0), unknownCostCalls: features.reduce((sum, f) => sum + f.unknownCostCalls, 0) } };
 }
