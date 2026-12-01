@@ -5,6 +5,9 @@
 //    may hold spaces. A team id starting with `E` answers as an Enterprise Grid org install.
 //  - users.conversations (user's channels) and conversations.list (with is_member for the bot): two channels per
 //    page with response_metadata.next_cursor, so every caller exercises pagination.
+//  - apps.uninstall: checks the app's client id and secret and answers ok. A team id containing REVOKED answers
+//    token_revoked (the app was already removed), and one containing RATELIMITED answers 429 ratelimited, so a
+//    manual run can see both disconnect outcomes.
 // Bot tokens are `xoxb-fake-<team id>`; anything else gets invalid_auth.
 
 /** Configuration the QA Worker runs with (qa/video/wrangler.qa.jsonc) and the tests use. */
@@ -77,6 +80,12 @@ export async function fakeSlack(request: Request, options: FakeSlackOptions): Pr
   if (method === "conversations.list") {
     const { items, response_metadata } = page(FAKE_CHANNELS.filter(visible), form.get("cursor"));
     return Response.json({ ok: true, channels: items.map((c) => ({ ...shape(c), is_member: c.bot })), response_metadata });
+  }
+  if (method === "apps.uninstall") {
+    if (form.get("client_id") !== options.clientId || form.get("client_secret") !== options.clientSecret) return Response.json({ ok: false, error: "invalid_client_id" });
+    if (token.includes("REVOKED")) return Response.json({ ok: false, error: "token_revoked" });
+    if (token.includes("RATELIMITED")) return Response.json({ ok: false, error: "ratelimited" }, { status: 429, headers: { "retry-after": "30" } });
+    return Response.json({ ok: true });
   }
   return Response.json({ ok: false, error: "unknown_method" });
 }

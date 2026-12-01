@@ -33,6 +33,11 @@ function sleep(ms: number, signal?: AbortSignal | null) {
   });
 }
 
+/** How many times `key` was seen, without counting this read. */
+async function seen(env: QaEnv, key: string): Promise<number> {
+  return Number((await (await env.CONTENT.get(`qa/counters/${encodeURIComponent(key)}`))?.text()) ?? 0);
+}
+
 /** Increments and returns how many times `key` was seen. Durable in R2 so it holds across isolates. */
 async function hit(key: string): Promise<number> {
   const env = current;
@@ -119,7 +124,9 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   if (fixture) return previewResponse(fixture.preview, url, init?.signal ?? request.signal);
   if (url.hostname === "api.typesafe.ai" && current?.TYPESAFE_API_KEY?.startsWith("qa-fake")) return fakeTypesafe(request);
   if (url.hostname === "slack.com" && current?.SLACK_CLIENT_ID?.startsWith("qa-fake")) {
-    console.log(JSON.stringify({ event: "qa_fake_slack", method: url.pathname.replace(/^\/api\//, "") }));
+    const method = url.pathname.replace(/^\/api\//, "");
+    console.log(JSON.stringify({ event: "qa_fake_slack", method }));
+    await hit(`slack call ${method}`);
     return fakeSlack(request, { clientId: current.SLACK_CLIENT_ID, clientSecret: current.SLACK_CLIENT_SECRET, firstUse: async (code) => (await hit(`slack code ${code}`)) === 1 });
   }
   if (current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
@@ -175,6 +182,8 @@ export default {
     const url = new URL(request.url);
     // Harness probe: proves the QA entry (not the product one) is serving.
     if (url.pathname === "/api/__qa/health") return Response.json({ qa: true, fastRetries: env.QA_FAST_RETRIES === "1", jev: env.JEV_PROVIDER });
+    // How many times the Worker called a slack.com method on the fake, e.g. ?method=apps.uninstall.
+    if (url.pathname === "/api/__qa/slack-calls") return seen(env, `slack call ${url.searchParams.get("method")}`).then((calls) => Response.json({ calls }));
     return worker.fetch!(request, qaEnv(env), ctx);
   },
 } satisfies ExportedHandler<QaEnv, { id: string }>;

@@ -1,9 +1,11 @@
 // FAC-358: scripts/delete-account.ts removes one account and everything stored for it, and nothing else.
 // A real user is built through the Worker's routes on the migrated schema (local D1 shim, FakeR2); what the
 // routes don't write is inserted so that every table that can hold user data has a row before the deletion.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { symmetricEncrypt } from "better-auth/crypto";
 import { lensFingerprint } from "@linklog/browser-protocol";
 import { deleteAccount, finishCleanup, formatPlan, isClean, planDeletion, planFinish, type Target } from "../scripts/delete-account";
+import { FAKE_SLACK_ENV, fakeSlack } from "../qa/video/fake-slack";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv, type FakeR2 } from "./support/env";
 import { createTestAuth, testApiKey, testSession } from "./support/auth.test-instance";
@@ -96,10 +98,26 @@ beforeEach(async () => {
   db = await TestD1.migrated();
   ({ env, r2 } = makeEnv(db, { JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1" }));
   call = client(env);
-  target = { db: db.d1, bucket: r2 as unknown as R2Bucket };
+  target = { db: db.d1, bucket: r2 as unknown as R2Bucket, slack: { clientId: FAKE_SLACK_ENV.SLACK_CLIENT_ID, clientSecret: FAKE_SLACK_ENV.SLACK_CLIENT_SECRET, secret: env.BETTER_AUTH_SECRET! } };
   A = await testSession(env, "a@example.test");
   B = await testSession(env, "b@example.test");
+  uninstalled = [];
+  slackOverride = undefined;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input as RequestInfo, init);
+    if (new URL(request.url).hostname !== "slack.com") return realFetch(input as RequestInfo, init);
+    uninstalled.push(request.headers.get("authorization") ?? "");
+    return slackOverride?.() ?? fakeSlack(request, { clientId: FAKE_SLACK_ENV.SLACK_CLIENT_ID, clientSecret: FAKE_SLACK_ENV.SLACK_CLIENT_SECRET, firstUse: async () => true });
+  }) as typeof fetch;
 });
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const realFetch = globalThis.fetch;
+/** The bot token of every slack.com call the script made (only apps.uninstall), and an optional answer to them. */
+let uninstalled: string[] = [];
+let slackOverride: (() => Response | undefined) | undefined;
 
 const run = async (email: string) => {
   const plan = await planDeletion(target, email);
@@ -244,5 +262,67 @@ describe("deleting an account", () => {
     const plan = (await planDeletion(target, "a@example.test"))!;
     expect(plan.r2Objects).toBeGreaterThan(25);
     expect(isClean(await deleteAccount(target, plan))).toBe(true);
+  });
+});
+
+describe("Slack connections of a deleted account", () => {
+  /** A connection with a real sealed bot token, as the Worker's callback stores it. */
+  async function link(team: string, slackUser: string, who: User) {
+    const sealed = await symmetricEncrypt({ key: env.BETTER_AUTH_SECRET!, data: `xoxb-fake-${team}` });
+    db.sqlite
+      .query("INSERT INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,created_at,installed_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(team, slackUser, who.userId, `${team} Inc`, sealed, `UBOT${team}`, new Date().toISOString(), Date.now());
+  }
+  const teams = () => (db.sqlite.query("SELECT team_id || '/' || slack_user_id k FROM slack_connections ORDER BY k").all() as { k: string }[]).map((r) => r.k);
+
+  test("the plan names the workspaces Linklog will be uninstalled from: those where the account has the last connection", async () => {
+    await link("T0SOLO", "U_A1", A);
+    await link("T0SHARED", "U_A2", A);
+    await link("T0SHARED", "U_B2", B);
+    const plan = (await planDeletion(target, "a@example.test"))!;
+    expect(plan.rows.slack_connections).toBe(2);
+    expect(plan.slackUninstalls).toEqual(["T0SOLO Inc"]);
+    expect(formatPlan(plan)).toMatch(/Slack.*T0SOLO Inc/);
+  });
+
+  test("uninstalls the app from those workspaces before deleting the account, and leaves shared ones installed", async () => {
+    await link("T0SOLO", "U_A1", A);
+    await link("T0SHARED", "U_A2", A);
+    await link("T0SHARED", "U_B2", B);
+    let accountDuringUninstall = false;
+    slackOverride = () => void (accountDuringUninstall = !!db.sqlite.query('SELECT 1 FROM "user" WHERE id=?').get(A.userId));
+    expect(isClean(await run("a@example.test"))).toBe(true);
+    expect(uninstalled).toEqual(["Bearer xoxb-fake-T0SOLO"]);
+    expect(accountDuringUninstall).toBe(true);
+    expect(teams()).toEqual(["T0SHARED/U_B2"]);
+  });
+
+  test("when Slack fails or the token can't be read, it warns and deletes the account anyway", async () => {
+    await link("T0LIMITED", "U_A1", A);
+    await link("T0ROTATED", "U_A2", A);
+    db.sqlite.query("UPDATE slack_connections SET bot_token='sealed-with-another-secret' WHERE team_id='T0ROTATED'").run();
+    slackOverride = () => Response.json({ ok: false, error: "ratelimited" }, { status: 429 });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(isClean(await run("a@example.test"))).toBe(true);
+      const warned = warn.mock.calls.flat().join("\n");
+      expect(warned).toMatch(/T0LIMITED Inc.*ratelimited/);
+      expect(warned).toMatch(/T0ROTATED Inc.*BETTER_AUTH_SECRET/);
+      expect(warned).not.toContain("xoxb");
+    } finally {
+      warn.mockRestore();
+    }
+    expect(teams()).toEqual([]);
+  });
+
+  test("without the Slack credentials, an account with Slack connections is refused before anything is deleted", async () => {
+    await link("T0SOLO", "U_A1", A);
+    const bare = { db: target.db, bucket: target.bucket };
+    const plan = (await planDeletion(bare, "a@example.test"))!;
+    await expect(deleteAccount(bare, plan)).rejects.toThrow(/SLACK_CLIENT_ID.*SLACK_CLIENT_SECRET.*BETTER_AUTH_SECRET/);
+    expect(db.sqlite.query('SELECT 1 FROM "user" WHERE id=?').get(A.userId)).not.toBeNull();
+    expect(teams()).toEqual(["T0SOLO/U_A1"]);
+    // An account without Slack connections doesn't need them.
+    expect(isClean(await deleteAccount(bare, (await planDeletion(bare, "b@example.test"))!))).toBe(true);
   });
 });

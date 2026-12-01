@@ -124,7 +124,7 @@ Windows are fixed, not sliding: `Retry-After` is the time to the end of the curr
 | Write requests per account | 120 per minute (web, API and key management together) |
 | New Links per account | 500 per hour (web and API together) |
 
-Only new Links are capped. Settings > Usage shows the hour's count and, for the month, how many new Links the web and each key created (each Link counts once, under what created it: a Link the web saved stays the web's even if a key later sends its URL again), and what the work cost per feature (extract, content, lenses, auto-tag, OCR, autogroup) as runs, tokens or browser time, and an estimated cost; none of those are limits.
+Only new Links are capped. Settings > Usage shows the hour's count and, for the month, how many new Links the web, each key and each Slack workspace created (each Link counts once, under what created it: a Link the web saved stays the web's even if a key or a Slack message later sends its URL again; see [Slack](slack.md)), and what the work cost per feature (extract, content, lenses, auto-tag, OCR, autogroup) as runs, tokens or browser time, and an estimated cost; none of those are limits.
 
 ## Examples
 

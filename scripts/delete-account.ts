@@ -16,6 +16,14 @@
 // (D1 linklog-production, R2 linklog-content-production) through Wrangler's remote bindings, so it needs
 // `wrangler login` or CLOUDFLARE_API_TOKEN. The target is printed before anything is read or deleted.
 //
+// Slack. Before anything is deleted, Linklog is uninstalled from every Slack workspace where this account has the
+// last Slack connection, the same way Disconnect does (FAC-321, docs/slack.md), so Slack stops sending its messages.
+// That needs the production Slack app's credentials and the Worker's secret on this machine, as environment
+// variables: SLACK_CLIENT_ID, SLACK_CLIENT_SECRET and BETTER_AUTH_SECRET (it decrypts the stored bot token). Without
+// them, an account with Slack connections is refused before anything is deleted. If Slack fails, or the token can't be
+// decrypted, the script prints a warning naming the workspace and deletes the account anyway; remove the app from
+// that workspace by hand if it is still installed.
+//
 // Deletes, in this order (FAC-358, docs/grills/FAC-175.md D5):
 //   1. the user's browser_targets (the one foreign key without ON DELETE; steps 1 and 2 are one D1 batch)
 //   2. the user row; D1 cascades links, tags, lenses, batches, browser requests and groups, usage,
@@ -33,9 +41,11 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { disconnectSlack, type SlackApp } from "../worker/slack";
 import { stateDir as devStateDir } from "./dev";
 
-export type Target = { db: D1Database; bucket: R2Bucket };
+/** `slack`: the Slack app's credentials and BETTER_AUTH_SECRET, to uninstall the app (see Slack above). */
+export type Target = { db: D1Database; bucket: R2Bucket; slack?: SlackApp & { secret: string } };
 
 export type Plan = {
   userId: string;
@@ -43,6 +53,8 @@ export type Plan = {
   rows: Record<string, number>;
   counters: string[];
   r2Objects: number;
+  /** Workspaces where this account has the last Slack connection: deleting it uninstalls Linklog from them. */
+  slackUninstalls: string[];
   /** Foreign-key violations in the whole database before anything is deleted; the check afterwards is database-wide too. */
   foreignKeyViolations: number;
 };
@@ -98,16 +110,22 @@ export async function planDeletion(target: Target, email: string): Promise<Plan 
          (SELECT count(*) FROM apikey WHERE referenceId=?1) api_keys,
          (SELECT count(*) FROM session WHERE userId=?1) sessions,
          (SELECT count(*) FROM account WHERE userId=?1) accounts,
-         (SELECT count(*) FROM user_settings WHERE user_id=?1) user_settings`,
+         (SELECT count(*) FROM user_settings WHERE user_id=?1) user_settings,
+         (SELECT count(*) FROM slack_connections WHERE user_id=?1) slack_connections`,
     )
     .bind(id)
     .first<Record<string, number>>();
+  const { results: lastIn } = await target.db
+    .prepare("SELECT s.team_name FROM slack_connections s WHERE s.user_id=? AND NOT EXISTS (SELECT 1 FROM slack_connections o WHERE o.team_id=s.team_id AND o.user_id<>s.user_id) GROUP BY s.team_id ORDER BY s.team_name")
+    .bind(id)
+    .all<{ team_name: string }>();
   return {
     userId: id,
     email: user.email,
     rows: rows!,
     counters: await remainingCounters(target.db, id),
     r2Objects: (await listKeys(target.bucket, r2Prefix(id))).length,
+    slackUninstalls: lastIn.map((r) => r.team_name),
     foreignKeyViolations: await foreignKeyViolations(target.db),
   };
 }
@@ -119,16 +137,41 @@ export async function planFinish(target: Target, userId: string): Promise<Plan |
   const counters = await remainingCounters(target.db, userId);
   const r2Objects = (await listKeys(target.bucket, r2Prefix(userId))).length;
   if (!counters.length && !r2Objects) return null;
-  return { userId, email: "(already deleted)", rows: {}, counters, r2Objects, foreignKeyViolations: await foreignKeyViolations(target.db) };
+  return { userId, email: "(already deleted)", rows: {}, counters, r2Objects, slackUninstalls: [], foreignKeyViolations: await foreignKeyViolations(target.db) };
 }
 
 export type Leftovers = { userRow: boolean; counters: string[]; r2Keys: string[]; foreignKeyViolations: number };
 export const isClean = (l: Leftovers) => !l.userRow && !l.counters.length && !l.r2Keys.length && l.foreignKeyViolations === 0;
 
-/** Runs steps 1 and 2 for a planned account, then steps 3 and 4, and reports whatever is still there. */
+export const SLACK_CREDENTIALS_NEEDED =
+  "This account has Slack connections. Set SLACK_CLIENT_ID, SLACK_CLIENT_SECRET and BETTER_AUTH_SECRET to the production values, so Linklog can be uninstalled from its Slack workspaces first. Nothing was deleted.";
+
+/**
+ * Disconnects each of the user's Slack connections like the Disconnect button: a workspace's last one uninstalls the
+ * app first. A Slack failure or an unreadable token only warns: the account is deleted anyway.
+ */
+async function uninstallSlack(target: Target, userId: string) {
+  const { results } = await target.db
+    .prepare("SELECT team_id,team_name,slack_user_id,installed_at FROM slack_connections WHERE user_id=? ORDER BY team_name")
+    .bind(userId)
+    .all<{ team_id: string; team_name: string; slack_user_id: string; installed_at: number }>();
+  if (!results.length) return;
+  if (!target.slack) throw new Error(SLACK_CREDENTIALS_NEEDED);
+  for (const row of results) {
+    const workspace = `${row.team_name} (${row.team_id})`;
+    const result = await disconnectSlack(target.db, target.slack, target.slack.secret, { teamId: row.team_id, slackUserId: row.slack_user_id, userId, installedAt: row.installed_at });
+    if (result.status === "unreadable")
+      console.warn(`WARNING Slack: could not uninstall Linklog from ${workspace}: its bot token can't be decrypted with this BETTER_AUTH_SECRET. Remove the app from that workspace by hand. Deleting the account anyway.`);
+    else if (result.status === "failed")
+      console.warn(`WARNING Slack: could not uninstall Linklog from ${workspace}: Slack answered ${result.error}. Remove the app from that workspace by hand. Deleting the account anyway.`);
+  }
+}
+
+/** Uninstalls Slack where needed, runs steps 1 and 2 for a planned account, then steps 3 and 4, and reports whatever is still there. */
 export async function deleteAccount(target: Target, plan: Plan): Promise<Leftovers> {
   const { db } = target;
   const id = plan.userId;
+  await uninstallSlack(target, id);
   try {
     await db.batch([
       db.prepare("DELETE FROM browser_targets WHERE request_id IN (SELECT request_id FROM browser_requests WHERE user_id=?)").bind(id),
@@ -177,6 +220,7 @@ export function formatPlan(plan: Plan) {
     ...(rows.length ? ["  D1 rows (the user row cascades to the rest; counts are the main tables):", ...rows] : []),
     `  counters      ${plan.counters.length ? plan.counters.join(", ") : "none"}`,
     `  R2 objects    ${plan.r2Objects} under ${r2Prefix(plan.userId)}`,
+    ...(plan.slackUninstalls.length ? [`  Slack         uninstalls Linklog from ${plan.slackUninstalls.join(", ")} (the account has the last connection there)`] : []),
     ...(plan.foreignKeyViolations ? [`  WARNING       the database already has ${plan.foreignKeyViolations} foreign-key violation(s), unrelated to this run; the final check will report them`] : []),
   ].join("\n");
 }
@@ -245,16 +289,19 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (!options.production && !existsSync(join(options.stateDir, "v3", "d1"))) throw new Error(`No local D1 under ${join(options.stateDir, "v3", "d1")}. Pass --state-dir, or --production.`);
   const conn = await connect(options.production, options.stateDir);
+  const { SLACK_CLIENT_ID: clientId, SLACK_CLIENT_SECRET: clientSecret, BETTER_AUTH_SECRET: secret } = process.env;
+  const target: Target = { ...conn, ...(clientId && clientSecret && secret ? { slack: { clientId, clientSecret, secret } } : {}) };
   try {
     console.log(`Target: ${conn.label}`);
     const finishing = !!options.userId;
-    const plan = finishing ? await planFinish(conn, options.userId) : await planDeletion(conn, options.email);
+    const plan = finishing ? await planFinish(target, options.userId) : await planDeletion(target, options.email);
     if (!plan) throw new Error(`${finishing ? `Nothing is left for the user id ${options.userId}` : `No account with the email ${options.email}`} on this target. Nothing was deleted.`);
     console.log(`Will delete:\n${formatPlan(plan)}`);
     if (options.dryRun) return console.log("Dry run: nothing was deleted.");
+    if (plan.rows.slack_connections && !target.slack) throw new Error(SLACK_CREDENTIALS_NEEDED);
     const answer = finishing ? plan.userId : plan.email;
     if (!options.yes && prompt(`Type ${finishing ? "the user id" : "the email"} to delete ${options.production ? "PRODUCTION " : ""}data for ${answer}:`)?.trim().toLowerCase() !== answer.toLowerCase()) throw new Error("Not confirmed. Nothing was deleted.");
-    const left = await (finishing ? finishCleanup(conn, plan) : deleteAccount(conn, plan));
+    const left = await (finishing ? finishCleanup(target, plan) : deleteAccount(target, plan));
     if (!isClean(left)) throw new Error(`Deleted, but this is still there: ${JSON.stringify(left)}`);
     console.log("Deleted: no user row, counters or R2 keys left, and PRAGMA foreign_key_check is empty.");
     console.log("Reply to the user within 5 business days of the request.");
