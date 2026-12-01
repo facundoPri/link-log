@@ -104,6 +104,8 @@ export default (async ({ page, step, check, shot, aria, note }) => {
     await page.getByRole("button", { name: /^Browser/ }).click();
   };
   const latest = "https://github.com/facundoPri/link-log/releases/latest";
+  const store = "https://chromewebstore.google.com/detail/dphcomddfjbbdbhddjloojgpccephpfo";
+  const guide = "https://github.com/facundoPri/link-log/blob/main/docs/install-extension.md";
   const tagged = `https://github.com/facundoPri/link-log/releases/tag/extension-v${expected}`;
   const download = page.getByRole("link", { name: `Download extension ${expected}` });
   // GitHub's answer to "does the expected version have a release?", without leaving the machine.
@@ -113,12 +115,15 @@ export default (async ({ page, step, check, shot, aria, note }) => {
     return route.fulfill({ status: release.status, contentType: "application/json", body: "{}" });
   });
 
-  await step("No extension: Connect links the expected version's release, with a note for source builds");
+  await step("No extension: Connect's main button is the store, GitHub is the alternative, with a note for source builds");
   release = { status: 200, asked: 0 };
   await openBrowser(null);
   await check("Connect screen asks for the extension", () => page.getByRole("heading", { name: "Connect the Linklog extension" }).isVisible(), { timeout: 10_000 });
   await check("Linklog asked GitHub for the expected release", () => release.asked > 0);
-  await check("Download link points at the expected version's release", async () => (await download.getAttribute("href")) === tagged);
+  await check("Main button is Add to Chrome, linking the store item", async () => (await page.getByRole("link", { name: "Add to Chrome" }).getAttribute("href")) === store);
+  await check("Nothing tells a store user to unzip or load unpacked", async () => !(await page.getByText(/Load unpacked|Developer mode/).isVisible()));
+  await check("GitHub alternative points at the expected version's release", async () => (await download.getAttribute("href")) === tagged);
+  await check("Install guide is linked", async () => (await page.getByRole("link", { name: "install guide" }).getAttribute("href")) === guide);
   await check("Source-build note is there", () => page.getByText("Working on Linklog?").isVisible());
   await shot("01-missing");
   await aria("01-missing");
@@ -128,8 +133,9 @@ export default (async ({ page, step, check, shot, aria, note }) => {
   await openBrowser({ protocol: OLD_PROTOCOL, version: "0.1.1", pushOldSnapshot: true });
   await check("Update screen shows", () => page.getByRole("heading", { name: "Update the Linklog extension" }).isVisible(), { timeout: 10_000 });
   await check("Names installed 0.1.1 and needed version", () => page.getByText(`The installed extension (0.1.1) can't talk to this version of Linklog. Browser view needs extension ${expected}.`).isVisible());
+  await check("Says Chrome updates store installs on its own within a day", () => page.getByText("Chrome updates the Linklog extension on its own within a day").isVisible());
   await check("Linklog asked GitHub for the expected release", () => release.asked > 0);
-  await check("Without that release, the download link falls back to the latest release", async () => (await download.getAttribute("href")) === latest);
+  await check("Without that release, the GitHub download link falls back to the latest release (not the store)", async () => (await download.getAttribute("href")) === latest);
   await check("The fake bridge delivered the old snapshot", async () => (await page.evaluate(() => document.documentElement.dataset.fakePushed)) === "1");
   await check("The pushed old tab never renders", async () => !(await page.getByText("Discarded by Chrome").isVisible()));
   await check("Still on the update screen after the push", () => page.getByRole("heading", { name: "Update the Linklog extension" }).isVisible());
@@ -154,9 +160,10 @@ export default (async ({ page, step, check, shot, aria, note }) => {
   await step("Extension 0.1.1 on this protocol: tabs show, with a non-blocking update banner");
   release = { status: 200, asked: 0 };
   await openBrowser({ protocol: PROTOCOL_VERSION, version: "0.1.1", pushOldSnapshot: false });
-  const get = page.getByRole("link", { name: "Download update" });
+  const get = page.getByRole("link", { name: "GitHub release" });
   await check("Update banner names both versions", () => page.getByText(`Linklog extension 0.1.1 is older than this Linklog expects (${expected}).`).isVisible(), { timeout: 10_000 });
-  await check("Banner links the expected version's release", async () => (await get.getAttribute("href")) === tagged);
+  await check("Banner says Chrome updates the extension on its own within a day", () => page.getByText("Chrome updates the Linklog extension on its own within a day").isVisible());
+  await check("Banner links the expected version's GitHub release", async () => (await get.getAttribute("href")) === tagged);
 
   await step("Same banner when GitHub has no release for the expected version: it links the latest release");
   release = { status: 404, asked: 0 };
