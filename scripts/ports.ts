@@ -36,3 +36,16 @@ export async function portInUse(port: number): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * The ports a heavy-run slot owns (FAC-572), so two leased runs never collide. Index 0's browser-test block is
+ * the default in tests/browser/env.ts.
+ */
+export function slotPorts(index: number) {
+  const testBrowser = [
+    { ui: 3010, api: 8790, site: 3099, otherApp: 3098 },
+    { ui: 3020, api: 8890, site: 3097, otherApp: 3096 },
+  ][index];
+  if (!testBrowser) throw new Error(`no ports for slot index ${index}`);
+  return { verify: { ui: 3400 + 10 * index, api: 9100 + 10 * index }, testBrowser };
+}
