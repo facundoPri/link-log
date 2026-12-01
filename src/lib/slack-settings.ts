@@ -1,4 +1,4 @@
-import type { SlackConnection } from "../types";
+import type { SlackConnection, SlackImport } from "../types";
 
 /** What Slack's callback sent the browser back with (`/settings?slack=<result>`, worker/routes/slack.ts), and how Settings says it. */
 const OUTCOMES = {
@@ -64,3 +64,32 @@ export async function runDisconnect(
     deps.toaster.error(message, data?.code === "slack-reconnect" ? { label: "Connect again", onClick: deps.reconnect } : undefined);
   }
 }
+
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const links = (n: number) => count(n, "Link", "Links");
+
+/** How a channel's row shows its import: a line, an optional note, and which button it offers. */
+export type ImportRowState = { line: string | null; tone: "muted" | "error"; note: string | null; action: "start" | "cancel" | "none" };
+
+/** The row for each status. `channel` is the channel as the row names it. Without an import, the action is offered. */
+export function importRowState(imp: SlackImport | undefined, channel: string): ImportRowState {
+  if (!imp) return { line: null, tone: "muted", note: null, action: "start" };
+  switch (imp.status) {
+    case "running":
+      return {
+        line: `Importing… ${count(imp.messagesRead, "message", "messages")} read · ${links(imp.linksFound)} found`,
+        tone: "muted",
+        note: "This can take a while: Slack sends Linklog about 900 messages an hour. You can leave this page.",
+        action: "cancel",
+      };
+    case "cancelled":
+      return { line: `Import cancelled · ${links(imp.linksFound)}`, tone: "muted", note: null, action: "start" };
+    case "done":
+      return { line: `Imported ${links(imp.linksFound)} from ${channel}`, tone: "muted", note: null, action: "none" };
+    case "failed":
+      return { line: imp.reason ?? "The import stopped.", tone: "error", note: imp.linksFound ? `${links(imp.linksFound)} already imported stay in your library.` : null, action: "start" };
+  }
+}
+
+/** Settings polls a connection's imports every 3 s while one runs, so progress moves without a reload. */
+export const importsPollInterval = (data: { imports: SlackImport[] } | undefined) => (data?.imports.some((i) => i.status === "running") ? 3000 : false);

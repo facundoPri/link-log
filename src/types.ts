@@ -255,3 +255,8 @@ export type ApiKey = {
 export type SlackConnection = { teamId: string; teamName: string; slackUserId: string; channels: string[]; installedAt: number };
 /** A channel the connection's Slack user and Linklog's bot are both in, from the channels route. */
 export type SlackChannel = { id: string; name: string; isPrivate: boolean };
+/**
+ * An import of a channel's past messages, as `GET /api/slack/connections/:team/:user/imports` lists it. `reason`
+ * says, for a failed one, why in words for the user; `linksFound` counts the Links it added.
+ */
+export type SlackImport = { channelId: string; status: "running" | "cancelled" | "done" | "failed"; reason: string | null; messagesRead: number; linksFound: number };

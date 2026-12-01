@@ -1,11 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { disconnectSlack, saveSlackChannels } from "../src/api";
-import { ChannelPickerView, SettingsPage, SlackSection, slackChannelsKey, slackConnectionsKey } from "../src/components/SettingsPage";
+import { cancelSlackImport, disconnectSlack, saveSlackChannels, startSlackImport } from "../src/api";
+import { ChannelPickerView, SettingsPage, SlackSection, slackChannelsKey, slackConnectionsKey, slackImportsKey } from "../src/components/SettingsPage";
 import { usageSummaryKey } from "../src/entities";
-import { nextSelection, runDisconnect, showSlackOutcome } from "../src/lib/slack-settings";
-import type { SlackChannel, SlackConnection, Usage } from "../src/types";
+import { importsPollInterval, nextSelection, runDisconnect, showSlackOutcome } from "../src/lib/slack-settings";
+import type { SlackChannel, SlackConnection, SlackImport, Usage } from "../src/types";
 
 const acme: SlackConnection = { teamId: "T1", teamName: "Acme", slackUserId: "U1", channels: [], installedAt: 1 };
 const globex: SlackConnection = { teamId: "T2", teamName: "Globex", slackUserId: "U9", channels: ["C2"], installedAt: 2 };
@@ -297,5 +297,124 @@ describe("Usage › Slack rows", () => {
 
   test("no row without Slack links", () => {
     expect(html([])).not.toContain("Slack: ");
+  });
+});
+
+describe("Import earlier links", () => {
+  const imp = (status: SlackImport["status"], extra: Partial<SlackImport> = {}): SlackImport => ({ channelId: "G1", status, reason: null, messagesRead: 0, linksFound: 0, ...extra });
+  const view = (props: Partial<Parameters<typeof ChannelPickerView>[0]> = {}) =>
+    renderToStaticMarkup(
+      <ChannelPickerView
+        connection={acme}
+        channels={[channel("C1", "links"), channel("G1", "secret", true)]}
+        selected={["G1"]}
+        error={null}
+        saving={false}
+        onToggle={() => {}}
+        onRetry={() => {}}
+        imports={[]}
+        importing={null}
+        onImport={() => {}}
+        onCancelImport={() => {}}
+        {...props}
+      />,
+    );
+  /** The button named `name`, as its start tag, or undefined. */
+  const button = (html: string, name: string) => html.match(new RegExp(`<button[^>]*aria-label="${name}"[^>]*>`))?.[0];
+  const enabledButton = (html: string, name: string) => !!button(html, name) && !button(html, name)!.includes(' disabled=""');
+  const disabledButton = (html: string, name: string) => !!button(html, name)?.includes(' disabled=""');
+
+  test("an allowed channel offers it; a channel that isn't allowed doesn't", () => {
+    const html = view();
+    expect(enabledButton(html, "Import earlier links from secret")).toBe(true);
+    expect(html).toContain("Import earlier links</button>");
+    expect(html).not.toContain("Import earlier links from links");
+  });
+
+  test("while it runs: messages read and Links found, the can-take-a-while note, Cancel, and the action disabled", () => {
+    const html = view({ imports: [imp("running", { messagesRead: 30, linksFound: 1 })] });
+    expect(html).toContain("Importing… 30 messages read · 1 Link found");
+    expect(html).toContain("about 900 messages an hour");
+    expect(html).toContain("You can leave this page");
+    expect(enabledButton(html, "Cancel the import of secret")).toBe(true);
+    expect(disabledButton(html, "Import earlier links from secret")).toBe(true);
+    expect(html).toMatch(/role="status"/);
+  });
+
+  test("cancelled: says how many Links it imported and offers the action again, which resumes", () => {
+    const html = view({ imports: [imp("cancelled", { linksFound: 12 })] });
+    expect(html).toContain("Import cancelled · 12 Links");
+    expect(enabledButton(html, "Import earlier links from secret")).toBe(true);
+    expect(html).not.toContain("Cancel the import");
+  });
+
+  test("finished: Imported N Links from the channel, and the action is no longer offered", () => {
+    const html = view({ imports: [imp("done", { linksFound: 22 })] });
+    expect(html).toContain("Imported 22 Links from secret");
+    expect(html).not.toContain("Import earlier links from secret");
+  });
+
+  test("failed: Slack's refusal in plain words, the Links kept, and the action offered again", () => {
+    const html = view({ imports: [imp("failed", { reason: "Linklog's bot is no longer in this channel.", linksFound: 3 })] });
+    expect(html).toContain("Linklog&#x27;s bot is no longer in this channel.");
+    expect(html).toContain("3 Links already imported stay in your library.");
+    expect(enabledButton(html, "Import earlier links from secret")).toBe(true);
+  });
+
+  test("failed before importing any Link: no line about Links kept", () => {
+    const html = view({ imports: [imp("failed", { reason: "Slack can't find this channel anymore." })] });
+    expect(html).toContain("Slack can&#x27;t find this channel anymore.");
+    expect(html).not.toContain("already imported");
+  });
+
+  test("while its start or Cancel is being sent, that channel's buttons are disabled", () => {
+    expect(disabledButton(view({ importing: "G1" }), "Import earlier links from secret")).toBe(true);
+    expect(disabledButton(view({ importing: "G1", imports: [imp("running")] }), "Cancel the import of secret")).toBe(true);
+  });
+
+  test("a channel no longer allowed shows nothing of its import", () => {
+    const html = view({ selected: [], imports: [imp("cancelled", { linksFound: 4 })] });
+    expect(html).not.toContain("Import cancelled");
+    expect(html).not.toContain("Import earlier links");
+  });
+
+  test("a long channel name wraps inside the row", () => {
+    const long = "a".repeat(80);
+    const html = view({ channels: [channel("G1", long, true)], imports: [imp("done", { linksFound: 2 })] });
+    expect(html).toMatch(new RegExp(`\\[overflow-wrap:anywhere\\][^>]*>Imported 2 Links from ${long}`));
+  });
+
+  test("polls every 3 s while one runs, and not otherwise", () => {
+    expect(importsPollInterval({ imports: [imp("done"), imp("running")] })).toBe(3000);
+    expect(importsPollInterval({ imports: [imp("done"), imp("failed")] })).toBe(false);
+    expect(importsPollInterval(undefined)).toBe(false);
+  });
+
+  test("the section reads the imports of each connection and shows them in its channels", () => {
+    const html = render((c) => {
+      c.setQueryData(slackConnectionsKey, { connections: [acme] });
+      c.setQueryData(slackChannelsKey(acme), { channels: [channel("G1", "secret", true)], selected: ["G1"] });
+      c.setQueryData(slackImportsKey(acme), { imports: [imp("done", { linksFound: 5 })] });
+    });
+    expect(html).toContain("Imported 5 Links from secret");
+  });
+
+  test("startSlackImport and cancelSlackImport POST to the channel's import routes", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = mock(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return Response.json({ import: imp("running") });
+    }) as never;
+    try {
+      expect((await startSlackImport({ teamId: "T/1", slackUserId: "U1" }, "G1")).import.status).toBe("running");
+      await cancelSlackImport({ teamId: "T/1", slackUserId: "U1" }, "G1");
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(calls.map((c) => [c.init.method, c.url])).toEqual([
+      ["POST", "/api/slack/connections/T%2F1/U1/channels/G1/import"],
+      ["POST", "/api/slack/connections/T%2F1/U1/channels/G1/import/cancel"],
+    ]);
   });
 });
