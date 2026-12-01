@@ -151,6 +151,24 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await shot(`04-chip-tooltip-${name}`);
     await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
 
+    await step(`At ${name} width: every tooltip in the sheet stays inside the viewport`);
+    const triggers = [
+      ["row usage", jobsBox.locator('[data-slot="tooltip-trigger"]:has(> span.tabular:nth-child(2))').nth(1)],
+      ["batch usage chip", sheet.locator('[data-slot="collapsible-trigger"]').first().locator("xpath=following::*[@data-slot='tooltip-trigger'][1]")],
+    ] as const;
+    for (const [what, trigger] of triggers) {
+      await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
+      await trigger.hover();
+      await check(`the ${what} tooltip opens`, () => page.locator('[data-slot="tooltip-content"]').first().isVisible());
+      await page.waitForTimeout(300);
+      const b = await page.locator('[data-slot="tooltip-content"]').first().boundingBox();
+      const vp = page.viewportSize()!;
+      await note(`tooltip-${what.replace(/ /g, "-")}-${name}`, { b, vp });
+      await check(`the ${what} tooltip is fully inside the viewport`, () => b !== null && b.x >= 0 && b.y >= 0 && b.x + b.width <= vp.width && b.y + b.height <= vp.height);
+      if (what === "row usage") await shot(`05-usage-tooltip-${name}`);
+    }
+    await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
+
     await step(`At ${name} width: the token tooltip leaves the other rows' titles visible`);
     const tokens = jobsBox.getByText(/ tok$/);
     await check("the rows show their tokens", async () => (await tokens.count()) >= 3);
