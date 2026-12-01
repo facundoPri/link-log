@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { slotPorts } from "../scripts/ports";
 
 const SCRIPT = resolve(import.meta.dir, "../scripts/slots.ts");
@@ -282,6 +282,41 @@ describe("notifications", () => {
     expect(lease(c.id)?.notifiedAt).not.toBeNull();
     expect(notifications().filter((n) => flag(n, "--type") === "handoff")).toHaveLength(1);
   }, 15_000);
+});
+
+describe("handoff text for a person at the terminal", () => {
+  test("release prints the handoff (to, subject, body) when the notifier is not orca", () => {
+    const a = request("user:me", "LL-1");
+    request("user:me", "LL-2");
+    const c = request("bot:QA", "LL-3");
+    const r = run(["release", a.id], { now: T0 + MIN });
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("RELEASED");
+    expect(r.out).toContain("to: bot:QA");
+    expect(r.out).toContain("subject: Slot granted: LL-3");
+    expect(r.out).toContain(`body: ${c.id}; start the worker now`);
+  });
+
+  test("request prints nothing extra when no message is sent", () => {
+    const r = request("bot:QA", "LL-1");
+    expect(r.out).not.toContain("subject:");
+  });
+
+  test("with the default notifier and orca missing from PATH it prints too; with orca as the notifier it does not", () => {
+    const a = request("user:me", "LL-1");
+    request("user:me", "LL-2");
+    request("bot:QA", "LL-3");
+    const noOrca = run(["release", a.id], { now: T0 + MIN, extra: { LINKLOG_SLOT_NOTIFY_CMD: "", PATH: `${dirname(process.execPath)}:/usr/bin:/bin` } });
+    expect(noOrca.out).toContain("subject: Slot granted: LL-3");
+
+    const b = request("user:me", "LL-4", { now: T0 + 2 * MIN });
+    request("bot:Eng", "LL-5", { now: T0 + 2 * MIN });
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "orca"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const withOrca = run(["release", b.id], { now: T0 + 3 * MIN, extra: { LINKLOG_SLOT_NOTIFY_CMD: "", PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin` } });
+    expect(withOrca.out).not.toContain("subject:");
+  });
 });
 
 describe("resending", () => {
