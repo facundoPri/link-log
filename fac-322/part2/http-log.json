@@ -1,0 +1,328 @@
+[
+  {
+    "t": 168,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 305,
+    "method": "tabA GET",
+    "url": "/api/slack/install"
+  },
+  {
+    "t": 975,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 1265,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 1448,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 1572,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 1625,
+    "method": "tabA GET",
+    "url": "/api/slack/install"
+  },
+  {
+    "t": 2192,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 2413,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 2424,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 2778,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 2983,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 2983,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 3129,
+    "method": "tabA GET",
+    "url": "/api/slack/install"
+  },
+  {
+    "t": 3707,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 3773,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 3774,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 3776,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 5749,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 6014,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 6027,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 6128,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 6235,
+    "method": "tabA GET",
+    "url": "/api/slack/install"
+  },
+  {
+    "t": 6842,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 6997,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 7041,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 7043,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QS731530/U_A1/channels"
+  },
+  {
+    "t": 7059,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 7315,
+    "method": "tabA PUT",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels",
+    "body": "{\"channels\":[\"C0READ1\"]}"
+  },
+  {
+    "t": 7638,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 7758,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 7770,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 7771,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QS731530/U_A1/channels"
+  },
+  {
+    "t": 7772,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 11595,
+    "method": "tabA DELETE",
+    "url": "/api/slack/connections/T0QL731530/U_A1",
+    "body": "{\"installedAt\":1796148732332}",
+    "status": 409,
+    "response": "{\"error\":\"Linklog can no longer read this Slack connection. Add Linklog to Slack again, then disconnect.\",\"code\":\"slack-reconnect\"}"
+  },
+  {
+    "t": 12244,
+    "method": "tabA GET",
+    "url": "/api/slack/install"
+  },
+  {
+    "t": 12781,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 12965,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 12965,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 12965,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QS731530/U_A1/channels"
+  },
+  {
+    "t": 12965,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 13714,
+    "method": "tabA DELETE",
+    "url": "/api/slack/connections/T0QS731530/U_A1",
+    "body": "{\"installedAt\":1796148738171}",
+    "status": 200,
+    "response": "{\"status\":\"disconnected\"}"
+  },
+  {
+    "t": 13774,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 14477,
+    "method": "tabB GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 14609,
+    "method": "tabB GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 14609,
+    "method": "tabB GET",
+    "url": "/api/slack/connections/T0QL731530/U_A1/channels"
+  },
+  {
+    "t": 14611,
+    "method": "tabB GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 15391,
+    "method": "tabB DELETE",
+    "url": "/api/slack/connections/T0QL731530/U_A1",
+    "body": "{\"installedAt\":1796148744128}",
+    "status": 200,
+    "response": "{\"status\":\"disconnected\"}"
+  },
+  {
+    "t": 15499,
+    "method": "tabB GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 16107,
+    "method": "tabA DELETE",
+    "url": "/api/slack/connections/T0QL731530/U_A1",
+    "body": "{\"installedAt\":1796148744128}",
+    "status": 200,
+    "response": "{\"status\":\"already-disconnected\"}"
+  },
+  {
+    "t": 16155,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 18768,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 18874,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 18875,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 19266,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 19331,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 19331,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 22395,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  },
+  {
+    "t": 22535,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QN731530/U_A1/channels"
+  },
+  {
+    "t": 22536,
+    "method": "tabA GET",
+    "url": "/api/slack/connections/T0QU731530/U_A1/channels"
+  },
+  {
+    "t": 26058,
+    "method": "tabA DELETE",
+    "url": "/api/slack/connections/T0QU731530/U_A1",
+    "body": "{\"installedAt\":1796148735004}",
+    "status": 200,
+    "response": "{\"status\":\"disconnected\"}"
+  },
+  {
+    "t": 26180,
+    "method": "tabA GET",
+    "url": "/api/slack/connections"
+  }
+]
