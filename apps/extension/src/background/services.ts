@@ -74,6 +74,9 @@ export function createServices(session: KV, local: KV, onGroupsChange: () => voi
           await cache.dropStaleRevisions(change.instance.tabInstanceId, change.instance.documentRevision);
       }
       if (changes.some((c) => c.kind !== "created")) hub.broadcast({ event: "results-changed", windowId: -1 });
+      // A tab found or changed counts as loading for SETTLE_MS: look again when that has passed, or a page
+      // that asked right after a start is never told the tab became readable (previews and lenses wait).
+      if (changes.some((c) => c.kind === "created" || c.kind === "navigated")) hub.scheduleSettle();
     }
 
     /**

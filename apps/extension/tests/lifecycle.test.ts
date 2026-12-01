@@ -420,3 +420,61 @@ test("Stop twice, or with nothing started, is harmless", async () => {
   await t.lifecycle.withdraw();
   expect(t.init).not.toHaveBeenCalled();
 });
+
+// Accept with content access already granted (FAC-361 QA): the tabs a start has just found are
+// "loading" for the settle window, and nothing happens at its end unless the extension re-checks.
+
+/** A Linklog page that said hello for a library and keeps every message the extension pushes. */
+function listening(t: ReturnType<typeof boot>) {
+  const page = t.open();
+  const events: { event: string; patch?: { tabs?: { upsert?: { tabId: number; content: string }[] } }; snapshot?: { tabs: { tabId: number; content: string }[] } }[] = [];
+  const replies: Record<string, { result?: { tabs: { tabId: number; content: string }[] } }> = {};
+  page.port.postMessage = ((m: { id?: string; event?: { event: string } }) => {
+    if (m.event) events.push(m.event as never);
+    else if (m.id) replies[m.id] = m as never;
+  }) as never;
+  const ask = async (command: string, args: object = {}) => {
+    await answerBridge({ id: command, command, args } as never, page, t.lifecycle.consented(), t.start, t.services.hub);
+    return replies[command];
+  };
+  return { page, events, ask };
+}
+
+/** Hello, a first snapshot, then waits for the extension to push by itself; resolves with what it pushed. */
+async function afterSettle(t: ReturnType<typeof boot>, listener: ReturnType<typeof listening>) {
+  await listener.ask("hello", { libraryScope: "local:lib" });
+  const first = (await listener.ask("snapshot"))!.result!.tabs;
+  expect(first.map((x) => x.content)).toEqual(["loading"]);
+  listener.events.length = 0;
+  const waited = Date.now();
+  while (!listener.events.length && Date.now() - waited < 2500) await Bun.sleep(20);
+  return JSON.stringify(listener.events);
+}
+
+const grantedContent = () =>
+  Object.assign(chrome.permissions, { getAll: async () => ({ origins: ["http://*/*", "https://*/*"] }), contains: async () => true });
+
+test("Accept with content access granted: tabs listed as loading are re-checked once they settle, with no other event", async () => {
+  const t = boot({ consent: false });
+  grantedContent();
+  t.fake.addTab(1, "https://a.dev/");
+  const listener = listening(t);
+  await t.lifecycle.connect(listener.page);
+  await t.lifecycle.grant();
+  expect(await afterSettle(t, listener)).toContain('"content":"available"');
+});
+
+test("Stop, then Accept with content access granted: the same re-check happens", async () => {
+  const t = boot();
+  grantedContent();
+  t.fake.addTab(1, "https://a.dev/");
+  await t.lifecycle.connect(t.open());
+  await t.lifecycle.withdraw();
+  await Bun.sleep(1700);
+  const listener = listening(t);
+  await t.lifecycle.connect(listener.page);
+  void t.lifecycle.grant();
+  await t.lifecycle.idle();
+  await t.start.get();
+  expect(await afterSettle(t, listener)).toContain('"content":"available"');
+}, 8000);
