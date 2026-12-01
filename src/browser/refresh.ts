@@ -11,3 +11,8 @@ export async function refreshOrReconnect(
   if (matched && (await snapshot().catch(() => false))) return;
   await handshake();
 }
+
+/** The sign belongs to a tab list being caught up; the install and consent cards (no snapshot yet) have nothing to refresh. */
+export function showsRefreshing(refreshing: boolean, snapshot: object | null): boolean {
+  return refreshing && snapshot !== null;
+}
