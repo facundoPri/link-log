@@ -280,10 +280,12 @@ export function BrowserView({
               onCheckedChange={() => pickMany(visible.map((t) => t.tabInstanceId), !allPicked)}
             />
           )}
-          <h1 className="flex min-w-0 items-center gap-2 truncate text-sm font-medium">
-            Browser
-            <span className="font-normal tabular text-muted-foreground">
-              · {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
+          <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">
+            {/* The name gives way first (and hides under 360px); the count never clips. */}
+            <span className="truncate max-[359px]:hidden">Browser</span>
+            <span className="shrink-0 font-normal tabular text-muted-foreground">
+              <span className="max-[359px]:hidden">· </span>
+              {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
             </span>
           </h1>
           {showsRefreshing(browser.refreshing, snapshot) && <RefreshingSign />}

@@ -156,14 +156,18 @@ export function Toolbar({
             onCheckedChange={onToggleAll}
           />
         )}
-        <h1 className="flex min-w-0 items-center gap-2 truncate text-sm font-medium">
-          {lens
-            ? lens.name
-            : tagIds.length && view === "all"
-              ? "Tagged"
-              : titles[view as "all" | "untagged" | "attention"]}
-          <span className="text-muted-foreground tabular font-normal">
-            · {count}
+        <h1 className="flex min-w-0 items-center gap-2 text-sm font-medium">
+          {/* The name gives way first (and hides under 360px); the count never clips. */}
+          <span className="truncate max-[359px]:hidden">
+            {lens
+              ? lens.name
+              : tagIds.length && view === "all"
+                ? "Tagged"
+                : titles[view as "all" | "untagged" | "attention"]}
+          </span>
+          <span className="shrink-0 text-muted-foreground tabular font-normal">
+            <span className="max-[359px]:hidden">· </span>
+            {count}
           </span>
         </h1>
         <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden md:flex">
