@@ -63,7 +63,7 @@ function makeApi(ui: string, cookie: string): Api {
       headers: { Cookie: cookie, ...(method === "GET" ? {} : { Origin: ui, "Content-Type": "application/json" }) },
       body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
     });
-    const data = await r.json().catch(() => ({}));
+    const data: any = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(`${method} ${path} → ${r.status}: ${JSON.stringify(data).slice(0, 200)}`);
     return data;
   };
