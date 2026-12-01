@@ -146,6 +146,16 @@ se abre la página **Connect**, donde se concede (o no) el acceso a contenido.
   usarse en batches de links guardados.
 - Hechos deterministas: el extractor reconoce, p. ej., el estado de un PR/issue de GitHub
   ("Merged") y lo muestra como badge y lo manda como evidencia a Jev. No reemplaza preguntas.
+- **Transcript de YouTube** (FAC-258): el servidor lo lee con el mismo adaptador que Library
+  (`youtubeAdapter.discover`), envuelto en `worker/browser-transcript.ts`. Caché en R2
+  `cache/youtube-transcripts/<videoId>.json` sin usuario (sólo el id público): 7 días el
+  transcript, 1 hora un fallo. Un lifecycle de 30 días sobre ese prefijo lo configura ops con
+  wrangler; no está en el código. `GET /api/browser/youtube/:videoId/transcript` (sesión) lo
+  devuelve para el preview; `browserInput` lo agrega al estado de Jev (`transcript`, recortado a
+  `MAX_JEV_TEXT_CHARS`, con `transcriptSource`) y los motivos a `limitations`. Nunca falla el
+  job: sin transcript o con error es una razón con palabras de Browser. En caché fría el fetch
+  corre en el consumer de Jev (hasta ~90 s). No se reutiliza el transcript que Library ya guardó.
+  La extensión no cambia.
 - Proveedor `fixture` para tests: requiere `JEV_PROVIDER="fixture"` **y** `ALLOW_FIXTURE_JEV="1"`;
   no está en la extensión ni en el zip.
 
@@ -264,6 +274,11 @@ se abre la página **Connect**, donde se concede (o no) el acceso a contenido.
   Markdown. Toda captura que se empareja con la URL de una pestaña se verifica: si la pestaña
   navegó entre el snapshot y la lectura (revisión o `documentKey` distintos) falla con "The tab
   navigated…" en vez de mezclar la URL de una página con el contenido de otra.
+- **Transcript en el preview**: para una pestaña de YouTube, `ContentPanel` pide el transcript una
+  vez que la captura llegó (`transcriptQuery`, sin releer la página) y lo muestra bajo el Markdown;
+  sus motivos van a la caja de motivos aunque la captura esté `complete`. Sólo sale del navegador
+  el id de 11 caracteres, y sólo con la pestaña Content abierta sobre esa pestaña. QA:
+  `qa/video/youtube.ts` simula dos videos (`QAwithTrans`, `QAnoTransc1`).
 - **Previews** (`previews`): sólo metadatos de la página (descripción, `og:image`, sitio) para las
   filas, leídos localmente con una función inline (sin inyectar el extractor) en **todas las
   pestañas con acceso**; las imágenes se cargan desde el servidor de cada sitio. Se piden en tandas

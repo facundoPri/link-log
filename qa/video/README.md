@@ -123,7 +123,8 @@ Chapters with the same options share one environment. A different set of options
 - Timing is real time. Pool waits, the 10 s preview fetch timeout, the 20 s and 100 s attempt budgets, and the 2 s slot polling all play at full length. Only retry backoffs can be shortened (`fastRetries`). The `browser-hang` fixture alone takes more than 200 s.
 - The Workflow engine is wrangler's local one, not production. No fixture forces an engine-level step timeout or eviction, so the "attempt ended by the engine" path is not filmed.
 - Usage still lists `cloudflare/browser-markdown` rows for fake Browser calls (the product meters the call). These are labels only; nothing left the machine.
-- Social and YouTube adapters are not fixtured. Their hosts are not fixture hosts, so they resolve to nothing and read as unreachable. Fixtures cover the web adapter path, which is what FAC-48 changes.
+- The YouTube transcript source is faked for two video ids (`qa/video/youtube.ts`: `QAwithTrans` has a transcript, `QAnoTransc1` has none); every other id reads as unreachable.
+- Social and YouTube page adapters are not fixtured. Their hosts are not fixture hosts, so they resolve to nothing and read as unreachable. Fixtures cover the web adapter path, which is what FAC-48 changes.
 - The fake Browser binding implements only `quickAction`.
 - The UI polls the library, so it can lag the API by a second or two. Assert the UI with `expect.visible` / `expect.hidden`, which wait, rather than right after an API check.
 - The caption bar takes the bottom 84 px. The app is shrunk by that height so nothing is hidden. Dialogs are centered in the full viewport.

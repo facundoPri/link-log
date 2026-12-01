@@ -92,6 +92,8 @@ export type ContentDetails = {
     reason: "original" | "english-fallback" | "english-original-unknown" | "manual" | "needs-selection" | "unavailable";
   };
 };
+/** A YouTube video's transcript for Browser. `issues` says why `text` is empty, and is empty when it is not. */
+export type BrowserTranscript = { videoId: string; title: string; text: string; language: string | null; issues: string[] };
 export type Job = {
   id: string;
   batch_id: string;

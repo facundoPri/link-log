@@ -4,14 +4,17 @@
 //    the fake TypeSafe Jev endpoint is answered locally, and every other outbound fetch is refused
 //    (QA_ALLOW_NET=1 lifts that), so a run can never reach a real site or a paid API by accident;
 //  - env.BROWSER: a fake Browser Rendering binding whose quickAction answers from the same catalog;
+//  - the YouTube transcript source: two fixture videos (qa/video/youtube.ts) have a transcript and none; other ids fail like an unreachable YouTube;
 //  - the Workflow step: with QA_FAST_RETRIES=1 every retry backoff is 1 s (product timing otherwise).
 import worker, { LinkWorkflow as ProductWorkflow } from "../../worker/index";
 import { exceedsFixtureWindow, fixtureJev } from "../../worker/ai/fixture";
 import { FIXTURE_IP, fixtureFor, type BrowserSpec, type PreviewSpec } from "./fixtures";
+import { installQaYoutube } from "./youtube";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
 type QaEnv = Env & { QA_ALLOW_NET?: string; QA_FAST_RETRIES?: string };
 
+installQaYoutube();
 const realFetch = globalThis.fetch.bind(globalThis);
 /** The latest env seen, for the retry counters (R2). Bindings are the same for every request. */
 let current: QaEnv | null = null;
