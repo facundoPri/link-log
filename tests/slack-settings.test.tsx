@@ -1,10 +1,11 @@
 import { describe, expect, mock, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { saveSlackChannels } from "../src/api";
+import { disconnectSlack, saveSlackChannels } from "../src/api";
 import { ChannelPickerView, SettingsPage, SlackSection, slackChannelsKey, slackConnectionsKey } from "../src/components/SettingsPage";
-import { nextSelection, showSlackOutcome } from "../src/lib/slack-settings";
-import type { SlackChannel, SlackConnection } from "../src/types";
+import { usageSummaryKey } from "../src/entities";
+import { nextSelection, runDisconnect, showSlackOutcome } from "../src/lib/slack-settings";
+import type { SlackChannel, SlackConnection, Usage } from "../src/types";
 
 const acme: SlackConnection = { teamId: "T1", teamName: "Acme", slackUserId: "U1", channels: [], installedAt: 1 };
 const globex: SlackConnection = { teamId: "T2", teamName: "Globex", slackUserId: "U9", channels: ["C2"], installedAt: 2 };
@@ -203,5 +204,98 @@ describe("Settings page", () => {
     );
     expect(html).toContain('aria-label="Notifications');
     expect(html).toContain('aria-label="Slack"');
+  });
+});
+
+describe("Disconnect", () => {
+  test("every workspace has its own Disconnect button, named after the workspace", () => {
+    const html = render((c) => c.setQueryData(slackConnectionsKey, { connections: [acme, globex] }));
+    expect(html).toContain('aria-label="Disconnect Acme"');
+    expect(html).toContain('aria-label="Disconnect Globex"');
+    expect(render((c) => c.setQueryData(slackConnectionsKey, { connections: [] }))).not.toContain("Disconnect");
+  });
+
+  test("disconnectSlack sends the installedAt the list showed to DELETE the connection", async () => {
+    const calls: { url: string; init: RequestInit }[] = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = mock(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return Response.json({ status: "disconnected" });
+    }) as never;
+    try {
+      expect(await disconnectSlack({ teamId: "T/1", slackUserId: "U1", installedAt: 1764000000000 })).toEqual({ status: "disconnected" });
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(calls[0]!.url).toBe("/api/slack/connections/T%2F1/U1");
+    expect(calls[0]!.init.method).toBe("DELETE");
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ installedAt: 1764000000000 });
+  });
+
+  const run = async (send: () => Promise<{ status: string }>) => {
+    const seen: string[] = [];
+    const sent: SlackConnection[] = [];
+    await runDisconnect(acme, {
+      send: async (connection) => (sent.push(connection), send()),
+      refresh: () => void seen.push("refresh"),
+      reconnect: () => void seen.push("reconnect"),
+      toaster: {
+        success: (m) => void seen.push(`success: ${m}`),
+        message: (m) => void seen.push(`message: ${m}`),
+        error: (m, action) => {
+          seen.push(`error: ${m}`);
+          action?.onClick();
+        },
+      },
+    });
+    return { seen, sent };
+  };
+
+  test("disconnected: sends the listed connection, says so and refreshes the list", async () => {
+    const { seen, sent } = await run(async () => ({ status: "disconnected" }));
+    expect(sent).toEqual([acme]);
+    expect(seen).toEqual(["success: Disconnected Acme.", "refresh"]);
+  });
+
+  test("already disconnected (another tab, a re-install, or not yours): refreshes the list instead of failing", async () => {
+    const { seen } = await run(async () => ({ status: "already-disconnected" }));
+    expect(seen).toEqual(["message: Acme was already disconnected.", "refresh"]);
+  });
+
+  test("409 slack-reconnect: shows the server's message with a Connect again action", async () => {
+    const { seen } = await run(async () => {
+      throw Object.assign(new Error("Linklog can no longer read this Slack connection."), { status: 409, data: { code: "slack-reconnect" } });
+    });
+    expect(seen).toEqual(["error: Linklog can no longer read this Slack connection.", "reconnect"]);
+  });
+
+  test("any other failure shows its message, keeps the list and offers no Connect again", async () => {
+    const { seen } = await run(async () => {
+      throw Object.assign(new Error("Slack didn't confirm removing Linklog from the workspace. Try again."), { status: 502, data: { code: "slack-unavailable" } });
+    });
+    expect(seen).toEqual(["error: Slack didn't confirm removing Linklog from the workspace. Try again."]);
+  });
+});
+
+describe("Usage › Slack rows", () => {
+  const usage = (slack: Usage["month"]["slack"]): Usage => ({
+    quotas: { links: { used: 0, max: 500, windowSeconds: 3600, resetsAt: new Date(Date.now() + 600_000).toISOString() } },
+    month: { start: "2026-12-01T00:00:00.000Z", links: 7, web: 1, apiKeys: [], slack, features: [], total: { usd: 0, unknownCostCalls: 0 } },
+  } as unknown as Usage);
+  const html = (slack: Usage["month"]["slack"]) =>
+    renderToStaticMarkup(
+      <QueryClientProvider client={(() => { const c = new QueryClient(); c.setQueryData(usageSummaryKey, usage(slack)); return c; })()}>
+        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} />
+      </QueryClientProvider>,
+    );
+
+  test("one row per workspace with its count", () => {
+    const out = html([{ teamId: "T1", name: "Acme", links: 4 }, { teamId: "T2", name: "Globex", links: 2 }]);
+    expect(out).toMatch(/Slack: Acme<\/span><span[^>]*>4</);
+    expect(out).toMatch(/Slack: Globex<\/span><span[^>]*>2</);
+  });
+
+  test("no row without Slack links", () => {
+    expect(html([])).not.toContain("Slack: ");
   });
 });
