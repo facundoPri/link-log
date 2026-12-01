@@ -138,9 +138,18 @@ describe("Slack removes the app from a workspace", () => {
 describe("DELETE /api/slack/connections/:team/:user", () => {
   const INSTALLED = 1_700_000_000_000;
 
-  test("only its owner can disconnect it: anyone else gets 404, signed out 401, and nothing changes", async () => {
+  test("another user's connection answers already-disconnected, as one that doesn't exist does: nothing deleted or uninstalled", async () => {
+    await link(TEAM, "U_B1", B, INSTALLED);
+    const foreign = await disconnect(A, TEAM, "U_B1", { installedAt: INSTALLED });
+    const missing = await disconnect(A, TEAM, "U_NOBODY", { installedAt: INSTALLED });
+    expect([foreign.status, (await foreign.json()) as unknown]).toEqual([200, { status: "already-disconnected" }]);
+    expect([missing.status, (await missing.json()) as unknown]).toEqual([200, { status: "already-disconnected" }]);
+    expect(rows()).toEqual([`${TEAM}/U_B1`]);
+    expect(uninstalls()).toEqual([]);
+  });
+
+  test("signed out it answers 401 and nothing changes", async () => {
     await link(TEAM, "U_A1", A, INSTALLED);
-    expect((await disconnect(B, TEAM, "U_A1", { installedAt: INSTALLED })).status).toBe(404);
     expect((await call(`/api/slack/connections/${TEAM}/U_A1`, { method: "DELETE", body: { installedAt: INSTALLED } })).status).toBe(401);
     expect(rows()).toEqual([`${TEAM}/U_A1`]);
     expect(uninstalls()).toEqual([]);

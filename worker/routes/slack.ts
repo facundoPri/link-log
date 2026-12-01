@@ -149,6 +149,7 @@ export const slackConnectRoutes = new Hono<AppEnv>()
   })
   // `installedAt` is the one GET /slack/connections listed: it names the installation the user means, so a stale
   // disconnect never removes (or uninstalls) a newer one. FAC-322 refetches the list on "already-disconnected".
+  // Someone else's connection answers "already-disconnected" too, never 404, so it can't reveal who is linked.
   .delete("/slack/connections/:team/:user", async (c) => {
     const slack = requireSlack(c);
     const installedAt = c.get("body").installedAt;
@@ -157,8 +158,6 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     const { team, user } = c.req.param();
     const result = await disconnectSlack(c.env.DB, slack, c.get("config").secret, { teamId: team, slackUserId: user, userId: ownerOf(c), installedAt });
     switch (result.status) {
-      case "not-found":
-        throw notFound("Slack connection");
       case "unreadable":
         throw new HttpError(409, "Linklog can no longer read this Slack connection. Add Linklog to Slack again, then disconnect.", "slack-reconnect");
       case "failed":

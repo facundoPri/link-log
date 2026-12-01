@@ -35,9 +35,9 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, note }
   const b1 = (await check("Demo B's connection is listed", () => mine(team, apiAs(1))))!;
   await note("01-connections", { a: a1, b: b1 });
 
-  await step("Demo B can't disconnect Demo A's connection; a stale installedAt disconnects nothing");
+  await step("Demo B can't disconnect Demo A's connection (it answers as if it didn't exist); a stale installedAt disconnects nothing");
   const foreign = await disconnect(b, team, "U_A1", a1.installedAt);
-  await check("Demo B gets 404", () => foreign.status === 404);
+  await check("Demo B gets 200 already-disconnected, the same as for a missing connection", () => foreign.status === 200 && foreign.body.status === "already-disconnected");
   const stale = await disconnect(page, team, "U_A1", a1.installedAt - 1);
   await check("a stale installedAt answers 200 already-disconnected", () => stale.status === 200 && stale.body.status === "already-disconnected");
   await check("Demo A's connection is still there", () => mine(team));

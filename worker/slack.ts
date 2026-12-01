@@ -120,10 +120,11 @@ export type ConnectionVersion = { teamId: string; slackUserId: string; userId: s
 
 export type Disconnect =
   | { status: "disconnected" }
-  /** That installation is gone, or was re-installed since: nothing was deleted or uninstalled. */
+  /**
+   * Nothing was deleted or uninstalled: that installation is gone, was re-installed since, or belongs to another
+   * Linklog user. The last case answers the same, so a caller can't tell whether a Slack identity is linked.
+   */
   | { status: "already-disconnected" }
-  /** The connection belongs to another Linklog user. */
-  | { status: "not-found" }
   /** The workspace's last connection, and its bot token can't be decrypted: the app can't be uninstalled. */
   | { status: "unreadable" }
   /** The workspace's last connection, and Slack refused or didn't answer apps.uninstall. The row is kept. */
@@ -150,8 +151,7 @@ export async function disconnectSlack(db: D1Database, app: SlackApp, secret: str
       .prepare("SELECT user_id,installed_at,bot_token,(SELECT count(*) FROM slack_connections WHERE team_id=?1) n FROM slack_connections WHERE team_id=?1 AND slack_user_id=?2")
       .bind(c.teamId, c.slackUserId)
       .first<{ user_id: string; installed_at: number; bot_token: string; n: number }>();
-    if (!row || (row.user_id === c.userId && row.installed_at !== c.installedAt)) return { status: "already-disconnected" };
-    if (row.user_id !== c.userId) return { status: "not-found" };
+    if (!row || row.user_id !== c.userId || row.installed_at !== c.installedAt) return { status: "already-disconnected" };
     // Another connection appeared between the two statements: it is no longer the last one.
     if (row.n > 1) continue;
     const token = await openToken({ secret }, row.bot_token);

@@ -22,7 +22,7 @@ The design is the accepted decision doc [FAC-170](grills/FAC-170-slack.md) (B1â€
 
 The disconnect is versioned and race-safe. `DELETE /api/slack/connections/:team/:user` takes the `installedAt` the client listed. One conditional `DELETE â€¦ AND installed_at=? AND (team count) > 1` checks for the last connection and deletes in a single statement. When it deletes nothing, one more statement looks at that exact installation:
 
-- It is gone, or was re-installed since (a different `installed_at`): `200 {"status":"already-disconnected"}`, and nothing is uninstalled.
+- It is gone, was re-installed since (a different `installed_at`), or belongs to another Linklog user: `200 {"status":"already-disconnected"}`, and nothing is deleted or uninstalled.
 - Other rows remain: the conditional delete runs again.
 - It is the workspace's only row: `apps.uninstall`, then a delete with the same `installed_at`, so a re-install that landed meanwhile is kept.
 
@@ -91,10 +91,10 @@ All of these except the events route use the session cookie, as the web app does
 | `GET /api/slack/connections` | `{connections: [{teamId, teamName, slackUserId, channels, installedAt}]}` |
 | `GET /api/slack/connections/:team/:user/channels` | `{channels: [{id, name, isPrivate}], selected}`. 502 `slack-unavailable` when Slack fails, 409 `slack-reconnect` for an unreadable token. |
 | `PUT /api/slack/connections/:team/:user/channels` | Body `{channels: [ids]}`, only ids from the list. Answers `{channels}`. |
-| `DELETE /api/slack/connections/:team/:user` | Body `{installedAt}`. Answers `{status: "disconnected"}` or `{status: "already-disconnected"}`, and errors 404, 409 `slack-reconnect` or 502 `slack-unavailable`. |
+| `DELETE /api/slack/connections/:team/:user` | Body `{installedAt}`. Answers `{status: "disconnected"}` or `{status: "already-disconnected"}`, and errors 409 `slack-reconnect` or 502 `slack-unavailable`. |
 | `POST /api/slack/events` | Slack's Events API, signed by Slack. No session. |
 
-Someone else's connection answers 404.
+Someone else's connection answers 404 on the channel routes. On DELETE it answers `already-disconnected`, like a connection that doesn't exist, and nothing changes: whether a Slack identity is linked to anyone stays hidden.
 
 ## Deleting an account
 
