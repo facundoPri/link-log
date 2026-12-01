@@ -104,7 +104,7 @@ export function Sidebar({
       .length;
   const item =
     "h-7 w-full justify-start gap-2 px-2 text-[13px] font-normal text-sidebar-foreground data-[active=true]:bg-accent data-[active=true]:font-medium";
-  const count = "ml-auto text-2xs text-muted-foreground tabular";
+  const count = "ml-auto shrink-0 text-2xs text-muted-foreground tabular";
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-12 items-center gap-2 px-4">
@@ -121,7 +121,7 @@ export function Sidebar({
           onClick={() => onView("all")}
         >
           <Inbox className="size-4" />
-          All links
+          <span className="truncate">All links</span>
           <span className={count}>{library.links.length}</span>
         </Button>
         <Button
@@ -131,7 +131,7 @@ export function Sidebar({
           onClick={() => onView("untagged")}
         >
           <Tag className="size-4" />
-          Untagged
+          <span className="truncate">Untagged</span>
           <span className={count}>{untaggedCount}</span>
         </Button>
         {attentionCount > 0 && (
@@ -142,7 +142,7 @@ export function Sidebar({
             onClick={() => onView("attention")}
           >
             <CircleAlert className="size-4" />
-            Needs attention
+            <span className="truncate">Needs attention</span>
             <span className={count}>{attentionCount}</span>
           </Button>
         )}
@@ -153,7 +153,7 @@ export function Sidebar({
           onClick={() => onView("browser")}
         >
           <Globe className="size-4" />
-          Browser
+          <span className="truncate">Browser</span>
           <span className={count}>{browserCount ?? ""}</span>
         </Button>
       </nav>
@@ -303,13 +303,13 @@ export function Sidebar({
       <div className="flex shrink-0 flex-col gap-0.5 border-t p-2">
         <Button variant="ghost" className={item} onClick={onActivity}>
           <Activity className="size-4" />
-          {activeBatch ? activeBatch.label : "Activity"}
-          {activeBatch && <span className="ml-auto size-1.5 rounded-full bg-brand animate-pulse" />}
+          <span className="truncate">{activeBatch ? activeBatch.label : "Activity"}</span>
+          {activeBatch && <span className="ml-auto size-1.5 shrink-0 rounded-full bg-brand animate-pulse" />}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" className={item} title={account.email}>
-              <span className="flex size-4 items-center justify-center rounded-full bg-muted text-2xs font-medium uppercase">
+              <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium uppercase">
                 {account.email.slice(0, 1)}
               </span>
               <span className="truncate">{account.email}</span>

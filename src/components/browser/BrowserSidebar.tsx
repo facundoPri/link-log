@@ -17,7 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 const item =
   "h-7 w-full justify-start gap-2 px-2 text-[13px] font-normal text-sidebar-foreground data-[active=true]:bg-accent data-[active=true]:font-medium";
-const count = "ml-auto text-2xs text-muted-foreground tabular";
+const count = "ml-auto shrink-0 text-2xs text-muted-foreground tabular";
 const more =
   "absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100";
 
@@ -130,7 +130,7 @@ export function BrowserSidebar({
           onClick={() => ws.toggleGroupFilter("none")}
         >
           <FolderOpen className="size-4" />
-          Ungrouped
+          <span className="truncate">Ungrouped</span>
           <span className={count}>{tabsIn(null)}</span>
         </Button>
       )}
