@@ -5,6 +5,7 @@
 //   GET|PUT /slack/connections/:team/:user/channels → the channels they can pick, and which ones count
 //   DELETE /slack/connections/:team/:user       → disconnects it; the workspace's last one also uninstalls the app
 //   POST /slack/connections/:team/:user/channels/:channel/import → imports an allowed channel's past messages
+//   POST /slack/connections/:team/:user/channels/:channel/import/cancel → stops it after the message in progress
 // Without the Slack configuration every one of them answers 404.
 // The events route is public, signed by Slack instead (slackEventRoutes, mounted before the private API):
 //   POST /slack/events                          → saves the links of a message to its author's library, and
@@ -61,6 +62,16 @@ async function channelsOrThrow(token: string, slackUserId: string): Promise<Chan
     log("slack_channels_failed", { method: error.method, error: error.error });
     throw new HttpError(502, "Slack didn't send the channel list. Try again.", "slack-unavailable");
   }
+}
+
+/** The caller's import of a channel, as the routes answer it: 404 for none, or someone else's. */
+async function importOf(c: AppContext, team: string, user: string, channel: string) {
+  const row = await c.env.DB.prepare("SELECT status,reason,messages_read,links_found FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=? AND user_id=?")
+    .bind(team, user, channel, ownerOf(c))
+    .first<{ status: string; reason: string | null; messages_read: number; links_found: number }>();
+  if (!row) throw notFound("Slack import");
+  // `reason` says why a failed import stopped, in words for the user.
+  return { channelId: channel, status: row.status, reason: row.reason, messagesRead: row.messages_read, linksFound: row.links_found };
 }
 
 export const slackConnectRoutes = new Hono<AppEnv>()
@@ -143,10 +154,14 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     const channels = [...new Set(wanted as string[])];
     const unknown = channels.filter((id) => !pickable.has(id));
     if (unknown.length) throw badRequest(`Pick channels from the list: ${unknown.join(", ")} isn't one you and Linklog's bot are both in.`);
-    const done = await c.env.DB.prepare("UPDATE slack_connections SET channels=? WHERE team_id=? AND slack_user_id=? AND user_id=?")
-      .bind(JSON.stringify(channels), team, user, ownerOf(c))
-      .run();
-    if (!done.meta.changes) throw notFound("Slack connection");
+    const [done] = await c.env.DB.batch([
+      c.env.DB.prepare("UPDATE slack_connections SET channels=? WHERE team_id=? AND slack_user_id=? AND user_id=?").bind(JSON.stringify(channels), team, user, ownerOf(c)),
+      // A channel no longer allowed stops its import, as its live messages stop counting.
+      c.env.DB.prepare(
+        "UPDATE slack_imports SET status='cancelled',updated_at=? WHERE team_id=? AND slack_user_id=? AND user_id=? AND status='running' AND channel_id NOT IN (SELECT value FROM json_each(?))",
+      ).bind(new Date().toISOString(), team, user, ownerOf(c), JSON.stringify(channels)),
+    ]);
+    if (!done!.meta.changes) throw notFound("Slack connection");
     return json({ channels });
   })
   // One import per channel at a time: starting while one runs answers 409. A finished or stopped import starts again
@@ -177,10 +192,17 @@ export const slackConnectRoutes = new Hono<AppEnv>()
       ).run();
       throw error;
     }
-    const row = await db.prepare("SELECT status,messages_read,links_found FROM slack_imports WHERE team_id=? AND slack_user_id=? AND channel_id=?")
-      .bind(...key)
-      .first<{ status: string; messages_read: number; links_found: number }>();
-    return json({ import: { channelId: channel, status: row?.status ?? "running", messagesRead: row?.messages_read ?? 0, linksFound: row?.links_found ?? 0 } }, 202);
+    return json({ import: await importOf(c, team, user, channel) }, 202);
+  })
+  // Stops the import after the message in progress; the Links it saved stay, and starting it again resumes from its
+  // checkpoint. An import that isn't running is answered as it is. Needs no bot token, so it works on an unreadable one.
+  .post("/slack/connections/:team/:user/channels/:channel/import/cancel", async (c) => {
+    requireSlack(c);
+    const { team, user, channel } = c.req.param();
+    await c.env.DB.prepare("UPDATE slack_imports SET status='cancelled',updated_at=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND user_id=? AND status='running'")
+      .bind(new Date().toISOString(), team, user, channel, ownerOf(c))
+      .run();
+    return json({ import: await importOf(c, team, user, channel) });
   })
   // `installedAt` is the one GET /slack/connections listed: it names the installation the user means, so a stale
   // disconnect never removes (or uninstalls) a newer one. FAC-322 refetches the list on "already-disconnected".

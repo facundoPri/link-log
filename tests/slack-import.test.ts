@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { WorkflowStep } from "cloudflare:workers";
 import { FAKE_HISTORY, FAKE_SLACK_ENV, fakeSlack, type FakeMessage } from "../qa/video/fake-slack";
 import { importChannel, type SlackImportParams } from "../worker/slack-import";
-import { millisTs, sealToken, tsMillis } from "../worker/slack";
+import { forgetWorkspace, millisTs, sealToken, tsMillis } from "../worker/slack";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
@@ -18,6 +18,8 @@ let A: User, B: User;
 let created: { id: string; params: SlackImportParams }[];
 let historyCalls: URLSearchParams[];
 let history: ((channel: string) => FakeMessage[]) | undefined;
+/** When set, conversations.history answers this instead of the fake (a Slack refusal, an outage). */
+let historyAnswer: (() => Response) | undefined;
 const realFetch = globalThis.fetch;
 
 const TEAM = "T0ACME", A_SLACK = "U_A1", CHANNEL = "C0READ1";
@@ -31,6 +33,7 @@ beforeEach(async () => {
   created = [];
   historyCalls = [];
   history = undefined;
+  historyAnswer = undefined;
   ({ env } = makeEnv(db, {
     ...FAKE_SLACK_ENV,
     SLACK_IMPORT: { create: async (options: { id: string; params: SlackImportParams }) => void created.push(options) },
@@ -42,7 +45,10 @@ beforeEach(async () => {
   const used = new Set<string>();
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input as RequestInfo, init);
-    if (new URL(request.url).pathname === "/api/conversations.history") historyCalls.push(new URL(request.url).searchParams);
+    if (new URL(request.url).pathname === "/api/conversations.history") {
+      historyCalls.push(new URL(request.url).searchParams);
+      if (historyAnswer) return historyAnswer();
+    }
     return fakeSlack(request, { ...FAKE_SLACK_ENV, clientId: FAKE_SLACK_ENV.SLACK_CLIENT_ID, clientSecret: FAKE_SLACK_ENV.SLACK_CLIENT_SECRET, firstUse: async (code) => !used.has(code) && !!used.add(code), history });
   }) as typeof fetch;
 });
@@ -61,9 +67,16 @@ async function connect(team: string, slackUser: string, who: User, channels: str
 /**
  * A Workflow engine that runs steps inline and keeps their results, as Cloudflare does: running again with the same
  * engine replays finished steps (a restart). `crashAfter` steps, the next step throws, like an evicted Worker.
- * A sleep is recorded; `onSleep` can move the world on meanwhile (a quota window resetting).
+ * A sleep is recorded; `onSleep` can move the world on meanwhile (a quota window resetting). `afterStep` runs once a
+ * step finished, before the next one starts: what a user does while the Workflow runs.
  */
-function engine(options: { crashAfter?: number; onSleep?: (name: string, duration: string) => void } = {}) {
+function engine(options: {
+  crashAfter?: number;
+  onSleep?: (name: string, duration: string) => void;
+  afterStep?: (name: string) => Promise<void> | void;
+  /** Steps whose callback runs twice, as when a step's writes landed but the step failed and was retried. */
+  retried?: (name: string) => boolean;
+} = {}) {
   const results = new Map<string, unknown>();
   const sleeps: [string, string][] = [];
   const ran: string[] = [];
@@ -74,8 +87,10 @@ function engine(options: { crashAfter?: number; onSleep?: (name: string, duratio
       if (results.has(name)) return structuredClone(results.get(name));
       if (left-- <= 0) throw new Error("evicted");
       ran.push(name);
+      if (options.retried?.(name)) await fn();
       const result = await fn();
       results.set(name, structuredClone(result));
+      await options.afterStep?.(name);
       return result;
     },
     async sleep(name: string, duration: string) {
@@ -290,7 +305,7 @@ describe("POST /api/slack/connections/:team/:user/channels/:channel/import", () 
   test("starts a Workflow instance for an allowed channel and answers 202 with the running import", async () => {
     const res = await start(A);
     expect(res.status).toBe(202);
-    expect((await res.json()) as unknown).toEqual({ import: { channelId: CHANNEL, status: "running", messagesRead: 0, linksFound: 0 } });
+    expect((await res.json()) as unknown).toEqual({ import: { channelId: CHANNEL, status: "running", reason: null, messagesRead: 0, linksFound: 0 } });
     expect(created).toHaveLength(1);
     expect(created[0]!.params).toMatchObject({ teamId: TEAM, slackUserId: A_SLACK, channelId: CHANNEL, generation: 0 });
     expect(created[0]!.id).toBe(`${created[0]!.params.run}-0`);
@@ -325,5 +340,173 @@ describe("POST /api/slack/connections/:team/:user/channels/:channel/import", () 
     (env as unknown as { SLACK_IMPORT: unknown }).SLACK_IMPORT = { create: async () => { throw new Error("workflows unavailable"); } };
     expect((await start(A)).status).toBe(500);
     expect(row()).toBeNull();
+  });
+});
+
+/** Calls the routes as Demo A, the way Settings will. */
+const route = (path: string, init: { method?: string; body?: unknown } = {}) =>
+  call(`/api/slack/connections/${TEAM}/${A_SLACK}${path}`, { body: {}, ...init, cookie: A.cookie });
+const cancel = () => route(`/channels/${CHANNEL}/import/cancel`);
+/** Calls `fn` once, after the `n`th add step (1-based) finished. */
+const afterAdd = (n: number, fn: () => Promise<unknown> | unknown) => {
+  let adds = 0;
+  return async (name: string) => void (name.startsWith("add-") && ++adds === n && (await fn()));
+};
+/** U_A1's kept messages, newest first, as the import handles them. */
+const KEPT = [...FAKE_HISTORY.C0READ1!].reverse().filter((m) => m.user === "U_A1" && !m.subtype && /https?:/.test(m.text));
+const urlsOf = (messages: FakeMessage[]) => [...new Set(messages.flatMap((m) => [...m.text.matchAll(/https:\/\/article\.qa\.example\/slack\/history\/[\w-]+/g)].map((u) => u[0])))].sort();
+const savedUrls = () => library().map((l) => l.original_url).sort();
+
+describe("Cancel", () => {
+  test("stops after the message in progress; the Links already imported stay", async () => {
+    const params = startRow();
+    const run = engine({ afterStep: afterAdd(3, async () => expect((await cancel()).status).toBe(200)) });
+    await importChannel(env, params, run.step);
+    expect(row()).toMatchObject({ status: "cancelled", checkpoint: KEPT[2]!.ts });
+    expect(savedUrls()).toEqual(urlsOf(KEPT.slice(0, 3)));
+    // The next message's step finds the import cancelled, saves nothing, and the run ends there.
+    expect(run.ran.at(-1)).toBe(`add-${KEPT[3]!.ts}-0`);
+  });
+
+  test("answers the import as cancelled; an import that isn't running stays as it is; none at all is 404", async () => {
+    startRow();
+    const res = await cancel();
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { import: unknown }).import).toEqual({ channelId: CHANNEL, status: "cancelled", reason: null, messagesRead: 0, linksFound: 0 });
+    db.sqlite.query("UPDATE slack_imports SET status='done'").run();
+    expect(((await (await cancel()).json()) as { import: { status: string } }).import.status).toBe("done");
+    expect((await route("/channels/G0PRIV1/import/cancel")).status).toBe(404);
+    expect((await call(`/api/slack/connections/${TEAM}/${A_SLACK}/channels/${CHANNEL}/import/cancel`, { body: {}, cookie: B.cookie })).status).toBe(404);
+  });
+
+  test("starting again resumes from the checkpoint: no message read twice, nothing charged twice", async () => {
+    const run = engine({ afterStep: afterAdd(3, cancel) });
+    await importChannel(env, startRow(), run.step);
+    const { checkpoint } = row();
+    expect((await route(`/channels/${CHANNEL}/import`)).status).toBe(202);
+    historyCalls = [];
+    await importChannel(env, created.at(-1)!.params, engine().step);
+    expect(historyCalls[0]!.get("latest")).toBe(checkpoint!);
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length });
+    expect(savedUrls()).toEqual([...OWN_URLS].sort());
+    expect(counter(`links:${A.userId}`)).toBe(OWN_URLS.length);
+    expect(counter(`writes:${A.userId}`)).toBe(KEPT.length + 2);
+  });
+
+  test("the instance it replaced does nothing when it wakes", async () => {
+    const old = startRow();
+    await cancel();
+    expect((await route(`/channels/${CHANNEL}/import`)).status).toBe(202);
+    await importChannel(env, old, engine().step);
+    expect(historyCalls).toHaveLength(0);
+    expect(row()).toMatchObject({ status: "running", instance_id: created.at(-1)!.id });
+  });
+});
+
+describe("stopping without Cancel", () => {
+  test("removing the channel from the allowed list cancels its import; nothing read but not yet added is saved", async () => {
+    const run = engine({
+      afterStep: afterAdd(2, async () => expect((await route("/channels", { method: "PUT", body: { channels: ["G0PRIV1"] } })).status).toBe(200)),
+    });
+    await importChannel(env, startRow(), run.step);
+    expect(row()).toMatchObject({ status: "cancelled", checkpoint: KEPT[1]!.ts });
+    expect(savedUrls()).toEqual(urlsOf(KEPT.slice(0, 2)));
+  });
+
+  test("keeping the channel allowed while changing the others leaves the import running", async () => {
+    startRow();
+    expect((await route("/channels", { method: "PUT", body: { channels: [CHANNEL] } })).status).toBe(200);
+    expect(row()).toMatchObject({ status: "running" });
+  });
+
+  test("disconnecting deletes the import and the run stops at its next step", async () => {
+    const { installed_at } = db.sqlite.query("SELECT installed_at FROM slack_connections").get() as { installed_at: number };
+    const run = engine({
+      afterStep: afterAdd(2, async () => expect((await route("", { method: "DELETE", body: { installedAt: installed_at } })).status).toBe(200)),
+    });
+    await importChannel(env, startRow(), run.step);
+    expect(row()).toBeNull();
+    expect(savedUrls()).toEqual(urlsOf(KEPT.slice(0, 2)));
+  });
+
+  test("Slack removing the app from the workspace stops the run the same way", async () => {
+    const run = engine({ afterStep: afterAdd(2, () => forgetWorkspace(env.DB, TEAM, Math.floor(Date.now() / 1000))) });
+    await importChannel(env, startRow(), run.step);
+    expect(row()).toBeNull();
+    expect(savedUrls()).toEqual(urlsOf(KEPT.slice(0, 2)));
+  });
+
+  test("adding Linklog to Slack again does not stop a running import", async () => {
+    const run = engine({
+      afterStep: afterAdd(2, () => db.sqlite.query("UPDATE slack_connections SET installed_at=installed_at+1000,bot_user_id='UBOTNEW'").run()),
+    });
+    await importChannel(env, startRow(), run.step);
+    expect(row()).toMatchObject({ status: "done" });
+    expect(savedUrls()).toEqual([...OWN_URLS].sort());
+  });
+});
+
+describe("Slack refusals", () => {
+  const refuse = (error: string) => () => Response.json({ ok: false, error });
+
+  test.each([
+    ["not_in_channel", /no longer in this channel/],
+    ["channel_not_found", /can't find this channel/],
+    ["token_revoked", /Add Linklog to Slack again/],
+    ["invalid_auth", /Add Linklog to Slack again/],
+    ["missing_scope", /Add Linklog to Slack again/],
+    ["some_new_error", /Slack refused.*some_new_error/],
+  ])("%s on a later page ends the import as failed with a plain reason; the Links already imported stay", async (error, reason) => {
+    const run = engine({ onSleep: (name) => void (name.startsWith("pace-") && (historyAnswer = refuse(error))) });
+    await importChannel(env, startRow(), run.step);
+    const failed = db.sqlite.query("SELECT status,reason,messages_read FROM slack_imports").get() as { status: string; reason: string; messages_read: number };
+    expect(failed).toMatchObject({ status: "failed", messages_read: 15 });
+    expect(failed.reason).toMatch(reason);
+    expect(library().length).toBeGreaterThan(0);
+  });
+
+  test("a bot token Linklog can't read ends the import as failed", async () => {
+    db.sqlite.query("UPDATE slack_connections SET bot_token='sealed-with-another-secret'").run();
+    await importChannel(env, startRow(), engine().step);
+    expect(db.sqlite.query("SELECT status,reason FROM slack_imports").get()).toMatchObject({ status: "failed", reason: expect.stringMatching(/Add Linklog to Slack again/) });
+  });
+
+  test("an error that outlasts the step's retries ends the import as failed instead of leaving it running", async () => {
+    historyAnswer = () => {
+      throw new TypeError("network down");
+    };
+    await importChannel(env, startRow(), engine().step);
+    expect(db.sqlite.query("SELECT status,reason FROM slack_imports").get()).toMatchObject({ status: "failed", reason: expect.stringMatching(/Try again/) });
+  });
+
+  test("a failed import starts again from its checkpoint", async () => {
+    const run = engine({ onSleep: (name) => void (name.startsWith("pace-") && (historyAnswer = refuse("not_in_channel"))) });
+    await importChannel(env, startRow(), run.step);
+    const { checkpoint } = row();
+    historyAnswer = undefined;
+    expect((await route(`/channels/${CHANNEL}/import`)).status).toBe(202);
+    expect(db.sqlite.query("SELECT status,reason FROM slack_imports").get()).toEqual({ status: "running", reason: null });
+    historyCalls = [];
+    await importChannel(env, created.at(-1)!.params, engine().step);
+    expect(historyCalls[0]!.get("latest")).toBe(checkpoint!);
+    expect(savedUrls()).toEqual([...OWN_URLS].sort());
+  });
+});
+
+describe("the QA fake", () => {
+  test("a REVOKED workspace answers the first page, then token_revoked: the import fails with its reason", async () => {
+    db.sqlite.query("DELETE FROM slack_connections").run();
+    await connect("T0REVOKED", A_SLACK, A, [CHANNEL]);
+    await importChannel(env, startRow("run1", "T0REVOKED"), engine().step);
+    expect(db.sqlite.query("SELECT status,reason,messages_read FROM slack_imports").get()).toMatchObject({ status: "failed", reason: expect.stringMatching(/Add Linklog to Slack again/), messages_read: 15 });
+    expect(library().length).toBeGreaterThan(0);
+  });
+});
+
+describe("retried steps", () => {
+  test("a step retried after its writes landed counts its messages and links once", async () => {
+    await importChannel(env, startRow(), engine({ retried: (name) => name.startsWith("add-") || name.startsWith("page-") }).step);
+    expect(row()).toMatchObject({ status: "done", messages_read: 33, links_found: OWN.length, checkpoint: FAKE_HISTORY.C0READ1![0]!.ts });
+    expect(savedUrls()).toEqual([...OWN_URLS].sort());
   });
 });
