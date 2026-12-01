@@ -92,3 +92,21 @@ describe("the landing page", () => {
     }
   });
 });
+
+describe("the install guide every link points at", () => {
+  const path = "docs/install-extension.md";
+
+  test("is committed, not ignored: the links go to this path on main", () => {
+    expect(INSTALL_GUIDE_URL.endsWith(`/blob/main/${path}`)).toBe(true);
+    expect(Bun.spawnSync(["git", "check-ignore", "-q", path]).exitCode).toBe(1);
+  });
+
+  test("covers the store first, then GitHub, the Enhanced Safe Browsing notice and installing both, with no promise for other browsers", async () => {
+    const guide = await Bun.file(path).text();
+    expect(guide.indexOf("## Install from the Chrome Web Store")).toBeGreaterThan(-1);
+    expect(guide.indexOf("## Install from the Chrome Web Store")).toBeLessThan(guide.indexOf("## Install from GitHub"));
+    expect(guide).toContain(STORE_URL);
+    for (const s of ["Developer mode", "Load unpacked", "not trusted by Enhanced Safe Browsing", "Continue to install", "## Installed both?"]) expect(guide).toContain(s);
+    expect(guide).not.toMatch(/\barc\b/i);
+  });
+});
