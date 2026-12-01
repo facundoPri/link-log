@@ -16,6 +16,7 @@
 // The ledger lives in ~/.linklog/slots (LINKLOG_SLOTS_DIR): state.json (written temp-then-rename), lock/ (a mkdir
 // mutex) and log.jsonl (one line per transition). LINKLOG_SLOTS_NOW injects the clock and LINKLOG_SLOT_NOTIFY_CMD the
 // notifier (default `orca orchestration send`, called with --to --type --subject --body), so tests need no Orca.
+// LINKLOG_SLOTS_SKIP_PORT_CHECK=1 skips the check that a leased run's ports are free (tests on a busy machine).
 // LINKLOG_SLOTS_POLL_MS sets how often `exec --wait` looks for a free slot, and LINKLOG_SLOTS_NO_SIGNALS=1 makes cleanup
 // scan but send no signals (to test what survives one).
 //
@@ -742,6 +743,32 @@ function boundLease(root: string) {
     return l && pool(l.kind) === "heavy" && l.state !== "queued" ? l : undefined;
   });
 }
+/** The ports a run on this lease listens on: what `exec` or `verify.ts up` starts must find them all free. */
+function leasePorts(kind: Kind, index: number) {
+  const p = slotPorts(index);
+  return kind === "test-browser" ? [p.testBrowser.ui, p.testBrowser.api, p.testBrowser.site, p.testBrowser.otherApp] : [p.verify.ui, p.verify.api, p.verify.api + 1000];
+}
+/** Who listens on `port`: pids from lsof (none when nothing does, or when lsof is not installed). */
+function listeners(port: number) {
+  try {
+    return Bun.spawnSync(["lsof", "-nP", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString().split(/\s+/).filter(Boolean).map(Number);
+  } catch {
+    return [];
+  }
+}
+/**
+ * A leased run owns its port block, so a listener there belongs to a run outside the slots (an old checkout, a dev
+ * server, a person). Fail before anything starts, naming it: the slot is the caller's, the port is not.
+ */
+export function assertPortsFree(ports: number[]) {
+  if (process.env.LINKLOG_SLOTS_SKIP_PORT_CHECK) return;
+  const taken = ports.flatMap((port) => listeners(port).map((pid) => ({ port, pid })));
+  if (!taken.length) return;
+  const command = (pid: number) => Bun.spawnSync(["ps", "-o", "command=", "-p", String(pid)]).stdout.toString().trim().slice(0, 100);
+  const lines = taken.map(({ port, pid }) => `  port ${port}: pid ${pid} ${command(pid)}`);
+  throw new SlotError(`A port of this slot's block is in use:\n${lines.join("\n")}\nThat process belongs to a run outside the slots. Stop it (or have its owner stop it), then start again. Nothing was started.`);
+}
+
 /** The lease's ports and marker as the environment of the command it runs. */
 function leaseEnv(l: Lease, kind: Kind) {
   const env: Record<string, string | undefined> = { ...process.env, LINKLOG_SLOT: l.id };
@@ -808,6 +835,7 @@ export async function exec(opts: { kind: Kind; owner: string; label: string; wai
   }
   let child: Bun.Subprocess | undefined;
   try {
+    if (opts.kind === "test-browser") assertPortsFree(leasePorts("test-browser", l.index ?? 0));
     child = Bun.spawn(opts.cmd, { env: leaseEnv(l, opts.kind), stdio: ["inherit", "inherit", "inherit"], detached: true });
     attach(l.id, [process.pid, child.pid]);
     const forward = (sig: NodeJS.Signals) => () => signal(child!.pid, sig);

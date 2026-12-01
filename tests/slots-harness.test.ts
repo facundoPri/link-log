@@ -114,6 +114,7 @@ function env({ now, extra = {} }: Opts = {}) {
     LINKLOG_SLOT_NOTIFY_CMD: `bun ${join(dir, "notify.ts")}`,
     LINKLOG_VERIFY_SERVE: stubServe,
     STUB_LOG: join(dir, "stubs.jsonl"),
+    LINKLOG_SLOTS_SKIP_PORT_CHECK: "1", // the port check looks at this machine; its own tests turn it back on
     LINKLOG_SLOTS_POLL_MS: "100",
     CI: "",
     LINKLOG_SLOT: "",
@@ -488,5 +489,81 @@ describe("6. for people: exec --wait and LINKLOG_SLOT=force", () => {
     expect(JSON.parse(readFileSync(join(tree, "RAN"), "utf8"))).toEqual({ slot: l.id, ui: "3010" });
     expect(lease(l.id)).toMatchObject({ state: "running" });
     expect(ledger().leases).toHaveLength(1);
+  });
+});
+
+describe("7. a leased run checks that its ports are free", () => {
+  const unchecked = { LINKLOG_SLOTS_SKIP_PORT_CHECK: "" };
+  const lsof = (port: number) => Bun.spawnSync(["lsof", "-nP", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout.toString().split(/\s+/).filter(Boolean);
+  /** Listens on `port` (when nothing else does) and returns the pids that hold it, whoever they are. */
+  function hold(port: number) {
+    let server: { stop(close?: boolean): void } | undefined;
+    try {
+      server = Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } });
+    } catch {} // another run on this machine already holds it: that is the case under test
+    return { pids: lsof(port), release: () => server?.stop(true) };
+  }
+
+  test("up exits at once naming the pids that hold a port of its block, and starts nothing", () => {
+    const tree = makeTree();
+    const held = hold(slotPorts(0).verify.ui);
+    try {
+      expect(held.pids.length).toBeGreaterThan(0);
+      const t = Date.now();
+      const r = verify(tree, ["up"], { extra: unchecked });
+      expect(Date.now() - t).toBeLessThan(2000);
+      expect(r.code).toBe(1); // the slot is ours; the port is not
+      for (const pid of held.pids) expect(r.out).toContain(pid);
+      expect(r.out).toContain(String(slotPorts(0).verify.ui));
+      expect(r.out).toMatch(/outside the slots/i);
+      expect(existsSync(join(tree, ".cache/verify-linklog"))).toBe(false);
+      expect(ledger().leases).toHaveLength(0); // the auto lease it took was given back
+    } finally {
+      held.release();
+    }
+  });
+
+  test("up checks the wrangler inspector port (api + 1000) too", () => {
+    const tree = makeTree();
+    const held = hold(slotPorts(0).verify.api + 1000);
+    try {
+      const r = verify(tree, ["up"], { extra: unchecked });
+      expect(r.code).toBe(1);
+      for (const pid of held.pids) expect(r.out).toContain(pid);
+      expect(stubs(tree)).toHaveLength(0);
+    } finally {
+      held.release();
+    }
+  });
+
+  test("test:browser exits at once naming the pids that hold a port of its block, and never starts the runner", () => {
+    const tree = makeTree();
+    const held = hold(slotPorts(0).testBrowser.site);
+    try {
+      expect(held.pids.length).toBeGreaterThan(0);
+      const t = Date.now();
+      const r = sh(["bun", "run", "test:browser"], tree, { extra: unchecked });
+      expect(Date.now() - t).toBeLessThan(2000);
+      expect(r.code).toBe(1);
+      for (const pid of held.pids) expect(r.out).toContain(pid);
+      expect(r.out).toMatch(/outside the slots/i);
+      expect(existsSync(join(tree, "RAN"))).toBe(false);
+      expect(ledger().leases).toHaveLength(0);
+    } finally {
+      held.release();
+    }
+  });
+
+  test("a coordinator's lease stays with its coordinator when its port is taken", () => {
+    const tree = makeTree();
+    const l = request(tree, "bot:QA", "LL-6");
+    slotsCli(tree, ["attach", l.id]);
+    const held = hold(slotPorts(0).testBrowser.ui);
+    try {
+      expect(sh(["bun", "run", "test:browser"], tree, { extra: unchecked }).code).toBe(1);
+      expect(lease(l.id)).toMatchObject({ state: "running" });
+    } finally {
+      held.release();
+    }
   });
 });

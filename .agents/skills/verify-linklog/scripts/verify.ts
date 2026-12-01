@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { slotPorts } from "../../../../scripts/ports";
-import { EXIT_BUSY, attach, find, release, requireLease, SlotBusy, startTime, touch } from "../../../../scripts/slots";
+import { EXIT_BUSY, assertPortsFree, attach, find, release, requireLease, SlotBusy, startTime, touch } from "../../../../scripts/slots";
 
 const ROOT = resolve(realpathSync(import.meta.dir), "../../../..");
 const BASE = resolve(ROOT, ".cache/verify-linklog");
@@ -169,6 +169,7 @@ async function up() {
       }
       if (!ui) throw new Error("No free port pair between 3400/9100 and 3590/9290. Pass --ui-port and --api-port.");
     }
+    if (lease) assertPortsFree([ui, api, api + 1000]); // before any run dir or process exists
     const runDir = join(BASE, `${stamp()}-${ui}`);
     mkdirSync(join(runDir, "logs"), { recursive: true });
     if (lease) writeFileSync(join(runDir, "slot"), lease.id);
