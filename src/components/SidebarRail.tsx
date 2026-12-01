@@ -48,7 +48,7 @@ function RailButton({
   );
 }
 
-const Rule = () => <div role="separator" className="mx-2 my-1 h-px shrink-0 bg-border" />;
+const Rule = () => <div role="separator" className="mx-2 my-1 h-px shrink-0 self-stretch bg-border" />;
 
 /**
  * The 48px sidebar: the same views, tags, lenses, Activity and account as the expanded one, as icons.

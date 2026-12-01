@@ -231,6 +231,12 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await check("The logo shows no text", async () => !(await aside.innerText()).includes("Linklog"));
   await check("No New tag, New lens or New group", async () =>
     (await page.getByRole("button", { name: /^New (tag|lens|group)/ }).count()) === 0);
+  await check("The rail draws its separators between the views, tags and lenses, 32px wide", async () => {
+    const rules = aside.locator("[role=separator]:not([aria-label])");
+    const boxes = await Promise.all((await rules.all()).map((r) => r.boundingBox()));
+    await note("rail-separators", boxes);
+    return boxes.length === 2 && boxes.every((b) => b && Math.round(b.width) === 32 && Math.round(b.height) === 1);
+  });
   await check("Tags are dots and lenses are icons", async () =>
     (await railButton(new RegExp(`^${shortTag}`)).count()) === 1 && (await railButton(new RegExp(`^${lensName}`)).count()) === 1);
 
