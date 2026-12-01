@@ -18,6 +18,8 @@ export const LIMITS = {
   writesPerUser: { window: 60, max: 120 },
   /** YouTube transcripts Browser may fetch for a user per hour. Only a cache miss asks YouTube, so only a miss counts. */
   youtubeTranscriptsPerUser: { window: 3600, max: 60 },
+  /** Times a user may start adding Linklog to Slack per hour. */
+  slackInstallsPerUser: { window: 3600, max: 20 },
 } satisfies Record<string, Limit>;
 
 export async function consume(db: D1Database, key: string, limit: Limit, cost = 1, now = Date.now()) {
