@@ -7,6 +7,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { AccountMenuContent, libraryCounts, lensIcon, type View } from "./Sidebar";
 import { TagDot } from "./TagChip";
 import { cn } from "../lib/utils";
+import { FadeScroll } from "./FadeScroll";
 
 /** A 32×32 rail button: its name is the aria-label, and the tooltip to its right adds the count. */
 export function RailButton({
@@ -31,7 +32,7 @@ export function RailButton({
         <Button
           variant="ghost"
           size="icon"
-          className="relative size-8 shrink-0 text-sidebar-foreground data-[active=true]:bg-accent"
+          className="relative size-8 shrink-0 text-sidebar-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground data-[active=true]:shadow-[inset_0_0_0_1px_var(--border)]"
           aria-label={shown === null ? label : `${label}, ${shown}`}
           aria-pressed={pressed}
           data-active={active}
@@ -118,7 +119,7 @@ export function SidebarRail({
             </RailButton>
           ))}
       </nav>
-      <div className="flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-y-auto pb-2">
+      <FadeScroll className="scroll-fade flex min-h-0 w-full flex-1 flex-col items-center gap-0.5 overflow-y-auto pb-2">
         {browser ? (
           browserPanel
         ) : (
@@ -150,7 +151,7 @@ export function SidebarRail({
             ))}
           </>
         )}
-      </div>
+      </FadeScroll>
       <div className="flex w-full shrink-0 flex-col items-center gap-0.5 border-t py-2">
         <RailButton label={activeBatch ? activeBatch.label : "Activity"} onClick={onActivity}>
           <Activity className="size-4" />

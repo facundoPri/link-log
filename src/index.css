@@ -105,6 +105,13 @@
 }
 
 @utility tabular { font-variant-numeric: tabular-nums; }
+@utility scroll-fade {
+  --fade-top: 0px;
+  --fade-bottom: 0px;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--fade-top), #000 calc(100% - var(--fade-bottom)), transparent 100%);
+  &[data-fade-top] { --fade-top: 16px; }
+  &[data-fade-bottom] { --fade-bottom: 16px; }
+}
 @utility press { @apply transition-transform duration-150 ease-out-strong active:scale-[0.96]; }
 
 @layer components {

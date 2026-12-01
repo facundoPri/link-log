@@ -646,6 +646,133 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await railButton(/^All links/).click();
   await check("The All links icon leaves Browser mode", async () => (await title()).startsWith("All links"));
 
+  await step("Active vs hover: the active rail item has a 1px ring and a foreground icon, hover has neither (FAC-581)");
+  {
+    // Computed style of a rail button and its icon, with var(--x) colours resolved the way the page resolves them.
+    const look = (b: ReturnType<typeof railButton>) =>
+      b.evaluate((el) => {
+        const probe = (color: string) => {
+          const p = document.createElement("i");
+          p.style.background = color;
+          p.style.color = color;
+          document.body.append(p);
+          const cs = getComputedStyle(p);
+          const out = { bg: cs.backgroundColor, fg: cs.color };
+          p.remove();
+          return out;
+        };
+        const cs = getComputedStyle(el);
+        const icon = el.querySelector("svg, span[aria-hidden]");
+        return {
+          bg: cs.backgroundColor,
+          shadow: cs.boxShadow,
+          iconColor: icon ? getComputedStyle(icon).color : null,
+          border: probe("var(--border)").bg,
+          foreground: probe("var(--foreground)").fg,
+          accent: probe("var(--accent)").bg,
+        };
+      });
+    const ring = (s: { shadow: string; border: string }) => s.shadow.includes("inset") && s.shadow.includes(s.border) && /\b1px\b/.test(s.shadow) && !/\b[2-9]px\b/.test(s.shadow.replace(/rgba?\([^)]*\)/g, ""));
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await page.evaluate(() => {
+      localStorage.setItem("linklog.sidebar", "rail");
+      sessionStorage.removeItem("fakeBridge");
+    });
+    await page.reload();
+    await check("Rail", isRail);
+    const allLinks = railButton(/^All links/);
+    const untagged = railButton(/^Untagged/);
+    await page.mouse.move(700, 400, { steps: 3 });
+    const active = await look(allLinks);
+    await check("Library rail: the active item keeps the accent background", async () => active.bg === active.accent);
+    await check("Library rail: the active item has a 1px inset ring in the border colour", async () => ring(active));
+    await check("Library rail: the active item's icon is the foreground colour", async () => active.iconColor === active.foreground);
+    await untagged.hover();
+    const hovered = await look(untagged);
+    await check("Library rail: a hovered item has the accent background and no ring", async () => hovered.bg === hovered.accent && !ring(hovered));
+    await check("Library rail: active and hovered differ", async () => ring(active) && !ring(hovered));
+    await shot("22-rail-active-vs-hover");
+    await page.mouse.move(700, 400, { steps: 3 });
+    await page.evaluate((protocol) => {
+      sessionStorage.setItem("fakeBridge", "1");
+      sessionStorage.setItem("fakeProtocol", String(protocol));
+    }, PROTOCOL_VERSION);
+    await page.reload();
+    await railButton(/^Browser/).click();
+    const group = railButton(/^Research, 3$/);
+    const other = railButton(/^Unnamed group, 1$/);
+    await group.click();
+    await other.hover();
+    const browserActive = await look(group);
+    const browserHover = await look(other);
+    await check("Browser mode: the active group has a 1px inset ring in the border colour", async () => ring(browserActive));
+    await check("Browser mode: a hovered group has the accent background and no ring", async () => browserHover.bg === browserHover.accent && !ring(browserHover));
+    await check("Browser mode: the active group is pressed, the hovered one is not", async () =>
+      (await group.getAttribute("aria-pressed")) === "true" && (await other.getAttribute("aria-pressed")) === "false");
+    await shot("23-browser-rail-active-vs-hover");
+    await group.click();
+    await page.mouse.move(700, 400, { steps: 3 });
+    await railButton(/^All links/).click();
+  }
+
+  await step("Scroll fade: 24 tags at 900×560 fade the middle's bottom, then both edges, then the top (FAC-581)");
+  {
+    await page.evaluate(() => sessionStorage.removeItem("fakeBridge"));
+    for (let i = 1; i <= 24; i++) await api.ensure("/tags", { name: `qa-fade-${String(i).padStart(2, "0")}` });
+    await page.setViewportSize({ width: 900, height: 560 });
+    await page.reload();
+    const mid = () => page.locator("aside").first().locator("[data-scroll-fade]");
+    // The 16px fade is a mask on the scroller: the colour stop is 16px in from the edge while there is more to scroll that way.
+    const fade = () =>
+      mid().evaluate((el) => {
+        const mask = getComputedStyle(el).maskImage;
+        const topPx = Number(/rgb\(0, 0, 0\) (\d+(?:\.\d+)?)px/.exec(mask)?.[1] ?? 0);
+        const bottomPx = Number(/calc\(100% - (\d+(?:\.\d+)?)px\)/.exec(mask)?.[1] ?? 0);
+        return {
+          top: el.scrollTop,
+          more: el.scrollHeight - el.clientHeight - el.scrollTop,
+          mask,
+          topPx,
+          bottomPx,
+          scrolls: el.scrollHeight > el.clientHeight,
+        };
+      });
+    const scrollTo = (where: "top" | "bottom" | number) =>
+      mid().evaluate((el, w) => {
+        el.scrollTop = w === "top" ? 0 : w === "bottom" ? el.scrollHeight : w;
+      }, where);
+    const settle = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const regions = [
+      ["Rail", async () => { if (!(await isRail())) await toggle.click(); await check("Rail", isRail); }],
+      ["Expanded sidebar", async () => { if (await isRail()) await toggle.click(); await check("Expanded", async () => (await width()) >= 168); }],
+    ] as const;
+    for (const [name, open] of regions) {
+      await open();
+      await scrollTo("top");
+      await settle();
+      const atTop = await fade();
+      await check(`${name}: the middle scrolls at 900×560`, async () => atTop.scrolls);
+      await check(`${name}: at the top only the bottom edge fades`, async () => atTop.topPx === 0 && atTop.bottomPx === 16);
+      await shot(`24-${name === "Rail" ? "rail" : "sidebar"}-fade-bottom`);
+      await scrollTo(40);
+      await settle();
+      const between = await fade();
+      await check(`${name}: scrolled partway both edges fade`, async () => between.topPx === 16 && between.bottomPx === 16);
+      await shot(`25-${name === "Rail" ? "rail" : "sidebar"}-fade-both`);
+      await scrollTo("bottom");
+      await settle();
+      const atEnd = await fade();
+      await check(`${name}: at the end the bottom fade is gone and the top one shows`, async () => atEnd.more <= 1 && atEnd.topPx === 16 && atEnd.bottomPx === 0);
+      await shot(`26-${name === "Rail" ? "rail" : "sidebar"}-fade-top`);
+      await scrollTo("top");
+    }
+    await page.setViewportSize({ width: 1280, height: 1400 });
+    await settle();
+    const roomy = await fade();
+    await check("With room for everything there is no fade", async () => !roomy.scrolls && roomy.topPx === 0 && roomy.bottomPx === 0);
+    await page.setViewportSize({ width: 1280, height: 820 });
+  }
+
   await step("Phone width (390px): no handle and no rail, the Sheet still shows the full sidebar");
   await page.evaluate(() => {
     localStorage.setItem("linklog.sidebar", "rail");
