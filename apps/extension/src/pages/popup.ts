@@ -1,8 +1,9 @@
-import { $, kb, openLinklog, status } from "./shared";
+import { $, kb, openLinklog, status, view } from "./shared";
 
 async function render() {
   const s = await status();
-  if (!s) return;
+  $("error").classList.toggle("hidden", !view(s).error);
+  if (!s || s.error) return;
   $("version").textContent = `v${s.version}`;
   const pages = $("pages");
   const [tone, label] = !s.consent
