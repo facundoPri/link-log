@@ -72,7 +72,7 @@ describe("channel picker", () => {
   const view = (props: Partial<Parameters<typeof ChannelPickerView>[0]> = {}) =>
     renderToStaticMarkup(
       <ChannelPickerView
-        workspace="Acme"
+        connection={acme}
         channels={[channel("C1", "links"), channel("G1", "secret", true)]}
         selected={["G1"]}
         error={null}
@@ -89,6 +89,17 @@ describe("channel picker", () => {
     expect(html).toContain("links");
     expect(html).toContain("secret");
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
+  });
+
+  test("each label is linked to its checkbox even when the workspace name has a space", () => {
+    const html = view({ connection: { ...acme, teamName: "Acme Corp" } });
+    const boxes = [...html.matchAll(/<button[^>]*role="checkbox"[^>]*>/g)].map((m) => /\sid="([^"]*)"/.exec(m[0])?.[1]);
+    const labels = [...html.matchAll(/<label[^>]*\sfor="([^"]*)"/g)].map((m) => m[1]);
+    expect(boxes).toHaveLength(2);
+    expect(new Set(boxes).size).toBe(2);
+    expect(labels).toEqual(boxes);
+    for (const id of boxes) expect(id).not.toMatch(/\s/);
+    expect(boxes[0]).toContain("T1");
   });
 
   test("a 409 slack-reconnect shows Connect again, which points to /api/slack/install", () => {

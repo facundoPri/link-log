@@ -492,7 +492,7 @@ const INSTALL_URL = "/api/slack/install";
 
 /** The channels of one workspace as checkboxes. `channels` is null while loading. */
 export function ChannelPickerView({
-  workspace,
+  connection,
   channels,
   selected,
   error,
@@ -500,7 +500,7 @@ export function ChannelPickerView({
   onToggle,
   onRetry,
 }: {
-  workspace: string;
+  connection: Pick<SlackConnection, "teamId" | "teamName" | "slackUserId">;
   channels: SlackChannel[] | null;
   selected: string[];
   error: { message: string; reconnect: boolean } | null;
@@ -529,9 +529,9 @@ export function ChannelPickerView({
       ) : !channels.length ? (
         <p className="text-sm text-muted-foreground">No channels yet. Add Linklog to a channel you are in, then come back.</p>
       ) : (
-        <ul aria-label={`Channels in ${workspace}`} className="flex flex-col gap-1.5">
+        <ul aria-label={`Channels in ${connection.teamName}`} className="flex flex-col gap-1.5">
           {channels.map((channel) => {
-            const id = `slack-channel-${workspace}-${channel.id}`;
+            const id = `slack-channel-${connection.teamId}-${connection.slackUserId}-${channel.id}`;
             return (
               <li key={channel.id} className="flex items-center gap-2">
                 <Checkbox id={id} checked={ticked.has(channel.id)} disabled={saving} onCheckedChange={(on) => onToggle(channel.id, on === true)} />
@@ -577,7 +577,7 @@ function ChannelPicker({ connection }: { connection: SlackConnection }) {
   const failure = read.data ? undefined : (read.error as ApiError | null);
   return (
     <ChannelPickerView
-      workspace={connection.teamName}
+      connection={connection}
       channels={read.data?.channels ?? null}
       selected={read.data?.selected ?? []}
       error={failure ? { message: failure.message, reconnect: failure.data?.code === "slack-reconnect" } : null}
