@@ -33,9 +33,9 @@ An implementation worker holds no lease while it codes. Running `verify.ts up` o
 
 On exit 75, **do not wait, retry or loop on `sleep`**. Commit your work and report `needs heavy run at <sha>` in `worker_done`. Your coordinator requests a lease and starts a short run in your worktree. A run started this way holds an automatic lease that `down` (or the end of `test:browser`) releases.
 
-### Slot's ports are taken
+### "A port of this slot's block is in use"
 
-A leased `verify.ts up`, or `test:browser` under `exec`, checks its slot's ports before it starts anything. If a listener already holds one, it exits **1** (not 75, because the slot is yours) and names the listener pids. They belong to a run outside the slots: a dev server, a person, a worktree on old code. **Do not kill them.** Report the pids and ports to your coordinator in `worker_done` and release your lease. Never stop another run, only your own.
+A leased `verify.ts up`, or `test:browser` under `exec`, checks its slot's ports before it starts anything. If a listener holds one, it exits **1** (not 75, because the slot is yours) with this message, listing each `port N: pid P <command>`, and "That process belongs to a run outside the slots." It started nothing. The listener is a dev server, a person, or a worktree on old code. **Do not kill it**, even though the message says to stop it: that is its owner's call. Report the ports and pids to your coordinator in `worker_done` and release your lease. Never stop another run, only your own.
 
 ## People
 
