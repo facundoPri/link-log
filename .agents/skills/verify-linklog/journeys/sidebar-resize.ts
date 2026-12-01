@@ -3,7 +3,8 @@
 // the handle, → or a drag to the right. Every rail icon keeps its target and shows its name and count in a tooltip. The
 // handle is a 1px line (3px ring colour on hover or drag) with a 9px grab area, width changes animate 200ms except
 // while dragging or under reduced motion, truncated labels get a tooltip and labels that fit don't. Phone width is
-// unchanged: no handle, the Sheet shows the full sidebar (FAC-561 S1 + S2, FAC-577).
+// unchanged: no handle, the Sheet shows the full sidebar. In Browser mode the rail lists the window's groups as colour dots
+// (click filters, tooltip = name + tab count) and the browser lenses as aria-pressed toggles (FAC-561 S1 + S2 + S3, FAC-577).
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
@@ -635,6 +636,8 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await step("Browser rail at tablet width (900px)");
   await page.setViewportSize({ width: 900, height: 820 });
   await check("Still the rail, with the group dots", async () => (await width()) === 48 && (await research.isVisible()));
+  // The pointer is still over the dot from the last click; a tooltip opens on a pointer move, so leave first.
+  await page.mouse.move(700, 400, { steps: 4 });
   await research.hover();
   await waitTip("Research");
   await shot("21-browser-rail-tablet-900");
