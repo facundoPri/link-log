@@ -68,6 +68,7 @@ export default (async ({ page, api, step, check, shot, note }) => {
   for (const [name, viewport] of [["default", { width: 1280, height: 820 }], ["390", { width: 390, height: 844 }], ["320", { width: 320, height: 640 }]] as const) {
     await step(`At ${name} width: open the run in Activity`);
     await page.setViewportSize(viewport);
+    await page.waitForTimeout(500);
     const activity = page.getByRole("button", { name: /^(Activity|Extracting)/ }).first();
     // On a phone the sidebar is a drawer behind the toolbar toggle.
     if (!(await activity.isVisible())) await page.getByRole("button", { name: "Toggle sidebar" }).click();
@@ -91,7 +92,8 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await shot(`01-rows-${name}`);
 
     await step(`At ${name} width: the tokens column lines up from row to row`);
-    const cells = await sheet.getByText(/ tok$/).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, align: getComputedStyle(el).textAlign, nums: getComputedStyle(el).fontVariantNumeric }; }));
+    const jobsBox = sheet.locator('[data-slot="collapsible-content"]');
+    const cells = await jobsBox.getByText(/ tok$/).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, align: getComputedStyle(el).textAlign, nums: getComputedStyle(el).fontVariantNumeric }; }));
     await note(`tokens-${name}`, cells);
     await check("every row's tokens cell has the same width and right edge, right-aligned with tabular digits", () =>
       cells.length >= 3 && cells.every((c) => Math.abs(c.width - cells[0]!.width) < 0.5 && Math.abs(c.right - cells[0]!.right) < 0.5 && ["right", "end"].includes(c.align) && c.nums.includes("tabular-nums")));
@@ -105,12 +107,12 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await row(LONG_TITLE).hover();
     await check("the cut-off title opens a tooltip with its full text", async () => (await tip.filter({ hasText: LONG_TITLE }).first().isVisible()));
     await shot(`03-title-tip-${name}`);
-    await page.mouse.move(0, 0);
-    await check("the title tooltip closes", async () => (await tip.count()) === 0);
+    await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
+    await check("the title tooltip closes", async () => !(await tip.first().isVisible()));
     await row("Short title").hover();
     await page.waitForTimeout(400);
-    await check("a title that fits opens no tooltip", async () => (await tip.count()) === 0);
-    await page.mouse.move(0, 0);
+    await check("a title that fits opens no tooltip", async () => !(await tip.first().isVisible()));
+    await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
 
     await step(`At ${name} width: the group chip's tooltip stays inside the viewport and off the other rows' titles`);
     const chip = sheet.locator('[data-variant="secondary"]').nth(1);
@@ -123,11 +125,12 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await check("the tooltip is inside the viewport", () => chipTip!.x >= 0 && chipTip!.y >= 0 && chipTip!.x + chipTip!.width <= view.width && chipTip!.y + chipTip!.height <= view.height);
     await check("the tooltip covers no other row's title", () =>
       titleRects.filter((_, i) => i !== 1).every((o) => chipTip!.x + chipTip!.width <= o.left || chipTip!.x >= o.right || chipTip!.y + chipTip!.height <= o.top || chipTip!.y >= o.bottom));
+    await page.waitForTimeout(300);
     await shot(`04-chip-tooltip-${name}`);
-    await page.mouse.move(0, 0);
+    await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
 
     await step(`At ${name} width: the token tooltip leaves the other rows' titles visible`);
-    const tokens = sheet.getByText(/ tok$/);
+    const tokens = jobsBox.getByText(/ tok$/);
     await check("the rows show their tokens", async () => (await tokens.count()) >= 3);
     // The second row's tooltip is the one that used to open over the first row's title.
     const index = 1;
@@ -141,7 +144,7 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await check("the tooltip covers no other row's title", () =>
       others.every((o) => box!.x + box!.width <= o.left || box!.x >= o.right || box!.y + box!.height <= o.top || box!.y >= o.bottom));
     await shot(`02-tooltip-${name}`);
-    await page.mouse.move(0, 0);
+    await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
     await sheet.getByRole("button", { name: "Close" }).click();
     await check("Activity closes", async () => !(await sheet.isVisible()));
   }

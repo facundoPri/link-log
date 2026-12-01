@@ -20,7 +20,7 @@ type Align = "start" | "center" | "end";
 /** The tooltip stays inside the viewport, however long a group name is. */
 function VerdictTip({ side, align, children }: { side?: Side; align?: Align; children: ReactNode }) {
   return (
-    <TooltipContent side={side} align={align} collisionPadding={8} className="max-w-48 break-words">
+    <TooltipContent side={side} align={align} collisionPadding={8} className="max-w-36 break-words">
       {children}
     </TooltipContent>
   );
