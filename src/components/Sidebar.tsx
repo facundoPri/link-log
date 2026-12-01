@@ -33,6 +33,7 @@ import {
 import { LabelTip } from "./LabelTip";
 import { TagDot } from "./TagChip";
 import { cn } from "../lib/utils";
+import { FadeScroll } from "./FadeScroll";
 
 export type View =
   | "all"
@@ -208,7 +209,7 @@ export function Sidebar({
           <TooltipContent>New tag</TooltipContent>
         </Tooltip>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
+      <FadeScroll className="scroll-fade flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
         {library.tags.map((t) => (
           <div key={t.id} className="group relative">
             <LabelTip text={t.name}>
@@ -330,7 +331,7 @@ export function Sidebar({
             </DropdownMenu>
           </div>
         ))}
-      </div>
+      </FadeScroll>
         </>
       )}
       <div className="flex shrink-0 flex-col gap-0.5 border-t p-2">

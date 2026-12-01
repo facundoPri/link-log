@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { FadeScroll } from "../FadeScroll";
 
 const item =
   "h-7 w-full justify-start gap-2 px-2 text-[13px] font-normal text-sidebar-foreground data-[active=true]:bg-accent data-[active=true]:font-medium";
@@ -67,7 +68,7 @@ export function BrowserSidebar({
   const connected = !!ws.browser.snapshot;
   const tabsIn = (groupId: number | null) => ws.tabs.filter((t) => t.groupId === groupId).length;
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
+    <FadeScroll className="scroll-fade flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-2">
       <Heading label="Groups" action="New group" onAction={onNewGroup} />
       {ws.destinations.map((d) => {
         const color = d.kind === "group" ? d.group.color : d.pinned.color;
@@ -201,6 +202,6 @@ export function BrowserSidebar({
           </Button>
         </div>
       )}
-    </div>
+    </FadeScroll>
   );
 }
