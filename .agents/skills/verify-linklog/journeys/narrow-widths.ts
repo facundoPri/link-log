@@ -36,10 +36,33 @@ function headerProblems() {
   const [name, count] = [h1.children[0] as HTMLElement, h1.children[1] as HTMLElement];
   const shown = hr.width > 8 && hr.height > 8;
   if (shown) {
-    if (name.getBoundingClientRect().width < 95) problems.push(`the name is ${Math.round(name.getBoundingClientRect().width)}px wide, under 96`);
+    // The name is as wide as its text (no gap before the count) until it truncates, and it truncates no narrower than 96px.
+    const nr = name.getBoundingClientRect();
+    const cr = count.getBoundingClientRect();
+    const truncated = name.scrollWidth > name.clientWidth + 1;
+    if (truncated && nr.width < 95) problems.push(`the name truncates at ${Math.round(nr.width)}px, under 96`);
+    if (!truncated && Math.abs(cr.left - nr.right - 6) > 1) problems.push(`the gap between the name and the count is ${Math.round((cr.left - nr.right) * 10) / 10}px, not 6`);
     if (count.scrollWidth > count.clientWidth + 1 || count.getBoundingClientRect().right > hr.right + 1) problems.push(`the count "${count.textContent}" is clipped`);
     if (!/^· \d+/.test(count.textContent!.trim())) problems.push(`the count reads "${count.textContent}"`);
     for (const b of boxes) if (Math.min(hr.right, b.r.right) - Math.max(hr.left, b.r.left) > 1 && Math.min(hr.bottom, b.r.bottom) - Math.max(hr.top, b.r.top) > 1) problems.push(`the heading overlaps "${b.name}"`);
+  }
+  // The "/" hint never sits over the placeholder, and filter chips are whole inside their container.
+  const input = row.querySelector<HTMLInputElement>("input");
+  const kbd = input?.parentElement?.querySelector<HTMLElement>("kbd");
+  if (input && kbd && kbd.getBoundingClientRect().width > 0) {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    const st = getComputedStyle(input);
+    ctx.font = `${st.fontWeight} ${st.fontSize} ${st.fontFamily}`;
+    const textEnd = input.getBoundingClientRect().left + parseFloat(st.paddingLeft) + ctx.measureText(input.placeholder).width;
+    if (textEnd > kbd.getBoundingClientRect().left) problems.push(`the "/" hint overlaps the placeholder "${input.placeholder}" (search ${Math.round(input.getBoundingClientRect().width)}px)`);
+  }
+  for (const chips of document.querySelectorAll<HTMLElement>(".overflow-hidden.gap-1\\.5, .flex-wrap.gap-1\\.5")) {
+    const cr = chips.getBoundingClientRect();
+    if (cr.width === 0) continue;
+    for (const c of chips.children) {
+      const r = c.getBoundingClientRect();
+      if (r.right > cr.right + 0.5 || r.right > vw + 0.5 || ((c as HTMLElement).scrollWidth > (c as HTMLElement).clientWidth + 1 && getComputedStyle(c).overflow !== "visible")) problems.push(`the chip "${c.textContent?.trim()}" is cut off`);
+    }
   }
   // The search gives way first: the title may hide only when it would not fit with the search at its 64px minimum.
   const search = row.querySelector<HTMLInputElement>("input")?.parentElement;
@@ -138,7 +161,7 @@ const body: Journey = async ({ page, api, fixture, step, check, shot, note }) =>
     await page.getByRole("textbox", { name: "Search links" }).fill("");
   }
 
-  const deselect = async (n: number) => {
+  const deselect = async (n: number, sweep = false) => {
     total = await seed(n);
     for (const width of [390, 320]) {
       await resize(width);
@@ -158,11 +181,29 @@ const body: Journey = async ({ page, api, fixture, step, check, shot, note }) =>
       await shot(`deselect-${total}-${width}`);
       await page.getByRole("button", { name: "Clear selection" }).click();
     }
+    if (sweep) {
+      // Every 5px from 320 to 420 with everything selected: Deselect all is whole, as an icon below 360px and as text from there.
+      await page.getByRole("checkbox", { name: `Select all ${total} links` }).click();
+      const bad: string[] = [];
+      for (let width = 320; width <= 420; width += 5) {
+        await page.setViewportSize({ width, height: 820 });
+        await settle(page);
+        const d = await page.evaluate(deselectProblems);
+        const h = await page.evaluate(headerProblems);
+        if (d.problems.length || h.problems.length) bad.push(`${width}px: ${[...d.problems, ...h.problems].join("; ")}`);
+      }
+      await note(`sweep-${total}`, bad);
+      await check(`${total} selected: Deselect all and the header are whole at every 5px from 320 to 420`, async () => {
+        if (bad.length) throw new Error(bad.join(" | "));
+        return true;
+      }, { timeout: 500 });
+      await page.getByRole("button", { name: "Clear selection" }).click();
+    }
   };
   await step("Deselect all with every link selected: 3, 84 and 204");
-  await deselect(Math.max(total, 3));
+  await deselect(Math.max(total, 3), true);
   await deselect(84);
-  await deselect(204);
+  await deselect(204, true);
 
   await step("Library at 1100 px with the panel at its maximum, with and without a search");
   await resize(1100);
@@ -210,13 +251,18 @@ const body: Journey = async ({ page, api, fixture, step, check, shot, note }) =>
   // The sidebar's Browser button exists on a wide window only: open the view there, then narrow the window.
   await resize(1100);
   await openBrowser(page);
-  for (const width of [1100, 390, 320]) {
+  for (const width of [1100, 900, 1500, 390, 320]) {
     await resize(width);
     await header(`browser-${width}`);
     await noSideScroll(`browser-${width}`);
     await shot(`browser-${width}`);
     await page.getByRole("textbox", { name: "Search tabs" }).fill("Needle tab 1");
     await header(`browser-${width}-search`);
+    await check(`browser-${width}: the Clear chip is shown whole`, async () => {
+      const b = page.getByRole("button", { name: "Clear", exact: true });
+      const box = await b.boundingBox();
+      return !!box && box.x + box.width <= width && (await b.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+    });
     await shot(`browser-${width}-search`);
     await page.getByRole("textbox", { name: "Search tabs" }).fill("");
   }
