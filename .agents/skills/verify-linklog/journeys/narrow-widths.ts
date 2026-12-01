@@ -96,7 +96,7 @@ function fakeBridge() {
   });
 }
 
-export default (async ({ page, api, fixture, step, check, shot, note }) => {
+const body: Journey = async ({ page, api, fixture, step, check, shot, note }) => {
   await page.route("https://api.github.com/**", (route) => route.fulfill({ status: 404, body: "{}" }));
   await page.addInitScript(fakeBridge);
   const resize = async (width: number, height = 820) => {
@@ -219,5 +219,16 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     await header(`browser-${width}-search`);
     await shot(`browser-${width}-search`);
     await page.getByRole("textbox", { name: "Search tabs" }).fill("");
+  }
+};
+
+// The 204 seeded links would make every journey that runs after this one slow (sidebar-resize Tabs through every row), so delete them.
+export default (async (ctx) => {
+  try {
+    await body(ctx);
+  } finally {
+    const base = ctx.fixture("article", "x").slice(0, -1);
+    const ids = (await ctx.api.library()).links.filter((l: { url: string }) => l.url.startsWith(base)).map((l: { id: string }) => l.id);
+    for (let i = 0; i < ids.length; i += 100) await ctx.api.send("POST", "/links/delete", { ids: ids.slice(i, i + 100) });
   }
 }) satisfies Journey;
