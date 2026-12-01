@@ -46,6 +46,20 @@ export function createServices(session: KV, local: KV, onGroupsChange: () => voi
     if (changes.some((c) => c.kind !== "created")) hub.broadcast({ event: "results-changed", windowId: -1 });
   }
 
+  /**
+   * Brings the registry and the groups in line with Chrome: what changed while the worker slept
+   * or while no Linklog page was open (events are ignored then). Runs at every start and every
+   * Linklog (re)connection.
+   */
+  async function reconcile() {
+    await refreshAccess();
+    await applyChanges(await registry.reconcile(await chrome.tabs.query({})));
+    const alive = await chrome.tabGroups.query({}).catch(() => []);
+    await groups.prune(new Set(alive.map((g) => g.id)));
+    await groups.restoreBindings(alive);
+    await groups.syncHints(alive);
+  }
+
   async function init(): Promise<Services> {
     // Session data is for trusted extension contexts only, never content scripts.
     await chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" }).catch(() => {});
@@ -62,13 +76,7 @@ export function createServices(session: KV, local: KV, onGroupsChange: () => voi
     await Promise.all([registry.load(), groups.load(), hub.load()]);
     // Chrome restart or extension reload: re-bind pinned groups Chrome kept or restored.
     if (fresh) await groups.beginRestore();
-    await refreshAccess();
-    // Reconcile anything missed while the worker was asleep.
-    await applyChanges(await registry.reconcile(await chrome.tabs.query({})));
-    const alive = await chrome.tabGroups.query({}).catch(() => []);
-    await groups.prune(new Set(alive.map((g) => g.id)));
-    await groups.restoreBindings(alive);
-    await groups.syncHints(alive);
+    await reconcile();
     groups.onChange = onGroupsChange;
     // A run the previous worker left continues, including the tabs it had woken.
     await loader.resume();
@@ -76,5 +84,5 @@ export function createServices(session: KV, local: KV, onGroupsChange: () => voi
     return { registry, cache, groups, hub, opens, loader, ids: { installationId, browserSessionId } };
   }
 
-  return { registry, cache, groups, hub, opens, loader, refreshAccess, applyChanges, init };
+  return { registry, cache, groups, hub, opens, loader, refreshAccess, applyChanges, reconcile, init };
 }

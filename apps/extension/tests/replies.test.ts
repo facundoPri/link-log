@@ -43,11 +43,21 @@ test("the next request after a failed start starts the extension and is answered
   expect(sent[1]).toMatchObject({ id: "r2", ok: true });
 });
 
-test("status after a failed start says so, then recovers", async () => {
-  const { services } = boot();
+test("status after a failed start says so, and recovers once a request restarts it", async () => {
+  const { services, c } = boot();
   const start = createStart(failingOnce(services.init), { now: () => 0, minGapMs: 0 });
-  expect(await statusReply(start, services.hub, services.cache)).toMatchObject({ consent: true, error: "start-failed" });
-  expect(await statusReply(start, services.hub, services.cache)).toMatchObject({ consent: true, connectedPages: 1 });
+  await answerRequest(hello, c, start, services.hub);
+  expect(await statusReply(true, start, services.hub, services.cache)).toMatchObject({ consent: true, error: "start-failed" });
+  await answerRequest({ ...hello, id: "r2" }, c, start, services.hub);
+  expect(await statusReply(true, start, services.hub, services.cache)).toMatchObject({ consent: true, connectedPages: 1 });
+});
+
+test("status never starts the extension, with or without consent", async () => {
+  const { services } = boot();
+  const start = createStart(services.init, { now: () => 0 });
+  expect(await statusReply(false, start, services.hub, services.cache)).toMatchObject({ consent: false });
+  expect(await statusReply(true, start, services.hub, services.cache)).toMatchObject({ consent: true, installationId: undefined });
+  expect(start.state()).toBe("idle");
 });
 
 const ok: Status = { version: "1", consent: true, contentAccess: false, connectedPages: 0, linklogTabs: [], origins: [], cache: { bytes: 0, quota: 1, captureBytes: 0 } };

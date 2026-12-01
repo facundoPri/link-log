@@ -365,30 +365,97 @@ try {
     }
   });
 
-  await check("a start that fails shows an error on Connect instead of a blank page, and the next try recovers (FAC-417)", async () => {
+  await check("a start that fails shows an error on Connect instead of a blank page, and the next Linklog page recovers (FAC-417)", async () => {
     const fresh = await launch("start-failed", true, false);
     try {
       const connect = await fresh.context.newPage();
       await connect.goto(new URL("/connect.html", fresh.sw!.url()).href);
       await connect.waitForSelector("#accept", { state: "visible" });
-      // The window read init() makes fails once, as a storage error would.
+      // The window read the start makes fails once, as a storage error would.
       await fresh.sw!.evaluate(() => {
         const query = chrome.tabs.query.bind(chrome.tabs);
         let failed = false;
         chrome.tabs.query = ((...args: Parameters<typeof query>) => (failed ? query(...args) : ((failed = true), Promise.reject(new Error("boom"))))) as typeof chrome.tabs.query;
       });
       await connect.click("#accept");
-      await connect.waitForSelector("#error", { state: "visible" });
+      // Accepting with no Linklog page open starts nothing, so nothing has failed yet (FAC-414).
+      await connect.waitForSelector("#permissions", { state: "visible" });
+      assert(await connect.locator("#error").isHidden(), "Connect shows an error before any Linklog page started the extension");
+      // The first Linklog page starts it, and that start fails.
+      const linklog = await fresh.context.newPage();
+      await linklog.goto(UI);
+      await linklog.locator("aside").getByRole("button", { name: /^Browser/ }).click();
+      await waitFor("the error card", async () => {
+        await connect.reload();
+        await connect.waitForSelector("#error:not(.hidden), #permissions:not(.hidden)");
+        return connect.locator("#error").isVisible();
+      }, 20000);
       assert(await connect.locator("#consent").isHidden(), "the consent card is still shown after Accept");
       assert(await connect.locator("#permissions").isHidden(), "the permissions card is shown while the extension isn't running");
       await shot(connect, "01f-connect-start-failed");
       // The retry waits a moment after a failure so a burst of tab events doesn't hit storage each time.
       await Bun.sleep(2200);
-      await connect.reload();
-      await connect.waitForSelector("#permissions", { state: "visible" });
+      await linklog.reload();
+      await linklog.locator("aside").getByRole("button", { name: /^Browser/ }).click();
+      await waitFor("the permissions card again", async () => {
+        await connect.reload();
+        await connect.waitForSelector("#error:not(.hidden), #permissions:not(.hidden)");
+        return connect.locator("#permissions").isVisible();
+      }, 20000);
       assert(await connect.locator("#error").isHidden(), "the error is still shown after the retry succeeded");
       await shot(connect, "01g-connect-start-recovered");
-      return "init failed once: Connect showed the error card, then the permissions card after a reload";
+      return "init failed once when the first Linklog page opened: Connect showed the error card, then the permissions card after Linklog reconnected";
+    } finally {
+      await fresh.context.close();
+    }
+  });
+
+  await check("with Linklog closed the extension reads nothing; opening it lists the tabs again without a reload (FAC-414)", async () => {
+    const fresh = await launch("closed");
+    try {
+      const sw = fresh.sw!;
+      await fresh.context.newPage().then((p) => p.goto(`${SITE}/closed/0`));
+      const linklog = await fresh.context.newPage();
+      await linklog.goto(UI);
+      await linklog.locator("aside").getByRole("button", { name: /^Browser/ }).click();
+      await waitFor("the fixture tab", async () => (await linklog.locator("main").innerText()).includes("/closed/0"), 20000);
+      await linklog.close();
+      // Connect asks the background how many Linklog pages are connected.
+      const connect = await fresh.context.newPage();
+      await connect.goto(new URL("/connect.html", sw.url()).href);
+      const connected = () => connect.evaluate(async () => ((await chrome.runtime.sendMessage({ type: "status" })) as { connectedPages: number }).connectedPages);
+      await waitFor("the bridge closed", async () => (await connected()) === 0, 10000);
+      const stored = () => sw.evaluate(async () => JSON.stringify(await chrome.storage.session.get(null)));
+      const before = await stored();
+      await sw.evaluate(() => {
+        const g = globalThis as unknown as { __reads: number };
+        g.__reads = 0;
+        for (const area of [chrome.tabs, chrome.tabGroups]) {
+          const query = area.query.bind(area) as (q: object) => Promise<unknown>;
+          (area as { query: unknown }).query = (q: object) => (g.__reads++, query(q));
+        }
+      });
+      // Tabs open, navigate, group and close while no Linklog page is open.
+      await sw.evaluate(async (site: string) => {
+        const open = await chrome.tabs.create({ url: `${site}/closed/1`, active: false });
+        await new Promise((done) => setTimeout(done, 1000));
+        await chrome.tabs.update(open.id!, { url: `${site}/closed/2` });
+        await new Promise((done) => setTimeout(done, 1000));
+        const group = await chrome.tabs.group({ tabIds: [open.id!] });
+        await chrome.tabGroups.update(group, { title: "closed" });
+        await new Promise((done) => setTimeout(done, 1000));
+      }, SITE);
+      const reads = await sw.evaluate(() => (globalThis as unknown as { __reads?: number }).__reads);
+      assert(reads === 0, `${reads} tab or group reads while Linklog was closed (undefined means the worker restarted)`);
+      assert((await stored()) === before, "session storage changed while Linklog was closed");
+      const again = await fresh.context.newPage();
+      await again.goto(UI);
+      await again.locator("aside").getByRole("button", { name: /^Browser/ }).click();
+      await waitFor("the tab opened while closed", async () => (await again.locator("main").innerText()).includes("/closed/2"), 20000);
+      const text = await again.locator("main").innerText();
+      assert(text.includes("/closed/0") && !text.includes("/closed/1"), "the list doesn't match the open tabs");
+      await shot(again, "01h-reopened-after-closed");
+      return "0 tab or group reads and no storage write while closed; reopening listed the new tab without a reload";
     } finally {
       await fresh.context.close();
     }
