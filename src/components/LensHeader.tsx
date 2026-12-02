@@ -1,7 +1,7 @@
 import { ArrowDownWideNarrow, Pencil } from "lucide-react";
-import type { Lens, LensResult } from "../types";
+import { useCounts } from "../library";
+import type { Lens } from "../types";
 import { cn } from "../lib/utils";
-import { lensBucket, lensSelectedKeys } from "./LensVerdict";
 import { lensIcon } from "./Sidebar";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +18,7 @@ function Chip({
   onClick,
 }: {
   label: string;
-  count: number;
+  count: number | undefined;
   active: boolean;
   onClick: () => void;
 }) {
@@ -34,14 +34,13 @@ function Chip({
       )}
     >
       {label}
-      <span className="text-muted-foreground tabular">{count}</span>
+      <span className="text-muted-foreground tabular">{count ?? ""}</span>
     </button>
   );
 }
 
 export function LensHeader({
   lens,
-  results,
   filter,
   minLevel,
   scoreSort,
@@ -51,7 +50,6 @@ export function LensHeader({
   onEdit,
 }: {
   lens: Lens;
-  results: LensResult[];
   filter: Set<string>;
   minLevel: number | null;
   scoreSort: boolean;
@@ -60,21 +58,9 @@ export function LensHeader({
   onScoreSort: (v: boolean) => void;
   onEdit: () => void;
 }) {
-  const counts = new Map<string, number>();
-  for (const r of results) {
-    if (lens.type === "noul") {
-      const b = lensBucket(lens, r);
-      counts.set(b, (counts.get(b) ?? 0) + 1);
-    } else if (lens.type === "choice") {
-      const b = lensBucket(lens, r);
-      counts.set(b, (counts.get(b) ?? 0) + 1);
-    } else if (lens.type === "multi") {
-      const keys = lensSelectedKeys(lens, r);
-      if (!keys.length)
-        counts.set("none", (counts.get("none") ?? 0) + 1);
-      for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
-    }
-  }
+  const all = useCounts().data;
+  // Counted for the whole library on the server; blank until it answers.
+  const counts = all && (all.lenses[lens.id] ?? { total: 0, buckets: {} });
   const chips: { key: string; label: string }[] =
     lens.type === "noul"
       ? [
@@ -144,13 +130,13 @@ export function LensHeader({
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
-      ) : results.length ? (
+      ) : !counts || counts.total ? (
         <div className="flex flex-wrap gap-1.5">
           {chips.map((c) => (
             <Chip
               key={c.key}
               label={c.label}
-              count={counts.get(c.key) ?? 0}
+              count={counts ? (counts.buckets[c.key] ?? 0) : undefined}
               active={filter.has(c.key)}
               onClick={() => onToggle(c.key)}
             />

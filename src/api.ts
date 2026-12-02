@@ -1,4 +1,4 @@
-import type { Library, SlackConnection, SlackImport } from "./types";
+import type { LibraryPatch, SlackConnection, SlackImport } from "./types";
 import { announceUnauthorized, authClient } from "./auth-client";
 
 /** The methods that change something on the server. A GET is `apiRead`, which needs a query's signal. */
@@ -8,10 +8,11 @@ async function request<T>(path: string, method: string, body: unknown, signal?: 
   const response = await fetch(`/api${path}`, {
     method,
     signal,
-    headers: { "Content-Type": "application/json" },
+    // A write asks for the rows it touched; without the header the server answers with the whole library.
+    headers: { "Content-Type": "application/json", ...(method === "GET" ? {} : { "x-linklog-patch": "1" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = (await response.json()) as Library & {
+  const data = (await response.json()) as LibraryPatch & {
     duplicate?: boolean;
     id?: string;
     error?: string;
@@ -30,7 +31,7 @@ async function request<T>(path: string, method: string, body: unknown, signal?: 
 export const apiRead = <T>(path: string, signal: AbortSignal) => request<T>(path, "GET", undefined, signal);
 
 /** A server write (a mutation). It takes no signal: a query never cancels a write the user started. */
-export const api = <T = Library & { duplicate?: boolean; id?: string }>(path: string, method: WriteMethod, body?: unknown) =>
+export const api = <T = LibraryPatch & { duplicate?: boolean; id?: string }>(path: string, method: WriteMethod, body?: unknown) =>
   request<T>(path, method, body);
 
 /** The API keys list, read through the auth client. Like `apiRead`, only a `queryFn` calls it, with its signal. */

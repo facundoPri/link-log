@@ -1,4 +1,5 @@
 import type {
+  LibraryPatch,
   Link,
   Tag,
   Evaluation,
@@ -10,7 +11,7 @@ import type {
 } from "../src/types";
 import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "./usage";
 import { fixtureJevAllowed } from "./config";
-import { badRequest } from "./http/context";
+import { badRequest, ownerOf, type AppContext } from "./http/context";
 import { browserRunAvailable } from "./adapters/browser-run";
 export const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -27,38 +28,67 @@ export function capabilities(env: Env) {
           : !!env.AI,
   };
 }
-export async function library(env: Env, userId: string) {
-  // Every query is scoped to the owner directly or through an owned link/batch.
-  const ownedLinks = "SELECT id FROM links WHERE user_id=?1";
+/**
+ * The batches with a job on these links that is still active or settled since `since`: the ones whose counters a
+ * write on those links moved (a cancel settles jobs and starts the ones waiting behind them, in other batches too).
+ */
+export async function batchesTouching(db: D1Database, linkIds: string[], since: string) {
+  if (!linkIds.length) return [];
+  const rows = await db
+    .prepare("SELECT DISTINCT batch_id FROM jobs WHERE link_id IN (SELECT value FROM json_each(?)) AND (status IN ('queued','running','waiting') OR completed_at>=?)")
+    .bind(JSON.stringify(linkIds), since)
+    .all<{ batch_id: string }>();
+  return rows.results.map((r) => r.batch_id);
+}
+
+/** What a write touched: the links it changed or removed, and whether it changed the tag or lens lists or these batches. */
+export type Touched = { links?: string[]; tags?: boolean; lenses?: boolean; batches?: string[] };
+export const PATCH_HEADER = "x-linklog-patch";
+
+/**
+ * The library, whole (`only` unset) or limited to some of its rows (`only`): the links with these ids, the batches
+ * with these ids, and the tag and lens lists when asked for. Every query is scoped to the owner directly or through
+ * an owned link/batch; ids are one JSON parameter, because D1 allows at most 100 bound parameters.
+ */
+async function read(env: Env, userId: string, only?: { links: string[]; batches: string[]; tags: boolean; lenses: boolean }) {
+  const empty = { results: [] as never[] };
+  const bind = (statement: D1PreparedStatement, ids: string[] | undefined) =>
+    ids && only ? statement.bind(userId, JSON.stringify(ids)) : statement.bind(userId);
+  const linkIds = only?.links;
+  const ownedLinks = `SELECT id FROM links WHERE user_id=?1${linkIds ? " AND id IN (SELECT value FROM json_each(?2))" : ""}`;
+  const batchFilter = only ? " AND b.id IN (SELECT value FROM json_each(?2))" : "";
+  const usageFilter = only ? " AND batch_id IN (SELECT value FROM json_each(?2))" : "";
+  const noLinks = only && !only.links.length;
+  const noBatches = only && !only.batches.length;
   const [links, tags, joins, evaluations, batches, lensRows, lensResults, usageRows, mediaRows, hiddenRows] =
     await Promise.all([
-    env.DB.prepare("SELECT l.*,EXISTS (SELECT 1 FROM jobs pj WHERE pj.link_id=l.id AND pj.status='done' AND pj.content_source='preview' AND (pj.batch_id IN (SELECT batch_id FROM tag_evaluations WHERE link_id=l.id) OR pj.batch_id IN (SELECT batch_id FROM lens_results WHERE link_id=l.id))) metadata_evaluated,(SELECT b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=l.id AND j.status IN ('queued','running','waiting') ORDER BY j.status='waiting',j.created_at LIMIT 1) active_kind FROM links l WHERE user_id=?1 ORDER BY coalesce(last_saved_at,created_at) DESC,created_at DESC,id DESC").bind(userId).all<
+    noLinks ? empty : bind(env.DB.prepare(`SELECT l.*,EXISTS (SELECT 1 FROM jobs pj WHERE pj.link_id=l.id AND pj.status='done' AND pj.content_source='preview' AND (pj.batch_id IN (SELECT batch_id FROM tag_evaluations WHERE link_id=l.id) OR pj.batch_id IN (SELECT batch_id FROM lens_results WHERE link_id=l.id))) metadata_evaluated,(SELECT b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=l.id AND j.status IN ('queued','running','waiting') ORDER BY j.status='waiting',j.created_at LIMIT 1) active_kind FROM links l WHERE user_id=?1${linkIds ? " AND id IN (SELECT value FROM json_each(?2))" : ""} ORDER BY coalesce(last_saved_at,created_at) DESC,created_at DESC,id DESC`), linkIds).all<
       Link & { metadata_started_at: string | null; user_id?: string; active_kind: string | null }
     >(),
-    env.DB.prepare(
+    !only || only.tags || !noLinks ? env.DB.prepare(
       "SELECT id,name,description,threshold,version FROM tags WHERE user_id=?1 ORDER BY name COLLATE NOCASE",
-    ).bind(userId).all<Tag>(),
-    env.DB.prepare(`SELECT * FROM link_tags WHERE link_id IN (${ownedLinks})`).bind(userId).all<{
+    ).bind(userId).all<Tag>() : empty,
+    noLinks ? empty : bind(env.DB.prepare(`SELECT * FROM link_tags WHERE link_id IN (${ownedLinks})`), linkIds).all<{
       link_id: string;
       tag_id: string;
       origin: "manual" | "auto";
     }>(),
-    env.DB.prepare(`SELECT * FROM tag_evaluations WHERE link_id IN (${ownedLinks})`).bind(userId).all<
+    noLinks ? empty : bind(env.DB.prepare(`SELECT * FROM tag_evaluations WHERE link_id IN (${ownedLinks})`), linkIds).all<
       Evaluation & { link_id: string }
     >(),
-    env.DB.prepare(
+    noBatches ? empty : bind(env.DB.prepare(
       // The library lists only the 30 newest batches (see Library in GLOSSARY.md).
-      "SELECT b.id,b.kind,b.config,b.created_at,count(j.id) total,coalesce(sum(j.status='done'),0) done,coalesce(sum(j.status='failed' AND j.step IS NOT 'Cancelled'),0) failed,coalesce(sum(j.status='failed' AND j.step IS NOT 'Cancelled' AND j.link_id IS NOT NULL),0) retryable_failed,coalesce(sum(j.status='failed' AND j.step IS 'Cancelled'),0) cancelled,coalesce(sum(j.status IN ('queued','running','waiting')),0) active,coalesce(sum(j.status='waiting'),0) waiting FROM batches b LEFT JOIN jobs j ON j.batch_id=b.id WHERE b.user_id=?1 GROUP BY b.id HAVING count(j.id)>0 ORDER BY b.created_at DESC LIMIT 30",
-    ).bind(userId).all<Batch>(),
-    env.DB.prepare("SELECT id,name,type,question,options,threshold,version,created_at,scope FROM lenses WHERE user_id=?1 ORDER BY name COLLATE NOCASE").bind(userId).all<
+      `SELECT b.id,b.kind,b.config,b.created_at,count(j.id) total,coalesce(sum(j.status='done'),0) done,coalesce(sum(j.status='failed' AND j.step IS NOT 'Cancelled'),0) failed,coalesce(sum(j.status='failed' AND j.step IS NOT 'Cancelled' AND j.link_id IS NOT NULL),0) retryable_failed,coalesce(sum(j.status='failed' AND j.step IS 'Cancelled'),0) cancelled,coalesce(sum(j.status IN ('queued','running','waiting')),0) active,coalesce(sum(j.status='waiting'),0) waiting FROM batches b LEFT JOIN jobs j ON j.batch_id=b.id WHERE b.user_id=?1${batchFilter} GROUP BY b.id HAVING count(j.id)>0 ORDER BY b.created_at DESC${only ? "" : " LIMIT 30"}`,
+    ), only?.batches).all<Batch>(),
+    !only || only.lenses ? env.DB.prepare("SELECT id,name,type,question,options,threshold,version,created_at,scope FROM lenses WHERE user_id=?1 ORDER BY name COLLATE NOCASE").bind(userId).all<
       Omit<Lens, "options" | "levels"> & { options: string }
-    >(),
-    env.DB.prepare(`SELECT * FROM lens_results WHERE link_id IN (${ownedLinks})`).bind(userId).all<
+    >() : empty,
+    noLinks ? empty : bind(env.DB.prepare(`SELECT * FROM lens_results WHERE link_id IN (${ownedLinks})`), linkIds).all<
       Omit<LensResult, "answer"> & { link_id: string; answer: string }
     >(),
-    env.DB.prepare(
-      `SELECT batch_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,max(model) model,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=?1 AND status IN ('done','failed') GROUP BY batch_id`,
-    ).bind(userId).all<{
+    noBatches ? empty : bind(env.DB.prepare(
+      `SELECT batch_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,max(model) model,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=?1 AND status IN ('done','failed')${usageFilter} GROUP BY batch_id`,
+    ), only?.batches).all<{
       batch_id: string;
       input_tokens: number | null;
       output_tokens: number | null;
@@ -71,8 +101,8 @@ export async function library(env: Env, userId: string) {
       ocr_output_tokens: number | null;
       ocr_model: string | null;
     }>(),
-    env.DB.prepare(`SELECT link_id,media_key,position,kind,url,preview_url,ocr_state,ocr_text,ocr_error,ocr_model FROM media_items WHERE link_id IN (${ownedLinks}) ORDER BY position`).bind(userId).all<MediaItem & {link_id: string}>(),
-    env.DB.prepare(`SELECT link_id,url FROM hidden_related_links WHERE link_id IN (${ownedLinks}) ORDER BY hidden_at`).bind(userId).all<{link_id: string; url: string}>(),
+    noLinks ? empty : bind(env.DB.prepare(`SELECT link_id,media_key,position,kind,url,preview_url,ocr_state,ocr_text,ocr_error,ocr_model FROM media_items WHERE link_id IN (${ownedLinks}) ORDER BY position`), linkIds).all<MediaItem & {link_id: string}>(),
+    noLinks ? empty : bind(env.DB.prepare(`SELECT link_id,url FROM hidden_related_links WHERE link_id IN (${ownedLinks}) ORDER BY hidden_at`), linkIds).all<{link_id: string; url: string}>(),
   ]);
   const hiddenByLink = new Map<string, string[]>();
   for (const row of hiddenRows.results)
@@ -139,25 +169,60 @@ export async function library(env: Env, userId: string) {
       { ...rest, answer },
     ]);
   }
+  const rows = links.results.map(({ user_id: _owner, active_kind, ...l }) => ({
+    ...l,
+    processing: !!active_kind,
+    previewing: active_kind === "preview" || (l.status === "pending" && active_kind === "extract"),
+    tags: membership.get(l.id) || [],
+    evaluations: scores.get(l.id) || [],
+    lens_results: lensByLink.get(l.id) || [],
+    media: mediaByLink.get(l.id) || [],
+    hidden_related_urls: hiddenByLink.get(l.id) || [],
+  }));
   return {
-    links: links.results.map(({ user_id: _owner, active_kind, ...l }) => ({
-      ...l,
-      processing: !!active_kind,
-      previewing: active_kind === "preview" || (l.status === "pending" && active_kind === "extract"),
-      tags: membership.get(l.id) || [],
-      evaluations: scores.get(l.id) || [],
-      lens_results: lensByLink.get(l.id) || [],
-      media: mediaByLink.get(l.id) || [],
-      hidden_related_urls: hiddenByLink.get(l.id) || [],
-    })),
+    links: rows,
     tags: tags.results,
     lenses,
     batches: batches.results.map((b) => ({
       ...b,
       usage: usageByBatch.get(b.id) ?? null,
     })),
-    capabilities: capabilities(env),
   };
+}
+
+/** The whole library: what `GET /api/library` answers, and what a client that does not ask for a patch gets. */
+export async function library(env: Env, userId: string) {
+  return { ...(await read(env, userId)), capabilities: capabilities(env) };
+}
+
+/**
+ * The rows a write touched, as the client merges them (`mergePatch`): every touched link that still exists as a full
+ * row, the ids that no longer exist as `removed`, and the tag list, lens list and touched batches only when the write
+ * changed them. The queries are the library's, narrowed to those ids.
+ */
+export async function libraryPatch(env: Env, userId: string, touched: Touched): Promise<LibraryPatch> {
+  const ids = [...new Set(touched.links ?? [])];
+  const batches = [...new Set(touched.batches ?? [])];
+  const rows = await read(env, userId, { links: ids, batches, tags: !!touched.tags, lenses: !!touched.lenses });
+  const found = new Set(rows.links.map((l) => l.id));
+  return {
+    links: rows.links,
+    removed: ids.filter((id) => !found.has(id)),
+    ...(touched.tags && { tags: rows.tags }),
+    ...(touched.lenses && { lenses: rows.lenses }),
+    ...(batches.length && { batches: rows.batches }),
+  };
+}
+
+/**
+ * A write's answer. A request that sends `x-linklog-patch` (the current bundle) gets the rows the write touched;
+ * one without it (a tab still running the previous bundle, which replaces its cache with whatever a write returns)
+ * gets the whole library as before. `extra` holds the fields a caller reads besides the rows.
+ */
+export async function libraryReply(c: AppContext, touched: Touched, extra: Record<string, unknown> = {}, status = 200) {
+  const env = c.env, userId = ownerOf(c);
+  const body = c.req.header(PATCH_HEADER) ? await libraryPatch(env, userId, touched) : await library(env, userId);
+  return json({ ...body, ...extra }, status);
 }
 export type OwnedLink = Link & { user_id: string; content_details?: string | null };
 /** The only way handlers load a link by ID: a foreign or legacy (unassigned) ID reads as missing. */

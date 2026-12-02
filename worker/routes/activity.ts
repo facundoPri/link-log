@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Job, JobUsage, UsageEvent } from "../../src/types";
-import { json, library } from "../store";
+import { batchesTouching, json, libraryReply } from "../store";
 import { enqueue, NothingToRun, cancelJob, JobFinished, cancelDependents, promoteWaiting, startNext } from "../jobs";
 import { restoredContentStateSql } from "../content-state";
 import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "../usage";
@@ -49,7 +49,8 @@ export const activityRoutes = new Hono<AppEnv>()
     if (!["extract", "autotag", "lens"].includes(String(body.kind))) throw badRequest("Invalid action.");
     if (body.kind === "lens" && typeof body.lensId !== "string") throw badRequest("Pick a lens.");
     const { id: batchId, skipped } = await enqueue(env, userId, body.ids as string[], body.kind as "extract" | "autotag" | "lens", body.lensId as string | undefined);
-    return json({ ...(await library(env, userId)), batchId, skipped });
+    const queued = (body.ids as string[]).filter((id) => !skipped.includes(id));
+    return libraryReply(c, { links: queued, batches: [batchId] }, { batchId, skipped });
   })
   .post("/batches/:id/retry", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
@@ -60,15 +61,15 @@ export const activityRoutes = new Hono<AppEnv>()
     const ids = rows.results.map(r => r.link_id).filter(id => !only || only.includes(id));
     if (!ids.length) throw badRequest("Nothing to retry.");
     const { id: batchId, skipped } = await enqueue(env, userId, ids, batch.kind, JSON.parse(batch.config).lens?.id, {}, batch.id);
-    return json({ ...(await library(env, userId)), batchId, skipped });
+    return libraryReply(c, { links: ids.filter((id) => !skipped.includes(id)), batches: [batchId] }, { batchId, skipped });
   })
   .delete("/jobs/:id", async (c) => {
     try {
       const cancelled = await cancelJob(c.env, ownerOf(c), c.req.param("id"));
       if (!cancelled) return json({ error: "The job no longer exists." }, 404);
-      return json({ ...(await library(c.env, ownerOf(c))), ...cancelled });
+      return libraryReply(c, { links: cancelled.linkId ? [cancelled.linkId] : [], batches: cancelled.batches }, { from: cancelled.from, dependents: cancelled.dependents });
     } catch (error) {
-      if (error instanceof JobFinished) return json({ ...(await library(c.env, ownerOf(c))), error: error.message }, 409);
+      if (error instanceof JobFinished) return libraryReply(c, { links: [], batches: [] }, { error: error.message }, 409);
       throw error;
     }
   })
@@ -87,7 +88,12 @@ export const activityRoutes = new Hono<AppEnv>()
     ]);
     const links = await env.DB.prepare("SELECT link_id FROM jobs WHERE batch_id=? AND step='Cancelled' AND completed_at=?").bind(batch.id, now).all<{ link_id: string | null }>();
     await startNext(env, links.results.map(r => r.link_id));
-    return json({ ...(await library(env, userId)), cancelled: results[0]!.meta.changes, dependents: batch.kind === "extract" ? results[1]!.meta.changes : 0 });
+    const linkIds = [...new Set(links.results.flatMap((r) => (r.link_id ? [r.link_id] : [])))];
+    return libraryReply(
+      c,
+      { links: linkIds, batches: [...new Set([batch.id, ...(await batchesTouching(env.DB, linkIds, now))])] },
+      { cancelled: results[0]!.meta.changes, dependents: batch.kind === "extract" ? results[1]!.meta.changes : 0 },
+    );
   })
   .get("/batches/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);

@@ -1,7 +1,7 @@
 // bulk-delete (FAC-46): selected links are deleted from the ⌘K palette (desktop) and the drawer (mobile) after a
 // confirmation with the count. Content and tag assignments go, tags stay, a link with a running job is deleted too and
 // its job shows in Activity as cancelled because the link was deleted (as "Deleted link" once the cron forgot its title,
-// FAC-264), the list updates from the library the request
+// FAC-264), the list updates from the patch the request
 // returns, and Demo B can't delete Demo A's links.
 import type { Journey } from "../scripts/journey";
 
@@ -67,7 +67,7 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, note }) =
   await page.waitForTimeout(1500);
   page.off("request", countGets);
   await note("library-gets-after-delete", { count: gets.length });
-  await check("The list updated from the returned library, with no GET /api/library", () => gets.length === 0);
+  await check("The list updated from the reply, with no GET /api/library", () => gets.length === 0);
   await snap("03-after-delete");
 
   await step("Desktop: a link with a running job is deleted and its job cancelled");

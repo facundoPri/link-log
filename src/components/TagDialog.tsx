@@ -26,7 +26,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { useLibrary, useWriteLibrary } from "../library";
+import { useCounts, usePatchLibrary } from "../library";
 
 export function TagDialog({
   tag,
@@ -35,9 +35,9 @@ export function TagDialog({
   tag: Tag | "new";
   onClose: () => void;
 }) {
-  const setLibrary = useWriteLibrary();
-  const links = useLibrary().data?.links ?? [];
-  const linkCount = (tagId: string) => links.filter((l) => l.tags.some((t) => t.id === tagId)).length;
+  const patchLibrary = usePatchLibrary();
+  const counts = useCounts().data;
+  const linkCount = (tagId: string) => counts?.tags[tagId] ?? 0;
   const editing = tag !== "new";
   const [name, setName] = useState(editing ? tag.name : "");
   const [description, setDescription] = useState(
@@ -58,7 +58,7 @@ export function TagDialog({
     try {
       if (!editing) {
         const lib = await api("/tags", "POST", { name });
-        const created = lib.tags.find(
+        const created = lib.tags?.find(
           (t) => t.name === name.trim().toLocaleLowerCase(),
         );
         if (
@@ -70,9 +70,9 @@ export function TagDialog({
             description,
             threshold: threshold / 100,
           });
-          setLibrary(lib2);
+          patchLibrary(lib2);
         } else {
-          setLibrary(lib);
+          patchLibrary(lib);
         }
         toast.success("Tag created");
       } else {
@@ -81,7 +81,7 @@ export function TagDialog({
           description,
           threshold: threshold / 100,
         });
-        setLibrary(lib);
+        patchLibrary(lib);
         toast.success("Tag updated");
       }
       onClose();
@@ -179,7 +179,7 @@ export function TagDialog({
                   <AlertDialogAction
                     onClick={async () => {
                       try {
-                        setLibrary(await api(`/tags/${tag.id}`, "DELETE", {}));
+                        patchLibrary(await api(`/tags/${tag.id}`, "DELETE", {}));
                         toast.success("Tag deleted");
                         onClose();
                       } catch (e) {
