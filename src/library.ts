@@ -2,7 +2,8 @@ import { useCallback } from "react";
 import { QueryClient, replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRead } from "./api";
 import type { Batch, Counts, DomainCount, Job, Lens, LibraryPatch, Library, Link, LinkDetails, Tag, WholeLibrary, WireLibrary, WireLink } from "./types";
-import { listDefaults, listedLinks, listsKey, patchLists } from "./linkList";
+import { idsRootKey, listDefaults, listedLinks, listsKey, patchLists } from "./linkList";
+import { cmp } from "./lib/order";
 import { cachedRows, readRows, reconcileRows, storeRows } from "./linkRows";
 import { savedLinksOf } from "./browser/saved";
 
@@ -75,10 +76,13 @@ export function hydrateLibrary(wire: WireLibrary): WholeLibrary {
  * The library without its links (`GET /api/library?links=0`): tags, lenses, batches and capabilities. It reads again
  * when a view opens or the window regains focus, never on a timer.
  */
+/** The library read: tags, lenses and batches, without the links (they come a page at a time). */
+export const LIBRARY_PATH = "/library?links=0";
+
 export const libraryOptions = {
   queryKey: libraryKey,
   queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
-    const library = await apiRead<Library>("/library?links=0", signal);
+    const library = await apiRead<Library>(LIBRARY_PATH, signal);
     // What a poll or a refocus brought can move any count.
     if (client.getQueryData(countsKey)) void client.invalidateQueries({ queryKey: countsKey });
     return library;
@@ -117,7 +121,7 @@ export const activeBatchesOptions = {
     const oldest = library.batches.at(-1)?.created_at ?? "";
     // An active batch older than the 30 newest is never listed; it must not read the library on every poll.
     if (batches.some((b) => !listed.has(b.id) && (library.batches.length < BATCHES_LISTED || b.created_at > oldest))) {
-      void client.invalidateQueries({ queryKey: libraryKey });
+      void invalidateLibrary(client);
       return batches;
     }
     const merged = mergePatch(library, { links: [], removed: [], batches });
@@ -145,10 +149,6 @@ export async function reloadLinks(client: QueryClient, ids: string[], signal: Ab
 }
 
 const TAG_FIELDS = ["name", "description", "threshold", "version"] as const;
-// The order of GET /library: newest save first, then newest created, then id.
-const recency = (l: Link) => l.last_saved_at ?? l.created_at;
-const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
-const newestFirst = (a: Link, b: Link) => cmp(recency(b), recency(a)) || cmp(b.created_at, a.created_at) || cmp(b.id, a.id);
 
 /** Makes each link's tags the tag list's rows (renamed, edited, deleted), keeping every link that needs no change. */
 export function reconcileTags(links: Link[], tags: Tag[]) {
@@ -209,7 +209,7 @@ export function patchLibrary(client: QueryClient, patch: LibraryPatch) {
   for (const { id } of patch.links) void client.invalidateQueries({ queryKey: linkDetailsKey(id) });
   for (const id of patch.removed) client.removeQueries({ queryKey: linkDetailsKey(id) });
   const current = client.getQueryData<Library>(libraryKey);
-  if (!current) return void client.invalidateQueries({ queryKey: libraryKey });
+  if (!current) return void invalidateLibrary(client);
   const library = mergePatch(current, patch);
   client.setQueryData(libraryKey, library);
   // A row that names a tag the cache has never listed (created on another device): the rows need the whole list to
@@ -258,9 +258,24 @@ export function useCounts() {
 }
 
 /** For responses that don't carry the library: fetch it again, which also starts polling for new work. */
+/**
+ * Reads the library again, with every list, the counts and the domains: work done elsewhere (another tab, the extension,
+ * a batch this page never listed) sends no patch here. The ids "select all" read are no longer known to be the lists';
+ * one still on the way finishes.
+ */
+export function invalidateLibrary(client: QueryClient) {
+  client.removeQueries({ queryKey: idsRootKey, predicate: (q) => q.state.fetchStatus === "idle" });
+  return Promise.all([
+    client.invalidateQueries({ queryKey: libraryKey }),
+    client.invalidateQueries({ queryKey: listsKey }),
+    client.invalidateQueries({ queryKey: countsKey }),
+    client.invalidateQueries({ queryKey: domainsKey }),
+  ]);
+}
+
 export function useInvalidateLibrary() {
   const client = useQueryClient();
-  return useCallback(() => client.invalidateQueries({ queryKey: libraryKey }), [client]);
+  return useCallback(() => invalidateLibrary(client), [client]);
 }
 
 export const domainsKey = ["domains"] as const;

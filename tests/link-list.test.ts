@@ -3,8 +3,8 @@
 // where "select all" gets its ids.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { allIds, cachedIds, fetchPage, lensOrder, listKey, listKeyOf, listParams, mergeList, patchLists, type ListData, type ListKey } from "../src/linkList";
-import { emptyLibrary, libraryKey } from "../src/library";
+import { allIds, allPicked, cachedIds, fetchPage, lensOrder, listKey, listKeyOf, listParams, listsKey, mergeList, patchLists, selectAllOf, type ListData, type ListKey } from "../src/linkList";
+import { emptyLibrary, invalidateLibrary, libraryKey } from "../src/library";
 import { listQuery } from "../worker/link-list";
 import type { Lens, LensVerdict, Library, Link, Tag, WireLink } from "../src/types";
 import { allLinks, listed, pages, seedList, totalOf } from "./support/list-cache";
@@ -273,8 +273,10 @@ describe("select all", () => {
     release();
     expect(await ids).toHaveLength(70);
     expect(cachedIds(client, k)).toHaveLength(70);
+    // A later write keeps them, patched: l4 no longer matches the search, so it leaves them.
     patchLists(client, { lenses: [] }, { links: [link("l4", { title: "settled" })], removed: [] });
-    expect(cachedIds(client, k)).toBeUndefined();
+    expect(cachedIds(client, k)).toHaveLength(69);
+    expect(cachedIds(client, k)).not.toContain("l4");
   });
 
   test("with every page loaded, the loaded rows, without asking", async () => {
@@ -293,3 +295,145 @@ describe("select all", () => {
     expect(calls).toEqual([]);
   });
 });
+
+// Review round 1 on #112.
+describe("select all while a new filter's first page is on the way (review 1)", () => {
+  test("picks none of the previous filter's rows, and every id of the new filter once its first page is in", async () => {
+    const client = new QueryClient();
+    const tagged = key({ tags: ["t1"] });
+    seedList(client, newestFirst(20), tagged);
+    const searched = key({ q: "x" });
+    // The page still shows the tag's 20 rows (keepPreviousData) while the search's first page is read.
+    const shown = client.getQueryData<ListData>(listKey(tagged));
+    answers["/api/library"] = () => emptyLibrary;
+    answers["/api/links"] = () => ({ links: [wire(link("m1", { title: "x" }))], next: "c2", total: 3 });
+    answers["/api/links/ids"] = () => ({ ids: ["m1", "m2", "m3"], total: 3 });
+    const { now, rest } = selectAllOf(client, searched, { data: shown, placeholder: true });
+    expect(now).toBeNull();
+    expect(await rest).toEqual(["m1", "m2", "m3"]);
+    expect(calls).toContain("/api/links/ids?q=x");
+  });
+
+  test("with the list's own rows shown: the loaded ones at once, the rest from the server unless every page is in", async () => {
+    const client = new QueryClient();
+    seedList(client, newestFirst(3));
+    const done = selectAllOf(client, allLinks, { data: client.getQueryData<ListData>(listKey(allLinks)), placeholder: false });
+    expect(done.now).toEqual(["l0", "l1", "l2"]);
+    expect(done.rest).toBeNull();
+  });
+});
+
+describe("whether every link of this list is picked (review 1)", () => {
+  test("picks from another filter don't count: 300 picked in tag A is not all of tag B's 250", () => {
+    const client = new QueryClient();
+    const b = key({ tags: ["b"] });
+    seedList(client, newestFirst(50), b, { more: true, total: 250 });
+    const picks = new Set([...newestFirst(50).map((l) => l.id), ...Array.from({ length: 250 }, (_, i) => `a${i}`)]);
+    expect(allPicked(client, b, client.getQueryData<ListData>(listKey(b)), picks)).toBe(false);
+  });
+
+  test("after select all, a write keeps the list's ids (patched), so everything stays picked", async () => {
+    const client = new QueryClient();
+    seedList(client, newestFirst(50), allLinks, { more: true, total: 70 });
+    const ids = Array.from({ length: 70 }, (_, i) => `l${i}`);
+    answers["/api/links/ids"] = () => ({ ids, total: 70 });
+    const picks = new Set(await allIds(client, allLinks));
+    // A link still processing settles, and another one is deleted.
+    patchLists(client, lib, { links: [link("l60", { title: "settled" })], removed: ["l65"] });
+    expect(cachedIds(client, allLinks)).toHaveLength(69);
+    expect(allPicked(client, allLinks, client.getQueryData<ListData>(listKey(allLinks)), picks)).toBe(true);
+    // A link saved elsewhere joins the list: it isn't picked, so not everything is.
+    patchLists(client, lib, { links: [link("new", { created_at: "2026-02-01" })], removed: [] });
+    expect(allPicked(client, allLinks, client.getQueryData<ListData>(listKey(allLinks)), picks)).toBe(false);
+  });
+
+  test("a lens view knows every id from its order", () => {
+    const client = new QueryClient();
+    const k = key({ view: "lens:x", lens: { filter: [], minLevel: null, scoreSort: false } });
+    const data: ListData = { pages: [{ links: [link("b")], next: { order: ["b", "a", "c"], offset: 1 }, total: 3 }], pageParams: [null] };
+    expect(allPicked(client, k, data, new Set(["b", "a", "c"]))).toBe(true);
+    expect(allPicked(client, k, data, new Set(["b", "a"]))).toBe(false);
+  });
+});
+
+describe("a lens view and the jobs poll (review 1)", () => {
+  const noul = lens("x");
+  const yes = { lens_id: "x", answer: { type: "noul", noul: 0.9 } };
+  const k = key({ view: "lens:x", lens: { filter: ["yes"], minLevel: null, scoreSort: false } });
+  const lensList = (): ListData => ({
+    pages: [{ links: [link("a", { lens_results: [yes] } as Partial<Link>)], next: { order: ["a", "b", "c", "d"], offset: 1 }, total: 4 }],
+    pageParams: [null],
+  });
+
+  test("rows it hasn't loaded whose verdict didn't change leave the list as it is: no re-read", () => {
+    const client = new QueryClient();
+    client.setQueryDefaults(listsKey, {});
+    client.setQueryData(listKey(k), lensList());
+    patchLists(client, { lenses: [noul] }, { links: [link("c", { title: "extracted", lens_results: [yes] } as Partial<Link>)], removed: [] });
+    expect(client.getQueryState(listKey(k))!.isInvalidated).toBe(false);
+    expect(totalOf(client, k)).toBe(4);
+  });
+
+  test("a row it hasn't loaded that no longer matches leaves the order and the count, without a re-read", () => {
+    const client = new QueryClient();
+    client.setQueryData(listKey(k), lensList());
+    patchLists(client, { lenses: [noul] }, { links: [link("c", { lens_results: [{ lens_id: "x", answer: { type: "noul", noul: 0.1 } }] } as Partial<Link>)], removed: ["d"] });
+    expect(client.getQueryState(listKey(k))!.isInvalidated).toBe(false);
+    const data = client.getQueryData<ListData>(listKey(k))!;
+    expect(data.pages[0]!.next).toEqual({ order: ["a", "b"], offset: 1 });
+    expect(totalOf(client, k)).toBe(2);
+  });
+
+  test("a row whose verdict now puts it in the list is read again with the list", () => {
+    const client = new QueryClient();
+    client.setQueryData(listKey(k), lensList());
+    patchLists(client, { lenses: [noul] }, { links: [link("e", { lens_results: [yes] } as Partial<Link>)], removed: [] });
+    expect(client.getQueryState(listKey(k))!.isInvalidated).toBe(true);
+  });
+});
+
+describe("a search after a write folds case like the server: ASCII only (review 1)", () => {
+  test("a row titled Ñandú doesn't join the search ñandú (SQLite's lower() leaves Ñ), and ñandú does", () => {
+    const k = key({ q: "ñandú" });
+    const data = pages([link("old", { title: "ñandú viejo" })], { total: 1 });
+    const upper = mergeList(data, k, lib, { links: [link("u", { title: "Ñandú", created_at: "2026-02-01" })], removed: [] });
+    expect(listedIds(upper.data)).toEqual(["old"]);
+    const lower = mergeList(data, k, lib, { links: [link("l", { title: "ñandú", created_at: "2026-02-01" })], removed: [] });
+    expect(listedIds(lower.data)).toEqual(["l", "old"]);
+  });
+});
+
+describe("a count read again after a write (review 1)", () => {
+  test("a later write's count isn't overwritten by a read that started before it", async () => {
+    const client = new QueryClient();
+    seedList(client, newestFirst(50), allLinks, { more: true, total: 100 });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    globalThis.fetch = ((answer) => (async (input: RequestInfo | URL, init?: RequestInit) => {
+      await gate;
+      return answer(input, init);
+    }) as typeof fetch)(globalThis.fetch);
+    answers["/api/links"] = () => ({ links: [], next: "x", total: 101 });
+    // A row this list hasn't loaded: its count is read again.
+    patchLists(client, lib, { links: [link("far", { created_at: "2025-01-01" })], removed: [] });
+    // Before that read answers, a loaded row is deleted: 99.
+    patchLists(client, lib, { links: [], removed: ["l3"] });
+    expect(totalOf(client)).toBe(99);
+    release();
+    await Bun.sleep(10);
+    expect(totalOf(client)).toBe(99);
+  });
+});
+
+describe("the library read again (review 1)", () => {
+  test("invalidating the library invalidates the lists too, so a link added elsewhere shows", async () => {
+    const client = new QueryClient();
+    client.setQueryData<Library>(libraryKey, emptyLibrary);
+    seedList(client, newestFirst(3));
+    await invalidateLibrary(client);
+    expect(client.getQueryState(libraryKey)!.isInvalidated).toBe(true);
+    expect(client.getQueryState(listKey(allLinks))!.isInvalidated).toBe(true);
+  });
+});
+
+const listedIds = (data: ListData) => data.pages.flatMap((p) => p.links.map((l) => l.id));

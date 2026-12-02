@@ -3,7 +3,9 @@
 // client waits for a burst of new URLs to settle (300 ms) and asks only for URLs it has not looked up yet, so tabs
 // opening, closing and navigating stay far under the limit.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { LOOKUP_DEBOUNCE_MS, SavedLinks } from "../src/browser/saved";
+import { QueryClient } from "@tanstack/react-query";
+import { LOOKUP_DEBOUNCE_MS, SavedLinks, savedLinksFor, savedLinksOf, stopSavedLinks } from "../src/browser/saved";
+import { emptyLibrary, invalidateLibrary, libraryKey } from "../src/library";
 import { IDS_PER_READ, readRows } from "../src/linkRows";
 import { pendingStates, actionStates, BULK_ACTIONS } from "../src/bulkActions";
 import type { Link, SavedUrl } from "../src/types";
@@ -119,4 +121,65 @@ test("while selected rows load, every bulk action waits with how many are loadin
   const waiting = pendingStates(states, 1450, false);
   expect(waiting.every((s) => s.disabled && s.reason === "Loading 1450 links…" && !s.badge)).toBe(true);
   expect(pendingStates(states, 3, true)[0]!.reason).toBe("Couldn't load 3 selected links. Select them again to retry.");
+});
+
+// Review round 1 on #112: everything the lookup starts ends, and its answers are asked again when the library is.
+test("a lookup that keeps failing retries on its timer until stop(); after stop() nothing runs", async () => {
+  let tries = 0;
+  const failing = new SavedLinks(async () => {
+    tries++;
+    throw new Error("429");
+  }, undefined, 5, 30);
+  failing.want(["https://a.test/"]);
+  await Bun.sleep(80);
+  expect(tries).toBeGreaterThanOrEqual(2);
+  failing.stop();
+  const after = tries;
+  await Bun.sleep(100);
+  expect(tries).toBe(after);
+});
+
+test("stop() aborts the rows read for found links, not only the lookup", async () => {
+  let rowsSignal: AbortSignal | undefined;
+  const found = new SavedLinks(
+    async (urls) => ({ links: urls.map((u) => ({ id: "link-a", url: u, original_url: u })) }),
+    (_ids, signal) => void (rowsSignal = signal),
+    5,
+  );
+  found.want(["https://saved.test/a"]);
+  await Bun.sleep(30);
+  expect(rowsSignal?.aborted).toBe(false);
+  found.stop();
+  expect(rowsSignal?.aborted).toBe(true);
+});
+
+test("refresh() asks again for every URL looked up, in one lookup, keeping the answers until the new ones come", async () => {
+  store.want(["https://saved.test/a", "https://b.test/"]);
+  await settle();
+  saved.set("https://b.test/", "link-b");
+  store.refresh();
+  expect(store.idOf("https://saved.test/a")).toBe("link-a");
+  expect(store.idOf("https://b.test/")).toBeNull();
+  await settle();
+  expect(asked).toHaveLength(2);
+  expect(asked[1]!.sort()).toEqual(["https://b.test/", "https://saved.test/a"]);
+  expect(store.idOf("https://b.test/")).toBe("link-b");
+  saved.delete("https://b.test/");
+});
+
+test("the account's lookup stops with its client, and invalidating the library asks the looked-up URLs again", async () => {
+  const client = new QueryClient();
+  const s = savedLinksFor(client);
+  let refreshed = 0;
+  const realRefresh = s.refresh.bind(s);
+  s.refresh = () => void (refreshed++, realRefresh());
+  client.setQueryData(libraryKey, emptyLibrary);
+  await invalidateLibrary(client);
+  expect(refreshed).toBe(1);
+  let stopped = false;
+  const realStop = s.stop.bind(s);
+  s.stop = () => void ((stopped = true), realStop());
+  stopSavedLinks(client);
+  expect(stopped).toBe(true);
+  expect(savedLinksOf(client)).toBeUndefined();
 });

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { focusManager, hashKey, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { BrowserTab } from "@linklog/browser-protocol";
 import { apiLookup } from "../api";
 import { cachedRows, loadRows, useRows } from "../linkRows";
 import { hydrateLinks, libraryKey } from "../library";
+import { chunked } from "../lib/chunked";
 import type { Library, Link, SavedUrl } from "../types";
 import { normalizeUrl } from "../url";
 
@@ -15,12 +16,15 @@ const URLS_PER_LOOKUP = 1000;
 const RETRY_MS = 30_000;
 
 type Lookup = (urls: string[], signal: AbortSignal) => Promise<{ links: SavedUrl[] }>;
+/** Links a lookup found; `signal` ends with the store, so a read it starts ends too. */
+type OnFound = (ids: string[], signal: AbortSignal) => void;
 
 /**
  * Which URLs the user saved, for the Browser view's saved badges and the link panels' related links. It asks the
  * server (`POST /api/links/lookup`, at most 60 a minute) only for URLs it has not looked up yet, one request per burst:
  * a new URL waits 300 ms, and every new URL in that time joins the same request. A write's rows keep it current
- * (`patch`), so a save shows as saved without asking again.
+ * (`patch`), so a save shows as saved without asking again. `refresh` asks every URL again (the library was read again,
+ * the window came back), since a link saved or deleted elsewhere sends no patch. `stop` ends its timers and requests.
  */
 export class SavedLinks {
   /** Each URL looked up: the id of the link saved with it, or null. */
@@ -28,14 +32,18 @@ export class SavedLinks {
   private wanted = new Set<string>();
   private asking = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** URLs whose lookup failed, asked again when `retryTimer` fires. */
+  private failed = new Set<string>();
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<() => void>();
   private controller = new AbortController();
   version = 0;
 
   constructor(
     private lookup: Lookup,
-    private onFound: (ids: string[]) => void = () => {},
+    private onFound: OnFound = () => {},
     private delay = LOOKUP_DEBOUNCE_MS,
+    private retryDelay = RETRY_MS,
   ) {}
 
   /** Asks for the URLs it has not looked up, after the burst settles. URLs it knows or is asking for change nothing. */
@@ -46,7 +54,19 @@ export class SavedLinks {
         this.wanted.add(url);
         added = true;
       }
-    if (!added) return;
+    if (added) this.schedule();
+  }
+
+  /** Asks again for every URL it has looked up, in one request; the answers it has stay until the new ones come. */
+  refresh() {
+    let added = false;
+    for (const url of this.known.keys())
+      if (!this.asking.has(url) && !this.wanted.has(url)) this.wanted.add(url), (added = true);
+    if (added) this.schedule();
+  }
+
+  private schedule() {
+    if (this.controller.signal.aborted) return;
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => void this.flush(), this.delay);
   }
@@ -61,23 +81,37 @@ export class SavedLinks {
     const urls = [...this.wanted];
     this.wanted.clear();
     for (const url of urls) this.asking.add(url);
-    const chunks = Array.from({ length: Math.ceil(urls.length / URLS_PER_LOOKUP) }, (_, i) => urls.slice(i * URLS_PER_LOOKUP, (i + 1) * URLS_PER_LOOKUP));
-    for (const chunk of chunks) {
+    const signal = this.controller.signal;
+    // One request at a time, in order: the lookups share a 60-a-minute limit.
+    for (const chunk of chunked(urls, URLS_PER_LOOKUP)) {
+      if (signal.aborted) break;
       try {
-        const { links } = await this.lookup(chunk, this.controller.signal);
+        const { links } = await this.lookup(chunk, signal);
         const byUrl = new Map<string, string>();
         for (const l of links) byUrl.set(l.url, l.id), byUrl.set(l.original_url, l.id);
         for (const url of chunk) this.known.set(url, byUrl.get(url) ?? null);
         const found = [...new Set(links.map((l) => l.id))];
-        if (found.length) this.onFound(found);
+        if (found.length) this.onFound(found, signal);
       } catch {
-        if (this.controller.signal.aborted) return;
-        setTimeout(() => this.want(chunk), RETRY_MS);
+        if (!signal.aborted) this.retry(chunk);
       } finally {
         for (const url of chunk) this.asking.delete(url);
       }
       this.changed();
     }
+    // Stopped mid-way: the chunks never sent are not being asked either.
+    if (signal.aborted) this.asking.clear();
+  }
+
+  /** A failed lookup's URLs, asked again on one timer (`stop` clears it). */
+  private retry(urls: readonly string[]) {
+    for (const url of urls) this.failed.add(url);
+    this.retryTimer ??= setTimeout(() => {
+      this.retryTimer = null;
+      const again = [...this.failed];
+      this.failed.clear();
+      this.want(again);
+    }, this.retryDelay);
   }
 
   /** A write's rows: a saved link's URLs now name it; a deleted link's URLs name nothing. */
@@ -98,9 +132,15 @@ export class SavedLinks {
     return this.known.has(link.url) || this.known.has(link.original_url);
   }
 
+  /** Ends everything it started: the burst and retry timers, the lookup on the way, and the rows reads of found links. */
   stop() {
     this.controller.abort();
     if (this.timer) clearTimeout(this.timer);
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.timer = this.retryTimer = null;
+    this.wanted.clear();
+    this.failed.clear();
+    this.asking.clear();
   }
 
   snapshot = () => this.version;
@@ -118,26 +158,44 @@ export class SavedLinks {
 
 const stores = new WeakMap<QueryClient, SavedLinks>();
 
+const stopping = new WeakMap<QueryClient, () => void>();
+
 /** The account's saved-URL lookup, if anything has asked it yet. */
 export const savedLinksOf = (client: QueryClient) => stores.get(client);
 
-function storeFor(client: QueryClient) {
+/**
+ * The account's saved-URL lookup, made on first use. It asks its URLs again when the library is invalidated and when
+ * the window regains focus, and lives until `stopSavedLinks` (the account's client going away).
+ */
+export function savedLinksFor(client: QueryClient) {
   let store = stores.get(client);
   if (!store) {
-    const rowsRead = new AbortController();
-    store = new SavedLinks(
+    const made = new SavedLinks(
       (urls, signal) => apiLookup<{ links: SavedUrl[] }>("/links/lookup", { urls }, signal),
       // The badges show the saved link's tags and save date: its row is read by id unless the page holds it.
-      (ids) => {
+      (ids, signal) => {
         const rows = cachedRows(client);
         const missing = ids.filter((id) => !rows.has(id));
         const tags = client.getQueryData<Library>(libraryKey)?.tags ?? [];
-        if (missing.length) void loadRows(client, missing, rowsRead.signal, (links) => hydrateLinks(links, tags)).catch(() => {});
+        if (missing.length) void loadRows(client, missing, signal, (links) => hydrateLinks(links, tags)).catch(() => {});
       },
     );
-    stores.set(client, store);
+    const offCache = client.getQueryCache().subscribe((e) => {
+      if (e.type === "updated" && e.action.type === "invalidate" && e.query.queryHash === hashKey(libraryKey)) made.refresh();
+    });
+    const offFocus = focusManager.subscribe((focused) => focused && made.refresh());
+    stopping.set(client, () => (offCache(), offFocus(), made.stop()));
+    stores.set(client, made);
+    store = made;
   }
   return store;
+}
+
+/** Ends the account's saved-URL lookup: its timers, requests and subscriptions. The account's client is going away. */
+export function stopSavedLinks(client: QueryClient) {
+  stopping.get(client)?.();
+  stopping.delete(client);
+  stores.delete(client);
 }
 
 const normalized = (url: string) => {
@@ -151,7 +209,7 @@ const normalized = (url: string) => {
 /** Looks up these URLs and returns which are saved (as given, not normalized: the related links of a link panel). */
 export function useSavedUrls(urls: readonly string[]) {
   const client = useQueryClient();
-  const store = storeFor(client);
+  const store = savedLinksFor(client);
   // The same URLs in a new array are the same request.
   const key = urls.join("\n");
   const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
@@ -163,7 +221,7 @@ export function useSavedUrls(urls: readonly string[]) {
 /** Finds the library link a tab's URL was saved as (same normalization as saving), looking the tabs' URLs up as they appear. */
 export function useSavedLookup(tabs: readonly BrowserTab[]) {
   const client = useQueryClient();
-  const store = storeFor(client);
+  const store = savedLinksFor(client);
   const key = [...new Set(tabs.flatMap((t) => normalized(t.url) ?? []))].join("\n");
   const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
   useEffect(() => store.want(wanted), [store, wanted]);

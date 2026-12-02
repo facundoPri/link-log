@@ -42,6 +42,7 @@ export function Toolbar({
   ascending,
   searchRef,
   allPicked,
+  toggleAllDisabled = false,
   somePicked,
   onToggleAll,
   onQuery,
@@ -67,6 +68,8 @@ export function Toolbar({
   ascending: boolean;
   searchRef: React.RefObject<HTMLInputElement | null>;
   allPicked: boolean;
+  /** While the previous filters' rows still show, until this list's first page comes. */
+  toggleAllDisabled?: boolean;
   somePicked: boolean;
   onToggleAll: () => void;
   onQuery: (q: string) => void;
@@ -154,6 +157,7 @@ export function Toolbar({
             checked={
               allPicked ? true : somePicked ? "indeterminate" : false
             }
+            disabled={toggleAllDisabled}
             onCheckedChange={onToggleAll}
           />
         )}

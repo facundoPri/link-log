@@ -29,7 +29,58 @@ async function request<T>(path: string, method: string, body: unknown, signal?: 
  * A server read. Only a TanStack Query `queryFn` calls it, with the `signal` the query hands it, so a
  * cancelled or superseded read is aborted instead of running to the end, and the cache holds the only copy.
  */
-export const apiRead = <T>(path: string, signal: AbortSignal) => request<T>(path, "GET", undefined, signal);
+export async function apiRead<T>(path: string, signal: AbortSignal): Promise<T> {
+  const early = earlyReads.get(path);
+  if (early) {
+    earlyReads.delete(path);
+    const generation = earlyGeneration;
+    const response = await early;
+    // A cancelled query (React's development double mount) leaves the unread answer to its next read, unless the
+    // sign-in screen showed meanwhile.
+    if (signal.aborted && response?.ok && generation === earlyGeneration) earlyReads.set(path, early);
+    signal.throwIfAborted();
+    if (response?.ok) return (await response.json()) as T;
+  }
+  return request<T>(path, "GET", undefined, signal);
+}
+
+/** Set while this browser holds a session, so a visit starts its first reads without waiting for the session check. Sign-out clears `linklog.*`. */
+const SIGNED_IN_HINT = "linklog.signed-in";
+export function rememberSignedIn(signedIn: boolean) {
+  try {
+    if (signedIn) localStorage.setItem(SIGNED_IN_HINT, "1");
+    else localStorage.removeItem(SIGNED_IN_HINT);
+  } catch {}
+}
+export function wasSignedIn() {
+  try {
+    return localStorage.getItem(SIGNED_IN_HINT) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Reads started at page load, before the session check answers; each is taken once, by the first `apiRead` of its path. */
+const earlyReads = new Map<string, Promise<Response | null>>();
+let earlyStop = new AbortController();
+let earlyGeneration = 0;
+
+/**
+ * Starts the first view's reads alongside the session check rather than after it (FAC-599). They carry the same cookie
+ * the session check does, so they answer for the same user; one that fails (signed out, expired) is read again.
+ */
+export function startEarlyReads(paths: readonly string[]) {
+  for (const path of paths)
+    earlyReads.set(path, fetch(`/api${path}`, { headers: { "x-linklog-rows": "compact" }, signal: earlyStop.signal }).catch(() => null));
+}
+
+/** Drops (and aborts) reads started at page load that no query took: they answer for the session the page loaded with. */
+export function forgetEarlyReads() {
+  earlyStop.abort();
+  earlyStop = new AbortController();
+  earlyGeneration++;
+  earlyReads.clear();
+}
 
 /** A server read sent as a POST because what it asks for does not fit a URL (the saved-URL lookup). It takes the query's or caller's signal. */
 export const apiLookup = <T>(path: string, body: unknown, signal: AbortSignal) => request<T>(path, "POST", body, signal);

@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiRead } from "./api";
+import { chunked } from "./lib/chunked";
 import type { Link, LibraryPatch } from "./types";
 
 /** The most links `GET /api/links?ids=` answers in one request. */
@@ -22,7 +23,7 @@ const noRows: Rows = new Map();
  * as it arrives; the result is every answer together, `removed` naming the ids that no longer exist.
  */
 export async function readRows(ids: readonly string[], signal: AbortSignal, onPart?: (part: LibraryPatch) => void): Promise<LibraryPatch> {
-  const chunks = Array.from({ length: Math.ceil(ids.length / IDS_PER_READ) }, (_, i) => ids.slice(i * IDS_PER_READ, (i + 1) * IDS_PER_READ));
+  const chunks = chunked(ids, IDS_PER_READ);
   const parts: LibraryPatch[] = [];
   let next = 0;
   const worker = async () => {

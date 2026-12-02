@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { api, apiRead, type WriteMethod } from "./api";
 import type { Batch, Lens, LensResult, LensScope, Library, LibraryPatch, Link, Tag } from "./types";
 import { jevUnavailable } from "./attention";
-import { allIds, cachedIds, listKeyOf, listLinks, listTotal, useLinkList, type ListKey } from "./linkList";
+import { allPicked, listKeyOf, listLinks, listTotal, selectAllOf, useLinkList, type ListKey } from "./linkList";
 import { readRows, storeRows, useRows, useRowsOf } from "./linkRows";
 import { clipboardUrls } from "./url";
 import { lensIcon, Sidebar, type View } from "./components/Sidebar";
@@ -56,7 +56,7 @@ import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, LIST_MIN, storedInspector
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { batchJobsOptions, useRunningJobs } from "./entities";
-import { emptyLibrary, hydrateLinks, useActiveBatches, useCounts, useDomains, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
+import { emptyLibrary, hydrateLinks, useActiveBatches, useCounts, useDomains, useLibrary, usePatchLibrary } from "./library";
 import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -109,7 +109,6 @@ export function App({
   const loaded = !libraryQuery.isPending;
   const loadError = libraryQuery.isLoadingError ? libraryQuery.error.message : "";
   const patchLibrary = usePatchLibrary();
-  const invalidateLibrary = useInvalidateLibrary();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
@@ -471,13 +470,15 @@ export function App({
     return pendingUrls.filter((url) => !saved.has(url));
   }, [pendingUrls, filtered]);
 
-  // "Select all": every link the filters match, loaded or not (the server's ids past the loaded pages).
+  // "Select all": every link the filters match, loaded or not (the server's ids past the loaded pages). While the
+  // previous filters' rows still show, it picks none of them: it waits for this list's ids.
   const selectAll = async () => {
     const key = listKey;
-    setPicked(filtered.map((l) => l.id));
-    if (!hasMore) return;
+    const { now, rest } = selectAllOf(queryClient, key, { data: list.data, placeholder: list.isPlaceholderData });
+    if (now) setPicked(now);
+    if (!rest) return;
     try {
-      const ids = await allIds(queryClient, key);
+      const ids = await rest;
       if (latestKey.current === key) setPicked(ids);
     } catch (e) {
       toast.error("Couldn't select every link", { description: (e as Error).message });
@@ -700,13 +701,9 @@ export function App({
     newLabel: "New lens…",
     onNew: () => setDialog({ lens: "new" }),
   };
-  // Every match is selected: the loaded rows, and past them the ids "select all" read. A write drops those ids (they
-  // may no longer be the list's), and then as many picks as the list has matches stand for the rest.
-  const restIds = hasMore ? cachedIds(queryClient, listKey) : undefined;
-  const allVisibleSelected =
-    filtered.length > 0 &&
-    filtered.every((l) => pickedSet.has(l.id)) &&
-    (!hasMore || (restIds ? restIds.every((id) => pickedSet.has(id)) : pickedSet.size >= total));
+  // Every match is selected: this list's own ids (its loaded rows, a lens view's order, or the ids "select all" read,
+  // which writes keep current) are all picked. Picks made under other filters don't count toward it.
+  const allVisibleSelected = !list.isPlaceholderData && allPicked(queryClient, listKey, list.data, pickedSet);
   // The bar, chip or mobile bar covers the list's end while links are selected and while it reports a run.
   const bulkSurfaceShown = view !== "browser" && (picked.length > 0 || results.length > 0);
   const selectFailed = (r: BulkResult) => {
@@ -1055,6 +1052,7 @@ export function App({
           ascending={ascending}
           searchRef={search}
           allPicked={allVisibleSelected}
+          toggleAllDisabled={list.isPlaceholderData}
           somePicked={filtered.some((l) => pickedSet.has(l.id))}
           onToggleAll={() => (allVisibleSelected ? setPicked([]) : void selectAll())}
           onQuery={setQuery}

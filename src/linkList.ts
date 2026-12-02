@@ -1,7 +1,8 @@
-import { keepPreviousData, replaceEqualDeep, useInfiniteQuery, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, replaceEqualDeep, useInfiniteQuery, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { apiRead } from "./api";
-import { filterLinks, lensKeeps, type LinkFilters } from "./linkFilter";
-import { hydrateLink, libraryOptions, reconcileLenses, reconcileTags } from "./library";
+import { asciiLower, filterLinks, lensKeeps, type LinkFilters } from "./linkFilter";
+import { hydrateLinks, LIBRARY_PATH, libraryOptions, reconcileLenses, reconcileTags } from "./library";
+import { cmp, recency } from "./lib/order";
 import { readRows } from "./linkRows";
 import type { ContextFilter } from "./components/Toolbar";
 import type { Lens, LensVerdict, Library, Link, LinkIds, LinkPage, Tag, WireLink } from "./types";
@@ -27,14 +28,19 @@ export type ListKey = {
   lens: { filter: string[]; minLevel: number | null; scoreSort: boolean } | null;
 };
 
-/** Where the next page starts: the server's cursor, or in a lens view the ordered ids and how many are read. */
-export type Next = string | { order: readonly string[]; offset: number };
+/**
+ * Where the next page starts: the server's cursor, or in a lens view the ordered ids and how many are read (and, sorted
+ * by score, each id's score, so a write can tell whether a row it hasn't loaded moved).
+ */
+export type Next = string | LensCursor;
+export type LensCursor = { order: readonly string[]; offset: number; scores?: Readonly<Record<string, number>> };
 /** `total` is every match's count, on the first page only. */
 export type ListPage = { links: Link[]; next: Next | null; total: number | null };
 export type ListData = InfiniteData<ListPage, Next | null>;
 
 export const listsKey = ["links"] as const;
 export const listKey = (key: ListKey) => ["links", key] as const;
+export const idsRootKey = ["link-ids"] as const;
 const idsKey = (key: ListKey) => ["link-ids", key] as const;
 
 /** The list's key for what the toolbar, sidebar and lens header picked. */
@@ -102,11 +108,6 @@ export function lensOrder(ids: readonly string[], verdicts: readonly LensVerdict
   return kept;
 }
 
-const hydrateAll = (links: WireLink[], tags: readonly Tag[]) => {
-  const byId = new Map(tags.map((t) => [t.id, t]));
-  return links.map((l) => hydrateLink(l, byId));
-};
-
 /** The library for naming a page's tags; read again when a row names a tag it does not list (created elsewhere). */
 async function libraryFor(client: QueryClient, rows: WireLink[]) {
   const library = await client.ensureQueryData(libraryOptions);
@@ -115,17 +116,27 @@ async function libraryFor(client: QueryClient, rows: WireLink[]) {
   return client.fetchQuery({ ...libraryOptions, staleTime: 0 });
 }
 
+/** The list the library opens on: every link, newest first. */
+const openingKey: ListKey = { q: "", tags: [], domains: [], context: "any", view: "all", asc: false, lens: null };
+const pagePath = (key: ListKey, cursor: string | null) => {
+  const params = listParams(key);
+  params.set("limit", String(PAGE_SIZE));
+  if (cursor) params.set("cursor", cursor);
+  return `/links?${params}`;
+};
+
+/** What the library reads first, started at page load (`startEarlyReads`): its opening list's first page and the library. */
+export const firstReads = () => [pagePath(openingKey, null), LIBRARY_PATH];
+
 /** One page of a list. In a lens view the first page reads the lens's ids and verdicts and orders them. */
 export async function fetchPage(client: QueryClient, key: ListKey, next: Next | null, signal: AbortSignal): Promise<ListPage> {
   const params = listParams(key);
   const lensId = lensIdOf(key);
   if (!lensId) {
-    params.set("limit", String(PAGE_SIZE));
-    if (typeof next === "string") params.set("cursor", next);
     // The library is read alongside the first page, not before it.
-    const [page] = await Promise.all([apiRead<LinkPage>(`/links?${params}`, signal), client.ensureQueryData(libraryOptions)]);
+    const [page] = await Promise.all([apiRead<LinkPage>(pagePath(key, typeof next === "string" ? next : null), signal), client.ensureQueryData(libraryOptions)]);
     const library = await libraryFor(client, page.links);
-    return { links: hydrateAll(page.links, library.tags), next: page.next, total: page.total };
+    return { links: hydrateLinks(page.links, library.tags), next: page.next, total: page.total };
   }
   let at = typeof next === "object" ? next : null;
   if (!at) {
@@ -134,7 +145,10 @@ export async function fetchPage(client: QueryClient, key: ListKey, next: Next | 
       apiRead<LensVerdict[]>(`/lenses/${lensId}/verdicts`, signal),
       client.ensureQueryData(libraryOptions),
     ]);
-    at = { order: lensOrder(ids, verdicts, library.lenses.find((l) => l.id === lensId), key.lens), offset: 0 };
+    const lens = library.lenses.find((l) => l.id === lensId);
+    at = { order: lensOrder(ids, verdicts, lens, key.lens), offset: 0 };
+    if (lens?.type === "score" && key.lens?.scoreSort)
+      at.scores = Object.fromEntries(verdicts.flatMap((v) => (v.answer.type === "score" ? [[v.link_id, v.answer.score] as const] : [])));
   }
   const ids = at.order.slice(at.offset, at.offset + PAGE_SIZE);
   const { links } = ids.length ? await readRows(ids, signal) : { links: [] };
@@ -143,8 +157,8 @@ export async function fetchPage(client: QueryClient, key: ListKey, next: Next | 
   const library = await libraryFor(client, links);
   const end = at.offset + PAGE_SIZE;
   return {
-    links: hydrateAll(links, library.tags),
-    next: end < at.order.length ? { order: at.order, offset: end } : null,
+    links: hydrateLinks(links, library.tags),
+    next: end < at.order.length ? { ...at, offset: end } : null,
     total: at.offset ? null : at.order.length,
   };
 }
@@ -175,17 +189,19 @@ export function shareRows(old: unknown, next: unknown): unknown {
 /** What every list query shares, set as the client's defaults for the lists' keys. */
 export const listDefaults = { structuralSharing: shareRows };
 
-/** The list for these filters, read a page at a time as the user scrolls. The rows shown stay until the next filter's first page arrives. */
-export function useLinkList(key: ListKey, enabled: boolean) {
-  return useInfiniteQuery<ListPage, Error, ListData, ReturnType<typeof listKey>, Next | null>({
+/** How a list is read: one page at a time, each page's cursor naming the next. */
+export const listOptions = (key: ListKey) =>
+  infiniteQueryOptions<ListPage, Error, ListData, ReturnType<typeof listKey>, Next | null>({
     queryKey: listKey(key),
     queryFn: ({ client, pageParam, signal }) => fetchPage(client, key, pageParam, signal),
     initialPageParam: null as Next | null,
     getNextPageParam: (last: ListPage) => last.next,
-    placeholderData: keepPreviousData,
     ...listDefaults,
-    enabled,
   });
+
+/** The list for these filters, read a page at a time as the user scrolls. The rows shown stay until the next filter's first page arrives. */
+export function useLinkList(key: ListKey, enabled: boolean) {
+  return useInfiniteQuery({ ...listOptions(key), placeholderData: keepPreviousData, enabled });
 }
 
 /** The loaded rows in order, each once (oldest first, a link saved again mid-scroll comes again at the end). */
@@ -218,11 +234,34 @@ export async function allIds(client: QueryClient, key: ListKey): Promise<string[
   return ids;
 }
 
-/** The ids "select all" last read for this list, if any. */
+/** The ids "select all" last read for this list, if any (a write patches them; reading the library again drops them). */
 export const cachedIds = (client: QueryClient, key: ListKey) => client.getQueryData<LinkIds>(idsKey(key))?.ids;
 
-const recency = (l: Link) => l.last_saved_at ?? l.created_at;
-const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/**
+ * What "select all" picks at once (`now`), and the read that brings every id (`rest`). While the rows shown are the
+ * previous filters' (the new list's first page is on the way), none of them is picked: the new list's first page is
+ * read, then its ids. `now` is null then.
+ */
+export function selectAllOf(client: QueryClient, key: ListKey, shown: { data: ListData | undefined; placeholder: boolean }) {
+  if (shown.placeholder || !shown.data)
+    return { now: null, rest: client.ensureInfiniteQueryData(listOptions(key)).then(() => allIds(client, key)) };
+  const complete = !shown.data.pages.at(-1)?.next;
+  return { now: listLinks(shown.data).map((l) => l.id), rest: complete ? null : allIds(client, key) };
+}
+
+/** Every id in this list, when the page knows them: every page loaded, a lens view's order, or the ids "select all" read. */
+function knownIds(client: QueryClient, key: ListKey, data: ListData | undefined): readonly string[] | undefined {
+  const next = data?.pages.at(-1)?.next;
+  if (data?.pages.length && !next) return listLinks(data).map((l) => l.id);
+  if (typeof next === "object" && next) return next.order;
+  return cachedIds(client, key);
+}
+
+/** Whether every link of this list is picked. Picks from other filters don't count: only this list's own ids do. */
+export function allPicked(client: QueryClient, key: ListKey, data: ListData | undefined, picked: ReadonlySet<string>) {
+  const ids = knownIds(client, key, data);
+  return !!ids?.length && ids.every((id) => picked.has(id));
+}
 const scoreOf = (l: Link, lensId: string) => {
   const a = l.lens_results.find((r) => r.lens_id === lensId)?.answer;
   return a?.type === "score" ? a.score : -1;
@@ -241,20 +280,40 @@ function orderOf(key: ListKey, lens: Lens | null) {
 /** What a write answered, its rows named against the tag list. */
 export type RowsPatch = { links: Link[]; removed: string[]; tags?: Tag[]; lenses?: Lens[] };
 
+/** Whether a row belongs in this list, decided as the server does (its search folds case for ASCII letters only). */
+const matcher = (key: ListKey, lenses: readonly Lens[]) => {
+  const filters = filtersOf(key, lenses);
+  return { filters, matches: (l: Link) => filterLinks([l], filters, asciiLower).length === 1 };
+};
+
+/** A lens cursor without `gone`, its offset moved back by the ones it had already read. */
+function dropFromOrder(cursor: LensCursor, gone: ReadonlySet<string>): LensCursor {
+  const before = cursor.order.slice(0, cursor.offset).filter((id) => gone.has(id)).length;
+  return { ...cursor, order: cursor.order.filter((id) => !gone.has(id)), offset: cursor.offset - before };
+}
+
 /**
  * Merges a write's rows into one cached list. A row the list holds is replaced in place, moves when its place in the
  * order changed, and leaves when it no longer matches the filters; a removed row leaves; a row the list does not hold
  * that matches goes where the order puts it, if that is among the loaded rows (later pages bring it otherwise). The
  * count follows. `unsure` says the count can't be known from the loaded rows: a row this list has not loaded may have
  * joined or left it. Rows nothing changed keep their identity.
+ *
+ * A lens view knows every id in its order, loaded or not: a row it hasn't loaded that no longer matches leaves the order
+ * and the count, one that still matches stays for its page to read (unless sorted by score and its score changed), and
+ * only a row that joins (its verdict changed, or it's new) makes the list read again (`unsure`).
  */
 export function mergeList(data: ListData, key: ListKey, library: Pick<Library, "lenses">, patch: RowsPatch): { data: ListData; unsure: boolean } {
-  const filters = filtersOf(key, patch.lenses ?? library.lenses);
-  const matches = (l: Link) => filterLinks([l], filters).length === 1;
+  const { filters, matches } = matcher(key, patch.lenses ?? library.lenses);
   const order = orderOf(key, filters.activeLens);
   const incoming = new Map(patch.links.map((l) => [l.id, l]));
   const removed = new Set(patch.removed);
-  const complete = !data.pages.at(-1)?.next;
+  const last = data.pages.at(-1)?.next;
+  const complete = !last;
+  const cursor = lensIdOf(key) && typeof last === "object" && last ? last : null;
+  const unloaded = new Set(cursor ? cursor.order.slice(cursor.offset) : []);
+  const scoreOfRow = (l: Link) => (cursor?.scores ? scoreOf(l, lensIdOf(key)!) : null);
+  const leave = new Set<string>();
   const held = new Set<string>();
   const place: Link[] = [];
   let delta = 0;
@@ -270,6 +329,7 @@ export function mergeList(data: ListData, key: ListKey, library: Pick<Library, "
       held.add(link.id);
       if (removed.has(link.id)) {
         if (first) delta--;
+        leave.add(link.id);
         continue;
       }
       const row = incoming.get(link.id);
@@ -279,6 +339,7 @@ export function mergeList(data: ListData, key: ListKey, library: Pick<Library, "
       }
       if (!matches(row)) {
         if (first) delta--;
+        leave.add(link.id);
         continue;
       }
       // Same id: the order compares only the sort keys, so 0 means it keeps its place.
@@ -288,9 +349,22 @@ export function mergeList(data: ListData, key: ListKey, library: Pick<Library, "
     return links === page.links && next.length === links.length && next.every((l, i) => l === links[i]) ? page : { ...page, links: next };
   });
 
-  for (const id of removed) if (!held.has(id) && !complete) unsure = true;
+  for (const id of removed) {
+    if (held.has(id)) continue;
+    if (cursor) {
+      if (unloaded.has(id)) leave.add(id), delta--;
+    } else if (!complete) unsure = true;
+  }
   for (const row of incoming.values()) {
     if (held.has(row.id) || removed.has(row.id)) continue;
+    if (cursor) {
+      const listed = unloaded.has(row.id);
+      if (listed && !matches(row)) leave.add(row.id), delta--;
+      // It joins (a verdict changed, or it's new), or its score moved it: the lens's order is read again.
+      else if (!listed && matches(row)) unsure = true;
+      else if (listed && cursor.scores && scoreOfRow(row) !== (cursor.scores[row.id] ?? -1)) unsure = true;
+      continue;
+    }
     // A row the list has not loaded may already be in it, further down: its count is the server's to say.
     if (!complete) unsure = true;
     if (!matches(row)) continue;
@@ -313,22 +387,44 @@ export function mergeList(data: ListData, key: ListKey, library: Pick<Library, "
     pages = pages.map((p, i) => (i === index ? { ...p, links } : p));
   }
 
+  // A lens view's ids that left: out of every page's cursor, so later pages and "select all" don't bring them back.
+  if (cursor && leave.size && cursor.order.some((id) => leave.has(id)))
+    pages = pages.map((p) => (typeof p.next === "object" && p.next ? { ...p, next: dropFromOrder(p.next, leave) } : p));
   if (delta && pages[0]?.total != null) pages = pages.map((p, i) => (i === 0 ? { ...p, total: Math.max(0, p.total! + delta) } : p));
   const same = pages.every((p, i) => p === data.pages[i]);
   return { data: same ? data : { ...data, pages }, unsure };
 }
 
-/** Reads a list's count again after a write it could not place (`unsure`): one row's page, or a lens view's whole list. */
+/** The ids "select all" read for a list, after a write: removed links and rows that left the filters out, rows that joined in. */
+function patchIds(ids: readonly string[], matches: (l: Link) => boolean, patch: RowsPatch): readonly string[] {
+  const gone = new Set(patch.removed);
+  for (const row of patch.links) if (!matches(row)) gone.add(row.id);
+  const kept = ids.filter((id) => !gone.has(id));
+  const have = new Set(kept);
+  const joined = patch.links.filter((row) => !have.has(row.id) && matches(row)).map((row) => row.id);
+  return kept.length === ids.length && !joined.length ? ids : [...joined, ...kept];
+}
+
+/**
+ * Reads a list's count again after a write it could not place (`unsure`): one row's page, or a lens view's whole list.
+ * A count read before a later write would undo that write's count, so it is dropped when the count moved meanwhile.
+ */
 async function refreshTotal(client: QueryClient, queryKey: QueryKey, key: ListKey) {
   if (lensIdOf(key)) return void client.invalidateQueries({ queryKey, exact: true });
+  const totalNow = () => client.getQueryData<ListData>(queryKey)?.pages[0]?.total;
+  const before = totalNow();
   const params = listParams(key);
   params.set("limit", "1");
   try {
-    const { total } = await apiRead<LinkPage>(`/links?${params}`, new AbortController().signal);
+    const { total } = await client.fetchQuery({
+      queryKey: ["link-total", key],
+      queryFn: ({ signal }) => apiRead<LinkPage>(`/links?${params}`, signal),
+      staleTime: 0,
+      gcTime: 0,
+    });
+    if (total === null || totalNow() !== before) return;
     client.setQueryData<ListData>(queryKey, (data) =>
-      data && total !== null && data.pages[0] && data.pages[0].total !== total
-        ? { ...data, pages: data.pages.map((p, i) => (i === 0 ? { ...p, total } : p)) }
-        : data,
+      data?.pages[0] && data.pages[0].total !== total ? { ...data, pages: data.pages.map((p, i) => (i === 0 ? { ...p, total } : p)) } : data,
     );
   } catch {
     // The count stays as merged; the next write or read corrects it.
@@ -344,9 +440,15 @@ export function patchLists(client: QueryClient, library: Pick<Library, "lenses">
     if (merged.data !== data) client.setQueryData(queryKey, merged.data);
     if (merged.unsure) void refreshTotal(client, queryKey, key);
   }
-  // The ids "select all" read may no longer be the list's. One still on the way is left to finish (removing it would
-  // cancel "select all"): it is the list as of just before this write, and the next write drops it.
-  if (patch.links.length || patch.removed.length) client.removeQueries({ queryKey: ["link-ids"], predicate: (q) => q.state.fetchStatus === "idle" });
+  // The ids "select all" read follow the write, so "all selected" stays true. One still on the way is the list as of
+  // just before this write.
+  if (patch.links.length || patch.removed.length)
+    for (const [idsQueryKey, ids] of client.getQueriesData<LinkIds>({ queryKey: idsRootKey })) {
+      if (!ids) continue;
+      const { matches } = matcher(idsQueryKey[1] as ListKey, patch.lenses ?? library.lenses);
+      const next = patchIds(ids.ids, matches, patch);
+      if (next !== ids.ids) client.setQueryData<LinkIds>(idsQueryKey, { ...ids, ids: [...next] });
+    }
 }
 
 /** Every row the cached lists hold, each once. */
