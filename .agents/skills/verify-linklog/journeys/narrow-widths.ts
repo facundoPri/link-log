@@ -18,7 +18,7 @@ function headerProblems() {
   if (row.scrollWidth > row.clientWidth + 1) problems.push(`the row scrolls: ${row.scrollWidth} > ${row.clientWidth}`);
   const boxes: { name: string; r: DOMRect }[] = [];
   for (const el of row.querySelectorAll<HTMLElement>("button, input, [role=checkbox]")) {
-    if (el.closest(".overflow-hidden")) continue; // filter chips
+    if (el.closest(".overflow-hidden:not(.group\\/app)")) continue; // filter chips (the app root is overflow-clip now, was overflow-hidden)
     const r = el.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
     const name = el.getAttribute("aria-label") ?? el.textContent?.trim() ?? el.tagName;
@@ -29,6 +29,8 @@ function headerProblems() {
   for (let i = 0; i < boxes.length; i++)
     for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i].r, b = boxes[j].r;
+      // The Clear button sits inside the search input on purpose.
+      if ([boxes[i].name, boxes[j].name].includes("Clear search") && [boxes[i].name, boxes[j].name].some((n) => /^Search (links|tabs)$/.test(n))) continue;
       if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) problems.push(`"${boxes[i].name}" overlaps "${boxes[j].name}"`);
     }
   // The heading: whole (name at least 6rem, count not clipped, right of the checkbox and left of the search) or hidden.
