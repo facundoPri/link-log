@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 type Callbacks = Record<string, (...args: never[]) => unknown>;
 
@@ -11,12 +11,11 @@ export function useStableCallbacks<T extends Callbacks>(impl: T): T {
   useLayoutEffect(() => {
     latest.current = impl;
   });
-  return useMemo(
+  const [stable] = useState(
     () =>
       Object.fromEntries(
         Object.keys(impl).map((key) => [key, (...args: never[]) => latest.current[key]!(...args)]),
       ) as T,
-    // The wrappers only read `latest`; they stay valid for the life of the component.
-    [],
   );
+  return stable;
 }
