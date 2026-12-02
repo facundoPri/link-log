@@ -86,6 +86,8 @@ const KILL_GRACE_MS = 5_000;
 /** A grant still unannounced this long after it was saved lost its message (the sender died); it is queued again. */
 const LOST_GRANT_MS = MIN;
 const SENDING_STALE_MS = MIN;
+/** An entry that failed this many resends is dropped (and logged): the recipient is not going to get it. */
+export const MAX_RESENDS = 20;
 
 export class SlotError extends Error {}
 /** The lock could not be taken, or was broken while held: nothing this command did was saved. */
@@ -307,6 +309,10 @@ function showHandoff(cmd: string, args: string[]) {
   const flag = (name: string) => args[args.indexOf(name) + 1] ?? "";
   console.log(`HANDOFF\nto: ${flag("--to")}\nsubject: ${flag("--subject")}\nbody: ${flag("--body")}`);
 }
+const asHandoff = (args: string[]) => {
+  const i = args.indexOf("--type");
+  return i < 0 || !args[args.indexOf("--to") + 1]?.startsWith("bot:") ? args : args.with(i + 1, "handoff");
+};
 function deliver(args: string[]) {
   const cmd = process.env.LINKLOG_SLOT_NOTIFY_CMD || "orca orchestration send";
   showHandoff(process.env.LINKLOG_SLOT_NOTIFY_CMD ?? "", args);
@@ -317,10 +323,10 @@ function deliver(args: string[]) {
  * Queue a message for a lease's owner; `transact` sends it once the lock is released. Messages go to bots only; a
  * person holding a slot is watching their terminal.
  */
-function notify(tx: Tx, s: Ledger, l: Lease, type: "handoff" | "escalation" | "status", subject: string, body: string) {
+function notify(tx: Tx, s: Ledger, l: Lease, subject: string, body: string, grant = false) {
   if (!l.owner.startsWith("bot:")) return;
   tx.actions.push(`notify ${l.owner}: ${subject}`);
-  if (!tx.dry) tx.messages.push({ leaseId: l.id, args: ["--to", l.owner, "--type", type, "--subject", subject, "--body", body], grant: type === "handoff" });
+  if (!tx.dry) tx.messages.push({ leaseId: l.id, args: ["--to", l.owner, "--type", "handoff", "--subject", subject, "--body", body], grant });
 }
 /** Deliver outside the lock (a send can take seconds), then record the outcome in a short second transaction. */
 function send(t: number, messages: Pending[]) {
@@ -380,7 +386,7 @@ function promote(tx: Tx, s: Ledger) {
   for (const kind of ["verify", "desktop"] as const) {
     for (let head = queue(s, kind)[0], index = freeIndex(s, kind); head && index !== null; head = queue(s, kind)[0], index = freeIndex(s, kind)) {
       grant(tx, head, index);
-      notify(tx, s, head, "handoff", ...grantMessage(head));
+      notify(tx, s, head, ...grantMessage(head), true);
     }
   }
 }
@@ -404,7 +410,7 @@ function maintain(tx: Tx, s: Ledger) {
       const key = `${l.owner} ${l.label}`;
       s.lapses[key] = (s.lapses[key] ?? 0) + 1;
       if (s.lapses[key] >= 2) s.attention.push(`the grant for ${l.label} (${l.owner}) lapsed twice`);
-      notify(tx, s, l, "escalation", `Slot expired: ${l.label}`, `${l.id} was not attached within 10 min and went to the next request. Request again if the run is still needed.`);
+      notify(tx, s, l, `Slot expired: ${l.label}`, `${l.id} was not attached within 10 min and went to the next request. Request again if the run is still needed.`);
       continue;
     }
     if (l.state !== "running" || releasing.has(l.id)) continue;
@@ -412,7 +418,7 @@ function maintain(tx: Tx, s: Ledger) {
     if (why) {
       end(tx, s, l, "reaped", { why });
       tx.reaped.push(l);
-      notify(tx, s, l, "escalation", `Slot reaped: ${l.label}`, `${l.id} was reaped: ${why}. Its processes were stopped and the slot went to the next request.`);
+      notify(tx, s, l, `Slot reaped: ${l.label}`, `${l.id} was reaped: ${why}. Its processes were stopped and the slot went to the next request.`);
       continue;
     }
     const granted = at(l.grantedAt);
@@ -420,11 +426,11 @@ function maintain(tx: Tx, s: Ledger) {
     if (t >= deadline && !l.escalatedAt) {
       l.escalatedAt = l.warnedAt = iso(t);
       record(tx, "deadline", l);
-      notify(tx, s, l, "escalation", `Slot deadline reached: ${l.label}`, `${l.id} reached its deadline; it is reaped in 5 min unless you run \`bun scripts/slots.ts extend ${l.id} --min <n> --why <text>\` or release it.`);
+      notify(tx, s, l, `Slot deadline reached: ${l.label}`, `${l.id} reached its deadline; it is reaped in 5 min unless you run \`bun scripts/slots.ts extend ${l.id} --min <n> --why <text>\` or release it.`);
     } else if (t >= granted + 0.8 * (deadline - granted) && !l.warnedAt) {
       l.warnedAt = iso(t);
       record(tx, "warned", l);
-      notify(tx, s, l, "status", `Slot deadline near: ${l.label}`, `${l.id} reaches its deadline in ${minutes(deadline - t)} min. Extend it or release it when the run ends.`);
+      notify(tx, s, l, `Slot deadline near: ${l.label}`, `${l.id} reaches its deadline in ${minutes(deadline - t)} min. Extend it or release it when the run ends.`);
     }
   }
   promote(tx, s);
@@ -657,7 +663,13 @@ export function touch(id: string) {
  */
 function resend(t: number) {
   const claimed = withLedger((s) => {
-    s.outbox = s.outbox.filter((m) => !m.grant || active(s, m.leaseId)?.state === "granted");
+    s.outbox = s.outbox.filter((m) => {
+      const state = active(s, m.leaseId)?.state;
+      const why = m.grant && state !== "granted" ? "grant_moot" : !state ? "lease_ended" : m.resends >= MAX_RESENDS ? "resend_cap" : null;
+      if (why) logLine(t, "notify_dropped", { id: m.leaseId, to: m.args[1], subject: m.args[5], resends: m.resends, why });
+      return !why;
+    });
+    for (const m of s.outbox) m.args = asHandoff(m.args); // entries queued before notices became handoffs
     const free = s.outbox.filter((m) => !m.sendingSince || Date.now() - m.sendingSince > SENDING_STALE_MS);
     for (const m of free) m.sendingSince = Date.now();
     return free.map((m) => ({ ...m }));

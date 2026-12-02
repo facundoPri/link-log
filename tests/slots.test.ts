@@ -204,8 +204,8 @@ describe("expiry and reaping", () => {
     expect(lease(a.id)).toBeUndefined();
     expect(lease(c.id)?.state).toBe("granted");
     const sent = notifications();
-    expect(sent.find((n) => flag(n, "--to") === "bot:QA")).toEqual(expect.arrayContaining(["--type", "escalation"]));
-    expect(sent.filter((n) => flag(n, "--type") === "handoff").map((n) => flag(n, "--to"))).toEqual(["bot:Eng"]);
+    expect(sent.find((n) => flag(n, "--to") === "bot:QA")).toEqual(expect.arrayContaining(["--type", "handoff"]));
+    expect(sent.filter((n) => flag(n, "--subject")?.startsWith("Slot granted") && flag(n, "--to") === "bot:Eng")).not.toHaveLength(0);
     expect(log().find((e) => e.id === a.id && e.event === "expired")).toBeDefined();
   });
 
@@ -363,6 +363,64 @@ describe("resending", () => {
     run(["sweep"], { now: T0 + MIN });
     expect(handoffs()).toHaveLength(0);
     expect(state().outbox).toHaveLength(0);
+  });
+});
+
+describe("notices to bots", () => {
+  const entry = (leaseId: string, subject: string, resends = 0, type = "escalation") => ({ id: `e-${leaseId}-${subject}`, leaseId, grant: false, resends, args: ["--to", "bot:QA", "--type", type, "--subject", subject, "--body", "b"] });
+
+  test("every notice to a bot goes out as a handoff", () => {
+    const a = request("bot:QA", "LL-1", { maxMin: 30 });
+    run(["attach", a.id]); // no live pid: a coordinator's lease
+    for (const m of [8, 16, 24]) run(["touch", a.id], { now: T0 + m * MIN });
+    run(["sweep"], { now: T0 + 25 * MIN }); // near the deadline
+    run(["touch", a.id], { now: T0 + 29 * MIN });
+    run(["sweep"], { now: T0 + 31 * MIN }); // deadline reached
+    run(["sweep"], { now: T0 + 50 * MIN }); // reaped
+    const sent = notifications().map((n) => [flag(n, "--subject"), flag(n, "--type")]);
+    expect(sent.map(([s]) => s)).toEqual(expect.arrayContaining([expect.stringContaining("deadline near"), expect.stringContaining("deadline reached"), expect.stringContaining("reaped")]));
+    for (const [, type] of sent) expect(type).toBe("handoff");
+  });
+
+  test("an unclaimed grant that expires tells a bot with a handoff", () => {
+    request("bot:QA", "LL-1");
+    run(["sweep"], { now: T0 + 11 * MIN });
+    const expired = notifications().filter((n) => flag(n, "--subject")?.startsWith("Slot expired"));
+    expect(expired.map((n) => flag(n, "--type"))).toEqual(["handoff"]);
+  });
+
+  test("an outbox entry whose lease ended is dropped and logged, not resent", () => {
+    request("bot:Eng", "LL-0");
+    const s = state();
+    s.outbox = [entry("s-gone", "Slot deadline reached: x")];
+    writeState(s);
+    run(["sweep"], { now: T0 + MIN });
+    expect(notifications()).toHaveLength(0);
+    expect(state().outbox).toHaveLength(0);
+    expect(log().filter((e) => e.event === "notify_dropped")).toMatchObject([{ id: "s-gone", why: "lease_ended" }]);
+  });
+
+  test("an entry for a live lease is resent as a handoff even if it was queued as an escalation", () => {
+    const a = request("bot:QA", "LL-1");
+    run(["attach", a.id]);
+    const s = state();
+    s.outbox = [entry(a.id, "Slot deadline near: x", 3, "status")];
+    writeState(s);
+    run(["sweep"], { now: T0 + MIN });
+    expect(notifications().map((n) => flag(n, "--type"))).toEqual(["handoff"]);
+    expect(state().outbox).toHaveLength(0);
+  });
+
+  test("an entry that failed 20 resends is dropped and logged", () => {
+    const a = request("bot:QA", "LL-1");
+    run(["attach", a.id]);
+    const s = state();
+    s.outbox = [entry(a.id, "Slot deadline near: x", 20), entry(a.id, "Slot deadline reached: x", 19)];
+    writeState(s);
+    run(["sweep"], { now: T0 + MIN, extra: { SLOT_NOTIFY_EXIT: "1" } });
+    expect(notifications()).toHaveLength(1); // only the 19-resend one was tried
+    expect(state().outbox).toMatchObject([{ resends: 20 }]);
+    expect(log().filter((e) => e.event === "notify_dropped")).toMatchObject([{ id: a.id, why: "resend_cap", resends: 20 }]);
   });
 });
 
