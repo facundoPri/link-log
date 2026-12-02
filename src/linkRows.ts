@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiRead } from "./api";
 import type { Link, LibraryPatch } from "./types";
@@ -72,15 +72,25 @@ export function useRowsOf(ids: readonly string[], loaded: ReadonlyMap<string, Li
   const missing = ids.filter((id) => !loaded.has(id) && !rows.has(id));
   const missingKey = missing.join();
   const [failed, setFailed] = useState(false);
+  // Ids being read: each answer shrinks `missing`, and must not start the rest again.
+  const reading = useRef(new Set<string>());
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
+    const todo = missing.filter((id) => !reading.current.has(id));
+    if (!todo.length) return;
     setFailed(false);
-    if (!missing.length) return;
-    const controller = new AbortController();
-    loadRows(client, missing, controller.signal, hydrate).then(
-      (gone) => gone.length && onGone(gone),
-      () => !controller.signal.aborted && setFailed(true),
-    );
-    return () => controller.abort();
+    for (const id of todo) reading.current.add(id);
+    controller.current ??= new AbortController();
+    const signal = controller.current.signal;
+    loadRows(client, todo, signal, hydrate)
+      .then(
+        (gone) => gone.length && onGone(gone),
+        () => !signal.aborted && setFailed(true),
+      )
+      .finally(() => {
+        for (const id of todo) reading.current.delete(id);
+      });
     // `missing` is read through its key: the same ids are one read.
   }, [missingKey]);
   const links = ids.flatMap((id) => loaded.get(id) ?? rows.get(id) ?? []);
