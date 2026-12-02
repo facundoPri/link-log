@@ -67,7 +67,7 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, note }) =
   await page.waitForTimeout(1500);
   page.off("request", countGets);
   await note("library-gets-after-delete", { count: gets.length });
-  await check("The list updated from the returned library, with no GET /api/library", () => gets.length === 0);
+  await check("The list updated from the reply, with no GET /api/library", () => gets.length === 0);
   await snap("03-after-delete");
 
   await step("Desktop: a link with a running job is deleted and its job cancelled");

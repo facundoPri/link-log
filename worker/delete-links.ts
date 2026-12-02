@@ -32,9 +32,9 @@ export async function deleteLinks(env: Env, userId: string, ids: string[]) {
   }
   const now = new Date().toISOString();
   const cancelled = `job_id IN (SELECT id FROM jobs WHERE ${owned} AND step='Cancelled' AND completed_at=?)`;
-  const [cancel, , , , removed] = await env.DB.batch<{ id: string }>([
+  const [cancel, , , , removed] = await env.DB.batch<{ id: string; batch_id: string }>([
     env.DB.prepare(
-      `UPDATE jobs SET status='failed',step='Cancelled',error=CASE WHEN jev_call IS NOT NULL THEN ? ELSE ? END,reason=NULL,attempt_started_at=NULL,completed_at=? WHERE ${owned} AND status IN ('queued','running','waiting')`,
+      `UPDATE jobs SET status='failed',step='Cancelled',error=CASE WHEN jev_call IS NOT NULL THEN ? ELSE ? END,reason=NULL,attempt_started_at=NULL,completed_at=? WHERE ${owned} AND status IN ('queued','running','waiting') RETURNING batch_id`,
     ).bind(LINK_DELETED_AFTER_JEV, LINK_DELETED, now, userId, wanted),
     // A provider call cut short may still be billed; Usage records it like a cancel does.
     env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE status='started' AND ${cancelled}`).bind(userId, wanted, now),
@@ -44,7 +44,8 @@ export async function deleteLinks(env: Env, userId: string, ids: string[]) {
   ]);
   const deleted = removed!.results.map((r) => r.id);
   if (cancel!.meta.changes) console.log(JSON.stringify({ event: "link_delete_cancelled_jobs", links: deleted.length, jobs: cancel!.meta.changes }));
-  return { deleted, cancelled: cancel!.meta.changes };
+  // The batches whose jobs were cancelled: their counters moved, so a write's answer lists them.
+  return { deleted, cancelled: cancel!.meta.changes, batches: [...new Set(cancel!.results.map((r) => r.batch_id))] };
 }
 
 /**

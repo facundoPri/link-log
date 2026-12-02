@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { BROWSER_LIMITS, type PinnedGroup } from "@linklog/browser-protocol";
 import { catalog, color, createEvaluation, evaluationStatus, idOk, saveUrls } from "../browser";
-import { json, library, text } from "../store";
+import { json, libraryReply, text } from "../store";
 import { youtubeTranscript } from "../browser-transcript";
 import { badRequest, HttpError, ownerOf, type AppEnv } from "../http/context";
 
@@ -111,6 +111,6 @@ export const browserRoutes = new Hono<AppEnv>()
   })
   .post("/browser/save", async (c) => {
     const env = c.env, userId = ownerOf(c);
-    const results = await saveUrls(env, userId, c.get("body"));
-    return json({ results, ...(await library(env, userId)) });
+    const { results, batches } = await saveUrls(env, userId, c.get("body"));
+    return libraryReply(c, { links: results.flatMap((r) => (r.id ? [r.id] : [])), batches }, { results });
   });

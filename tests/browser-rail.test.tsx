@@ -85,6 +85,7 @@ describe("SidebarRail in Browser mode", () => {
       <TooltipProvider>
         <SidebarRail
           library={library}
+          counts={undefined}
           view={view}
           tagIds={[]}
           activeBatch={null}

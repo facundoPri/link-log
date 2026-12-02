@@ -321,7 +321,7 @@ function faviconOf(v: unknown): string | null {
  * dedupe and the normal server pipeline (metadata, content extraction, autotag). Only
  * URLs are sent; nothing read locally becomes library content.
  */
-export async function saveUrls(env: Env, userId: string, body: Obj): Promise<SaveResult[]> {
+export async function saveUrls(env: Env, userId: string, body: Obj): Promise<{ results: SaveResult[]; batches: string[] }> {
   if (
     !Array.isArray(body.urls) ||
     !body.urls.length ||
@@ -331,11 +331,14 @@ export async function saveUrls(env: Env, userId: string, body: Obj): Promise<Sav
     throw badRequest(`Save between 1 and ${BROWSER_LIMITS.maxSaveItems} tabs at a time.`);
   // One extraction batch per request, like an import; quotas admitted before anything is saved.
   const results = await addLinks(env, userId, body.urls as string[]);
-  return results.map((r) =>
-    "error" in r
-      ? { url: r.input, status: "rejected", error: r.error }
-      : { url: r.input, status: r.created ? "created" : "duplicate", id: r.id },
-  );
+  return {
+    results: results.map((r): SaveResult =>
+      "error" in r
+        ? { url: r.input, status: "rejected", error: r.error }
+        : { url: r.input, status: r.created ? "created" : "duplicate", id: r.id },
+    ),
+    batches: [...new Set(results.flatMap((r) => ("batchId" in r && r.batchId ? [r.batchId] : [])))],
+  };
 }
 
 /** Idempotent retention sweep; safe to run from cron or recovery. */

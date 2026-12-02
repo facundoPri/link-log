@@ -1,7 +1,7 @@
 import type { JobConfig, Pool } from "./handlers";
 import { BATCH_KINDS, parseBatchKind, runsInJevQueue, sendJobs, type BatchKind } from "./job-routing";
 import { badRequest } from "./http/context";
-import { capabilities, parseLensDefinition } from "./store";
+import { batchesTouching, capabilities, parseLensDefinition } from "./store";
 import { jevUnavailable } from "../src/attention";
 import { restoredContentStateSql } from "./content-state";
 import type { Lens, Tag } from "../src/types";
@@ -141,7 +141,8 @@ export async function cancelJob(env: Env, userId: string, id: string) {
     const dependents = extract ? results[1]!.meta.changes : 0;
     console.log(JSON.stringify({ event: "job_cancelled", job_id: id, batch_id: job.batch_id, kind: job.kind, from: job.status, dependents }));
     if (job.link_id && results.at(-1)!.meta.changes) await startNext(env, [job.link_id]);
-    return { from: job.status, dependents };
+    // Its link and the batches the cancel moved, for the answer that reports them (see libraryReply).
+    return { from: job.status, dependents, linkId: job.link_id, batches: [...new Set([job.batch_id, ...(job.link_id ? await batchesTouching(env.DB, [job.link_id], now) : [])])] };
   }
   throw badRequest("The job changed meanwhile. Try again.");
 }

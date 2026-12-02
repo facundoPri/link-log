@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { contentKeyBelongs, contentPrefix, getOwnedLink, json, library, text } from "../store";
+import { contentKeyBelongs, contentPrefix, getOwnedLink, json, library, libraryReply, text } from "../store";
+import { libraryCounts } from "../counts";
 import { enqueue, linkIdle } from "../jobs";
 import { settleAttention } from "../attention";
 import { canUsePreview, readPreview, storePreview, usePreviewStatement, dropUnusedPreview } from "../preview-content";
@@ -11,6 +12,7 @@ import { assertNoActiveJob, enrich, setTags, tagLinks, tagNames, urlInput } from
 /** Library, links and their content. Every handler runs behind requireSession. */
 export const linkRoutes = new Hono<AppEnv>()
   .get("/library", async (c) => json(await library(c.env, ownerOf(c))))
+  .get("/counts", async (c) => json(await libraryCounts(c.env, ownerOf(c))))
   .post("/import", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
     if (
@@ -29,7 +31,8 @@ export const linkRoutes = new Hono<AppEnv>()
     const statements = tagLinks(env.DB, userId, ids, names);
     if (statements.length) await env.DB.batch(statements);
     const imported = results.filter((r) => "created" in r && r.created).length;
-    return json({ ...(await library(env, userId)), imported, duplicates: urls.length - imported });
+    const batches = results.flatMap((r) => ("batchId" in r && r.batchId ? [r.batchId] : []));
+    return libraryReply(c, { links: ids, tags: names.length > 0, batches }, { imported, duplicates: urls.length - imported });
   })
   .post("/links", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
@@ -40,7 +43,7 @@ export const linkRoutes = new Hono<AppEnv>()
     const { id, created } = result;
     const statements = setTags(env.DB, userId, id, names, false);
     if (statements.length) await env.DB.batch(statements);
-    return json({ id, duplicate: !created, ...(await library(env, userId)) }, created ? 201 : 200);
+    return libraryReply(c, { links: [id], tags: names.length > 0, batches: result.batchId ? [result.batchId] : [] }, { id, duplicate: !created }, created ? 201 : 200);
   })
   .post("/links/delete", async (c) => {
     const env = c.env, userId = ownerOf(c), ids = c.get("body").ids;
@@ -48,7 +51,7 @@ export const linkRoutes = new Hono<AppEnv>()
       throw badRequest("Select between 1 and 100 links to delete.");
     const result = await deleteLinks(env, userId, ids as string[]);
     c.executionCtx.waitUntil(deleteLinkContent(env, userId, result.deleted));
-    return json({ ...(await library(env, userId)), ...result });
+    return libraryReply(c, { links: result.deleted, batches: result.batches }, { deleted: result.deleted, cancelled: result.cancelled });
   })
   .post("/links/:id/transcript", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
@@ -63,7 +66,7 @@ export const linkRoutes = new Hono<AppEnv>()
     if (!details.transcript?.tracks || (language !== "auto" && !details.transcript.tracks.some((track) => track.languageCode === language)))
       throw badRequest("That subtitle track is not available for this video.");
     const { id: batchId } = await enqueue(env, userId, [link.id], "extract", undefined, { track: language });
-    return json({ ...(await library(env, userId)), batchId });
+    return libraryReply(c, { links: [link.id], batches: [batchId] }, { batchId });
   })
   .put("/links/:id/related-links", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
@@ -77,7 +80,7 @@ export const linkRoutes = new Hono<AppEnv>()
         .bind(link.id, url, new Date().toISOString()).run();
     else
       await env.DB.prepare("DELETE FROM hidden_related_links WHERE link_id=? AND url=?").bind(link.id, url).run();
-    return json(await library(env, userId));
+    return libraryReply(c, { links: [link.id] });
   })
   .get("/links/:id/content", async (c) => {
     const env = c.env, userId = ownerOf(c);
@@ -102,7 +105,7 @@ export const linkRoutes = new Hono<AppEnv>()
     await env.DB.prepare("UPDATE links SET content_key=?,content_version=content_version+1,content_source='manual',content_state=CASE WHEN content_state='partial' AND content_source IS NOT 'preview' THEN 'partial' ELSE 'ready' END,content_error=NULL,content_reason=NULL,content_updated_at=? WHERE id=? AND user_id=?")
       .bind(key, new Date().toISOString(), link.id, userId).run();
     await settleAttention(env.DB, link.id, { content: "ok" });
-    return json(await library(env, userId));
+    return libraryReply(c, { links: [link.id] });
   })
   .delete("/links/:id/lenses/:lensId", async (c) => {
     const env = c.env, userId = ownerOf(c);
@@ -110,7 +113,7 @@ export const linkRoutes = new Hono<AppEnv>()
     if (!link) throw notFound();
     await env.DB.prepare("DELETE FROM lens_results WHERE link_id=? AND lens_id IN (SELECT id FROM lenses WHERE id=? AND user_id=?)")
       .bind(link.id, c.req.param("lensId"), userId).run();
-    return json(await library(env, userId));
+    return libraryReply(c, { links: [link.id] });
   })
   .post("/links/:id/retry", async (c) => {
     const env = c.env, userId = ownerOf(c);
@@ -120,13 +123,13 @@ export const linkRoutes = new Hono<AppEnv>()
     const { id: batchId } = c.get("body").step === "content"
       ? await enqueue(env, userId, [link.id], "extract", undefined, { step: "content" })
       : await enqueue(env, userId, [link.id], "preview");
-    return json({ ...(await library(env, userId)), batchId });
+    return libraryReply(c, { links: [link.id], batches: [batchId] }, { batchId });
   })
   .post("/links/:id/dismiss", async (c) => {
     const userId = ownerOf(c), id = c.req.param("id");
     if (!await getOwnedLink(c.env.DB, userId, id)) throw notFound();
     await c.env.DB.prepare("UPDATE links SET attention_kind=NULL,attention_reason=NULL,attention_at=NULL WHERE id=? AND user_id=?").bind(id, userId).run();
-    return json(await library(c.env, userId));
+    return libraryReply(c, { links: [id] });
   })
   .post("/links/:id/use-preview", async (c) => {
     const env = c.env, userId = ownerOf(c), id = c.req.param("id");
@@ -142,20 +145,21 @@ export const linkRoutes = new Hono<AppEnv>()
       const used = await usePreviewStatement(env.DB, id, key, link, `content_state='failed' AND ${linkIdle}`, id).run();
       if (!used.meta.changes) throw badRequest("The link changed meanwhile. Try again.");
     } finally { await dropUnusedPreview(env, id, key); }
-    return json(await library(env, userId));
+    return libraryReply(c, { links: [id] });
   })
   .patch("/links/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);
     const link = await getOwnedLink(env.DB, userId, c.req.param("id"));
     if (!link) throw notFound();
     await assertNoActiveJob(env.DB, link.id);
-    await env.DB.batch(setTags(env.DB, userId, link.id, tagNames(c.get("body").tags), true));
-    return json(await library(env, userId));
+    const names = tagNames(c.get("body").tags);
+    await env.DB.batch(setTags(env.DB, userId, link.id, names, true));
+    return libraryReply(c, { links: [link.id], tags: names.length > 0 });
   })
   .delete("/links/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);
-    const { deleted, cancelled } = await deleteLinks(env, userId, [c.req.param("id")]);
+    const { deleted, cancelled, batches } = await deleteLinks(env, userId, [c.req.param("id")]);
     if (!deleted.length) throw notFound();
     c.executionCtx.waitUntil(deleteLinkContent(env, userId, deleted));
-    return json({ ...(await library(env, userId)), cancelled });
+    return libraryReply(c, { links: deleted, batches }, { cancelled });
   });
