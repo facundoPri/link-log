@@ -117,6 +117,25 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     await page.reload();
     await settle(page);
     const rows = page.getByText(/QA article panel-overflow-.*\/row\d+/);
+    /**
+     * The nth of this journey's rows in list order (newest saved first, as the UI sorts). The list draws only the rows
+     * near the viewport (FAC-599), so it scrolls from the top until that row is drawn.
+     */
+    const nthRow = async (n: number) => {
+      const when = (l: any) => l.last_saved_at ?? l.created_at;
+      const mine = (await api.library()).links.filter((l: any) => urls.includes(l.original_url ?? l.url)).sort((a: any, b: any) => when(b).localeCompare(when(a)));
+      const row = page.getByText(mine[n].title, { exact: true });
+      await page.evaluate(() => document.querySelector("main [role=list]")!.parentElement!.scrollTo({ top: 0 }));
+      // Each step waits for the list to draw the rows it scrolled to, so no row is skipped.
+      for (let i = 0; i < 40 && !(await row.count()); i++) {
+        await page.evaluate(() => {
+          const s = document.querySelector("main [role=list]")!.parentElement!;
+          s.scrollTop += s.clientHeight / 2;
+        });
+        await page.waitForTimeout(100);
+      }
+      return row;
+    };
     await rows.first().click();
     await sample();
     for (let i = 0; i < 12; i++) {
@@ -155,7 +174,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
       for (const n of [8, 15]) {
         await page.keyboard.press("Escape");
         await settle(page);
-        await rows.nth(n).click();
+        await (await nthRow(n)).click();
       }
     await page.waitForTimeout(500);
     const pos = await scrolled();

@@ -153,7 +153,8 @@ export function BrowserView({
   const pickMany = (ids: string[], checked: boolean) =>
     setPicked((cur) => (checked ? [...new Set([...cur, ...ids])] : cur.filter((id) => !ids.includes(id))));
   const selectAllVisible = () => pickMany(visible.map((t) => t.tabInstanceId), true);
-  const paint = usePaintSelection({ picked, setPicked, count: pickedTabs.length, noun: "tab" });
+  const visibleIds = useMemo(() => visible.map((t) => t.tabInstanceId), [visible]);
+  const paint = usePaintSelection({ picked, setPicked, count: pickedTabs.length, noun: "tab", order: visibleIds });
 
   // The same surfaces as Library, reading the tab registry.
   const tabStates = actionStates(TAB_ACTIONS, pickedTabs, {
