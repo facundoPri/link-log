@@ -9,7 +9,7 @@
 // be driven is reported as `not run`, never as a pass.
 import type { Journey } from "../scripts/journey";
 // By path, like infinite-scroll: CI's Browser journeys job selects journeys by the package name, and this one (restored by
-// QA for #112) fails on main too ("list≠library": it compares the list with the whole library), so it is run by hand.
+// QA for #112) is a QA journey for a seeded instance, so it is not run in CI: run it by hand with a verify lease.
 import { PROTOCOL_VERSION, lensBucket, lensSelectedKeys } from "../../../../packages/browser-protocol/src/index";
 import { connectExtension, installExtensionBridge } from "../scripts/helpers";
 
