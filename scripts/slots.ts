@@ -60,7 +60,7 @@ export type Lease = {
 /** A notification for a lease's owner. `grant` marks the handoff whose delivery sets the lease's `notifiedAt`. */
 type Pending = { leaseId: string; args: string[]; grant: boolean };
 /** `sendingSince` (real time) marks an entry a sweep has taken to send; after SENDING_STALE_MS its sender is presumed dead. */
-type Message = Pending & { id: string; resends: number; sendingSince?: number; lastError?: string };
+type Message = Pending & { id: string; resends: number; sendingSince?: number; lastError?: string; queuedAt?: number };
 type Ledger = {
   version: 1;
   capacity: number;
@@ -89,6 +89,9 @@ const LOST_GRANT_MS = MIN;
 const SENDING_STALE_MS = MIN;
 /** An entry that failed this many resends is dropped (and logged): the recipient is not going to get it. */
 export const MAX_RESENDS = 20;
+/** "Slot expired" and "Slot reaped" are born when their lease ends, so they outlive it; they go stale after this long. */
+export const END_NOTICE_TTL = 2 * 60 * MIN;
+const isEndNotice = (m: Pending) => /^Slot (expired|reaped)/.test(m.args[m.args.indexOf("--subject") + 1] ?? "");
 
 export class SlotError extends Error {}
 /** The lock could not be taken, or was broken while held: nothing this command did was saved. */
@@ -354,7 +357,7 @@ function recordDeliveries(t: number, results: { m: Pending; d: Delivery }[]) {
         if (l) l.notifiedAt = iso(t);
         continue;
       }
-      s.outbox.push({ ...m, id: Math.random().toString(16).slice(2), resends: 0, lastError: d.error });
+      s.outbox.push({ ...m, id: Math.random().toString(16).slice(2), resends: 0, lastError: d.error, queuedAt: t });
       logLine(t, "notify_failed", { id: m.leaseId, to: m.args[1], subject: m.args[5], error: d.error });
     }
   });
@@ -672,7 +675,8 @@ function resend(t: number) {
   const claimed = withLedger((s) => {
     s.outbox = s.outbox.filter((m) => {
       const state = active(s, m.leaseId)?.state;
-      const why = m.grant && state !== "granted" ? "grant_moot" : !state ? "lease_ended" : m.resends >= MAX_RESENDS ? "resend_cap" : null;
+      m.queuedAt ??= t; // an entry queued before it was recorded starts its clock now
+      const why = m.grant && state !== "granted" ? "grant_moot" : !state && !isEndNotice(m) ? "lease_ended" : isEndNotice(m) && t - m.queuedAt > END_NOTICE_TTL ? "stale" : m.resends >= MAX_RESENDS ? "resend_cap" : null;
       if (why) logLine(t, "notify_dropped", { id: m.leaseId, to: m.args[1], subject: m.args[5], resends: m.resends, why });
       return !why;
     });

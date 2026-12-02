@@ -401,6 +401,29 @@ describe("notices to bots", () => {
     expect(log().filter((e) => e.event === "notify_dropped")).toMatchObject([{ id: "s-gone", why: "lease_ended" }]);
   });
 
+  test("expired and reaped notices outlive their ended lease and stay in the outbox until acked", () => {
+    request("bot:Eng", "LL-0");
+    const s = state();
+    s.outbox = [entry("s-gone", "Slot expired: x"), entry("s-gone2", "Slot reaped: y")].map((e) => ({ ...e, queuedAt: T0 }));
+    writeState(s);
+    run(["sweep"], { now: T0 + MIN, extra: { SLOT_NOTIFY_EXIT: "1", SLOT_NOTIFY_STDERR: "error: no_active_sender_terminal: x" } });
+    expect(state().outbox).toHaveLength(2);
+    expect(log().filter((e) => e.event === "notify_dropped")).toHaveLength(0);
+    run(["sweep"], { now: T0 + 2 * MIN }); // a session delivers them
+    expect(notifications().filter((n) => /^Slot (expired|reaped): [xy]$/.test(flag(n, "--subject") ?? "")).slice(-2).map((n) => flag(n, "--type"))).toEqual(["handoff", "handoff"]); // after the two failed tries
+    expect(state().outbox).toHaveLength(0);
+  });
+
+  test("an expired or reaped notice older than 2 hours is dropped as stale", () => {
+    request("bot:Eng", "LL-0");
+    const s = state();
+    s.outbox = [{ ...entry("s-gone", "Slot expired: x"), queuedAt: T0 }, { ...entry("s-gone2", "Slot reaped: y"), queuedAt: T0 + 30 * MIN }];
+    writeState(s);
+    run(["sweep"], { now: T0 + 121 * MIN, extra: { SLOT_NOTIFY_EXIT: "1" } });
+    expect(log().filter((e) => e.event === "notify_dropped" && e.id.startsWith("s-gone"))).toMatchObject([{ id: "s-gone", why: "stale" }]);
+    expect((state().outbox as { leaseId: string }[]).filter((m) => m.leaseId.startsWith("s-gone"))).toMatchObject([{ leaseId: "s-gone2" }]);
+  });
+
   test("an entry for a live lease is resent as a handoff even if it was queued as an escalation", () => {
     const a = request("bot:QA", "LL-1");
     run(["attach", a.id]);

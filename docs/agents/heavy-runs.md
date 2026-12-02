@@ -49,7 +49,7 @@ A person at the terminal has no coordinator.
 - `bun scripts/slots.ts exec --kind verify|test-browser --wait -- <cmd>` queues behind the holders and runs when a slot frees (`bun run test:browser` is already `exec --kind test-browser`; add `--wait` by running `exec` directly). Without `--wait` it exits 75 when none is free. It stops the command's process group and releases when the command exits.
 - `LINKLOG_SLOT=force` takes an extra slot beyond the two, with its own port block. It is recorded as `FORCED` in `status`, and `sweep --attention` flags it after 30 minutes. Agents never use it.
 - When `release` or `request` is run by hand and the notifier is not orca (`LINKLOG_SLOT_NOTIFY_CMD` set to another command, or unset where `orca` is not on `PATH`), the handoff it would send is printed instead: `to`, `subject`, `body`. Pass it on yourself.
-- `status` shows holders, queue, age, time left and live pids. `sweep` reaps dead leases, promotes the queue and re-sends failed messages (it drops one whose lease ended, or that failed 20 resends, and logs `notify_dropped`); an Orca automation runs `sweep --attention` every few minutes.
+- `status` shows holders, queue, age, time left and live pids. `sweep` reaps dead leases, promotes the queue and re-sends failed messages (it drops a "deadline" notice whose lease ended, an expired or reaped notice older than 2 h, or an entry that failed 20 resends, and logs `notify_dropped`); an Orca automation runs `sweep --attention` every few minutes.
 
 ## Headed browsers
 
