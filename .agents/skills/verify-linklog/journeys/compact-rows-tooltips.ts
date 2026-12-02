@@ -31,6 +31,30 @@ export default (async ({ page, api, step, check, shot, note }) => {
   await page.waitForSelector("[data-pick-id]");
   await waitStable();
 
+  // The list draws only the rows near the viewport and reads 50 a page (FAC-599): scroll from the top until the row is
+  // drawn, letting a page arrive at the end of the loaded rows, then bring it on screen.
+  const drawRow = async (id: string) => {
+    await page.evaluate(async (id) => {
+      const list = document.querySelector<HTMLElement>("main [role=list]")!;
+      const scroller = list.parentElement!;
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      scroller.scrollTop = 0;
+      for (let i = 0; i < 2000 && !list.querySelector(`[data-pick-id="${id}"]`); i++) {
+        if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) {
+          const height = scroller.scrollHeight;
+          for (let w = 0; w < 50 && scroller.scrollHeight === height; w++) await sleep(100);
+          if (scroller.scrollHeight === height) break;
+        }
+        scroller.scrollTop += scroller.clientHeight * 0.6;
+        await sleep(60);
+      }
+      list.querySelector(`[data-pick-id="${id}"]`)?.scrollIntoView({ block: "center" });
+      await sleep(150);
+    }, id);
+    const row = page.locator(`[data-pick-id="${id}"]`);
+    if (!(await row.count())) throw new Error(`row ${id} is not in this view`);
+    return row;
+  };
   // Radix marks an open tooltip's trigger with aria-describedby, which names the tooltip: read that one, never "the first".
   const tooltipOf = async (t: Locator) => {
     if (!(await t.hover({ timeout: 2500 }).then(() => true, () => false))) return "(not hoverable)";
@@ -45,8 +69,7 @@ export default (async ({ page, api, step, check, shot, note }) => {
     return norm(text);
   };
   const tipsOf = async (id: string) => {
-    const row = page.locator(`[data-pick-id="${id}"]`);
-    await row.scrollIntoViewIfNeeded();
+    const row = await drawRow(id);
     const triggers = row.locator("[data-slot=tooltip-trigger]");
     const found: [string, string][] = [];
     for (let i = 0; i < (await triggers.count()); i++) {
@@ -83,8 +106,7 @@ export default (async ({ page, api, step, check, shot, note }) => {
   await view(/^All links/);
   {
     const l = autoRows[autoRows.length - 1]!;
-    const row = page.locator(`[data-pick-id="${l.id}"]`);
-    await row.scrollIntoViewIfNeeded();
+    const row = await drawRow(l.id);
     const chip = row.locator("span[role=button][data-slot=tooltip-trigger]", { hasText: l.tags.find((t: any) => t.origin === "auto").name }).first();
     await chip.hover();
     await page.locator("[role=tooltip]").first().waitFor();
