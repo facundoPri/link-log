@@ -31,6 +31,33 @@ export default (async ({ page, api, step, check, shot, note }) => {
   await page.waitForSelector("[data-pick-id]");
   await waitStable();
 
+  // Every row of the current list, in order: the list draws only the rows near the viewport and reads 50 a page
+  // (FAC-599), so scroll it from the top to the end, letting each page arrive, and collect the rows drawn on the way.
+  const listedIds = () =>
+    page.evaluate(async () => {
+      const list = document.querySelector<HTMLElement>("main [role=list]")!;
+      const scroller = list.parentElement!;
+      const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+      const seen: string[] = [];
+      const grab = () => {
+        for (const el of list.querySelectorAll<HTMLElement>("[data-pick-id]")) if (!seen.includes(el.dataset.pickId!)) seen.push(el.dataset.pickId!);
+      };
+      scroller.scrollTop = 0;
+      await sleep(100);
+      for (let i = 0; i < 5000; i++) {
+        grab();
+        if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) {
+          const height = scroller.scrollHeight;
+          for (let w = 0; w < 50 && scroller.scrollHeight === height; w++) await sleep(100);
+          if (scroller.scrollHeight === height) break;
+        }
+        scroller.scrollTop += scroller.clientHeight * 0.6;
+        await sleep(40);
+      }
+      grab();
+      scroller.scrollTop = 0;
+      return seen;
+    });
   // The list draws only the rows near the viewport and reads 50 a page (FAC-599): scroll from the top until the row is
   // drawn, letting a page arrive at the end of the loaded rows, then bring it on screen.
   const drawRow = async (id: string) => {
@@ -127,19 +154,19 @@ export default (async ({ page, api, step, check, shot, note }) => {
   const scored: Record<string, string[]> = {};
   for (const lens of lenses.filter((l: any) => l.type === "score")) {
     await view(new RegExp(`^${lens.name}`));
-    scored[`${lens.name} › any`] = await ids();
+    scored[`${lens.name} › any`] = await listedIds();
     for (const level of lens.levels as { label: string }[]) {
       await page.getByRole("button", { name: /^Min level:/ }).click();
       await page.getByRole("menuitem", { name: `Min level: ≥ ${level.label}` }).click();
       await waitStable();
-      scored[`${lens.name} › ≥ ${level.label}`] = await ids();
+      scored[`${lens.name} › ≥ ${level.label}`] = await listedIds();
     }
     await page.getByRole("button", { name: /^Min level:/ }).click();
     await page.getByRole("menuitem", { name: "Min level: Any" }).click();
     await page.getByRole("button", { name: /^(Newest|Score)$/ }).click();
     await page.getByRole("menuitem", { name: "Score" }).click();
     await waitStable();
-    scored[`${lens.name} › sorted by score`] = await ids();
+    scored[`${lens.name} › sorted by score`] = await listedIds();
     await page.getByRole("button", { name: /^(Newest|Score)$/ }).click();
     await page.getByRole("menuitem", { name: "Newest" }).click();
     await waitStable();
@@ -148,8 +175,9 @@ export default (async ({ page, api, step, check, shot, note }) => {
   await check("Min level keeps the links whose score reaches it, as the API data says", () =>
     lenses.filter((l: any) => l.type === "score").every((lens: any) =>
       (lens.levels as { label: string }[]).every((level, i) => {
-        const expected = links.filter((x) => x.lens_results.some((r: any) => r.lens_id === lens.id && r.answer.type === "score" && r.answer.score >= i)).length;
-        return scored[`${lens.name} › ≥ ${level.label}`]!.length === expected;
+        const expected = new Set(links.filter((x) => x.lens_results.some((r: any) => r.lens_id === lens.id && r.answer.type === "score" && r.answer.score >= i)).map((x) => x.id));
+        const listed = scored[`${lens.name} › ≥ ${level.label}`]!;
+        return listed.length === expected.size && listed.every((id) => expected.has(id));
       }),
     ));
   await note("tooltips", out);
