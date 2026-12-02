@@ -17,7 +17,11 @@ You are a coordinator when you start workers (`orca orchestration worker-start`)
 
 **On "Slot granted", run `bun scripts/slots.ts status` before `worker-start`.** Delivery is at least once: a failed send is re-sent by `sweep`, so the same handoff can reach you twice, late, or after the lease was already taken, expired or released. Start the worker only if `status` still shows your lease as `granted` (or `running` for your own worker). If it is gone, request again.
 
-Keep a long run alive: `touch <id>` marks the lease seen (a coordinator's lease with no live process is reaped after 10 minutes unseen), and `extend <id> --min <n ≤ 30> --why <text>` moves the deadline. At the deadline the owner gets one escalation; the lease is reaped 5 minutes later unless extended or released.
+Keep a long run alive: `touch <id>` marks the lease seen (a coordinator's lease with no live process is reaped after 10 minutes unseen), and `extend <id> --min <n ≤ 30> --why <text>` moves the deadline. At the deadline the owner gets one notice ("Slot deadline reached"); the lease is reaped 5 minutes later unless extended or released.
+
+Every notice to a bot (granted, deadline near, deadline reached, expired, reaped) is sent as `--type handoff`, the only type besides `question` that `orca orchestration send` delivers to a bot; a `status` would be recorded on an item without waking it. Treat any of them as something to act on, and check `status` first.
+
+**Notices from the sweep go out through the automation's agent.** `sweep` runs as the automation's precheck in a shell with no Orca session, so `orca orchestration send` fails there with `no_active_sender_terminal`. A failed notice stays in the outbox (this failure does not count toward the 20-resend cap; `log.jsonl` records `notify_failed` with the error), and `sweep --attention` exits 0 while the outbox has entries, which wakes the agent. The agent runs `bun scripts/slots.ts outbox --json` (each entry has `id`, `to`, `type`, `subject`, `body`), sends each with `orca orchestration send --to <to> --type <type> --subject <subject> --body <body>`, then `bun scripts/slots.ts outbox --ack <id>` (logs `notify_delivered`).
 
 ## Worker protocol
 
@@ -45,7 +49,7 @@ A person at the terminal has no coordinator.
 - `bun scripts/slots.ts exec --kind verify|test-browser --wait -- <cmd>` queues behind the holders and runs when a slot frees (`bun run test:browser` is already `exec --kind test-browser`; add `--wait` by running `exec` directly). Without `--wait` it exits 75 when none is free. It stops the command's process group and releases when the command exits.
 - `LINKLOG_SLOT=force` takes an extra slot beyond the two, with its own port block. It is recorded as `FORCED` in `status`, and `sweep --attention` flags it after 30 minutes. Agents never use it.
 - When `release` or `request` is run by hand and the notifier is not orca (`LINKLOG_SLOT_NOTIFY_CMD` set to another command, or unset where `orca` is not on `PATH`), the handoff it would send is printed instead: `to`, `subject`, `body`. Pass it on yourself.
-- `status` shows holders, queue, age, time left and live pids. `sweep` reaps dead leases, promotes the queue and re-sends failed messages; an Orca automation runs `sweep --attention` every few minutes.
+- `status` shows holders, queue, age, time left and live pids. `sweep` reaps dead leases, promotes the queue and re-sends failed messages (it drops a "deadline" notice whose lease ended, an expired or reaped notice older than 2 h, or an entry that failed 20 resends, and logs `notify_dropped`); an Orca automation runs `sweep --attention` every few minutes.
 
 ## Headed browsers
 

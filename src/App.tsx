@@ -442,6 +442,10 @@ export function App({
     [library.links, query, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort],
   );
   filteredRef.current = filtered;
+  // A new filter or sort starts at the top of its results.
+  useEffect(() => {
+    listScroll.current?.scrollTo({ top: 0 });
+  }, [query, domainFilter, context, view, tagIds, ascending, activeLensId, lensFilter, lensMinLevel, lensScoreSort]);
 
   const domains = useMemo(() => {
     const map = new Map<string, { count: number; favicon: string | null }>();
@@ -1079,6 +1083,8 @@ export function App({
               onAdd={() => surface.current?.enterLinks()}
               onClearFilters={clearFilters}
               rowActions={rowActions}
+              scrollRef={listScroll}
+              mobile={mobile}
             />
           )}
         </div>
