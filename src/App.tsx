@@ -55,7 +55,7 @@ import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, LIST_MIN, storedInspector
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { batchJobsOptions, useRunningJobs } from "./entities";
-import { emptyLibrary, useCounts, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
+import { emptyLibrary, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
 import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -516,7 +516,6 @@ export function App({
       .sort((a, b) => b.count - a.count);
   }, [library.links]);
 
-  const counts = useCounts().data;
 
   const activeLink = library.links.find((l) => l.id === activeId) ?? null;
   const visibleOrder = new Map(filtered.map((link, index) => [link.id, index]));
@@ -754,7 +753,6 @@ export function App({
   const sidebarRail = (
     <SidebarRail
       library={library}
-      counts={counts}
       view={view}
       tagIds={tagIds}
       activeBatch={activeBatchLabel}
@@ -773,7 +771,6 @@ export function App({
   const sidebar = (
     <Sidebar
       library={library}
-      counts={counts}
       view={view}
       tagIds={tagIds}
       activeBatch={activeBatchLabel}
@@ -1064,7 +1061,6 @@ export function App({
           tagIds={tagIds}
           tags={library.tags}
           domainFilter={domainFilter}
-          tagCounts={counts?.tags}
           context={context}
           domains={domains}
           ascending={ascending}
@@ -1096,7 +1092,6 @@ export function App({
         {activeLens && (
           <LensHeader
             lens={activeLens}
-            counts={counts && (counts.lenses[activeLens.id] ?? { total: 0, buckets: {} })}
             filter={lensFilter}
             minLevel={lensMinLevel}
             scoreSort={lensScoreSort}

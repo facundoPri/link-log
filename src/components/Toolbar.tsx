@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import type { Tag } from "../types";
+import { useCounts } from "../library";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -36,7 +37,6 @@ export function Toolbar({
   tagIds,
   tags,
   domainFilter,
-  tagCounts,
   context,
   domains,
   ascending,
@@ -62,7 +62,6 @@ export function Toolbar({
   tagIds: string[];
   tags: Tag[];
   domainFilter: string[];
-  tagCounts?: Record<string, number>;
   context: ContextFilter;
   domains: DomainEntry[];
   ascending: boolean;
@@ -81,6 +80,8 @@ export function Toolbar({
   onAdd: () => void;
   onToggleSidebar: () => void;
 }) {
+  // Read here, not in App, so a count that changes re-renders this and not the list.
+  const tagCounts = useCounts().data?.tags;
   const filtered = !!(
     query ||
     domainFilter.length ||

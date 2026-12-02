@@ -7,7 +7,7 @@ import { canUsePreview, readPreview, storePreview, usePreviewStatement, dropUnus
 import { addLinks } from "../links";
 import { deleteLinkContent, deleteLinks } from "../delete-links";
 import { badRequest, HttpError, notFound, ownerOf, type AppEnv } from "../http/context";
-import { assertNoActiveJob, enrich, setTags, tagLinks, tagNames, urlInput } from "./shared";
+import { assertNoActiveJob, createsTags, enrich, setTags, tagLinks, tagNames, urlInput } from "./shared";
 
 /** Library, links and their content. Every handler runs behind requireSession. */
 export const linkRoutes = new Hono<AppEnv>()
@@ -28,11 +28,12 @@ export const linkRoutes = new Hono<AppEnv>()
     const results = await addLinks(env, userId, urls);
     // Tags picked while pasting apply to every link, new or already saved.
     const ids = results.flatMap((r) => ("id" in r ? [r.id] : []));
+    const newTags = ids.length > 0 && await createsTags(env.DB, userId, names);
     const statements = tagLinks(env.DB, userId, ids, names);
     if (statements.length) await env.DB.batch(statements);
     const imported = results.filter((r) => "created" in r && r.created).length;
     const batches = results.flatMap((r) => ("batchId" in r && r.batchId ? [r.batchId] : []));
-    return libraryReply(c, { links: ids, tags: names.length > 0, batches }, { imported, duplicates: urls.length - imported });
+    return libraryReply(c, { links: ids, tags: newTags, batches }, { imported, duplicates: urls.length - imported });
   })
   .post("/links", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
@@ -41,9 +42,10 @@ export const linkRoutes = new Hono<AppEnv>()
     const [result] = await addLinks(env, userId, [body.url]);
     if (!result || "error" in result) throw badRequest(result?.error ?? "Invalid link.");
     const { id, created } = result;
+    const newTags = await createsTags(env.DB, userId, names);
     const statements = setTags(env.DB, userId, id, names, false);
     if (statements.length) await env.DB.batch(statements);
-    return libraryReply(c, { links: [id], tags: names.length > 0, batches: result.batchId ? [result.batchId] : [] }, { id, duplicate: !created }, created ? 201 : 200);
+    return libraryReply(c, { links: [id], tags: newTags, batches: result.batchId ? [result.batchId] : [] }, { id, duplicate: !created }, created ? 201 : 200);
   })
   .post("/links/delete", async (c) => {
     const env = c.env, userId = ownerOf(c), ids = c.get("body").ids;
@@ -153,8 +155,9 @@ export const linkRoutes = new Hono<AppEnv>()
     if (!link) throw notFound();
     await assertNoActiveJob(env.DB, link.id);
     const names = tagNames(c.get("body").tags);
+    const newTags = await createsTags(env.DB, userId, names);
     await env.DB.batch(setTags(env.DB, userId, link.id, names, true));
-    return libraryReply(c, { links: [link.id], tags: names.length > 0 });
+    return libraryReply(c, { links: [link.id], tags: newTags });
   })
   .delete("/links/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);

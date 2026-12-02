@@ -1,5 +1,6 @@
 import { ArrowDownWideNarrow, Pencil } from "lucide-react";
-import type { Counts, Lens } from "../types";
+import { useCounts } from "../library";
+import type { Lens } from "../types";
 import { cn } from "../lib/utils";
 import { lensIcon } from "./Sidebar";
 import { Button } from "@/components/ui/button";
@@ -40,7 +41,6 @@ function Chip({
 
 export function LensHeader({
   lens,
-  counts,
   filter,
   minLevel,
   scoreSort,
@@ -50,8 +50,6 @@ export function LensHeader({
   onEdit,
 }: {
   lens: Lens;
-  /** Results per verdict for the whole library, from `GET /api/counts`; undefined until it answers. */
-  counts: Counts["lenses"][string] | undefined;
   filter: Set<string>;
   minLevel: number | null;
   scoreSort: boolean;
@@ -60,6 +58,9 @@ export function LensHeader({
   onScoreSort: (v: boolean) => void;
   onEdit: () => void;
 }) {
+  const all = useCounts().data;
+  // Counted for the whole library on the server; blank until it answers.
+  const counts = all && (all.lenses[lens.id] ?? { total: 0, buckets: {} });
   const chips: { key: string; label: string }[] =
     lens.type === "noul"
       ? [

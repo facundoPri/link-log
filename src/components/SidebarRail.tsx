@@ -1,6 +1,7 @@
 import { Activity, Globe, Inbox, Link2, CircleAlert, Tag } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
-import type { Counts, Library } from "../types";
+import { useCounts } from "../library";
+import type { Library } from "../types";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -59,7 +60,6 @@ export const Rule = () => <div role="separator" className="mx-2 my-1 h-px shrink
  */
 export function SidebarRail({
   library,
-  counts: loaded,
   view,
   tagIds,
   activeBatch,
@@ -74,8 +74,6 @@ export function SidebarRail({
   onSettings,
 }: {
   library: Library;
-  /** The whole library's counts; undefined until the first answer. */
-  counts: Counts | undefined;
   view: View;
   tagIds: string[];
   activeBatch: { label: string } | null;
@@ -91,7 +89,7 @@ export function SidebarRail({
   onSignOut: () => void;
   onSettings: () => void;
 }) {
-  const counts = shownCounts(loaded);
+  const counts = shownCounts(useCounts().data);
   const views: { view: View; label: string; count: number | null; icon: ComponentType<{ className?: string }>; show: boolean }[] = [
     { view: "all", label: "All links", count: counts.all, icon: Inbox, show: true },
     { view: "untagged", label: "Untagged", count: counts.untagged, icon: Tag, show: true },

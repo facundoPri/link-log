@@ -77,12 +77,15 @@ describe("a write replies with what it touched", () => {
 
   test("importing: every link in the request, with the counts the client reads", async () => {
     const existing = one<{ url: string }>("SELECT url FROM links LIMIT 1").url;
-    const r = await ok("/import", "POST", { urls: [existing, "https://new.example/b", "https://new.example/c"], tags: ["alpha"] });
-    expect(r.imported).toBe(2);
+    const r = await ok("/import", "POST", { urls: [existing, "https://new.example/b"], tags: ["alpha", "omega"] });
+    expect(r.imported).toBe(1);
     expect(r.duplicates).toBe(1);
-    expect(r.links).toHaveLength(3);
+    expect(r.links).toHaveLength(2);
     expect(r.batches).toHaveLength(1);
-    expect(r.tags!.length).toBeGreaterThan(0);
+    expect(r.tags!.map((t) => t.name)).toContain("omega");
+    expect(r.links.every((l) => l.tags.some((t) => t.name === "omega"))).toBe(true);
+    const again = await ok("/import", "POST", { urls: ["https://new.example/d"], tags: ["alpha", "omega"] });
+    expect(again.tags).toBeUndefined();
   });
 
   test("tagging a link: that link and the tag list", async () => {
@@ -92,6 +95,14 @@ describe("a write replies with what it touched", () => {
     expect(r.links[0]!.tags.map((t) => t.name).sort()).toEqual(["alpha", "epsilon"]);
     expect(r.batches).toBeUndefined();
     expect(r.lenses).toBeUndefined();
+  });
+
+  test("tagging with tags that already exist leaves the tag list out", async () => {
+    const r = await ok(`/links/${ids[0]}`, "PATCH", { tags: ["alpha", "beta"] });
+    expect(Object.keys(r).sort()).toEqual(["links", "removed"]);
+    expect(r.links[0]!.tags.map((t) => t.name).sort()).toEqual(["alpha", "beta"]);
+    const saved = await ok("/links", "POST", { url: "https://new.example/known", tags: ["alpha"] });
+    expect(saved.tags).toBeUndefined();
   });
 
   test("dismissing: that link only", async () => {

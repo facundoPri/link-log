@@ -127,11 +127,12 @@ export function mergePatch(library: Library, patch: LibraryPatch): Library {
  * and the counts are read again. Before the library has loaded there is nothing to merge into: it is fetched instead.
  */
 export function patchLibrary(client: QueryClient, patch: LibraryPatch) {
+  // The counts are asked for first: rendering the new rows blocks the page, and their request travels meanwhile.
+  void client.invalidateQueries({ queryKey: countsKey });
   void client.cancelQueries({ queryKey: libraryKey });
   const current = client.getQueryData<Library>(libraryKey);
   if (current) client.setQueryData(libraryKey, mergePatch(current, patch));
   else void client.invalidateQueries({ queryKey: libraryKey });
-  void client.invalidateQueries({ queryKey: countsKey });
 }
 
 export function usePatchLibrary() {

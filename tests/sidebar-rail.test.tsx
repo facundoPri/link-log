@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { countsKey } from "../src/library";
 import { SidebarRail } from "../src/components/SidebarRail";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import type { Counts, Library } from "../src/types";
@@ -18,12 +20,16 @@ const library = {
 
 const zero: Counts = { all: 0, untagged: 0, attention: 0, tags: {}, lenses: {} };
 const noop = () => {};
-const render = (over: Partial<Parameters<typeof SidebarRail>[0]> = {}) =>
-  renderToStaticMarkup(
-    <TooltipProvider>
+// The rail reads its numbers from the counts query, so each render gets a cache that holds them (or not yet).
+const render = (over: Partial<Parameters<typeof SidebarRail>[0]> & { counts?: Counts | undefined } = {}) => {
+  const { counts: given, ...props } = over;
+  const counts = "counts" in over ? given : zero;
+  const client = new QueryClient();
+  if (counts) client.setQueryData(countsKey, counts);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}><TooltipProvider>
       <SidebarRail
         library={library}
-        counts={zero}
         view="all"
         tagIds={["t2"]}
         activeBatch={null}
@@ -35,10 +41,11 @@ const render = (over: Partial<Parameters<typeof SidebarRail>[0]> = {}) =>
         onActivity={noop}
         onSignOut={noop}
         onSettings={noop}
-        {...over}
+        {...props}
       />
-    </TooltipProvider>,
+    </TooltipProvider></QueryClientProvider>,
   );
+};
 
 const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
 

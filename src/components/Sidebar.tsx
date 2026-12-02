@@ -15,6 +15,7 @@ import {
   Tag,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useCounts } from "../library";
 import type { Counts, Lens, Library, Tag as TagType } from "../types";
 import { Button } from "@/components/ui/button";
 import {
@@ -83,7 +84,6 @@ export function AccountMenuContent({ onSettings, onSignOut }: { onSettings: () =
 
 export function Sidebar({
   library,
-  counts,
   view,
   tagIds,
   activeBatch,
@@ -108,8 +108,6 @@ export function Sidebar({
   /** Groups and lens toggles shown instead of Tags/Lenses in Browser mode. */
   browserPanel: ReactNode;
   library: Library;
-  /** The whole library's counts; undefined until the first answer. */
-  counts: Counts | undefined;
   view: View;
   tagIds: string[];
   activeBatch: { label: string } | null;
@@ -127,7 +125,7 @@ export function Sidebar({
   onSignOut: () => void;
   onSettings: () => void;
 }) {
-  const { all: allCount, untagged: untaggedCount, attention: attentionCount, tag: tagCount, lens: lensCount } = shownCounts(counts);
+  const { all: allCount, untagged: untaggedCount, attention: attentionCount, tag: tagCount, lens: lensCount } = shownCounts(useCounts().data);
   const item =
     "h-7 w-full justify-start gap-2 px-2 text-[13px] font-normal text-sidebar-foreground data-[active=true]:bg-accent data-[active=true]:font-medium";
   const count = "ml-auto shrink-0 text-2xs text-muted-foreground tabular";
