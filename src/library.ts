@@ -100,12 +100,9 @@ export function useActiveBatches() {
  * up to 100 per request). The counts are read again once, after the links are in the cache.
  */
 export async function reloadLinks(client: QueryClient, ids: string[], signal: AbortSignal) {
-  const patch: LibraryPatch = { links: [], removed: [] };
-  for (let i = 0; i < ids.length; i += LINKS_PER_READ) {
-    const part = await apiRead<LibraryPatch>(`/links?ids=${ids.slice(i, i + LINKS_PER_READ).join()}`, signal);
-    patch.links.push(...part.links);
-    patch.removed.push(...part.removed);
-  }
+  const chunks = Array.from({ length: Math.ceil(ids.length / LINKS_PER_READ) }, (_, i) => ids.slice(i * LINKS_PER_READ, (i + 1) * LINKS_PER_READ));
+  const parts = await Promise.all(chunks.map((chunk) => apiRead<LibraryPatch>(`/links?ids=${chunk.join()}`, signal)));
+  const patch: LibraryPatch = { links: parts.flatMap((p) => p.links), removed: parts.flatMap((p) => p.removed) };
   if (ids.length) patchLibrary(client, patch);
 }
 
