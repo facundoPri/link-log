@@ -69,7 +69,8 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 
 - The diff command and commit list.
 - The path or fetched contents of the spec.
-- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
+- Known risks to probe: failure scenarios the caller already suspects, if any. The brief tells the sub-agent to probe each one.
+- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. For every spec claim about 'all/every/never X', list X across the whole repo, not only the diff, and report each holdout as file:line. Under 400 words."
 - When the diff touches a connection, session or handshake: "Trace which session can supply state or receive commands across disconnect, reconnect and a version mismatch, including refreshes and cleanup sent from state kept from an earlier handshake."
 
 If the spec is missing, skip the Spec sub-agent and note this in the final report.

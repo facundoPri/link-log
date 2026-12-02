@@ -63,6 +63,7 @@ A list of testing decisions that were made. Include:
 - A description of what makes a good test (only test external behavior, not implementation details)
 - Which modules will be tested
 - Prior art for the tests (i.e. similar types of tests in the codebase)
+- End with a table: user story → test or journey, or "not reproducible with fixtures, because…". The spec reviewer checks it against the diff.
 
 ## Out of Scope
 

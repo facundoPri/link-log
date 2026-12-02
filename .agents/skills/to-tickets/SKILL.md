@@ -32,6 +32,9 @@ Break the work into **tracer bullet** tickets.
 - A completed slice is demoable or verifiable on its own
 - Each slice is sized to fit in a single fresh context window
 - Any prefactoring should be done first
+- When the spec claims something about "all X", the spec lists X. Each item lands in some ticket's acceptance criteria.
+- When two parallel tickets touch the same operation, one ticket owns the shared helper, or a prefactor ticket blocks both.
+- Acceptance criteria leave out PR shape (stacked PRs, one PR per ticket), or reconcile it with the executor first: `/implement-spec` builds one integration branch.
 
 </vertical-slice-rules>
 
