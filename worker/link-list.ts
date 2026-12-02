@@ -42,8 +42,16 @@ function capped(items: string[], what: string) {
 }
 const list = (value: string | undefined, what: string) => capped((value ?? "").split(",").filter(Boolean), what);
 
-/** The filters of `GET /api/links` and `GET /api/links/ids`; anything it does not know is a 400. */
-export function listQuery(query: (name: string) => string | undefined): ListQuery {
+const FILTER_PARAMS = ["q", "tags", "domain", "context", "view", "asc"];
+
+/**
+ * The filters of `GET /api/links` and `GET /api/links/ids`, from the request's query parameters; anything it does not
+ * know is a 400, a parameter name included (`extra` names the endpoint's own, such as `limit` and `cursor`).
+ */
+export function listQuery(params: Record<string, string>, extra: readonly string[] = []): ListQuery {
+  const unknown = Object.keys(params).find((name) => !FILTER_PARAMS.includes(name) && !extra.includes(name));
+  if (unknown !== undefined) throw badRequest(`Unknown parameter: ${unknown}.`);
+  const query = (name: string): string | undefined => params[name];
   const view = query("view") || "all";
   const context = query("context") || "any";
   const asc = query("asc") ?? "0";
