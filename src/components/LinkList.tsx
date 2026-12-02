@@ -1,10 +1,16 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, type RefObject } from "react";
+import { useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { Link2, Search } from "lucide-react";
 import type { Lens, Link } from "../types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LinkRow, type LinkJob, type RowActions } from "./LinkRow";
 import { usePaintSelection } from "../lib/usePaintSelection";
+import { keepMounted } from "../lib/keepMounted";
+import { cn } from "../lib/utils";
+
+const estimateSize = () => 76;
+const rowOf = (el: EventTarget | null) => (el instanceof Element ? (el.closest<HTMLElement>("[data-pick-id]")?.dataset.pickId ?? null) : null);
 
 export function LinkList({
   links,
@@ -19,6 +25,8 @@ export function LinkList({
   onAdd,
   onClearFilters,
   rowActions,
+  scrollRef,
+  mobile,
 }: {
   links: Link[];
   loaded: boolean;
@@ -33,9 +41,82 @@ export function LinkList({
   onClearFilters: () => void;
   /** Must keep its identity between renders, or every row renders again. */
   rowActions: Omit<RowActions, "onPicked">;
+  /** The element that scrolls the list. Content above the list inside it (saves in flight) is allowed. */
+  scrollRef: RefObject<HTMLDivElement | null>;
+  mobile: boolean;
 }) {
-  const paint = usePaintSelection({ picked, setPicked, count: picked.length, noun: "link" });
+  const order = useMemo(() => links.map((l) => l.id), [links]);
+  const indexOf = useMemo(() => new Map(order.map((id, i) => [id, i])), [order]);
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [touch] = useState(() => matchMedia("(pointer: coarse)").matches);
+
+  // The row that holds focus and the row open in the inspector stay drawn wherever the list scrolls.
+  const activeIndex = activeId === null ? undefined : indexOf.get(activeId);
+  const focusedIndex = focusedId === null ? undefined : indexOf.get(focusedId);
+  const rangeExtractor = useCallback((range: Range) => keepMounted(range, activeIndex, focusedIndex), [activeIndex, focusedIndex]);
+  const getItemKey = useCallback((i: number) => links[i]!.id, [links]);
+  const virtualizer = useVirtualizer({
+    count: links.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize,
+    overscan: mobile ? 5 : 8,
+    scrollMargin,
+    getItemKey,
+    rangeExtractor,
+  });
+  // A touch scroll keeps its momentum only if nothing writes scrollTop under it, so rows measured mid-scroll don't
+  // shift the offset until the finger and the fling are done.
+  useLayoutEffect(() => {
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = touch
+      ? (item, _delta, v) => !v.isScrolling && item.start < (v.scrollOffset ?? 0)
+      : undefined;
+  }, [virtualizer, touch]);
+
+  const reveal = useCallback(
+    (id: string) => {
+      const i = indexOf.get(id);
+      if (i !== undefined) virtualizer.scrollToIndex(i, { align: "auto" });
+    },
+    [indexOf, virtualizer],
+  );
+  const paint = usePaintSelection({ picked, setPicked, count: picked.length, noun: "link", order, reveal });
   const actions = useMemo<RowActions>(() => ({ ...rowActions, onPicked: paint.toggle }), [rowActions, paint.toggle]);
+  const listRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      paint.listRef(el);
+      setListEl(el);
+    },
+    [paint.listRef],
+  );
+
+  // Saves in flight render above the list, inside the same scroller.
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!listEl || !scroller) return;
+    const margin = listEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    setScrollMargin((m) => (Math.abs(m - margin) < 1 ? m : margin));
+  });
+
+  // Opening a row, moving through rows with the inspector's arrow keys, or narrowing the list keeps the open row on screen.
+  const revealActive = useEffectEvent(() => {
+    if (activeId) reveal(activeId);
+  });
+  useEffect(() => revealActive(), [activeId]);
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    let width = scroller.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (scroller.clientWidth === width) return;
+      width = scroller.clientWidth;
+      revealActive();
+    });
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [scrollRef]);
+
   if (!loaded) {
     return (
       <div className="divide-y">
@@ -89,18 +170,40 @@ export function LinkList({
   }
   return (
     <>
-    <div ref={paint.listRef} className="divide-y" role="list">
-      {links.map((link) => (
-        <LinkRow
-          key={link.id}
-          link={link}
-          job={jobsByLink.get(link.id)}
-          lens={lens}
-          active={activeId === link.id}
-          picked={pickedSet.has(link.id)}
-          actions={actions}
-        />
-      ))}
+    <div
+      ref={listRef}
+      role="list"
+      className="relative"
+      style={{ height: virtualizer.getTotalSize() }}
+      onFocus={(e) => setFocusedId(rowOf(e.target))}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusedId(null);
+      }}
+    >
+      {virtualizer.getVirtualItems().map((item) => {
+        const link = links[item.index]!;
+        return (
+          <div
+            key={item.key}
+            ref={virtualizer.measureElement}
+            role="listitem"
+            aria-setsize={links.length}
+            aria-posinset={item.index + 1}
+            data-index={item.index}
+            className={cn("absolute inset-x-0 top-0", item.index > 0 && "border-t")}
+            style={{ transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)` }}
+          >
+            <LinkRow
+              link={link}
+              job={jobsByLink.get(link.id)}
+              lens={lens}
+              active={activeId === link.id}
+              picked={pickedSet.has(link.id)}
+              actions={actions}
+            />
+          </div>
+        );
+      })}
     </div>
     <p role="status" className="sr-only">{paint.live}</p>
     </>

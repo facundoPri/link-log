@@ -36,10 +36,27 @@ function paintArea(scroller: HTMLElement) {
  * Paint selection over a list whose rows carry `data-pick-id`, with a `data-pick-handle` around the checkbox and
  * an optional `data-pick-thumb`. A stroke starts on the checkbox cell, on the thumbnail after a short vertical
  * drag, or with a long press on touch. Returns the list ref and the handler for a row's own checkbox change.
+ *
+ * `order` is every row's id in list order, drawn or not: ranges, strokes and arrow keys cover rows a virtual list
+ * has not drawn. `reveal` scrolls such a row into the DOM, so the arrow keys can focus it.
  */
-export function usePaintSelection({ picked, setPicked, count, noun }: { picked: string[]; setPicked: SetPicked; count: number; noun: string }) {
+export function usePaintSelection({
+  picked,
+  setPicked,
+  count,
+  noun,
+  order,
+  reveal,
+}: {
+  picked: string[];
+  setPicked: SetPicked;
+  count: number;
+  noun: string;
+  order: readonly string[];
+  reveal?: (id: string) => void;
+}) {
   const [list, setList] = useState<HTMLDivElement | null>(null);
-  const latest = useEffectEvent(() => ({ picked, setPicked }));
+  const latest = useEffectEvent(() => ({ picked, setPicked, order, reveal }));
   const anchor = useRef<{ id: string; mode: boolean } | null>(null);
   // `written` is the selection the key stroke last produced; any other change to the selection starts a new stroke.
   const keyStroke = useRef<{ stroke: PaintStroke; written: string[] } | null>(null);
@@ -66,7 +83,7 @@ export function usePaintSelection({ picked, setPicked, count, noun }: { picked: 
   useEffect(() => {
     if (!list) return;
     let gesture: Gesture = { kind: "idle" };
-    const order = () => rowsOf(list).map((r) => r.dataset.pickId!);
+    const order = () => latest().order;
     const set = (fn: (ids: string[]) => string[]) => latest().setPicked(fn);
 
     const rowAtY = (y: number) => {
@@ -213,19 +230,30 @@ export function usePaintSelection({ picked, setPicked, count, noun }: { picked: 
       end();
     };
 
+    /** Focuses a row's checkbox, waiting a few frames for a row that `reveal` is scrolling into the DOM. */
+    const focusRow = (id: string, frames = 4) => {
+      const rows = rowsOf(list);
+      const row = rows.find((r) => r.dataset.pickId === id);
+      if (row) {
+        for (const r of rows) checkboxOf(r)?.setAttribute("tabindex", r === row ? "0" : "-1");
+        checkboxOf(row)?.focus();
+        return;
+      }
+      if (frames === 4) latest().reveal?.(id);
+      if (frames > 0) requestAnimationFrame(() => focusRow(id, frames - 1));
+    };
+
     const onKey = (e: KeyboardEvent) => {
       if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || e.metaKey || e.ctrlKey || e.altKey) return;
       const box = (e.target as Element).closest("[role=checkbox]");
       const id = idOf(box);
       if (!box || !id || !box.closest("[data-pick-handle]")) return;
-      const rows = rowsOf(list);
-      const i = rows.findIndex((r) => r.dataset.pickId === id);
-      const next = rows[i + (e.key === "ArrowDown" ? 1 : -1)];
+      const ids = order();
+      const nextId = ids[ids.indexOf(id) + (e.key === "ArrowDown" ? 1 : -1)];
       // Arrows on a checkbox move the checkbox focus (and Shift extends); the views' row navigation stays on other targets.
       e.preventDefault();
       e.stopPropagation();
-      if (!next) return;
-      const nextId = next.dataset.pickId!;
+      if (!nextId) return;
       if (e.shiftKey) {
         const picked = latest().picked;
         if (keyStroke.current?.written !== picked) {
@@ -239,8 +267,7 @@ export function usePaintSelection({ picked, setPicked, count, noun }: { picked: 
         set(() => next);
       } else keyStroke.current = null;
       focusId.current = nextId;
-      for (const r of rows) checkboxOf(r)?.setAttribute("tabindex", r === next ? "0" : "-1");
-      checkboxOf(next)?.focus();
+      focusRow(nextId);
     };
 
     const onFocusIn = (e: FocusEvent) => {
@@ -305,14 +332,14 @@ export function usePaintSelection({ picked, setPicked, count, noun }: { picked: 
   /** A row checkbox changed by keyboard (Space): one row, or the range from the anchor with Shift. Stable while `setPicked` is. */
   const toggle = useCallback(
     (id: string, value: boolean, shift: boolean) => {
-      const order = list ? rowsOf(list).map((r) => r.dataset.pickId!) : [id];
+      const { order } = latest();
       const from = shift ? (anchor.current?.id ?? null) : null;
       setPicked((cur) => pickRange(cur, order, from, id, value));
       anchor.current = { id, mode: value };
       keyStroke.current = null;
       focusId.current = id;
     },
-    [list, setPicked],
+    [setPicked],
   );
 
   return { listRef: setList, toggle, live };
