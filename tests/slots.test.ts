@@ -22,6 +22,7 @@ beforeEach(() => {
     `import { appendFileSync } from "node:fs";
 await Bun.sleep(Number(process.env.SLOT_NOTIFY_SLEEP_MS || 0));
 appendFileSync(${JSON.stringify(notifyLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+if (process.env.SLOT_NOTIFY_STDERR) console.error(process.env.SLOT_NOTIFY_STDERR);
 process.exit(Number(process.env.SLOT_NOTIFY_EXIT || 0));`,
   );
 });
@@ -424,6 +425,57 @@ describe("notices to bots", () => {
   });
 });
 
+describe("outbox for a sessionless sweep", () => {
+  const NO_SENDER = "error: no_active_sender_terminal: Could not determine the calling terminal\nmore detail";
+  const fail = { SLOT_NOTIFY_EXIT: "1", SLOT_NOTIFY_STDERR: NO_SENDER };
+  const pending = () => JSON.parse(run(["outbox", "--json"]).out) as { id: string; leaseId: string; to: string; type: string; subject: string; body: string }[];
+
+  function failedNotice() {
+    const a = request("bot:QA", "LL-1", { maxMin: 30 });
+    run(["attach", a.id]);
+    for (const m of [8, 16, 23]) run(["touch", a.id], { now: T0 + m * MIN });
+    run(["sweep"], { now: T0 + 25 * MIN, extra: fail }); // "deadline near" cannot be sent
+    return a;
+  }
+
+  test("outbox --json lists a pending notice and --ack removes it and logs the delivery", () => {
+    const a = failedNotice();
+    const [e] = pending();
+    expect(e).toMatchObject({ leaseId: a.id, to: "bot:QA", type: "handoff" });
+    expect(e!.subject).toContain("deadline near");
+    expect(e!.body).toContain(a.id);
+    expect(run(["outbox", "--ack", e!.id]).code).toBe(0);
+    expect(pending()).toHaveLength(0);
+    expect(log().filter((x) => x.event === "notify_delivered")).toMatchObject([{ id: a.id }]);
+    expect(run(["outbox", "--ack", e!.id]).code).not.toBe(0);
+  });
+
+  test("sweep --attention exits 0 while the outbox has entries, 1 once it is empty", () => {
+    failedNotice();
+    const first = run(["sweep", "--attention"], { now: T0 + 26 * MIN, extra: fail });
+    expect(first.code).toBe(0);
+    expect(first.out).toContain("outbox");
+    run(["outbox", "--ack", pending()[0]!.id]);
+    expect(run(["sweep", "--attention"], { now: T0 + 27 * MIN }).code).toBe(1);
+  });
+
+  test("no_active_sender_terminal keeps the entry without counting toward the cap, and logs why once", () => {
+    failedNotice();
+    for (let i = 0; i < 4; i++) run(["touch", state().leases[0]!.id], { now: T0 + (26 + i) * MIN, extra: fail }), run(["sweep"], { now: T0 + (26 + i) * MIN, extra: fail });
+    const s = state();
+    expect(s.outbox).toMatchObject([{ resends: 0 }]);
+    const failed = log().filter((x) => x.event === "notify_failed") as unknown as { error: string }[];
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.error).toBe("error: no_active_sender_terminal: Could not determine the calling terminal");
+  });
+
+  test("another failure still counts toward the cap", () => {
+    failedNotice();
+    run(["sweep"], { now: T0 + 26 * MIN, extra: { SLOT_NOTIFY_EXIT: "1", SLOT_NOTIFY_STDERR: "error: timeout" } });
+    expect(state().outbox).toMatchObject([{ resends: 1 }]);
+  });
+});
+
 describe("touch", () => {
   test("keeps a coordinator's lease with no live process from being reaped", () => {
     const a = request("bot:QA", "LL-1");
@@ -514,7 +566,7 @@ describe("sweep --attention", () => {
     run(["release", a.id], { extra: failing });
     expect(lease(c.id)).toMatchObject({ state: "granted", notifiedAt: null });
 
-    expect(attention(T0 + MIN, failing).code).not.toBe(0);
+    expect(attention(T0 + MIN, failing).code).toBe(0);
     expect(attention(T0 + 2 * MIN, failing).code).toBe(0);
     expect(attention(T0 + 3 * MIN).code).not.toBe(0);
     expect(lease(c.id)?.notifiedAt).not.toBeNull();

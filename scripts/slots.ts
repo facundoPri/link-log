@@ -12,6 +12,7 @@
 //   bun scripts/slots.ts status [--json]
 //   bun scripts/slots.ts exec --kind <k> [--owner o] [--label l] [--wait] -- <cmd...>
 //   bun scripts/slots.ts sweep [--check | --attention]
+//   bun scripts/slots.ts outbox [--json | --ack <id>]      notices a sessionless sweep could not send; an agent sends, then acks
 //
 // The ledger lives in ~/.linklog/slots (LINKLOG_SLOTS_DIR): state.json (written temp-then-rename), lock/ (a mkdir
 // mutex) and log.jsonl (one line per transition). LINKLOG_SLOTS_NOW injects the clock and LINKLOG_SLOT_NOTIFY_CMD the
@@ -59,7 +60,7 @@ export type Lease = {
 /** A notification for a lease's owner. `grant` marks the handoff whose delivery sets the lease's `notifiedAt`. */
 type Pending = { leaseId: string; args: string[]; grant: boolean };
 /** `sendingSince` (real time) marks an entry a sweep has taken to send; after SENDING_STALE_MS its sender is presumed dead. */
-type Message = Pending & { id: string; resends: number; sendingSince?: number };
+type Message = Pending & { id: string; resends: number; sendingSince?: number; lastError?: string };
 type Ledger = {
   version: 1;
   capacity: number;
@@ -313,11 +314,17 @@ const asHandoff = (args: string[]) => {
   const i = args.indexOf("--type");
   return i < 0 || !args[args.indexOf("--to") + 1]?.startsWith("bot:") ? args : args.with(i + 1, "handoff");
 };
-function deliver(args: string[]) {
+/** `orca orchestration send` needs the calling terminal; a sweep run by an automation's precheck has none. */
+const NO_SENDER = "no_active_sender_terminal";
+type Delivery = { ok: boolean; error?: string; noSender?: boolean };
+function deliver(args: string[]): Delivery {
   const cmd = process.env.LINKLOG_SLOT_NOTIFY_CMD || "orca orchestration send";
   showHandoff(process.env.LINKLOG_SLOT_NOTIFY_CMD ?? "", args);
-  const r = Bun.spawnSync(["sh", "-c", `${cmd} "$@"`, "slots-notify", ...args], { stdout: "ignore", stderr: "ignore", timeout: 15_000 });
-  return r.exitCode === 0;
+  const r = Bun.spawnSync(["sh", "-c", `${cmd} "$@"`, "slots-notify", ...args], { stdout: "pipe", stderr: "pipe", timeout: 15_000 });
+  if (r.exitCode === 0) return { ok: true };
+  const out = `${r.stderr}${r.stdout}`.trim();
+  const error = (out.split("\n")[0] ?? "").slice(0, 300) || `exit ${r.exitCode}`;
+  return { ok: false, error, noSender: out.includes(NO_SENDER) };
 }
 /**
  * Queue a message for a lease's owner; `transact` sends it once the lock is released. Messages go to bots only; a
@@ -331,7 +338,7 @@ function notify(tx: Tx, s: Ledger, l: Lease, subject: string, body: string, gran
 /** Deliver outside the lock (a send can take seconds), then record the outcome in a short second transaction. */
 function send(t: number, messages: Pending[]) {
   if (!messages.length) return;
-  const results = messages.map((m) => ({ m, ok: deliver(m.args) }));
+  const results = messages.map((m) => ({ m, d: deliver(m.args) }));
   try {
     recordDeliveries(t, results);
   } catch (e) {
@@ -339,16 +346,16 @@ function send(t: number, messages: Pending[]) {
     console.error(`messages were sent but their outcome was not recorded: ${e.message}`);
   }
 }
-function recordDeliveries(t: number, results: { m: Pending; ok: boolean }[]) {
+function recordDeliveries(t: number, results: { m: Pending; d: Delivery }[]) {
   withLedger((s) => {
-    for (const { m, ok } of results) {
-      if (ok) {
+    for (const { m, d } of results) {
+      if (d.ok) {
         const l = m.grant ? active(s, m.leaseId) : undefined;
         if (l) l.notifiedAt = iso(t);
         continue;
       }
-      s.outbox.push({ ...m, id: Math.random().toString(16).slice(2), resends: 0 });
-      logLine(t, "notify_failed", { id: m.leaseId, to: m.args[1], subject: m.args[5] });
+      s.outbox.push({ ...m, id: Math.random().toString(16).slice(2), resends: 0, lastError: d.error });
+      logLine(t, "notify_failed", { id: m.leaseId, to: m.args[1], subject: m.args[5], error: d.error });
     }
   });
 }
@@ -675,12 +682,12 @@ function resend(t: number) {
     return free.map((m) => ({ ...m }));
   });
   if (!claimed.length) return [];
-  const results = claimed.map((m) => ({ m, ok: deliver(m.args) }));
+  const results = claimed.map((m) => ({ m, d: deliver(m.args) }));
   return withLedger((s) => {
     const resent: string[] = [];
-    for (const { m: sent, ok } of results) {
+    for (const { m: sent, d } of results) {
       const m = s.outbox.find((x) => x.id === sent.id);
-      if (ok) {
+      if (d.ok) {
         s.outbox = s.outbox.filter((x) => x.id !== sent.id);
         const l = sent.grant ? active(s, sent.leaseId) : undefined;
         if (l) l.notifiedAt = iso(t);
@@ -689,6 +696,9 @@ function resend(t: number) {
       }
       if (!m) continue; // its lease ended meanwhile
       delete m.sendingSince;
+      if (m.lastError !== d.error) logLine(t, "notify_failed", { id: m.leaseId, to: m.args[1], subject: m.args[5], error: d.error });
+      m.lastError = d.error;
+      if (d.noSender) continue; // no Orca session here: the automation's agent sends it (`outbox`); not the recipient's fault
       if (++m.resends === 2) s.attention.push(`a message to ${m.args[1]} about ${m.leaseId} failed to send three times`);
     }
     return resent;
@@ -725,8 +735,31 @@ export function sweep(mode: "repair" | "check" | "attention" = "repair"): { line
   const repaired = transact((tx) => tx.actions);
   const resent = resend(clock());
   if (mode === "repair") return { lines: [...repaired, ...resent], ok: true };
-  const found = withLedger((s) => [...s.attention.splice(0), ...alarms(s, clock())]);
+  const found = withLedger((s) => [
+    ...s.attention.splice(0),
+    ...alarms(s, clock()),
+    ...(s.outbox.length ? [`${s.outbox.length} notice(s) to send: bun scripts/slots.ts outbox --json, send each, then outbox --ack <id>`] : []),
+  ]);
   return { lines: found.length ? found : ["quiet"], ok: found.length > 0 };
+}
+
+/** The pending notices, for an agent with an Orca session to send. */
+export function outboxEntries() {
+  return load().outbox.map((m) => {
+    const flag = (name: string) => m.args[m.args.indexOf(name) + 1] ?? "";
+    return { id: m.id, leaseId: m.leaseId, to: flag("--to"), type: flag("--type"), subject: flag("--subject"), body: flag("--body") };
+  });
+}
+/** Mark an outbox entry delivered (an agent sent it): it leaves the outbox and the delivery is logged. */
+export function ackOutbox(id: string) {
+  return withLedger((s) => {
+    const m = s.outbox.find((x) => x.id === id);
+    if (!m) throw new SlotError(`no outbox entry ${id}`);
+    s.outbox = s.outbox.filter((x) => x !== m);
+    const l = m.grant ? active(s, m.leaseId) : undefined;
+    if (l) l.notifiedAt = iso(clock());
+    logLine(clock(), "notify_delivered", { id: m.leaseId, to: m.args[1], subject: m.args[5] });
+  });
 }
 
 export function status() {
@@ -893,6 +926,7 @@ function cli(argv: string[]): number | Promise<number> {
       wait: { type: "boolean" },
       check: { type: "boolean" },
       attention: { type: "boolean" },
+      ack: { type: "string" },
     },
   });
   const need = (name: string, value: string | undefined) => {
@@ -933,6 +967,13 @@ function cli(argv: string[]): number | Promise<number> {
       const r = sweep(v.attention ? "attention" : v.check ? "check" : "repair");
       if (r.lines.length) console.log(r.lines.join("\n"));
       return r.ok ? 0 : 1;
+    }
+    case "outbox": {
+      if (v.ack) return ackOutbox(v.ack), console.log(`ACKED ${v.ack}`), 0;
+      const entries = outboxEntries();
+      if (v.json) console.log(JSON.stringify(entries, null, 2));
+      else for (const e of entries) console.log(`${e.id}  ${e.to}  ${e.type}  ${e.subject}`);
+      return 0;
     }
     case "exec": {
       const cmd = split === -1 ? [] : rest.slice(split + 1);

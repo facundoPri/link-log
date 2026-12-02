@@ -21,6 +21,8 @@ Keep a long run alive: `touch <id>` marks the lease seen (a coordinator's lease 
 
 Every notice to a bot (granted, deadline near, deadline reached, expired, reaped) is sent as `--type handoff`, the only type besides `question` that `orca orchestration send` delivers to a bot; a `status` would be recorded on an item without waking it. Treat any of them as something to act on, and check `status` first.
 
+**Notices from the sweep go out through the automation's agent.** `sweep` runs as the automation's precheck in a shell with no Orca session, so `orca orchestration send` fails there with `no_active_sender_terminal`. A failed notice stays in the outbox (this failure does not count toward the 20-resend cap; `log.jsonl` records `notify_failed` with the error), and `sweep --attention` exits 0 while the outbox has entries, which wakes the agent. The agent runs `bun scripts/slots.ts outbox --json` (each entry has `id`, `to`, `type`, `subject`, `body`), sends each with `orca orchestration send --to <to> --type <type> --subject <subject> --body <body>`, then `bun scripts/slots.ts outbox --ack <id>` (logs `notify_delivered`).
+
 ## Worker protocol
 
 - Your lease id comes in your spec. Your first heavy step in your worktree is `bun <main>/scripts/slots.ts attach <id>`. It writes `<worktree>/.cache/slot`, which is how `verify.ts up` and `test:browser` find the lease. Your last step is `release <id>`, which cleans up your processes and frees the slot.
