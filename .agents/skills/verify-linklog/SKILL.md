@@ -129,6 +129,7 @@ Pick the tool by what the change touches. Do not write a throwaway Playwright sc
 | Chrome extension | `bun run test:browser` for the real extension (read `docs/agents/browser-extension-testing.md` first). For the web app's side of the Browser view, a journey with the faked bridge: `installExtensionBridge` and `connectExtension`, as in `bulk-open.ts`. |
 | Store listing or production | ego-lite (the `ego-browser` skill) with the owner's logged-in session, from the `desktop` pool (`bun scripts/slots.ts request --kind desktop`). Only when the ticket or the owner asks for it. |
 | Visual change | `break`, then `interface-review`, at 1280, 390 and 320 px. `widthSweep` captures and checks those three widths. |
+| Recheck after a fix | `bun scripts/qa-recheck.ts <PR> --lease <id>`: reruns the first pass's journey(s) and criteria with no agent, and posts the verdict. Use it only when the fix didn't change the UI the journey covers (a new control, a new state or a moved layout needs new evidence). Otherwise it is a normal QA pass. See "Recheck by script". |
 | Bug | `diagnosing-bugs` to reproduce it and find the cause (`triage-production` first when it happened in production), then the journey that fails before the fix and passes after ("Before and after for a PR"). |
 
 Always required, whatever the thing is:
@@ -143,7 +144,23 @@ Always required, whatever the thing is:
 2. `bun scripts/qa-publish.ts <evidence-dir> <PR> --dry-run` validates it and prints the plan and the comment. Read it.
 3. Run it again without `--dry-run`. It converts each webm to mp4 and gif with ffmpeg, uploads the images with `gh pr-image` (it takes images, not video, so the gif is what the comment shows) and posts one comment, criterion by criterion.
 
+A real publish also records the first pass for `qa-recheck`: the journey(s) that ran (from `report.json`; pass `--journey <file>` for each when one pass ran several) and a copy of `criteria.json`, in `~/.linklog/qa/<PR>/` (`LINKLOG_QA_DIR`). A criterion may carry `"journey": "add-link"` (the file name without `.ts`) to name the journey that proves it; without one it depends on every journey. Commit every journey you write, so the PR head has it.
+
 Never use `screencapture`, or any capture of the whole screen: it records the owner's other windows. Capture with `shot`, `page.screenshot` or the journey's video. `qa-publish` takes only files that resolve inside the evidence dir, and refuses absolute paths, `..` and symlinks that lead out.
+
+### Recheck by script
+
+After Eng fixes what the first pass reported, do not start another QA agent when the journey already covers the claim. `qa-recheck` reruns it:
+
+```sh
+bun scripts/qa-recheck.ts <PR> --lease <id> [--dry-run]   # lease: from your coordinator, like any heavy run
+```
+
+It finds the first pass's journeys and criteria by PR number (no record: exit 1, "no first pass recorded; run a normal QA pass"; no `--lease`: exit 75, nothing started). With the lease it runs `attach`, `qa-up`, each journey, `qa-publish` and `down`, then `release`, even when a step fails. A covered criterion passes when the journey(s) behind it pass; "not covered" stays as the first pass wrote it. The comment starts with `Verdict: **passes**`, `**does not pass**` or `**needs a QA pass**` (the script exits 1 for the last two). `--dry-run` runs the same but prints the comment instead of posting it.
+
+A criterion QA failed while its journey passed (a visual bug no check asserts) cannot be rechecked by script: it comes back "not covered" with the verdict "needs a QA pass". So before handing a visual bug to Eng, put its check in the journey (`widthSweep`, an `expect`), so the recheck can see it fail and pass.
+
+Run a normal QA pass instead when the fix changed what the journey looks at: a new control or state, a moved layout, a changed copy. A script cannot write new criteria or journeys.
 
 ### Journey helpers
 
