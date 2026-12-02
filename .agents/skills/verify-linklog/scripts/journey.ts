@@ -1,5 +1,6 @@
 // Runs one journey file against a running verify instance and writes its evidence:
 // <dir>/report.json (steps with video offsets, checks, artifacts), *.png, *.aria.yml, *.json, and one .webm per page.
+import { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
@@ -40,6 +41,11 @@ export type JourneyContext = {
   /** ARIA snapshot of the page, for a text proof of what a user can reach. */
   aria: (name: string, page?: Page) => Promise<void>;
   note: (name: string, data: unknown) => Promise<void>;
+  /**
+   * Runs SQL on the instance's local D1 and returns the rows. For setup the product has no path for, such as
+   * making a row look older than the retention window; reading what the app wrote is better done through `api`.
+   */
+  d1: (sql: string, ...params: (string | number | null)[]) => Record<string, unknown>[];
 };
 export type Journey = (ctx: JourneyContext) => Promise<void>;
 
@@ -145,6 +151,17 @@ export async function runJourney(file: string, s: Session, dir: string, { headed
       const path = join(dir, `${ariaName}.aria.yml`);
       writeFileSync(path, await p.locator("body").ariaSnapshot());
       artifact(path);
+    },
+    d1(sql, ...params) {
+      const [path] = [...new Bun.Glob("**/d1/miniflare-D1DatabaseObject/*.sqlite").scanSync({ cwd: join(s.runDir, "state"), absolute: true })].filter((f) => !f.endsWith("/metadata.sqlite"));
+      if (!path) throw new Error(`no D1 database under ${s.runDir}/state`);
+      const db = new Database(path);
+      try {
+        db.exec("PRAGMA busy_timeout=5000");
+        return db.query(sql).all(...params) as Record<string, unknown>[];
+      } finally {
+        db.close();
+      }
     },
     async note(noteName, data) {
       const path = join(dir, `${noteName}.json`);

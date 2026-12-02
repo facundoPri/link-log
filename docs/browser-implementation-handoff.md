@@ -140,7 +140,11 @@ se abre la página **Connect**, donde se concede (o no) el acceso a contenido.
 - `GET /api/browser/catalog` ya no escribe en D1 (el `library_id` se crea una vez y luego se lee).
 - Retención (`BROWSER_RESULT_TTL_DAYS`, 7 por defecto): snapshots borrados al terminar o por el
   cron; resultados no confirmados expiran a los 7 días (`expired`, reevaluación explícita);
-  al confirmar se purga el payload y queda el recibo + `usage_events`. Datos internos de
+  al confirmar se purga el payload y queda el recibo + `usage_events`. A los 7 días de crear el
+  target, el cron (`forgetBrowserReceipts`, FAC-359, hasta 500 por tick, salta los que tienen un
+  job sin terminar) deja `url=''`, `title=''`, `capture_meta='{}'`, `answer`/`model` NULL y borra
+  `result`/`jev_outcome` de su job. No borra filas: borrar el target arrastraría el job y dejaría
+  `usage_events.job_id` en NULL. Activity titula esos jobs "Deleted tab". Datos internos de
   Workflows siguen la retención de Cloudflare; no se promete borrado inmediato de backups/logs.
 - `lenses.scope` (`library`/`browser`): una lente de browser no aparece en All links y no puede
   usarse en batches de links guardados.

@@ -6,6 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { fakes, resetClock, setup } from "./worker-harness";
 import { DELETED_LINK, forgetDeletedLinkTitles } from "../worker/delete-links";
 import worker from "../worker/index";
+import { cleanupBrowser } from "../worker/browser";
 
 afterEach(resetClock);
 
@@ -314,4 +315,35 @@ test("the cron runs the sweep", async () => {
   await worker.scheduled!({} as ScheduledController, s.env, { waitUntil: (p: Promise<unknown>) => waits.push(p) } as unknown as ExecutionContext);
   await Promise.allSettled(waits);
   expect(jobRow(s, job).link_title).toBeNull();
+});
+
+// FAC-359: Activity names a job whose evaluated tab's receipt was blanked after 7 days "Deleted tab", with no verdict.
+test("Activity names a forgotten browser tab's job 'Deleted tab' and usage stays", async () => {
+  const s = await setup();
+  const old = new Date(Date.now() - 8 * 86_400_000).toISOString();
+  s.db.exec(`
+    INSERT INTO batches(id,user_id,kind,config,created_at) VALUES('bb','${s.userId}','browser-lens','{}','${old}');
+    INSERT INTO browser_requests(request_id,user_id,payload_hash,kind,batch_id,library_id,session_id,created_at) VALUES('rq','${s.userId}','h','lens','bb','lib','s','${old}');
+    INSERT INTO browser_targets(id,request_id,target_key,url,title,capture_meta,answer,model,created_at) VALUES
+      ('old','rq','k1','https://secret.example/a','Secret title','{"facts":["x"]}','{"type":"noul"}','m','${old}'),
+      ('new','rq','k2','https://fresh.example/b','Fresh title','{}',NULL,NULL,'${new Date().toISOString()}');
+    INSERT INTO jobs(id,batch_id,target_id,status,result,jev_outcome,created_at) VALUES
+      ('jo','bb','old','done','{"answer":1}','{"ok":1}','${old}'),('jn','bb','new','done','{"answer":2}',NULL,'${old}');
+    INSERT INTO usage_events(id,user_id,batch_id,job_id,provider,service,model,operation,status,input_tokens,output_tokens,created_at)
+      VALUES('ue','${s.userId}','bb','jo','jev','jev','m','lens','done',10,5,'${old}');
+  `);
+  const titles = async () => Object.fromEntries((await s.api("/batches/bb")).data.jobs.map((j: any) => [j.id, j]));
+  expect((await titles()).jo.title).toBe("Secret title");
+  const totals = (await s.api("/usage")).data.totals;
+
+  await cleanupBrowser(s.env);
+
+  const jobs = await titles();
+  expect(jobs.jo).toMatchObject({ title: "Deleted tab", result: null, status: "done" });
+  expect(jobs.jo.usage).toMatchObject({ input_tokens: 10, output_tokens: 5 });
+  expect(jobs.jn).toMatchObject({ title: "Fresh title" });
+  const usage = (await s.api("/usage")).data;
+  expect(usage.totals).toEqual(totals);
+  expect(usage.events.find((e: any) => e.id === "ue").title).toBe("Deleted tab");
+  expect(JSON.stringify(usage) + JSON.stringify(jobs)).not.toContain("secret.example");
 });

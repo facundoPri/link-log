@@ -2,7 +2,8 @@
 // group in words (never `p:<uuid>`), start with the tab's title or URL, and the token tooltip never covers
 // another row's title. FAC-565/FAC-566: the group chip's tooltip stays inside the viewport and off the other
 // rows' titles, the tokens column has the same width and right edge in every row, and a title's tooltip opens
-// only when the title is cut off. Checked at 1280, 390 and 320 px.
+// only when the title is cut off. Checked at 1280, 390 and 320 px. Once the run is older than the retention
+// window (FAC-359), the cron blanks its tabs' receipts and Activity names each row "Deleted tab".
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
 
@@ -29,7 +30,10 @@ const layout = (page: Page) =>
     return { outside, dialogOverflow: dialog.scrollWidth - dialog.clientWidth, scrollers: scrollers.length, chips, text: box.innerText };
   });
 
-export default (async ({ page, api, step, check, shot, note }) => {
+export default (async ({ page, api, step, check, shot, note, d1 }) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
+  page.on("pageerror", (e) => consoleErrors.push(String(e)));
   const { libraryId } = await api.get("/browser/catalog");
   const capture = (marker: string) => ({
     source: "dom", capturedAt: new Date().toISOString(), completeness: "complete", reasons: [], facts: [], description: "", siteName: "",
@@ -73,8 +77,11 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await page.waitForTimeout(500);
     const activity = page.getByRole("button", { name: /^(Activity|Extracting)/ }).first();
     // On a phone the sidebar is a drawer behind the toolbar toggle.
-    if (!(await activity.isVisible())) await page.getByRole("button", { name: "Toggle sidebar" }).click();
-    await activity.click();
+    // The sidebar can be open or closed when the viewport narrows: try the button, and open the drawer if it's off screen.
+    if (!(await activity.isVisible()) || !(await activity.click({ timeout: 3000 }).then(() => true, () => false))) {
+      await page.getByRole("button", { name: "Toggle sidebar" }).click();
+      await activity.click();
+    }
     await check("Activity lists the Autogroup run", () => sheet.getByText("Autogroup · open tabs").first().isVisible());
     const expanded = await sheet.getByText("Autogroup · open tabs").first().getAttribute("aria-expanded").catch(() => null);
     if (expanded !== "true") await sheet.getByText("Autogroup · open tabs").first().click();
@@ -188,4 +195,32 @@ export default (async ({ page, api, step, check, shot, note }) => {
     await sheet.getByRole("button", { name: "Close" }).click();
     await check("Activity closes", async () => !(await sheet.isVisible()));
   }
+  await step("Make the run 8 days old, as if it was evaluated more than 7 days ago, and wait for the cron");
+  const old = new Date(Date.now() - 8 * 86_400_000).toISOString();
+  d1("UPDATE browser_targets SET created_at=? WHERE request_id=?", old, request.requestId);
+  // The cron fires every 30 s on this instance (LINKLOG_RECOVERY_MS), so the sweep needs more than the default timeout.
+  await check("API: every tab's job reads Deleted tab, without a verdict", async () => {
+    const after = (await api.get(`/batches/${batchId}`)).jobs as { title: string; result: string | null; status: string }[];
+    return after.length === 3 && after.every((j) => j.title === "Deleted tab" && j.result === null && j.status === "done");
+  }, { timeout: 60_000 });
+  const [blank] = d1("SELECT count(*) n, sum(url<>'' OR title<>'' OR capture_meta<>'{}' OR answer IS NOT NULL OR model IS NOT NULL) remaining FROM browser_targets WHERE request_id=?", request.requestId);
+  await check("D1: no url, title, page facts or answer is left on the run's targets", () => blank!.n === 3 && blank!.remaining === 0);
+  await check("D1: the run's usage events stay with their jobs", () => (d1("SELECT count(*) n FROM usage_events WHERE batch_id=? AND job_id IS NOT NULL", batchId)[0]!.n as number) >= 3);
+  const usage = await api.get(`/batches/${batchId}`);
+  await check("API: each job still reports its tokens", () => usage.jobs.every((j: { usage: { input_tokens: number } | null }) => j.usage !== null));
+
+  await step("Reload and open the run in Activity: its rows say Deleted tab");
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.reload();
+  await page.getByRole("button", { name: /^(Activity|Extracting)/ }).first().click();
+  await check("Activity lists the Autogroup run", () => sheet.getByText("Autogroup · open tabs").first().isVisible());
+  const header = sheet.getByText("Autogroup · open tabs").first();
+  if ((await header.getAttribute("aria-expanded").catch(() => null)) !== "true") await header.click();
+  await check("three rows read Deleted tab and none shows its old title or URL", async () =>
+    (await sheet.getByText("Deleted tab", { exact: true }).count()) === 3 &&
+    !(await sheet.innerText()).match(/Short title|reading\.example|quarterly planning/i));
+  await shot("03-deleted-tabs");
+  await note("console-errors", consoleErrors);
+  await check("the console has no errors", () => consoleErrors.length === 0);
+  await sheet.getByRole("button", { name: "Close" }).click();
 }) satisfies Journey;

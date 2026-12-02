@@ -6,7 +6,7 @@ import { restoredContentStateSql } from "../content-state";
 import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "../usage";
 import { badRequest, ownerOf, type AppEnv } from "../http/context";
 import { ownedBatch } from "./shared";
-import { DELETED_LINK } from "../delete-links";
+import { DELETED_LINK, DELETED_TAB } from "../delete-links";
 
 type JobUsageRow = {
   job_id: string;
@@ -32,10 +32,11 @@ type UsageTotalsRow = {
 };
 /**
  * A job's title: its link's, the deleted link's kept while its batch runs, its browser capture's (each falling back to
- * its URL when the title is empty), or DELETED_LINK
- * once that was forgotten (a job with neither a link nor a browser target belonged to a deleted link, 0029).
+ * its URL when the title is empty), DELETED_LINK once that was forgotten (a job with neither a link nor a browser
+ * target belonged to a deleted link, 0029), or DELETED_TAB once the cron blanked its tab's receipt (a target whose
+ * url is '' was forgotten, FAC-359).
  */
-const JOB_TITLE = `coalesce(nullif(l.title,''),nullif(j.link_title,''),nullif(bt.title,''),l.url,bt.url,CASE WHEN j.id IS NOT NULL AND j.link_id IS NULL AND j.target_id IS NULL THEN '${DELETED_LINK}' END) title`;
+const JOB_TITLE = `coalesce(nullif(l.title,''),nullif(j.link_title,''),nullif(bt.title,''),l.url,nullif(bt.url,''),CASE WHEN j.id IS NOT NULL AND j.link_id IS NULL AND j.target_id IS NULL THEN '${DELETED_LINK}' WHEN bt.id IS NOT NULL THEN '${DELETED_TAB}' END) title`;
 // Titles come from the owner's own link or browser capture only.
 const OWNED_TITLE_JOINS =
   "LEFT JOIN links l ON l.id=j.link_id AND l.user_id=?1 LEFT JOIN browser_targets bt ON bt.id=j.target_id AND bt.request_id IN (SELECT request_id FROM browser_requests WHERE user_id=?1)";
