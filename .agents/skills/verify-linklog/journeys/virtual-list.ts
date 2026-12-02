@@ -121,6 +121,7 @@ export default (async ({ page, api, step, check, shot, note }) => {
   await page.mouse.move(x + 300, (middle.top + middle.bottom) / 2);
   for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 3000);
   await check("The list scrolled far down", async () => (await state()).firstVisible > 200);
+  await settle(page);
   await check("Focus stayed on row 3's checkbox", async () => (await page.evaluate(focused)).label === label);
   await page.keyboard.press("ArrowDown");
   await check("ArrowDown moved focus to row 4's checkbox, in view", async () => {

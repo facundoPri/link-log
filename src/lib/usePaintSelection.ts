@@ -6,6 +6,7 @@ const LONG_PRESS_SLOP = 8;
 const THUMB_DRAG = 4;
 const EDGE = 56;
 const MAX_SPEED = 18;
+const REVEAL_FRAMES = 30;
 const INTERACTIVE = "button, a, input, textarea, select, [role=button], [role=checkbox], [role=menuitem]";
 
 type Gesture =
@@ -88,6 +89,7 @@ export function usePaintSelection({
   useEffect(() => {
     if (!list) return;
     let gesture: Gesture = { kind: "idle" };
+    // React runs a state updater while rendering, where an effect event can't be called: read the order before `set`.
     const order = () => latest().order;
     const set = (fn: (ids: string[]) => string[]) => latest().setPicked(fn);
 
@@ -102,7 +104,8 @@ export function usePaintSelection({
       if (gesture.kind !== "stroke") return;
       const s = gesture.stroke;
       if (!order().includes(s.anchor)) return end();
-      set((cur) => paintSelection(cur, order(), s, target));
+      const ids = order();
+      set((cur) => paintSelection(cur, ids, s, target));
     };
 
     let carry = 0;
@@ -168,7 +171,8 @@ export function usePaintSelection({
 
     const range = (id: string, value: boolean) => {
       const from = anchor.current?.id ?? null;
-      set((cur) => pickRange(cur, order(), from, id, value));
+      const ids = order();
+      set((cur) => pickRange(cur, ids, from, id, value));
       anchor.current = { id, mode: value };
       keyStroke.current = null;
       focusId.current = id;
@@ -235,8 +239,11 @@ export function usePaintSelection({
       end();
     };
 
-    /** Focuses a row's checkbox, waiting a few frames for a row that `reveal` is scrolling into the DOM. */
-    const focusRow = (id: string, frames = 4) => {
+    /**
+     * Focuses a row's checkbox, waiting up to REVEAL_FRAMES for a row that `reveal` is scrolling into the DOM. A wheel
+     * or fling still running can carry the list past the row, so it asks again every 10 frames.
+     */
+    const focusRow = (id: string, frames = REVEAL_FRAMES) => {
       const rows = rowsOf(list);
       const row = rows.find((r) => r.dataset.pickId === id);
       if (row) {
@@ -244,7 +251,7 @@ export function usePaintSelection({
         checkboxOf(row)?.focus();
         return;
       }
-      if (frames === 4) latest().reveal?.(id);
+      if (frames % 10 === 0) latest().reveal?.(id);
       if (frames > 0) requestAnimationFrame(() => focusRow(id, frames - 1));
     };
 
