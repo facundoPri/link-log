@@ -103,7 +103,8 @@ describe("GET /api/links?ids=", () => {
     const many = Array.from({ length: 101 }, (_, i) => `id-${i}`).join();
     expect((await get(`/links?ids=${many}`, A)).status).toBe(400);
     expect((await get("/links?ids=", A)).status).toBe(400);
-    expect((await get("/links", A)).status).toBe(400);
+    // Without `ids` it is the paged list (FAC-599, tests/paged-links.test.ts), not a reload.
+    expect((await get("/links", A)).status).toBe(200);
     const hundred = Array.from({ length: 100 }, (_, i) => `id-${i}`).join();
     expect((await get(`/links?ids=${hundred}`, A)).status).toBe(200);
   });

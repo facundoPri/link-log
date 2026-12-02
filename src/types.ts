@@ -31,7 +31,7 @@ export type {
   Lens,
   LensResult,
 } from "@linklog/browser-protocol";
-import type { Lens, LensResult } from "@linklog/browser-protocol";
+import type { Answer, Lens, LensResult } from "@linklog/browser-protocol";
 /**
  * A link as the list holds it: what a row draws and what the filters read. Everything only the link panel shows
  * (evaluations, full lens results, media, hidden related URLs, content details, the original metadata) is a
@@ -221,6 +221,19 @@ export type Counts = {
   /** Per lens id: links with a result, and results per verdict (see lensBucket). */
   lenses: Record<string, { total: number; buckets: Record<string, number> }>;
 };
+/**
+ * `GET /api/links`: one page of the filtered list, the cursor of the next page (null on the last), and every match's
+ * count on the first page (null on a page after a cursor: keep the first page's).
+ */
+export type LinkPage = { links: WireLink[]; next: string | null; total: number | null };
+/** `GET /api/links/ids`: the ids of the filtered list in its order, at most 10,000, and every match's count. */
+export type LinkIds = { ids: string[]; total: number };
+/** `GET /api/lenses/:id/verdicts`: one of the owner's results for that lens. */
+export type LensVerdict = { link_id: string; answer: Answer };
+/** `GET /api/domains`: a domain with its link count and first favicon, most links first. */
+export type DomainCount = { name: string; count: number; favicon: string | null };
+/** `POST /api/links/lookup`: a saved link whose url or original_url was asked for. */
+export type SavedUrl = { id: string; url: string; original_url: string };
 export type UsageEvent = {
   id: string;
   batch_id: string | null;
