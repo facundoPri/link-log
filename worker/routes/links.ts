@@ -22,7 +22,7 @@ export const linkRoutes = new Hono<AppEnv>()
   // guarantees).
   .get("/links", async (c) => {
     if (c.req.query("ids") === undefined) {
-      const q = listQuery((name) => c.req.query(name));
+      const q = listQuery(c.req.query(), ["limit", "cursor"]);
       return revalidated(c, await linkPage(c.env, ownerOf(c), q, pageSize(c.req.query("limit")), decodeCursor(c.req.query("cursor"))));
     }
     const ids = [...new Set((c.req.query("ids") ?? "").split(",").filter(Boolean))];
@@ -30,7 +30,7 @@ export const linkRoutes = new Hono<AppEnv>()
     return json(await libraryPatch(c.env, ownerOf(c), { links: ids }, rowShapeOf(c)));
   })
   // What "select all" picks: the filtered list's ids, in order.
-  .get("/links/ids", async (c) => revalidated(c, await linkIds(c.env, ownerOf(c), listQuery((name) => c.req.query(name)))))
+  .get("/links/ids", async (c) => revalidated(c, await linkIds(c.env, ownerOf(c), listQuery(c.req.query()))))
   // The Browser view's saved badges: which of these URLs the owner saved. A read sent as a POST, with its own limit.
   .post("/links/lookup", async (c) => json({ links: await savedUrls(c.env, ownerOf(c), c.get("body")) }))
   .get("/lenses/:id/verdicts", async (c) => revalidated(c, await lensVerdicts(c.env, ownerOf(c), c.req.param("id"))))

@@ -345,6 +345,19 @@ describe("requests the server refuses or caps", () => {
     }
   });
 
+  test("a parameter the endpoint does not know answers 400, on the list and on the ids", async () => {
+    for (const path of ["/api/links?foo=1", "/api/links?q=cache&Q=cache", "/api/links/ids?foo=1", "/api/links/ids?limit=5", "/api/links/ids?cursor=x"]) {
+      const res = await call(path, { cookie: A.cookie });
+      expect([path, res.status]).toEqual([path, 400]);
+      expect(((await res.json()) as { error: string }).error).toContain("Unknown parameter");
+    }
+    // Every known one is still taken, and `ids` still reads rows by id.
+    const known = new URLSearchParams({ q: "e", tags: tagIdOf(lib, "reading list"), domain: "ties.example", context: "any", view: "all", asc: "1" });
+    expect((await call(`/api/links?${known}&limit=5`, { cookie: A.cookie })).status).toBe(200);
+    expect((await call(`/api/links/ids?${known}`, { cookie: A.cookie })).status).toBe(200);
+    expect((await call(`/api/links?ids=${lib.links[0]!.id}`, { cookie: A.cookie })).status).toBe(200);
+  });
+
   test("a lens that is not the owner's answers 404 for its view and its verdicts", async () => {
     expect((await call("/api/links?view=lens:perf-lens-00", { cookie: B.cookie })).status).toBe(404);
     expect((await call("/api/links/ids?view=lens:perf-lens-00", { cookie: B.cookie })).status).toBe(404);
