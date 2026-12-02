@@ -57,6 +57,11 @@ export function usePaintSelection({
 }) {
   const [list, setList] = useState<HTMLDivElement | null>(null);
   const latest = useEffectEvent(() => ({ picked, setPicked, order, reveal }));
+  // `toggle` keeps its identity across renders (rows are memoized on it), so it reads the order through a ref.
+  const orderRef = useRef(order);
+  useLayoutEffect(() => {
+    orderRef.current = order;
+  });
   const anchor = useRef<{ id: string; mode: boolean } | null>(null);
   // `written` is the selection the key stroke last produced; any other change to the selection starts a new stroke.
   const keyStroke = useRef<{ stroke: PaintStroke; written: string[] } | null>(null);
@@ -332,7 +337,7 @@ export function usePaintSelection({
   /** A row checkbox changed by keyboard (Space): one row, or the range from the anchor with Shift. Stable while `setPicked` is. */
   const toggle = useCallback(
     (id: string, value: boolean, shift: boolean) => {
-      const { order } = latest();
+      const order = orderRef.current;
       const from = shift ? (anchor.current?.id ?? null) : null;
       setPicked((cur) => pickRange(cur, order, from, id, value));
       anchor.current = { id, mode: value };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useState, type RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { Link2, Search } from "lucide-react";
 import type { Lens, Link } from "../types";
@@ -47,7 +47,7 @@ export function LinkList({
 }) {
   const order = useMemo(() => links.map((l) => l.id), [links]);
   const indexOf = useMemo(() => new Map(order.map((id, i) => [id, i])), [order]);
-  const [listEl, setListEl] = useState<HTMLDivElement | null>(null);
+  const listEl = useRef<HTMLDivElement | null>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [touch] = useState(() => matchMedia("(pointer: coarse)").matches);
@@ -86,7 +86,7 @@ export function LinkList({
   const listRef = useCallback(
     (el: HTMLDivElement | null) => {
       paint.listRef(el);
-      setListEl(el);
+      listEl.current = el;
     },
     [paint.listRef],
   );
@@ -94,8 +94,9 @@ export function LinkList({
   // Saves in flight render above the list, inside the same scroller.
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
-    if (!listEl || !scroller) return;
-    const margin = listEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const list = listEl.current;
+    if (!list || !scroller) return;
+    const margin = list.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
     setScrollMargin((m) => (Math.abs(m - margin) < 1 ? m : margin));
   });
 
