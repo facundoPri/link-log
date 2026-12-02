@@ -66,6 +66,19 @@ describe("email + password", () => {
     expect((await call("/api/library", { cookie })).status).toBe(401);
   });
 
+  // Reads revalidate (private, no-cache) and so sit in the browser's HTTP cache; signing out must empty it.
+  test("sign-out tells the browser to clear its cache, and a refused sign-out does not", async () => {
+    const { call, outbox } = await setup();
+    const cookie = await signUpVerified(call, outbox, "a@example.test", PASSWORD);
+    expect((await call("/api/library", { cookie })).headers.get("cache-control")).toContain("no-cache");
+    const refused = await call("/api/auth/sign-out", { body: {}, cookie, origin: "https://evil.example" });
+    expect(refused.status).toBe(403);
+    expect(refused.headers.get("clear-site-data")).toBeNull();
+    const out = await call("/api/auth/sign-out", { body: {}, cookie });
+    expect(out.status).toBe(200);
+    expect(out.headers.get("clear-site-data")).toBe('"cache"');
+  });
+
   test("an expired or revoked session is rejected on the next request", async () => {
     const { call, outbox, db } = await setup();
     const cookie = await signUpVerified(call, outbox, "a@example.test");

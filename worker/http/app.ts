@@ -35,7 +35,15 @@ export function createApp() {
   app.use("/api/*", withConfig);
   app.on(["GET", "POST"], `${AUTH_BASE_PATH}/*`, async (c) => {
     try {
-      return await c.get("auth").handler(c.req.raw);
+      const response = await c.get("auth").handler(c.req.raw);
+      // The reads revalidate (private, no-cache), so the browser's HTTP cache holds the last library, counts and jobs:
+      // a completed sign-out empties it, so the next person on this profile cannot read them from disk.
+      if (response.ok && c.req.path === `${AUTH_BASE_PATH}/sign-out`) {
+        const headers = new Headers(response.headers);
+        headers.set("Clear-Site-Data", '"cache"');
+        return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+      }
+      return response;
     } catch {
       console.error(JSON.stringify({ event: "auth_handler_error" }));
       return json({ error: "Authentication failed. Try again." }, 500);
