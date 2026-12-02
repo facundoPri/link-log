@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { loadFirstPass } from "../scripts/lib/qa-record";
 
 setDefaultTimeout(30_000);
 
 const QA_PUBLISH = resolve(import.meta.dir, "../scripts/qa-publish.ts");
 
-let dir: string, evidence: string, bin: string, log: string;
+let dir: string, evidence: string, bin: string, log: string, store: string;
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
 
@@ -26,6 +27,7 @@ beforeEach(() => {
   evidence = join(dir, "evidence", "add-link-20261201-1430");
   bin = join(dir, "bin");
   log = join(dir, "calls.jsonl");
+  store = join(dir, "qa-store");
   mkdirSync(evidence, { recursive: true });
   mkdirSync(bin);
   for (const name of ["01-saved.png", "02-320.png"]) writeFileSync(join(evidence, name), PNG);
@@ -51,7 +53,7 @@ else { console.error("unexpected gh " + a.join(" ")); process.exit(1); }`,
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 function publish(args: string[], env: Record<string, string> = {}) {
-  const p = Bun.spawnSync([process.execPath, QA_PUBLISH, ...args], { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env } });
+  const p = Bun.spawnSync([process.execPath, QA_PUBLISH, ...args], { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LINKLOG_QA_DIR: store, ...env } });
   return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
 }
 const calls = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { tool: string; args: string[]; body: string | null }) : []);
@@ -196,3 +198,68 @@ describe("qa-publish (real run, with gh and ffmpeg stand-ins)", () => {
 });
 
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
+
+// FAC-594: a real publish records the first pass where qa-recheck finds it by PR number: the journey(s) that ran and a copy of
+// criteria.json. A dry run writes nothing, and a recheck's own publish (--no-record) must not replace the first pass.
+describe("qa-publish records the first pass", () => {
+  let repo: string;
+  const journey = ".agents/skills/verify-linklog/journeys/add-link.ts";
+  beforeEach(() => {
+    repo = join(dir, "repo");
+    process.env.LINKLOG_QA_DIR = store; // loadFirstPass reads it in this process
+    mkdirSync(join(repo, ".agents/skills/verify-linklog/journeys"), { recursive: true });
+    writeFileSync(join(repo, journey), "export default async () => {};\n");
+    Bun.spawnSync(["git", "init", "-q"], { cwd: repo });
+    writeFileSync(join(evidence, "report.json"), JSON.stringify({ journey: join(repo, journey), commit: "abc1234", status: "passed", checks: [{ ok: true }] }));
+  });
+  afterEach(() => delete process.env.LINKLOG_QA_DIR);
+  const publishIn = (args: string[]) => {
+    const p = Bun.spawnSync([process.execPath, QA_PUBLISH, ...args], { cwd: repo, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LINKLOG_QA_DIR: store } });
+    return { code: p.exitCode, out: p.stdout.toString(), err: p.stderr.toString() };
+  };
+
+  test("a real publish saves the journey and criteria.json under the PR number", () => {
+    const r = publishIn([evidence, "7"]);
+    expect(r.code, r.err).toBe(0);
+    const first = loadFirstPass(7)!;
+    expect(first.journeys).toEqual([journey]);
+    expect(first.commit).toBe("abc1234");
+    expect(JSON.parse(readFileSync(join(first.dir, "criteria.json"), "utf8"))).toEqual(sample);
+    expect(loadFirstPass(8)).toBeNull();
+  });
+
+  test("--journey names journeys the report does not (a first pass that ran several)", () => {
+    const other = ".agents/skills/verify-linklog/journeys/bulk-open.ts";
+    expect(publishIn([evidence, "7", "--journey", other, "--journey", journey]).code).toBe(0);
+    expect(loadFirstPass(7)!.journeys).toEqual([other, journey]);
+  });
+
+  test("a dry run records nothing", () => {
+    expect(publishIn([evidence, "7", "--dry-run"]).code).toBe(0);
+    expect(loadFirstPass(7)).toBeNull();
+  });
+
+  test("--no-record leaves an earlier first pass alone", () => {
+    expect(publishIn([evidence, "7"]).code).toBe(0);
+    criteria([{ criterion: "Rechecked", result: "pass", evidence: ["01-saved.png"] }]);
+    expect(publishIn([evidence, "7", "--no-record"]).code).toBe(0);
+    expect(JSON.parse(readFileSync(join(loadFirstPass(7)!.dir, "criteria.json"), "utf8"))).toEqual(sample);
+  });
+
+  test("no journey known: it still publishes, and says nothing was recorded", () => {
+    rmSync(join(evidence, "report.json"));
+    const r = publishIn([evidence, "7"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toMatch(/first pass not recorded/i);
+    expect(loadFirstPass(7)).toBeNull();
+  });
+});
+
+describe("a recheck's verdict heads the comment", () => {
+  test("report.json's verdict and recheck note are shown", () => {
+    writeFileSync(join(evidence, "report.json"), JSON.stringify({ journey: "alpha + beta", commit: "abc1234", status: "failed", checks: [{ ok: false }], verdict: "does not pass", recheck: { of: "1111111" } }));
+    const r = publish([evidence, "7", "--dry-run"]);
+    expect(r.out).toMatch(/Verdict: \*\*does not pass\*\*/);
+    expect(r.out).toMatch(/recheck.*1111111/i);
+  });
+});

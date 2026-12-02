@@ -52,6 +52,14 @@ describe("How to test each thing", () => {
     expect(row(guide(), /bug/i)).toContain("diagnosing-bugs");
   });
 
+  test("a recheck after a fix goes to qa-recheck only when the fix didn't change the UI the journey covers", () => {
+    const r = row(guide(), /recheck/i);
+    expect(r).toContain("qa-recheck");
+    expect(r).toMatch(/didn't change|did not change|not change/i);
+    expect(r).toMatch(/normal QA pass/i);
+    expect(r).toContain("--lease");
+  });
+
   test("it lists the validations that are always required", () => {
     const g = guide();
     expect(g).toMatch(/Always required/i);

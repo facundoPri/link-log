@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // qa-publish (FAC-576): turns an evidence directory into one PR comment that maps each acceptance criterion to its proof.
 //
-//   bun scripts/qa-publish.ts <evidence-dir> <PR> [--dry-run] [--repo owner/name]
+//   bun scripts/qa-publish.ts <evidence-dir> <PR> [--dry-run] [--repo owner/name] [--journey <file>]... [--no-record]
 //
 // <evidence-dir> is what a journey run wrote (.cache/verify-linklog/<run>/evidence/<journey>-<time>/) or any folder you
 // collected evidence in. It must hold `criteria.json`, written by the QA worker:
@@ -21,16 +21,25 @@
 // Only files that resolve inside the evidence dir are taken: no absolute paths, no `..`, and a symlink or a symlinked folder
 // that leads out is refused. That is what keeps a whole-screen capture (screencapture) or any other file from being posted.
 // --dry-run validates, prints the plan and the comment with placeholder URLs, and runs nothing and writes nothing.
+//
+// First pass record (FAC-594): after it posts, qa-publish saves what `qa-recheck <PR>` needs to rerun this pass with no
+// agent: the journey(s) that ran (from report.json, or each --journey, a path in this repo) and a copy of criteria.json, in
+// ~/.linklog/qa/<PR>/ (LINKLOG_QA_DIR; see scripts/lib/qa-record.ts). A criterion may name the journey that proves it:
+// { "criterion": "...", "journey": "add-link", ... } (file name without .ts); without one it depends on every journey.
+// A first pass that ran several journeys passes each with --journey. qa-recheck publishes with --no-record, so its own
+// comment does not replace the first pass. A `verdict` (and `recheck: { of: <sha> }`) in report.json heads the comment.
 // Exit: 0 done, 1 refused or failed, 2 usage.
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { parseArgs } from "node:util";
+import { recordFirstPass } from "./lib/qa-record";
 import { parsePr } from "./qa-up";
 
 const IMAGES = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 const VIDEOS = new Set([".webm", ".mp4"]);
 const RESULTS = { pass: "✅ pass", fail: "❌ fail", "not covered": "⚠️ not covered" } as const;
 type Result = keyof typeof RESULTS;
-export type Criterion = { criterion: string; result: Result; evidence: string[]; note?: string };
+export type Criterion = { criterion: string; result: Result; evidence: string[]; note?: string; journey?: string };
 /** One file the comment shows: uploaded as is, or the GIF made from a video. */
 type Item = { file: string; convertFrom?: string };
 
@@ -57,7 +66,7 @@ export function loadCriteria(root: string): Criterion[] {
     const evidence = r.evidence === undefined ? [] : r.evidence;
     if (!Array.isArray(evidence) || evidence.some((e) => typeof e !== "string")) throw new Refused(`Criterion "${name}": "evidence" must be a list of file names.`);
     if (r.result !== "not covered" && !evidence.length) throw new Refused(`Criterion "${name}" is ${r.result} but has no evidence. Every criterion needs a file, or the result "not covered" with a note saying why.`);
-    return { criterion: name, result: r.result as Result, evidence: evidence as string[], note: typeof r.note === "string" ? r.note : undefined };
+    return { criterion: name, result: r.result as Result, evidence: evidence as string[], note: typeof r.note === "string" ? r.note : undefined, journey: typeof r.journey === "string" && r.journey ? r.journey : undefined };
   });
 }
 
@@ -95,9 +104,11 @@ function header(root: string) {
   const path = join(root, "report.json");
   if (!existsSync(path)) return "";
   try {
-    const r = JSON.parse(readFileSync(path, "utf8")) as { journey?: string; status?: string; commit?: string; checks?: { ok: boolean }[] };
+    const r = JSON.parse(readFileSync(path, "utf8")) as { journey?: string; status?: string; commit?: string; checks?: { ok: boolean }[]; verdict?: string; recheck?: { of?: string } };
     const checks = r.checks ?? [];
-    return `**Journey** \`${basename(r.journey ?? "unknown", ".ts")}\`: ${String(r.status ?? "unknown").toUpperCase()}, ${checks.filter((c) => c.ok).length}/${checks.length} checks, on \`${r.commit ?? "unknown"}\`\n\n`;
+    const verdict = typeof r.verdict === "string" ? `Verdict: **${r.verdict}**\n\n` : "";
+    const recheck = r.recheck ? `Recheck by script of the first pass${r.recheck.of ? ` recorded on \`${r.recheck.of}\`` : ""}, no agent.\n\n` : "";
+    return `${verdict}${recheck}**Journey** \`${basename(r.journey ?? "unknown", ".ts")}\`: ${String(r.status ?? "unknown").toUpperCase()}, ${checks.filter((c) => c.ok).length}/${checks.length} checks, on \`${r.commit ?? "unknown"}\`\n\n`;
   } catch {
     return "";
   }
@@ -141,15 +152,43 @@ function convert(from: string, gif: string) {
   tool([...base, "-vf", "fps=8,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", "-loop", "0", gif], `ffmpeg (${basename(gif)})`);
 }
 
+/** The journeys this first pass ran, as paths in the repo: each --journey, else the one report.json names. Null when unknown. */
+function journeysOf(root: string, flags: string[]): string[] | string {
+  const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"]);
+  if (top.exitCode !== 0) return "run qa-publish inside the repo checkout, so the journeys can be recorded as paths in it";
+  const repo = realpathSync(top.stdout.toString().trim());
+  let named = flags;
+  if (!named.length) {
+    try {
+      const j = (JSON.parse(readFileSync(join(root, "report.json"), "utf8")) as { journey?: unknown }).journey;
+      if (typeof j === "string" && j) named = [j];
+    } catch {}
+  }
+  if (!named.length) return "no journey is known (no report.json, no --journey)";
+  const rels: string[] = [];
+  for (const j of named) {
+    const abs = resolve(repo, j);
+    const rel = relative(repo, abs);
+    if (!rel || rel.startsWith("..") || isAbsolute(rel)) return `journey ${j} is outside the repo`;
+    if (!rels.includes(rel)) rels.push(rel);
+  }
+  return rels;
+}
+
 async function main() {
-  const argv = process.argv.slice(2);
-  const dryRun = argv.includes("--dry-run");
-  const repoAt = argv.indexOf("--repo");
-  const repo = repoAt >= 0 ? argv[repoAt + 1] : undefined;
-  const positional = argv.filter((a, i) => !a.startsWith("--") && (repoAt < 0 || i !== repoAt + 1));
+  let values: { "dry-run"?: boolean; repo?: string; journey?: string[]; "no-record"?: boolean };
+  let positional: string[];
+  try {
+    ({ values, positionals: positional } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { "dry-run": { type: "boolean" }, repo: { type: "string" }, journey: { type: "string", multiple: true }, "no-record": { type: "boolean" } } }));
+  } catch {
+    positional = [];
+    values = {};
+  }
+  const dryRun = !!values["dry-run"];
+  const repo = values.repo;
   const pr = parsePr(positional[1]);
-  if (positional.length !== 2 || !pr || (repoAt >= 0 && !repo)) {
-    console.error("Usage: bun scripts/qa-publish.ts <evidence-dir> <PR number> [--dry-run] [--repo owner/name]");
+  if (positional.length !== 2 || !pr || repo === "") {
+    console.error("Usage: bun scripts/qa-publish.ts <evidence-dir> <PR number> [--dry-run] [--repo owner/name] [--journey <file>]... [--no-record]");
     process.exit(2);
   }
   try {
@@ -183,6 +222,18 @@ async function main() {
     const bodyFile = join(root, ".publish", "comment.md");
     writeFileSync(bodyFile, body);
     console.log(tool(["gh", "pr", "comment", String(pr), "--body-file", bodyFile, ...target], "gh pr comment"));
+
+    if (!values["no-record"]) {
+      const journeys = journeysOf(root, values.journey ?? []);
+      if (typeof journeys === "string") console.error(`first pass not recorded: ${journeys}. qa-recheck ${pr} will say there is no first pass.`);
+      else {
+        let commit: string | null = null;
+        try {
+          commit = (JSON.parse(readFileSync(join(root, "report.json"), "utf8")) as { commit?: string }).commit ?? null;
+        } catch {}
+        console.log(`first pass recorded: ${recordFirstPass(pr, { journeys, commit, criteriaFile: join(root, "criteria.json") })}`);
+      }
+    }
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
     console.error(`✗ ${e.message}`);
