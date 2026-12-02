@@ -100,6 +100,56 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   const wide = await page.evaluate(() => (window as any).__wide as number);
   await note("switch", { wide });
   if (wide > 0) failures.push(`the app root scrolls sideways by ${wide}px while crossing 1100px`);
+  // FAC-602, owner's capture: opening links in a scrolled list left the whole app scrolled (sidebar cut at LENSES, white
+  // below, a window scrollbar). Open links by click and by keyboard, several in a row, and nothing may scroll: not the
+  // window, the document, the app root (which overflow-hidden would let a focus or scrollIntoView move), or main.
+  await step("Open links by click and keyboard in a scrolled list at 1000, 1100 and 1280px");
+  const urls = Array.from({ length: 40 }, (_, i) => fixture("article", `row${i}`));
+  await api.send("POST", "/import", { urls });
+  await check("API: the 40 links are ready", async () => (await api.library()).links.filter((l: any) => urls.includes(l.original_url ?? l.url) && !l.processing).length === 40, { timeout: 90_000 });
+  const scrolled = () => page.evaluate(() => {
+    const root = document.querySelector<HTMLElement>(".group\\/app")!;
+    const se = document.scrollingElement!;
+    return { win: [scrollX, scrollY], doc: [se.scrollLeft, se.scrollTop], root: [root.scrollLeft, root.scrollTop] };
+  });
+  for (const width of [1000, 1100, 1280]) {
+    await page.setViewportSize({ width, height: 700 });
+    await page.reload();
+    await settle(page);
+    const rows = page.getByText(/QA article panel-overflow-.*\/row\d+/);
+    await rows.first().click();
+    await sample();
+    for (let i = 0; i < 12; i++) {
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(60);
+    }
+    // The document itself must not be scrollable: a focus, a find or a scrollIntoView can move it, and then the app stays
+    // shifted with white below (the owner's capture). Try to scroll it, and read how tall it is.
+    const doc = await page.evaluate(() => {
+      scrollTo(10000, 10000);
+      const r = { y: scrollY, x: scrollX, height: document.documentElement.scrollHeight, inner: innerHeight };
+      scrollTo(0, 0);
+      return r;
+    });
+    await note(`document-${width}`, doc);
+    if (doc.y || doc.x) failures.push(`${width}px: the document scrolls to ${doc.x},${doc.y}; it is ${doc.height}px tall in a ${doc.inner}px window`);
+    const keys = await scrolled();
+    // Below 1100px the panel is a modal drawer, so more rows are clicked only beside the aside.
+    if (width >= 1100)
+      for (const n of [8, 15]) {
+        await page.keyboard.press("Escape");
+        await settle(page);
+        await rows.nth(n).click();
+      }
+    await page.waitForTimeout(500);
+    const pos = await scrolled();
+    const forced = await page.evaluate(() => (window as any).__wide as number);
+    await note(`rows-${width}`, { keys, pos, forced });
+    for (const [where, [x, y]] of Object.entries(keys)) if (x || y) failures.push(`${width}px: after keyboard navigation the ${where} is scrolled to ${x},${y}`);
+    await shot(`rows-${width}`);
+    for (const [where, [x, y]] of Object.entries(pos)) if (x || y) failures.push(`${width}px: after opening links the ${where} is scrolled to ${x},${y}`);
+    if (forced) failures.push(`${width}px: the app root can be scrolled sideways by ${forced}px while links open`);
+  }
   await check("No horizontal overflow in any case", () => {
     if (failures.length) throw new Error(failures.join("\n"));
     return true;
