@@ -1,7 +1,8 @@
 // FAC-600 slice 1: how the client merges what a write answers (a LibraryPatch) into the cached library.
 import { expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { countsKey, emptyLibrary, libraryKey, keepListed, mergePatch, patchLibrary } from "../src/library";
+import { countsKey, emptyLibrary, libraryKey, mergePatch, patchLibrary } from "../src/library";
+import { keepKnown } from "../src/lib/keepKnown";
 import type { Batch, Lens, Library, Link, LibraryPatch, Tag } from "../src/types";
 
 const tag = (id: string, name = id, version = 1): Tag => ({ id, name, description: "", threshold: 0.8, version });
@@ -104,10 +105,10 @@ test("the capabilities the first read gave stay", () => {
 
 test("deleted links leave the selection and the tag filter, and nothing else is rebuilt", () => {
   const library = mergePatch(lib({ links: [link("a"), link("b"), link("c")], tags: [tag("t1"), tag("t2")] }), patch({ removed: ["a", "b"], tags: [tag("t2")] }));
-  expect(keepListed(["a", "c"], library.links)).toEqual(["c"]);
-  expect(keepListed(["t1", "t2"], library.tags)).toEqual(["t2"]);
+  expect(keepKnown(["a", "c"], new Set(library.links.map((l) => l.id)))).toEqual(["c"]);
+  expect(keepKnown(["t1", "t2"], new Set(library.tags.map((t) => t.id)))).toEqual(["t2"]);
   const picked = ["c"];
-  expect(keepListed(picked, library.links)).toBe(picked);
+  expect(keepKnown(picked, new Set(library.links.map((l) => l.id)))).toBe(picked);
 });
 
 test("patchLibrary writes the merge into the cache, cancels reads in flight and refreshes the counts", async () => {

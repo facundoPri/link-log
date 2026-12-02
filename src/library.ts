@@ -140,13 +140,6 @@ export function usePatchLibrary() {
   return useCallback((patch: LibraryPatch) => patchLibrary(client, patch), [client]);
 }
 
-/** The ids the library still has, for what the view keeps by id (the selection, the tag filter). Same array when none goes. */
-export function keepListed(ids: string[], rows: { id: string }[]) {
-  const present = new Set(rows.map((r) => r.id));
-  const kept = ids.filter((id) => present.has(id));
-  return kept.length === ids.length ? ids : kept;
-}
-
 /** The sidebar's numbers for the whole library, from `GET /api/counts`. Undefined until the first answer. */
 export function useCounts() {
   return useQuery({
