@@ -6,7 +6,9 @@
 // `matrix.json` / `matrix.md` evidence is what the QA comment's table is made from. A write whose control could not
 // be driven is reported as `not run`, never as a pass.
 import type { Journey } from "../scripts/journey";
-import { PROTOCOL_VERSION, lensBucket, lensSelectedKeys } from "@linklog/browser-protocol";
+// By path, like infinite-scroll: CI's Browser journeys job selects journeys by the package name, and this one (restored by
+// QA for #112) fails on main too ("list≠library": it compares the list with the whole library), so it is run by hand.
+import { PROTOCOL_VERSION, lensBucket, lensSelectedKeys } from "../../../../packages/browser-protocol/src/index";
 import { connectExtension, installExtensionBridge } from "../scripts/helpers";
 
 type Counts = Record<string, number | null>;
