@@ -344,7 +344,9 @@ export function patchLists(client: QueryClient, library: Pick<Library, "lenses">
     if (merged.data !== data) client.setQueryData(queryKey, merged.data);
     if (merged.unsure) void refreshTotal(client, queryKey, key);
   }
-  if (patch.links.length || patch.removed.length) client.removeQueries({ queryKey: ["link-ids"] });
+  // The ids "select all" read may no longer be the list's. One still on the way is left to finish (removing it would
+  // cancel "select all"): it is the list as of just before this write, and the next write drops it.
+  if (patch.links.length || patch.removed.length) client.removeQueries({ queryKey: ["link-ids"], predicate: (q) => q.state.fetchStatus === "idle" });
 }
 
 /** Every row the cached lists hold, each once. */

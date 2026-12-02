@@ -3,7 +3,7 @@
 // where "select all" gets its ids.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { allIds, fetchPage, lensOrder, listKey, listKeyOf, listParams, mergeList, patchLists, type ListData, type ListKey } from "../src/linkList";
+import { allIds, cachedIds, fetchPage, lensOrder, listKey, listKeyOf, listParams, mergeList, patchLists, type ListData, type ListKey } from "../src/linkList";
 import { emptyLibrary, libraryKey } from "../src/library";
 import { listQuery } from "../worker/link-list";
 import type { Lens, LensVerdict, Library, Link, Tag, WireLink } from "../src/types";
@@ -253,6 +253,28 @@ describe("select all", () => {
     answers["/api/links/ids"] = () => ({ ids: Array.from({ length: 70 }, (_, i) => `l${i}`), total: 70 });
     expect(await allIds(client, k)).toHaveLength(70);
     expect(calls).toEqual(["/api/links/ids?q=cache"]);
+  });
+
+  test("a write while the ids are on the way doesn't cancel the read; a write after it drops the ids it read", async () => {
+    const client = new QueryClient();
+    const k = key({ q: "cache" });
+    seedList(client, newestFirst(50), k, { more: true, total: 70 });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    globalThis.fetch = ((answer) => (async (input: RequestInfo | URL) => {
+      await gate;
+      return answer(input);
+    }) as typeof fetch)(globalThis.fetch);
+    answers["/api/links/ids"] = () => ({ ids: Array.from({ length: 70 }, (_, i) => `l${i}`), total: 70 });
+    const ids = allIds(client, k);
+    await Bun.sleep(5);
+    // A link still being processed settles: its row changes while "select all" reads the ids.
+    patchLists(client, { lenses: [] }, { links: [link("l3", { title: "settled" })], removed: [] });
+    release();
+    expect(await ids).toHaveLength(70);
+    expect(cachedIds(client, k)).toHaveLength(70);
+    patchLists(client, { lenses: [] }, { links: [link("l4", { title: "settled" })], removed: [] });
+    expect(cachedIds(client, k)).toBeUndefined();
   });
 
   test("with every page loaded, the loaded rows, without asking", async () => {
