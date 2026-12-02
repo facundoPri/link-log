@@ -919,7 +919,7 @@ export function App({
   return (
     <TooltipProvider delayDuration={400}>
     <div
-      className="group/app flex h-dvh overflow-hidden"
+      className="group/app flex h-dvh overflow-clip"
       onDragEnter={(e) => {
         // Like paste: Browser's own dialogs (Autogroup review, Open links, confirms) keep what the user is doing.
         if (view === "browser" && overlayOpen()) return;

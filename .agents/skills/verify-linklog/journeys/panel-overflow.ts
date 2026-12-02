@@ -73,6 +73,33 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
       }
     }
   }
+  // The app root clips what slides in, but an overflow-hidden root can still be scrolled sideways by a focus or a find: while the
+  // panel slides in, or the window crosses the 1100px switch between aside and drawer, nothing may widen it.
+  await step("Sample the app root on every frame while the panel opens and the window crosses 1100px");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await settle(page);
+  const sample = () => page.evaluate(() => {
+    const root = document.querySelector<HTMLElement>(".group\\/app")!;
+    (window as any).__wide = 0;
+    const tick = () => { root.scrollLeft = 1000; (window as any).__wide = Math.max((window as any).__wide, root.scrollLeft); root.scrollLeft = 0; requestAnimationFrame(tick); };
+    tick();
+  });
+  await page.keyboard.press("Escape");
+  await settle(page);
+  await sample();
+  await page.getByText(link.title, { exact: true }).first().click();
+  await page.waitForTimeout(500);
+  const slide = await page.evaluate(() => (window as any).__wide as number);
+  await note("slide-in", { slide });
+  if (slide > 0) failures.push(`the app root scrolls sideways by ${slide}px while the panel slides in`);
+  await page.evaluate(() => ((window as any).__wide = 0));
+  for (const w of [1120, 1080, 1120, 1080]) {
+    await page.setViewportSize({ width: w, height: 900 });
+    await page.waitForTimeout(400);
+  }
+  const wide = await page.evaluate(() => (window as any).__wide as number);
+  await note("switch", { wide });
+  if (wide > 0) failures.push(`the app root scrolls sideways by ${wide}px while crossing 1100px`);
   await check("No horizontal overflow in any case", () => {
     if (failures.length) throw new Error(failures.join("\n"));
     return true;
