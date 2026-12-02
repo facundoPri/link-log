@@ -1,6 +1,9 @@
 import type {
+  FullLibraryPatch,
+  FullLink,
   LibraryPatch,
   Link,
+  LinkDetails,
   Tag,
   Evaluation,
   Batch,
@@ -8,6 +11,8 @@ import type {
   LensResult,
   BatchUsage,
   MediaItem,
+  WireLink,
+  WireTag,
 } from "../src/types";
 import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "./usage";
 import { fixtureJevAllowed } from "./config";
@@ -30,7 +35,8 @@ export async function revalidated(c: AppContext, body: unknown) {
   const text = JSON.stringify(body);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   const etag = `"${Array.from(digest.subarray(0, 12), (b) => b.toString(16).padStart(2, "0")).join("")}"`;
-  const headers = { ETag: etag, "Cache-Control": "private, no-cache" };
+  // The rows of `/library` and `/links` depend on `x-linklog-rows`; Vary keeps the browser's cache from mixing the shapes.
+  const headers = { ETag: etag, "Cache-Control": "private, no-cache", Vary: ROWS_HEADER };
   if (matches(c.req.header("if-none-match"), etag)) return new Response(null, { status: 304, headers });
   return new Response(text, { headers: { ...headers, "Content-Type": "application/json" } });
 }
@@ -74,19 +80,42 @@ export async function activeBatches(env: Env, userId: string, named: string[]) {
     .bind(userId)
     .all<{ id: string }>();
   const ids = [...new Set([...active.results.map((r) => r.id), ...named.slice(0, NAMED_BATCHES)])];
-  return (await read(env, userId, { links: [], batches: ids, tags: false, lenses: false })).batches;
+  return (await read(env, userId, "compact", { links: [], batches: ids, tags: false, lenses: false })).batches;
 }
 
 /** What a write touched: the links it changed or removed, and whether it changed the tag or lens lists or these batches. */
 export type Touched = { links?: string[]; tags?: boolean; lenses?: boolean; batches?: string[] };
 export const PATCH_HEADER = "x-linklog-patch";
+/**
+ * `x-linklog-rows: compact` (the current bundle) asks for rows without the detail data only the link panel shows;
+ * a request without it (a tab on the previous bundle, a script) gets the full rows.
+ */
+export const ROWS_HEADER = "x-linklog-rows";
+export type RowShape = "compact" | "full";
+export const rowShapeOf = (c: AppContext): RowShape => (c.req.header(ROWS_HEADER) === "compact" ? "compact" : "full");
+
+/** The links columns a compact row carries: what the list draws and the filters read. */
+const COMPACT_LINK_COLUMNS =
+  "l.id,l.original_url,l.url,l.domain,l.title,l.description,l.image,l.favicon,l.status,l.created_at,l.last_saved_at,l.title_source,l.preview_reason,l.attention_kind,l.attention_reason,l.attention_at,l.content_key,l.content_version,l.content_source,l.content_state,l.content_error,l.content_reason";
+
+type LensResultRow = Omit<LensResult, "answer"> & { link_id: string; answer: string };
+/** Reads a stored answer; a result whose answer is not valid JSON is left out. */
+function parseResult(r: LensResultRow) {
+  try {
+    const { link_id, answer: raw, ...rest } = r;
+    return { link_id, ...rest, answer: JSON.parse(raw) as LensResult["answer"] };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The library, whole (`only` unset) or limited to some of its rows (`only`): the links with these ids, the batches
  * with these ids, and the tag and lens lists when asked for. Every query is scoped to the owner directly or through
  * an owned link/batch; ids are one JSON parameter, because D1 allows at most 100 bound parameters.
  */
-async function read(env: Env, userId: string, only?: { links: string[]; batches: string[]; tags: boolean; lenses: boolean }) {
+async function read(env: Env, userId: string, shape: RowShape, only?: { links: string[]; batches: string[]; tags: boolean; lenses: boolean }) {
+  const compact = shape === "compact";
   const empty = { results: [] as never[] };
   const bind = (statement: D1PreparedStatement, ids: string[] | undefined) =>
     ids && only ? statement.bind(userId, JSON.stringify(ids)) : statement.bind(userId);
@@ -98,8 +127,8 @@ async function read(env: Env, userId: string, only?: { links: string[]; batches:
   const noBatches = only && !only.batches.length;
   const [links, tags, joins, evaluations, batches, lensRows, lensResults, usageRows, mediaRows, hiddenRows] =
     await Promise.all([
-    noLinks ? empty : bind(env.DB.prepare(`SELECT l.*,EXISTS (SELECT 1 FROM jobs pj WHERE pj.link_id=l.id AND pj.status='done' AND pj.content_source='preview' AND (pj.batch_id IN (SELECT batch_id FROM tag_evaluations WHERE link_id=l.id) OR pj.batch_id IN (SELECT batch_id FROM lens_results WHERE link_id=l.id))) metadata_evaluated,(SELECT b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=l.id AND j.status IN ('queued','running','waiting') ORDER BY j.status='waiting',j.created_at LIMIT 1) active_kind FROM links l WHERE user_id=?1${linkIds ? " AND id IN (SELECT value FROM json_each(?2))" : ""} ORDER BY coalesce(last_saved_at,created_at) DESC,created_at DESC,id DESC`), linkIds).all<
-      Link & { metadata_started_at: string | null; user_id?: string; active_kind: string | null }
+    noLinks ? empty : bind(env.DB.prepare(`SELECT ${compact ? COMPACT_LINK_COLUMNS : "l.*"},EXISTS (SELECT 1 FROM jobs pj WHERE pj.link_id=l.id AND pj.status='done' AND pj.content_source='preview' AND (pj.batch_id IN (SELECT batch_id FROM tag_evaluations WHERE link_id=l.id) OR pj.batch_id IN (SELECT batch_id FROM lens_results WHERE link_id=l.id))) metadata_evaluated,(SELECT b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=l.id AND j.status IN ('queued','running','waiting') ORDER BY j.status='waiting',j.created_at LIMIT 1) active_kind FROM links l WHERE user_id=?1${linkIds ? " AND id IN (SELECT value FROM json_each(?2))" : ""} ORDER BY coalesce(last_saved_at,created_at) DESC,created_at DESC,id DESC`), linkIds).all<
+      Link & { user_id?: string; active_kind: string | null }
     >(),
     !only || only.tags || !noLinks ? env.DB.prepare(
       "SELECT id,name,description,threshold,version FROM tags WHERE user_id=?1 ORDER BY name COLLATE NOCASE",
@@ -109,7 +138,12 @@ async function read(env: Env, userId: string, only?: { links: string[]; batches:
       tag_id: string;
       origin: "manual" | "auto";
     }>(),
-    noLinks ? empty : bind(env.DB.prepare(`SELECT * FROM tag_evaluations WHERE link_id IN (${ownedLinks})`), linkIds).all<
+    noLinks ? empty : bind(env.DB.prepare(
+      // A compact row needs only the confidence of the tags the link has.
+      compact
+        ? `SELECT e.link_id,e.tag_id,e.probability FROM tag_evaluations e JOIN link_tags t ON t.link_id=e.link_id AND t.tag_id=e.tag_id WHERE e.link_id IN (${ownedLinks})`
+        : `SELECT * FROM tag_evaluations WHERE link_id IN (${ownedLinks})`,
+    ), linkIds).all<
       Evaluation & { link_id: string }
     >(),
     noBatches ? empty : bind(env.DB.prepare(
@@ -119,8 +153,8 @@ async function read(env: Env, userId: string, only?: { links: string[]; batches:
     !only || only.lenses ? env.DB.prepare("SELECT id,name,type,question,options,threshold,version,created_at,scope FROM lenses WHERE user_id=?1 ORDER BY name COLLATE NOCASE").bind(userId).all<
       Omit<Lens, "options" | "levels"> & { options: string }
     >() : empty,
-    noLinks ? empty : bind(env.DB.prepare(`SELECT * FROM lens_results WHERE link_id IN (${ownedLinks})`), linkIds).all<
-      Omit<LensResult, "answer"> & { link_id: string; answer: string }
+    noLinks ? empty : bind(env.DB.prepare(`SELECT ${compact ? "link_id,lens_id,answer" : "*"} FROM lens_results WHERE link_id IN (${ownedLinks})`), linkIds).all<
+      LensResultRow
     >(),
     noBatches ? empty : bind(env.DB.prepare(
       `SELECT batch_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,max(model) model,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=?1 AND status IN ('done','failed')${usageFilter} GROUP BY batch_id`,
@@ -137,8 +171,8 @@ async function read(env: Env, userId: string, only?: { links: string[]; batches:
       ocr_output_tokens: number | null;
       ocr_model: string | null;
     }>(),
-    noLinks ? empty : bind(env.DB.prepare(`SELECT link_id,media_key,position,kind,url,preview_url,ocr_state,ocr_text,ocr_error,ocr_model FROM media_items WHERE link_id IN (${ownedLinks}) ORDER BY position`), linkIds).all<MediaItem & {link_id: string}>(),
-    noLinks ? empty : bind(env.DB.prepare(`SELECT link_id,url FROM hidden_related_links WHERE link_id IN (${ownedLinks}) ORDER BY hidden_at`), linkIds).all<{link_id: string; url: string}>(),
+    noLinks || compact ? empty : bind(env.DB.prepare(`SELECT link_id,media_key,position,kind,url,preview_url,ocr_state,ocr_text,ocr_error,ocr_model FROM media_items WHERE link_id IN (${ownedLinks}) ORDER BY position`), linkIds).all<MediaItem & {link_id: string}>(),
+    noLinks || compact ? empty : bind(env.DB.prepare(`SELECT link_id,url FROM hidden_related_links WHERE link_id IN (${ownedLinks}) ORDER BY hidden_at`), linkIds).all<{link_id: string; url: string}>(),
   ]);
   const hiddenByLink = new Map<string, string[]>();
   for (const row of hiddenRows.results)
@@ -176,45 +210,46 @@ async function read(env: Env, userId: string, only?: { links: string[]; batches:
     };
   }
   const tagsById = new Map(tags.results.map((t) => [t.id, t]));
+  const confidence = new Map(evaluations.results.map((e) => [`${e.link_id}:${e.tag_id}`, e.probability]));
   const membership = new Map<string, Tag[]>();
+  const wireTags = new Map<string, WireTag[]>();
   for (const j of joins.results) {
     const tag = tagsById.get(j.tag_id);
-    if (tag)
-      membership.set(j.link_id, [
-        ...(membership.get(j.link_id) || []),
-        { ...tag, origin: j.origin },
-      ]);
+    if (!tag) continue;
+    if (compact) wireTags.set(j.link_id, [...(wireTags.get(j.link_id) || []), [tag.id, j.origin, confidence.get(`${j.link_id}:${tag.id}`) ?? null]]);
+    else membership.set(j.link_id, [...(membership.get(j.link_id) || []), { ...tag, origin: j.origin }]);
   }
   const scores = new Map<string, Evaluation[]>();
-  for (const e of evaluations.results)
-    scores.set(e.link_id, [...(scores.get(e.link_id) || []), e]);
+  if (!compact)
+    for (const e of evaluations.results)
+      scores.set(e.link_id, [...(scores.get(e.link_id) || []), e]);
   const lenses: Lens[] = lensRows.results.map((row) => ({
     ...row,
     ...parseLensDefinition(row.type, row.options),
   }));
-  const lensByLink = new Map<string, LensResult[]>();
+  const lensByLink = new Map<string, (LensResult | Pick<LensResult, "lens_id" | "answer">)[]>();
   for (const r of lensResults.results) {
-    let answer: LensResult["answer"] | null = null;
-    try {
-      answer = JSON.parse(r.answer);
-    } catch {}
-    if (!answer) continue;
-    const { link_id, answer: _raw, ...rest } = r;
-    lensByLink.set(link_id, [
-      ...(lensByLink.get(link_id) || []),
-      { ...rest, answer },
-    ]);
+    const parsed = parseResult(r);
+    if (!parsed) continue;
+    const { link_id, ...result } = parsed;
+    lensByLink.set(link_id, [...(lensByLink.get(link_id) || []), compact ? { lens_id: result.lens_id, answer: result.answer } : result]);
   }
-  const rows = links.results.map(({ user_id: _owner, active_kind, ...l }) => ({
-    ...l,
-    processing: !!active_kind,
-    previewing: active_kind === "preview" || (l.status === "pending" && active_kind === "extract"),
-    tags: membership.get(l.id) || [],
-    evaluations: scores.get(l.id) || [],
-    lens_results: lensByLink.get(l.id) || [],
-    media: mediaByLink.get(l.id) || [],
-    hidden_related_urls: hiddenByLink.get(l.id) || [],
-  }));
+  const rows = links.results.map(({ user_id: _owner, active_kind, ...l }) => {
+    const row = {
+      ...l,
+      processing: !!active_kind,
+      previewing: active_kind === "preview" || (l.status === "pending" && active_kind === "extract"),
+      lens_results: lensByLink.get(l.id) || [],
+    };
+    if (compact) return { ...row, tags: wireTags.get(l.id) || [] } as WireLink;
+    return {
+      ...row,
+      tags: membership.get(l.id) || [],
+      evaluations: scores.get(l.id) || [],
+      media: mediaByLink.get(l.id) || [],
+      hidden_related_urls: hiddenByLink.get(l.id) || [],
+    } as unknown as FullLink;
+  });
   return {
     links: rows,
     tags: tags.results,
@@ -227,8 +262,8 @@ async function read(env: Env, userId: string, only?: { links: string[]; batches:
 }
 
 /** The whole library: what `GET /api/library` answers, and what a client that does not ask for a patch gets. */
-export async function library(env: Env, userId: string) {
-  return { ...(await read(env, userId)), capabilities: capabilities(env) };
+export async function library(env: Env, userId: string, shape: RowShape = "full") {
+  return { ...(await read(env, userId, shape)), capabilities: capabilities(env) };
 }
 
 /**
@@ -236,10 +271,10 @@ export async function library(env: Env, userId: string) {
  * row, the ids that no longer exist as `removed`, and the tag list, lens list and touched batches only when the write
  * changed them. The queries are the library's, narrowed to those ids.
  */
-export async function libraryPatch(env: Env, userId: string, touched: Touched): Promise<LibraryPatch> {
+export async function libraryPatch(env: Env, userId: string, touched: Touched, shape: RowShape = "full"): Promise<LibraryPatch | FullLibraryPatch> {
   const ids = [...new Set(touched.links ?? [])];
   const batches = [...new Set(touched.batches ?? [])];
-  const rows = await read(env, userId, { links: ids, batches, tags: !!touched.tags, lenses: !!touched.lenses });
+  const rows = await read(env, userId, shape, { links: ids, batches, tags: !!touched.tags, lenses: !!touched.lenses });
   const found = new Set(rows.links.map((l) => l.id));
   return {
     links: rows.links,
@@ -257,8 +292,42 @@ export async function libraryPatch(env: Env, userId: string, touched: Touched): 
  */
 export async function libraryReply(c: AppContext, touched: Touched, extra: Record<string, unknown> = {}, status = 200) {
   const env = c.env, userId = ownerOf(c);
-  const body = c.req.header(PATCH_HEADER) ? await libraryPatch(env, userId, touched) : await library(env, userId);
+  const shape = rowShapeOf(c);
+  const body = c.req.header(PATCH_HEADER) ? await libraryPatch(env, userId, touched, shape) : await library(env, userId, shape);
   return json({ ...body, ...extra }, status);
+}
+/**
+ * What the link panel reads about one link: its evaluations, full lens results, media, hidden related URLs, content
+ * details, original metadata and last content update. Every query is scoped to the owner through the link; a link that
+ * is not the owner's is null.
+ */
+export async function linkDetails(env: Env, userId: string, id: string): Promise<LinkDetails | null> {
+  const owned = "SELECT id FROM links WHERE id=?1 AND user_id=?2";
+  const [link, evaluations, results, media, hidden] = await Promise.all([
+    env.DB.prepare("SELECT content_details,original_metadata,metadata_error,content_updated_at FROM links WHERE id=?1 AND user_id=?2")
+      .bind(id, userId).first<Pick<LinkDetails, "content_details" | "original_metadata" | "metadata_error" | "content_updated_at">>(),
+    env.DB.prepare(`SELECT tag_id,probability,threshold,tag_version,description,content_version,model,evaluated_at,batch_id,chunks FROM tag_evaluations WHERE link_id IN (${owned})`)
+      .bind(id, userId).all<Evaluation>(),
+    env.DB.prepare(`SELECT link_id,lens_id,answer,lens_version,content_version,model,evaluated_at,batch_id FROM lens_results WHERE link_id IN (${owned})`)
+      .bind(id, userId).all<LensResultRow>(),
+    env.DB.prepare(`SELECT media_key,position,kind,url,preview_url,ocr_state,ocr_text,ocr_error,ocr_model FROM media_items WHERE link_id IN (${owned}) ORDER BY position`)
+      .bind(id, userId).all<MediaItem>(),
+    env.DB.prepare(`SELECT url FROM hidden_related_links WHERE link_id IN (${owned}) ORDER BY hidden_at`)
+      .bind(id, userId).all<{ url: string }>(),
+  ]);
+  if (!link) return null;
+  return {
+    evaluations: evaluations.results,
+    lens_results: results.results.flatMap((r) => {
+      const parsed = parseResult(r);
+      if (!parsed) return [];
+      const { link_id: _link, ...result } = parsed;
+      return [result];
+    }),
+    media: media.results,
+    hidden_related_urls: hidden.results.map((r) => r.url),
+    ...link,
+  };
 }
 export type OwnedLink = Link & { user_id: string; content_details?: string | null };
 /** The only way handlers load a link by ID: a foreign or legacy (unassigned) ID reads as missing. */

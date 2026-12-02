@@ -4,7 +4,10 @@ export type Tag = {
   description: string;
   threshold: number;
   version: number;
+  /** On a link's tag: how the link got it. */
   origin?: "manual" | "auto";
+  /** On a link's tag: the confidence the auto-tagger evaluated it with, null when it was never evaluated for the link. */
+  probability?: number | null;
 };
 export type Evaluation = {
   tag_id: string;
@@ -29,6 +32,11 @@ export type {
   LensResult,
 } from "@linklog/browser-protocol";
 import type { Lens, LensResult } from "@linklog/browser-protocol";
+/**
+ * A link as the list holds it: what a row draws and what the filters read. Everything only the link panel shows
+ * (evaluations, full lens results, media, hidden related URLs, content details, the original metadata) is a
+ * `LinkDetails`, read from `GET /api/links/:id/details` when the panel opens.
+ */
 export type Link = {
   metadata_evaluated?: boolean | number;
   title_source?: "placeholder" | "metadata" | "extraction" | "legacy";
@@ -54,22 +62,34 @@ export type Link = {
   attention_at: string | null;
   created_at: string;
   last_saved_at?: string | null;
-  original_metadata?: string | null;
-  metadata_error?: string | null;
   tags: Tag[];
-  evaluations: Evaluation[];
   content_key: string | null;
   content_version: number;
   content_source: string | null;
   content_state: "missing" | "queued" | "ready" | "partial" | "failed";
   content_error: string | null;
   content_reason: string | null;
-  content_updated_at: string | null;
-  content_details: string | null;
-  media?: MediaItem[];
-  hidden_related_urls: string[];
-  lens_results: LensResult[];
+  lens_results: RowLensResult[];
 };
+/** What a row and the lens filters read of a lens result: which lens, and its answer. */
+export type RowLensResult = Pick<LensResult, "lens_id" | "answer">;
+/** What the link panel reads about one link, from `GET /api/links/:id/details`. */
+export type LinkDetails = {
+  evaluations: Evaluation[];
+  lens_results: LensResult[];
+  media: MediaItem[];
+  hidden_related_urls: string[];
+  content_details: string | null;
+  original_metadata: string | null;
+  metadata_error: string | null;
+  content_updated_at: string | null;
+};
+/** A link's tag on the wire: the tag's id, how the link got it, and the auto-tagger's confidence (null when never evaluated). */
+export type WireTag = [id: string, origin: "manual" | "auto", probability: number | null];
+/** A row as `GET /api/library` and a write's reply carry it to a client that sends `x-linklog-rows: compact`. */
+export type WireLink = Omit<Link, "tags"> & { tags: WireTag[] };
+/** A row as a client without that header gets it: the whole link, details included. */
+export type FullLink = Omit<Link, "tags" | "lens_results"> & LinkDetails & { tags: Tag[] };
 export type MediaItem = {
   media_key: string;
   position: number;
@@ -173,18 +193,24 @@ export type Library = {
   batches: Batch[];
   capabilities: Capabilities;
 };
+/** `GET /api/library` as the web app reads it (compact rows); `hydrateLibrary` makes a `Library` of it. */
+export type WireLibrary = Omit<Library, "links"> & { links: WireLink[] };
+/** `GET /api/library` and a write's reply without `x-linklog-rows`: full rows. */
+export type FullLibrary = Omit<Library, "links"> & { links: FullLink[] };
 /**
- * What a write answers instead of the library: the rows it touched. `links` are full rows to put in place by id,
+ * What a write answers instead of the library: the rows it touched. `links` are rows (`WireLink`) to put in place by id,
  * `removed` are links that no longer exist, and `tags`, `lenses` and `batches` appear only when the write changed
  * them (`tags` and `lenses` as the whole list, `batches` as the batches it touched). Merged by `mergePatch`.
  */
 export type LibraryPatch = {
-  links: Link[];
+  links: WireLink[];
   removed: string[];
   tags?: Tag[];
   lenses?: Lens[];
   batches?: Batch[];
 };
+/** A patch with full rows, for a client without `x-linklog-rows`. */
+export type FullLibraryPatch = Omit<LibraryPatch, "links"> & { links: FullLink[] };
 /** `GET /api/counts`: the numbers the sidebar, the rail and the lens header show, for the whole library. */
 export type Counts = {
   all: number;
