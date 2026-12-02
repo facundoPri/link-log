@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { paintSelection, pickRange, type PaintStroke } from "./paintSelection";
 
 const LONG_PRESS_MS = 400;
@@ -302,15 +302,18 @@ export function usePaintSelection({ picked, setPicked, count, noun }: { picked: 
     };
   }, [list]);
 
-  /** A row checkbox changed by keyboard (Space): one row, or the range from the anchor with Shift. */
-  const toggle = (id: string, value: boolean, shift: boolean) => {
-    const order = list ? rowsOf(list).map((r) => r.dataset.pickId!) : [id];
-    const from = shift ? (anchor.current?.id ?? null) : null;
-    setPicked((cur) => pickRange(cur, order, from, id, value));
-    anchor.current = { id, mode: value };
-    keyStroke.current = null;
-    focusId.current = id;
-  };
+  /** A row checkbox changed by keyboard (Space): one row, or the range from the anchor with Shift. Stable while `setPicked` is. */
+  const toggle = useCallback(
+    (id: string, value: boolean, shift: boolean) => {
+      const order = list ? rowsOf(list).map((r) => r.dataset.pickId!) : [id];
+      const from = shift ? (anchor.current?.id ?? null) : null;
+      setPicked((cur) => pickRange(cur, order, from, id, value));
+      anchor.current = { id, mode: value };
+      keyStroke.current = null;
+      focusId.current = id;
+    },
+    [list, setPicked],
+  );
 
   return { listRef: setList, toggle, live };
 }

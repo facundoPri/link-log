@@ -1,4 +1,4 @@
-import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { domainOf } from "../url";
 import {
   CircleAlert,
@@ -38,41 +38,48 @@ export type LinkJob = {
   step?: string | null;
 };
 
-export function LinkRow({
-  link,
-  job,
-  lens,
-  active,
-  picked,
-  onActivate,
-  onPicked,
-  onToggleTagFilter,
-  onDomainFilter,
-  onEditTags,
-  onExtract,
-  onRetry,
-  onDismiss,
-  onUsePreview,
-  onDelete,
-  onCopyUrl,
-}: {
+/** What a row can ask of the library. One object whose identity never changes, so rows don't re-render for it. */
+export type RowActions = {
+  onActivate: (id: string) => void;
+  onPicked: (id: string, checked: boolean, shiftKey: boolean) => void;
+  onToggleTagFilter: (id: string) => void;
+  onDomainFilter: (domain: string) => void;
+  onEditTags: (link: Link) => void;
+  onExtract: (link: Link) => void;
+  onRetry: (link: Link, step?: "content") => void;
+  onDismiss: (link: Link) => void;
+  onUsePreview: (link: Link) => void;
+  onDelete: (link: Link) => void;
+  onCopyUrl: (link: Link) => void;
+};
+
+export type RowProps = {
   link: Link;
   job?: LinkJob;
   lens?: Lens | null;
   active: boolean;
   picked: boolean;
-  onActivate: () => void;
-  onPicked: (checked: boolean, shiftKey: boolean) => void;
-  onToggleTagFilter: (id: string) => void;
-  onDomainFilter: (domain: string) => void;
-  onEditTags: () => void;
-  onExtract: () => void;
-  onRetry: (step?: "content") => void;
-  onDismiss: () => void;
-  onUsePreview: () => void;
-  onDelete: () => void;
-  onCopyUrl: () => void;
-}) {
+  actions: RowActions;
+};
+
+/**
+ * A row renders again only when its own link, job, lens, active or picked state changes. Jobs are rebuilt on every
+ * poll, so they compare by what the row shows; links keep their identity while unchanged (TanStack structural sharing).
+ */
+export function rowPropsEqual(prev: RowProps, next: RowProps) {
+  return (
+    prev.link === next.link &&
+    prev.lens === next.lens &&
+    prev.active === next.active &&
+    prev.picked === next.picked &&
+    prev.actions === next.actions &&
+    prev.job?.kind === next.job?.kind &&
+    prev.job?.status === next.job?.status &&
+    (prev.job?.step ?? null) === (next.job?.step ?? null)
+  );
+}
+
+export const LinkRow = memo(function LinkRow({ link, job, lens, active, picked, actions }: RowProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const [faviconFailed, setFaviconFailed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -89,14 +96,14 @@ export function LinkRow({
     <LinkRowFrame
       className={cn(active && "bg-accent")}
       data-pick-id={link.id}
-      onClick={onActivate}
+      onClick={() => actions.onActivate(link.id)}
       onDoubleClick={() => window.open(link.url, "_blank", "noopener")}
 
       selection={
         <Checkbox
           aria-label={`Select ${link.title}`}
           checked={picked}
-          onCheckedChange={(c) => onPicked(c === true, lastShift.current)}
+          onCheckedChange={(c) => actions.onPicked(link.id, c === true, lastShift.current)}
           onClickCapture={(e) => {
             lastShift.current = e.shiftKey;
           }}
@@ -146,7 +153,7 @@ export function LinkRow({
                 className="flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onDomainFilter(link.domain);
+                  actions.onDomainFilter(link.domain);
                 }}
               >
                 {link.favicon && !faviconFailed ? (
@@ -177,7 +184,7 @@ export function LinkRow({
               score={
                 link.evaluations.find((e) => e.tag_id === tag.id)?.probability
               }
-              onClick={() => onToggleTagFilter(tag.id)}
+              onClick={() => actions.onToggleTagFilter(tag.id)}
             />
           ))}
           {link.content_state === "queued" && !jobLabel && (
@@ -207,15 +214,15 @@ export function LinkRow({
           {link.attention_kind && !link.processing && (
             <span className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
               <span className="text-2xs text-destructive">{attentionMessage(link)}</span>
-              <Button variant="ghost" size="xs" onClick={() => onRetry(link.attention_kind === "content" ? "content" : undefined)}>
+              <Button variant="ghost" size="xs" onClick={() => actions.onRetry(link, link.attention_kind === "content" ? "content" : undefined)}>
                 Retry
               </Button>
               {canUsePreview(link) && (
-                <Button variant="ghost" size="xs" onClick={onUsePreview} title="Save the title and description as the content, so Jev can use it">
+                <Button variant="ghost" size="xs" onClick={() => actions.onUsePreview(link)} title="Save the title and description as the content, so Jev can use it">
                   Use preview
                 </Button>
               )}
-              <Button variant="ghost" size="xs" onClick={onDismiss}>
+              <Button variant="ghost" size="xs" onClick={() => actions.onDismiss(link)}>
                 Dismiss
               </Button>
             </span>
@@ -279,25 +286,25 @@ export function LinkRow({
                 Open in new tab
               </a>
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={onCopyUrl}>Copy URL</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => actions.onCopyUrl(link)}>Copy URL</DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onEditTags}>Edit tags</DropdownMenuItem>
-            <DropdownMenuItem onClick={onExtract}>
+            <DropdownMenuItem onClick={() => actions.onEditTags(link)}>Edit tags</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => actions.onExtract(link)}>
               {link.content_key ? "Re-extract context" : "Extract context"}
             </DropdownMenuItem>
             {canRetryPreview(link) && (
-              <DropdownMenuItem onClick={() => onRetry()}>
+              <DropdownMenuItem onClick={() => actions.onRetry(link)}>
                 {link.status === "failed" ? "Retry preview" : "Fetch preview"}
               </DropdownMenuItem>
             )}
             {canUsePreview(link) && (
-              <DropdownMenuItem onClick={onUsePreview}>Use preview as content</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => actions.onUsePreview(link)}>Use preview as content</DropdownMenuItem>
             )}
             {link.attention_kind && (
-              <DropdownMenuItem onClick={onDismiss}>Dismiss from Needs attention</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => actions.onDismiss(link)}>Dismiss from Needs attention</DropdownMenuItem>
             )}
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive" onClick={onDelete}>
+            <DropdownMenuItem variant="destructive" onClick={() => actions.onDelete(link)}>
               Delete
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -305,7 +312,7 @@ export function LinkRow({
       </div>
     </LinkRowFrame>
   );
-}
+}, rowPropsEqual);
 
 /** One layout for saved rows and saves awaiting server confirmation. */
 function LinkRowFrame({

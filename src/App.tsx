@@ -33,6 +33,8 @@ import { BATCH_WORDS, cancelledNote, deleteInChunks, deleteLink as deleteOneLink
 import { actionStates, BULK_ACTIONS, lacksContent, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
+import { keepKnown } from "./lib/keepKnown";
+import { useStableCallbacks } from "./lib/useStableCallbacks";
 import { dragEdge } from "./lib/edge-drag";
 import {
   dragState,
@@ -108,6 +110,7 @@ export function App({
   const invalidateLibrary = useInvalidateLibrary();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
+  const pickedSet = useMemo(() => new Set(picked), [picked]);
   const [view, setView] = useState<View>("all");
   const [query, setQuery] = useState("");
   const [tagIds, setTagIds] = useState<string[]>([]);
@@ -416,9 +419,10 @@ export function App({
   }, [dialog, activeId, activityOpen, view]);
 
   useEffect(() => {
-    setTagIds((current) => current.filter((id) => library.tags.some((t) => t.id === id)));
-    setPicked((current) => current.filter((id) => library.links.some((l) => l.id === id)));
-    if (activeId && !library.links.some((l) => l.id === activeId)) setActiveId(null);
+    setTagIds((current) => keepKnown(current, new Set(library.tags.map((t) => t.id))));
+    const linkIds = new Set(library.links.map((l) => l.id));
+    setPicked((current) => keepKnown(current, linkIds));
+    if (activeId && !linkIds.has(activeId)) setActiveId(null);
   }, [library, activeId]);
 
   const activeLens =
@@ -532,7 +536,7 @@ export function App({
   const activeLink = library.links.find((l) => l.id === activeId) ?? null;
   const visibleOrder = new Map(filtered.map((link, index) => [link.id, index]));
   const pickedLinks = library.links
-    .filter((link) => picked.includes(link.id))
+    .filter((link) => pickedSet.has(link.id))
     .sort(
       (a, b) =>
         (visibleOrder.get(a.id) ?? library.links.length) -
@@ -730,7 +734,6 @@ export function App({
     newLabel: "New lens…",
     onNew: () => setDialog({ lens: "new" }),
   };
-  const pickedSet = new Set(picked);
   const allVisibleSelected = filtered.length > 0 && filtered.every((l) => pickedSet.has(l.id));
   // The bar, chip or mobile bar covers the list's end while links are selected and while it reports a run.
   const bulkSurfaceShown = view !== "browser" && (picked.length > 0 || results.length > 0);
@@ -827,6 +830,38 @@ export function App({
     />
   );
 
+  // One object for every row, so a render of this component doesn't re-render the rows (FAC-599).
+  const rowActions = useStableCallbacks({
+    onActivate: (id: string) => {
+      setActiveId(id);
+      setFocusTags(false);
+    },
+    onToggleTagFilter: toggleTagFilter,
+    onDomainFilter: toggleDomainFilter,
+    onEditTags: (link: Link) => {
+      setActiveId(link.id);
+      setFocusTags(true);
+    },
+    onExtract: (link: Link) => requestExtract([link.id]),
+    onRetry: (link: Link, step?: "content") =>
+      void mutate(`/links/${link.id}/retry`, "POST", step ? { step } : {}).catch((e) =>
+        toast.error(e.message),
+      ),
+    onDismiss: (link: Link) =>
+      void mutate(`/links/${link.id}/dismiss`, "POST").catch((e) =>
+        toast.error(e.message),
+      ),
+    onUsePreview: (link: Link) =>
+      void mutate(`/links/${link.id}/use-preview`, "POST").catch((e) =>
+        toast.error(e.message),
+      ),
+    onDelete: setDeleteLink,
+    onCopyUrl: (link: Link) => {
+      void navigator.clipboard.writeText(link.url);
+      toast("URL copied");
+    },
+  });
+
   const savedTab = useSavedLookup(library);
   const savedUrlSet = useMemo(
     () => new Set(library.links.flatMap((l) => [l.original_url, l.url])),
@@ -910,7 +945,7 @@ export function App({
         );
       }}
       onSaveRelated={(url) => save(url)}
-      savedUrls={library.links.flatMap((item) => [item.original_url, item.url])}
+      savedUrls={savedUrlSet}
       focusTags={focusTags}
     />
   );
@@ -1047,13 +1082,10 @@ export function App({
           domains={domains}
           ascending={ascending}
           searchRef={search}
-          allPicked={
-            filtered.length > 0 &&
-            filtered.every((l) => picked.includes(l.id))
-          }
-          somePicked={filtered.some((l) => picked.includes(l.id))}
+          allPicked={allVisibleSelected}
+          somePicked={filtered.some((l) => pickedSet.has(l.id))}
           onToggleAll={() =>
-            filtered.every((l) => picked.includes(l.id))
+            allVisibleSelected
               ? pickMany(filtered.map((l) => l.id), false)
               : pickMany(filtered.map((l) => l.id), true)
           }
@@ -1117,39 +1149,11 @@ export function App({
               lens={activeLens}
               activeId={activeId}
               picked={picked}
-              onActivate={(id) => {
-                setActiveId(id);
-                setFocusTags(false);
-              }}
+              pickedSet={pickedSet}
               setPicked={setPicked}
               onAdd={() => surface.current?.enterLinks()}
               onClearFilters={clearFilters}
-              rowActions={{
-                onToggleTagFilter: toggleTagFilter,
-                onDomainFilter: toggleDomainFilter,
-                onEditTags: (link) => {
-                  setActiveId(link.id);
-                  setFocusTags(true);
-                },
-                onExtract: (link) => requestExtract([link.id]),
-                onRetry: (link, step) =>
-                  void mutate(`/links/${link.id}/retry`, "POST", step ? { step } : {}).catch((e) =>
-                    toast.error(e.message),
-                  ),
-                onDismiss: (link) =>
-                  void mutate(`/links/${link.id}/dismiss`, "POST").catch((e) =>
-                    toast.error(e.message),
-                  ),
-                onUsePreview: (link) =>
-                  void mutate(`/links/${link.id}/use-preview`, "POST").catch((e) =>
-                    toast.error(e.message),
-                  ),
-                onDelete: setDeleteLink,
-                onCopyUrl: (link) => {
-                  void navigator.clipboard.writeText(link.url);
-                  toast("URL copied");
-                },
-              }}
+              rowActions={rowActions}
             />
           )}
         </div>
