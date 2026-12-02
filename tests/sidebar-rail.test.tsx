@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { countsKey } from "../src/library";
 import { SidebarRail } from "../src/components/SidebarRail";
 import { TooltipProvider } from "../src/components/ui/tooltip";
-import type { Library } from "../src/types";
+import type { Counts, Library } from "../src/types";
 
 // FAC-561 S2: the rail has no text, so every control it renders must still have a name.
 const tag = (id: string, name: string) => ({ id, name, description: "", threshold: 0.5, version: 1 });
@@ -16,10 +18,16 @@ const library = {
   capabilities: {},
 } as unknown as Library;
 
+const zero: Counts = { all: 0, untagged: 0, attention: 0, tags: {}, lenses: {} };
 const noop = () => {};
-const render = (over: Partial<Parameters<typeof SidebarRail>[0]> = {}) =>
-  renderToStaticMarkup(
-    <TooltipProvider>
+// The rail reads its numbers from the counts query, so each render gets a cache that holds them (or not yet).
+const render = (over: Partial<Parameters<typeof SidebarRail>[0]> & { counts?: Counts | undefined } = {}) => {
+  const { counts: given, ...props } = over;
+  const counts = "counts" in over ? given : zero;
+  const client = new QueryClient();
+  if (counts) client.setQueryData(countsKey, counts);
+  return renderToStaticMarkup(
+    <QueryClientProvider client={client}><TooltipProvider>
       <SidebarRail
         library={library}
         view="all"
@@ -33,10 +41,11 @@ const render = (over: Partial<Parameters<typeof SidebarRail>[0]> = {}) =>
         onActivity={noop}
         onSignOut={noop}
         onSettings={noop}
-        {...over}
+        {...props}
       />
-    </TooltipProvider>,
+    </TooltipProvider></QueryClientProvider>,
   );
+};
 
 const buttons = (html: string) => [...html.matchAll(/<button\b[^>]*>/g)].map((m) => m[0]);
 
@@ -69,5 +78,19 @@ describe("SidebarRail", () => {
     expect(html).not.toContain("Design systems");
     expect(html).toContain('aria-label="maria@example.com"');
     for (const b of buttons(html)) expect(b).toMatch(/aria-label="[^"]+"/);
+  });
+});
+
+// FAC-600: the numbers come from GET /api/counts, for the whole library, not from the links the page holds.
+describe("SidebarRail counts", () => {
+  test("shows the server's numbers, including a tag's and a lens's, though the library holds no links", () => {
+    const html = render({ counts: { all: 1500, untagged: 180, attention: 55, tags: { t1: 42 }, lenses: { l1: { total: 9, buckets: {} } } } });
+    for (const name of ["All links, 1500", "Untagged, 180", "Needs attention, 55", "Design systems, 42", "Read later, 0", "Worth reading?, 9"])
+      expect(html).toContain(`aria-label="${name}"`);
+  });
+  test("names the buttons without a number until the counts arrive", () => {
+    const html = render({ counts: undefined });
+    for (const name of ["All links", "Untagged", "Design systems", "Worth reading?"]) expect(html).toContain(`aria-label="${name}"`);
+    expect(html).not.toContain("Needs attention");
   });
 });

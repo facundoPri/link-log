@@ -18,8 +18,8 @@ import {
   type SaveResult,
   type TabRef,
 } from "@linklog/browser-protocol";
-import type { Lens, Library } from "../types";
-import { useInvalidateLibrary, useWriteLibrary } from "../library";
+import type { Lens, LibraryPatch } from "../types";
+import { useInvalidateLibrary, usePatchLibrary } from "../library";
 import type { StartRun } from "../sessionRuns";
 import { plural } from "../lib/format";
 import { ackTargets, call, evaluationStatusQuery, postEvaluation } from "./api";
@@ -62,7 +62,7 @@ const FINAL_STATES = ["done", "failed", "expired", "acked"];
 /** Browser actions shared by the sidebar, rows, selection bar and inspector; dialogs render in <BrowserDialogs>. */
 export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clearPicked: (tabIds?: number[]) => void) {
   const { request, catalog, hello } = ws.browser;
-  const setLibrary = useWriteLibrary();
+  const patchLibrary = usePatchLibrary();
   const invalidateLibrary = useInvalidateLibrary();
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<BrowserDialog | null>(null);
@@ -236,11 +236,11 @@ export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clea
         });
         const parts = chunkByBytes(sendable, { maxItems: BROWSER_LIMITS.maxSaveItems, maxBytes: BROWSER_LIMITS.maxRequestBytes, overhead: 16 });
         for (const part of parts) {
-          const { status, data } = await call<Library & { results: SaveResult[] }>("/browser/save", "POST", { urls: part });
+          const { status, data } = await call<LibraryPatch & { results: SaveResult[] }>("/browser/save", "POST", { urls: part });
           if (status >= 400) throw new Error(data.error || "Could not save.");
           results.push(...data.results);
-          const { results: _r, ...lib } = data;
-          setLibrary(lib);
+          const { results: _r, ...patch } = data;
+          patchLibrary(patch);
         }
         const created = results.filter((r) => r.status === "created").length;
         const dup = results.filter((r) => r.status === "duplicate").length;

@@ -2,8 +2,8 @@ import { useCallback, useMemo } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, apiRead } from "./api";
-import { libraryKey, POLL_MS, useWriteLibrary } from "./library";
-import type { Batch, Job, Library, Settings, Usage, UsageTotals } from "./types";
+import { libraryKey, POLL_MS, usePatchLibrary } from "./library";
+import type { Batch, Job, LibraryPatch, Settings, Usage, UsageTotals } from "./types";
 
 export const batchJobsKey = (batchId: string) => ["batch", batchId] as const;
 
@@ -82,15 +82,15 @@ export function useInvalidateBatches() {
 
 /** Cancels the queued jobs of batches, from Activity or a progress toast, and reports how many with a toast. */
 export function useCancelBatches() {
-  const writeLibrary = useWriteLibrary();
+  const patchLibrary = usePatchLibrary();
   const invalidateBatches = useInvalidateBatches();
   return useCallback(
     async (ids: string[]) => {
       try {
         let cancelled = 0, dependents = 0;
         for (const id of ids) {
-          const reply = await api<Library & { cancelled?: number; dependents?: number }>(`/batches/${id}`, "DELETE");
-          writeLibrary(reply);
+          const reply = await api<LibraryPatch & { cancelled?: number; dependents?: number }>(`/batches/${id}`, "DELETE");
+          patchLibrary(reply);
           cancelled += reply.cancelled ?? 0;
           dependents += reply.dependents ?? 0;
         }
@@ -104,7 +104,7 @@ export function useCancelBatches() {
         toast.error((e as Error).message);
       }
     },
-    [writeLibrary, invalidateBatches],
+    [patchLibrary, invalidateBatches],
   );
 }
 

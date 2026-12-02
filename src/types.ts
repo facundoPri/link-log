@@ -173,6 +173,28 @@ export type Library = {
   batches: Batch[];
   capabilities: Capabilities;
 };
+/**
+ * What a write answers instead of the library: the rows it touched. `links` are full rows to put in place by id,
+ * `removed` are links that no longer exist, and `tags`, `lenses` and `batches` appear only when the write changed
+ * them (`tags` and `lenses` as the whole list, `batches` as the batches it touched). Merged by `mergePatch`.
+ */
+export type LibraryPatch = {
+  links: Link[];
+  removed: string[];
+  tags?: Tag[];
+  lenses?: Lens[];
+  batches?: Batch[];
+};
+/** `GET /api/counts`: the numbers the sidebar, the rail and the lens header show, for the whole library. */
+export type Counts = {
+  all: number;
+  untagged: number;
+  attention: number;
+  /** Links per tag id; a tag with no link is absent. */
+  tags: Record<string, number>;
+  /** Per lens id: links with a result, and results per verdict (see lensBucket). */
+  lenses: Record<string, { total: number; buckets: Record<string, number> }>;
+};
 export type UsageEvent = {
   id: string;
   batch_id: string | null;

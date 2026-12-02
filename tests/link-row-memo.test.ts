@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { rowPropsEqual, type RowActions, type RowProps } from "../src/components/LinkRow";
 import { keepKnown } from "../src/lib/keepKnown";
-import { emptyLibrary, libraryKey, writeLibrary } from "../src/library";
+import { emptyLibrary, libraryKey, patchLibrary } from "../src/library";
 import type { Lens, Library, Link } from "../src/types";
 
 // A library row re-renders only when something it shows changed. The comparator below is what React.memo
@@ -59,29 +59,27 @@ describe("rowPropsEqual", () => {
   });
 });
 
-describe("a poll that changes one link keeps the identity of the others", () => {
-  test("writeLibrary shares unchanged links with the library it replaces", () => {
+describe("a write that changes one link keeps the identity of the others", () => {
+  test("patchLibrary shares unchanged links with the library it replaces", () => {
     const client = new QueryClient();
     const one = (id: string, title: string) => link(id, { title });
     const before: Library = { ...emptyLibrary, links: [one("a", "A"), one("b", "B"), one("c", "C")] };
-    writeLibrary(client, before);
+    client.setQueryData(libraryKey, before);
     const stored = client.getQueryData<Library>(libraryKey)!;
-    // A fresh parse of the response, as a poll delivers it: equal contents, new objects.
-    const next: Library = JSON.parse(JSON.stringify(before));
-    next.links[1] = one("b", "B edited");
-    writeLibrary(client, next);
+    patchLibrary(client, { links: [one("b", "B edited")], removed: [] });
     const after = client.getQueryData<Library>(libraryKey)!;
     expect(after.links[0]).toBe(stored.links[0]!);
     expect(after.links[1]).not.toBe(stored.links[1]!);
     expect(after.links[2]).toBe(stored.links[2]!);
   });
 
-  test("a poll that returns identical data leaves the whole library untouched", () => {
+  test("a patch whose rows equal the cached ones leaves the whole library untouched", () => {
     const client = new QueryClient();
     const lib: Library = { ...emptyLibrary, links: [link("a"), link("b")] };
-    writeLibrary(client, lib);
+    client.setQueryData(libraryKey, lib);
     const stored = client.getQueryData<Library>(libraryKey)!;
-    writeLibrary(client, JSON.parse(JSON.stringify(lib)));
+    // A fresh parse of the reply: equal contents, new objects.
+    patchLibrary(client, { links: JSON.parse(JSON.stringify(lib.links)), removed: [] });
     expect(client.getQueryData<Library>(libraryKey)).toBe(stored);
   });
 });

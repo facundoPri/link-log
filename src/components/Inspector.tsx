@@ -22,7 +22,7 @@ import {
 import { api } from "../api";
 import { deleteLink } from "../batches";
 import { useLinkContent } from "../entities";
-import type { Lens, Library, Link, Tag, ContentDetails, MediaItem } from "../types";
+import type { Lens, LibraryPatch, Link, Tag, ContentDetails, MediaItem } from "../types";
 import { canRetryPreview } from "../attention";
 import { failureMessage } from "../failures";
 import { cn } from "../lib/utils";
@@ -129,7 +129,7 @@ export function Inspector({
   tags: Tag[];
   lenses: Lens[];
   onClose: () => void;
-  onChange: (library: Library) => void;
+  onChange: (patch: LibraryPatch) => void;
   onDeleted: () => void;
   onRunLens: (lens: Lens) => void;
   onOpenLens: (lensId: string) => void;
@@ -906,7 +906,7 @@ export function Inspector({
                           onClick={async () => {
                             try {
                               onChange(
-                                await api<Library>(
+                                await api<LibraryPatch>(
                                   `/links/${link.id}/lenses/${lens.id}`,
                                   "DELETE",
                                 ),
@@ -1012,8 +1012,8 @@ export function Inspector({
             <AlertDialogAction
               onClick={async () => {
                 try {
-                  const { library: next, note } = await deleteLink(link.id);
-                  onChange(next);
+                  const { patch, note } = await deleteLink(link.id);
+                  onChange(patch);
                   toast.success("Link deleted", { description: note });
                   onDeleted();
                 } catch (e) {

@@ -15,8 +15,8 @@ import {
   Tag,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Lens, Library, Tag as TagType } from "../types";
-import { needsAttention } from "../attention";
+import { useCounts } from "../library";
+import type { Counts, Lens, Library, Tag as TagType } from "../types";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -54,13 +54,15 @@ export function lensIcon(type: Lens["type"], className = "size-4") {
   );
 }
 
-/** The numbers the sidebar and the rail show next to each view, tag and lens. */
-export function libraryCounts(library: Library) {
+/** The numbers the sidebar and the rail show next to each view, tag and lens: from `GET /api/counts`, blank until it answers. */
+export function shownCounts(counts: Counts | undefined) {
+  const when = (n: number | undefined) => (counts ? (n ?? 0) : null);
   return {
-    untagged: library.links.filter((l) => !l.tags.length).length,
-    attention: library.links.filter(needsAttention).length,
-    tag: (id: string) => library.links.filter((l) => l.tags.some((t) => t.id === id)).length,
-    lens: (id: string) => library.links.filter((l) => l.lens_results.some((r) => r.lens_id === id)).length,
+    all: when(counts?.all),
+    untagged: when(counts?.untagged),
+    attention: counts?.attention ?? 0,
+    tag: (id: string) => when(counts?.tags[id]),
+    lens: (id: string) => when(counts?.lenses[id]?.total),
   };
 }
 
@@ -123,7 +125,7 @@ export function Sidebar({
   onSignOut: () => void;
   onSettings: () => void;
 }) {
-  const { untagged: untaggedCount, attention: attentionCount, tag: tagCount, lens: lensCount } = libraryCounts(library);
+  const { all: allCount, untagged: untaggedCount, attention: attentionCount, tag: tagCount, lens: lensCount } = shownCounts(useCounts().data);
   const item =
     "h-7 w-full justify-start gap-2 px-2 text-[13px] font-normal text-sidebar-foreground data-[active=true]:bg-accent data-[active=true]:font-medium";
   const count = "ml-auto shrink-0 text-2xs text-muted-foreground tabular";
@@ -145,7 +147,7 @@ export function Sidebar({
           >
             <Inbox className="size-4" />
             <span data-label className="truncate">All links</span>
-            <span className={count}>{library.links.length}</span>
+            <span className={count}>{allCount ?? ""}</span>
           </Button>
         </LabelTip>
         <LabelTip text="Untagged">
@@ -157,7 +159,7 @@ export function Sidebar({
           >
             <Tag className="size-4" />
             <span data-label className="truncate">Untagged</span>
-            <span className={count}>{untaggedCount}</span>
+            <span className={count}>{untaggedCount ?? ""}</span>
           </Button>
         </LabelTip>
         {attentionCount > 0 && (
@@ -222,7 +224,7 @@ export function Sidebar({
               >
                 <TagDot name={t.name} />
                 <span data-label className="truncate">{t.name}</span>
-                <span className={count}>{tagCount(t.id)}</span>
+                <span className={count}>{tagCount(t.id) ?? ""}</span>
               </Button>
             </LabelTip>
             <DropdownMenu>
@@ -299,7 +301,7 @@ export function Sidebar({
               >
                 {lensIcon(lens.type)}
                 <span data-label className="truncate">{lens.name}</span>
-                <span className={count}>{lensCount(lens.id)}</span>
+                <span className={count}>{lensCount(lens.id) ?? ""}</span>
               </Button>
             </LabelTip>
             <DropdownMenu>

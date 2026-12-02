@@ -1,4 +1,4 @@
-// inspector-delete (FAC-181): deleting a link from the Inspector removes it from the list using the library the
+// inspector-delete (FAC-181): deleting a link from the Inspector removes it from the list using the patch the
 // DELETE returns, with no follow-up GET /api/library.
 import type { Journey } from "../scripts/journey";
 

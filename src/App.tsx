@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link2, ListChecks, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, apiRead, type WriteMethod } from "./api";
-import type { Batch, Lens, LensResult, LensScope, Library, Link, Tag } from "./types";
+import type { Batch, Lens, LensResult, LensScope, Library, LibraryPatch, Link, Tag } from "./types";
 import { jevUnavailable, needsAttention } from "./attention";
 import { clipboardUrls } from "./url";
 import { lensIcon, Sidebar, type View } from "./components/Sidebar";
@@ -55,7 +55,7 @@ import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, LIST_MIN, storedInspector
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { batchJobsOptions, useRunningJobs } from "./entities";
-import { emptyLibrary, useInvalidateLibrary, useLibrary, useWriteLibrary } from "./library";
+import { emptyLibrary, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
 import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -106,7 +106,7 @@ export function App({
   const library = libraryQuery.data ?? emptyLibrary;
   const loaded = !libraryQuery.isPending;
   const loadError = libraryQuery.isLoadingError ? libraryQuery.error.message : "";
-  const setLibrary = useWriteLibrary();
+  const patchLibrary = usePatchLibrary();
   const invalidateLibrary = useInvalidateLibrary();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
@@ -259,11 +259,11 @@ export function App({
 
   const save = useCallback(async (url: string, tags: string[] = []) => {
     const data = await api("/links", "POST", { url, tags });
-    setLibrary(data);
+    patchLibrary(data);
     showRecentLinks();
     if (data.duplicate) toast.success("Link moved to the top", { description: "Already in your library." });
     else toast.success("Link saved");
-  }, [showRecentLinks, setLibrary]);
+  }, [showRecentLinks, patchLibrary]);
 
   /** Saves pasted links, with tags when picked. Every chunk carries the same tags. */
   const capture = useCallback((parsed: string[], tags: string[] = []) => {
@@ -293,9 +293,9 @@ export function App({
         for (let offset = 0; offset < urls.length; offset += 100) {
           if (!captureActive.current) return;
           const chunk = urls.slice(offset, offset + 100);
-          const data = await api<Library & { imported: number; duplicates: number }>("/import", "POST", { urls: chunk, ...(tags.length ? { tags } : {}) });
+          const data = await api<LibraryPatch & { imported: number; duplicates: number }>("/import", "POST", { urls: chunk, ...(tags.length ? { tags } : {}) });
           if (!captureActive.current) return;
-          setLibrary(data);
+          patchLibrary(data);
           added += data.imported;
           existing += data.duplicates;
           confirmed += chunk.length;
@@ -321,11 +321,11 @@ export function App({
         setPendingUrls([...pendingSaves.current.keys()]);
       }
     });
-  }, [showRecentLinks, setLibrary]);
+  }, [showRecentLinks, patchLibrary]);
 
   const mutate = useCallback(async (path: string, method: WriteMethod, body: unknown = {}) => {
-    setLibrary(await api(path, method, body));
-  }, [setLibrary]);
+    patchLibrary(await api(path, method, body));
+  }, [patchLibrary]);
 
   const runBatch = useCallback(
     async (
@@ -338,10 +338,10 @@ export function App({
     ) => {
       setRunning(true);
       try {
-        const { batchIds, skipped } = await submitInChunks<Library & BatchReply>(
+        const { batchIds, skipped } = await submitInChunks<LibraryPatch & BatchReply>(
           ids,
-          (chunk) => api<Library & BatchReply>("/batches", "POST", { kind, ids: chunk, lensId }),
-          (data) => setLibrary(data),
+          (chunk) => api<LibraryPatch & BatchReply>("/batches", "POST", { kind, ids: chunk, lensId }),
+          (data) => patchLibrary(data),
         );
         onBatches?.(batchIds);
         for (const id of batchIds) {
@@ -359,7 +359,7 @@ export function App({
         setRunning(false);
       }
     },
-    [setLibrary, trackBatch],
+    [patchLibrary, trackBatch],
   );
 
   // Keyboard: / search, ⌘\ sidebar, ⌘A select all, Esc close inspector, ↑/↓ navigate while inspector open.
@@ -435,16 +435,6 @@ export function App({
     setLensMinLevel(null);
     setLensScoreSort(activeLens?.type === "score");
   }, [activeLensId]);
-
-  const activeLensResults = useMemo(
-    () =>
-      activeLens
-        ? library.links
-            .map((l) => l.lens_results.find((r) => r.lens_id === activeLens.id))
-            .filter((r): r is LensResult => !!r)
-        : [],
-    [library.links, activeLens],
-  );
 
   const filtered = useMemo(() => {
     const words = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
@@ -526,12 +516,6 @@ export function App({
       .sort((a, b) => b.count - a.count);
   }, [library.links]);
 
-  const tagCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const l of library.links)
-      for (const t of l.tags) counts[t.id] = (counts[t.id] ?? 0) + 1;
-    return counts;
-  }, [library.links]);
 
   const activeLink = library.links.find((l) => l.id === activeId) ?? null;
   const visibleOrder = new Map(filtered.map((link, index) => [link.id, index]));
@@ -646,10 +630,10 @@ export function App({
     setDeleting(true);
     let out;
     try {
-      out = await deleteInChunks<Library & DeleteReply>(
+      out = await deleteInChunks<LibraryPatch & DeleteReply>(
         ids,
-        (chunk) => api<Library & DeleteReply>("/links/delete", "POST", { ids: chunk }),
-        setLibrary,
+        (chunk) => api<LibraryPatch & DeleteReply>("/links/delete", "POST", { ids: chunk }),
+        patchLibrary,
         async (chunk) => {
           // Only decides what was deleted; the cache refreshes through its query, so this read can't overwrite a newer write.
           const lib = await apiRead<Library>("/library", new AbortController().signal).finally(() => void invalidateLibrary());
@@ -918,7 +902,7 @@ export function App({
       tags={library.tags}
       lenses={libraryLenses}
       onClose={() => setActiveId(null)}
-      onChange={setLibrary}
+      onChange={patchLibrary}
       onDeleted={() => setActiveId(null)}
       onRunLens={(lens) => void runBatch("lens", [activeLink.id], lens.id)}
       onOpenLens={(id) => setView({ kind: "lens", id })}
@@ -929,8 +913,8 @@ export function App({
       onExtract={() => requestExtract([activeLink.id])}
       onSelectTrack={async (language) => {
         try {
-          const data = await api<Library & { batchId?: string }>(`/links/${activeLink.id}/transcript`, "POST", { language });
-          setLibrary(data);
+          const data = await api<LibraryPatch & { batchId?: string }>(`/links/${activeLink.id}/transcript`, "POST", { language });
+          patchLibrary(data);
           if (data.batchId) trackBatch(data.batchId);
         } catch (e) { toast.error((e as Error).message); }
       }}
@@ -1077,7 +1061,6 @@ export function App({
           tagIds={tagIds}
           tags={library.tags}
           domainFilter={domainFilter}
-          tagCounts={tagCounts}
           context={context}
           domains={domains}
           ascending={ascending}
@@ -1109,7 +1092,6 @@ export function App({
         {activeLens && (
           <LensHeader
             lens={activeLens}
-            results={activeLensResults}
             filter={lensFilter}
             minLevel={lensMinLevel}
             scoreSort={lensScoreSort}
@@ -1253,25 +1235,25 @@ export function App({
             const { runNow, ...body } = draft;
             const lib =
               dialog.lens === "new"
-                ? await api<Library>("/lenses", "POST", body)
-                : await api<Library>(
+                ? await api<LibraryPatch>("/lenses", "POST", body)
+                : await api<LibraryPatch>(
                     `/lenses/${(dialog.lens as Lens).id}`,
                     "PATCH",
                     body,
                   );
-            setLibrary(lib);
+            patchLibrary(lib);
             toast.success(
               dialog.lens === "new" ? "Lens created" : "Lens updated",
             );
             if (dialog.lens === "new" && draft.scope === "browser") {
               // A new browser lens starts on: it covers every tab of this window.
-              const created = lib.lenses.find(
+              const created = lib.lenses?.find(
                 (l) => l.name.toLowerCase() === draft.name.toLowerCase(),
               );
               if (created) ws.activate(created.id);
             }
             if (runNow && picked.length) {
-              const lens = lib.lenses.find(
+              const lens = lib.lenses?.find(
                 (l) => l.name.toLowerCase() === draft.name.toLowerCase(),
               );
               if (lens) await runBatch("lens", picked, lens.id, true);
@@ -1300,8 +1282,8 @@ export function App({
               onClick={async () => {
                 if (!deleteLink) return;
                 try {
-                  const { library: next, note } = await deleteOneLink(deleteLink.id);
-                  setLibrary(next);
+                  const { patch, note } = await deleteOneLink(deleteLink.id);
+                  patchLibrary(patch);
                   toast.success("Link deleted", { description: note });
                   if (activeId === deleteLink.id) setActiveId(null);
                 } catch (e) {
@@ -1370,8 +1352,8 @@ export function App({
               onClick={async () => {
                 if (!deleteLens) return;
                 try {
-                  setLibrary(
-                    await api<Library>(`/lenses/${deleteLens.id}`, "DELETE"),
+                  patchLibrary(
+                    await api<LibraryPatch>(`/lenses/${deleteLens.id}`, "DELETE"),
                   );
                   if (typeof view === "object" && view.id === deleteLens.id)
                     setView("all");

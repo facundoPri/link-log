@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Tag } from "../../src/types";
-import { json, library, text, threshold } from "../store";
+import { libraryReply, text, threshold } from "../store";
 import { badRequest, HttpError, notFound, ownerOf, type AppEnv } from "../http/context";
 import { lensFields, tagNames } from "./shared";
 
@@ -12,13 +12,13 @@ export const taxonomyRoutes = new Hono<AppEnv>()
     if (!name) throw badRequest("Enter a name.");
     await c.env.DB.prepare("INSERT OR IGNORE INTO tags (id,user_id,name) VALUES (?,?,?)")
       .bind(crypto.randomUUID(), userId, name).run();
-    return json(await library(c.env, userId));
+    return libraryReply(c, { tags: true });
   })
   .delete("/tags/:id", async (c) => {
     const userId = ownerOf(c);
     const result = await c.env.DB.prepare("DELETE FROM tags WHERE id=? AND user_id=?").bind(c.req.param("id"), userId).run();
     if (!result.meta.changes) throw notFound("tag");
-    return json(await library(c.env, userId));
+    return libraryReply(c, { tags: true });
   })
   .patch("/tags/:id", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
@@ -38,7 +38,7 @@ export const taxonomyRoutes = new Hono<AppEnv>()
         userId,
       )
       .run();
-    return json(await library(env, userId));
+    return libraryReply(c, { tags: true });
   })
   .post("/lenses", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
@@ -62,13 +62,13 @@ export const taxonomyRoutes = new Hono<AppEnv>()
         scope,
       )
       .run();
-    return json(await library(env, userId));
+    return libraryReply(c, { lenses: true });
   })
   .delete("/lenses/:id", async (c) => {
     const userId = ownerOf(c);
     const result = await c.env.DB.prepare("DELETE FROM lenses WHERE id=? AND user_id=?").bind(c.req.param("id"), userId).run();
     if (!result.meta.changes) throw notFound("lens");
-    return json(await library(c.env, userId));
+    return libraryReply(c, { lenses: true });
   })
   .patch("/lenses/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);
@@ -82,5 +82,5 @@ export const taxonomyRoutes = new Hono<AppEnv>()
     await env.DB.prepare("UPDATE lenses SET name=?,type=?,question=?,options=?,threshold=?,version=version+1 WHERE id=? AND user_id=?")
       .bind(f.name, f.type, f.question, JSON.stringify({ options: f.options, levels: f.levels, criteria: f.criteria }), f.threshold, current.id, userId)
       .run();
-    return json(await library(env, userId));
+    return libraryReply(c, { lenses: true });
   });

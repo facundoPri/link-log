@@ -138,6 +138,16 @@ export function setTags(
   return statements;
 }
 
+/** Whether any of these names is not yet one of the owner's tags, so saving them with a link creates one. */
+export async function createsTags(db: D1Database, userId: string, names: string[]) {
+  if (!names.length) return false;
+  const known = await db
+    .prepare("SELECT count(*) n FROM tags WHERE user_id=? AND name IN (SELECT value FROM json_each(?))")
+    .bind(userId, JSON.stringify(names))
+    .first<{ n: number }>();
+  return known!.n < names.length;
+}
+
 /** Adds the named tags to many owned links: two statements per tag, whatever the number of links. */
 export function tagLinks(db: D1Database, userId: string, ids: string[], names: string[]) {
   if (!ids.length) return [];

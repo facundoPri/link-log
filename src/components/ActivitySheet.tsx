@@ -16,8 +16,8 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { api } from "../api";
 import { useBatchJobs, useCancelBatches, useInvalidateBatches, useInvalidateUsage, useShowCosts, useUsageTotals } from "../entities";
-import { useLibrary, useWriteLibrary } from "../library";
-import type { Library } from "../types";
+import { useLibrary, usePatchLibrary } from "../library";
+import type { LibraryPatch } from "../types";
 import type { Batch, Job, Lens, UsageTotals } from "../types";
 import { LensVerdict } from "./LensVerdict";
 import { LabelTip } from "./LabelTip";
@@ -130,13 +130,13 @@ const retriable = (b: Batch) => b.kind === "autotag" || b.kind === "lens";
  * of every batch may have changed too, so their queries revalidate.
  */
 function useActivityActions() {
-  const writeLibrary = useWriteLibrary();
+  const patchLibrary = usePatchLibrary();
   const invalidateBatches = useInvalidateBatches();
   const cancelBatches = useCancelBatches();
-  const apply = async <T extends Library>(request: Promise<T>, message: (data: T) => string) => {
+  const apply = async <T extends LibraryPatch>(request: Promise<T>, message: (data: T) => string) => {
     try {
       const data = await request;
-      writeLibrary(data);
+      patchLibrary(data);
       void invalidateBatches();
       toast(message(data));
     } catch (e) {
@@ -145,12 +145,12 @@ function useActivityActions() {
   };
   return {
     retryFailed: (id: string, ids?: string[]) =>
-      apply(api<Library & { skipped?: string[] }>(`/batches/${id}/retry`, "POST", ids ? { ids } : {}), (data) =>
+      apply(api<LibraryPatch & { skipped?: string[] }>(`/batches/${id}/retry`, "POST", ids ? { ids } : {}), (data) =>
         data.skipped?.length ? `Retrying; ${data.skipped.length} without content were skipped` : "Retrying",
       ),
     // One job, whether queued, waiting or running. Cancelling an extraction also cancels the jobs waiting for it.
     cancelJob: (job: Job) =>
-      apply(api<Library & { dependents?: number }>(`/jobs/${job.id}`, "DELETE"), (data) =>
+      apply(api<LibraryPatch & { dependents?: number }>(`/jobs/${job.id}`, "DELETE"), (data) =>
         data.dependents ? `Cancelled, and ${data.dependents} waiting for that extraction` : "Cancelled",
       ),
     cancelBatch: (id: string) => cancelBatches([id]),

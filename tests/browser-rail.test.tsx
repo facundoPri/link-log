@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BrowserRail } from "../src/components/browser/BrowserRail";
 import { SidebarRail } from "../src/components/SidebarRail";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import type { Library } from "../src/types";
 
@@ -82,7 +83,7 @@ describe("SidebarRail in Browser mode", () => {
   const noop = () => {};
   const rail = (view: "all" | "browser") =>
     renderToStaticMarkup(
-      <TooltipProvider>
+      <QueryClientProvider client={new QueryClient()}><TooltipProvider>
         <SidebarRail
           library={library}
           view={view}
@@ -98,7 +99,7 @@ describe("SidebarRail in Browser mode", () => {
           onSettings={noop}
           browserPanel={<BrowserRail ws={ws()} onEditDestination={noop} />}
         />
-      </TooltipProvider>,
+      </TooltipProvider></QueryClientProvider>,
     );
   test("Browser mode puts the browser's groups and lenses in the middle, in place of tags", () => {
     const html = rail("browser");
