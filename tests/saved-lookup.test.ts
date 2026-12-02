@@ -4,7 +4,7 @@
 // opening, closing and navigating stay far under the limit.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
-import { LOOKUP_DEBOUNCE_MS, SavedLinks, savedLinksFor, savedLinksOf, stopSavedLinks } from "../src/browser/saved";
+import { holdSavedLinks, LOOKUP_DEBOUNCE_MS, SavedLinks, savedLinksFor, savedLinksOf, stopSavedLinks } from "../src/browser/saved";
 import { emptyLibrary, invalidateLibrary, libraryKey } from "../src/library";
 import { IDS_PER_READ, readRows } from "../src/linkRows";
 import { pendingStates, actionStates, BULK_ACTIONS } from "../src/bulkActions";
@@ -181,5 +181,25 @@ test("the account's lookup stops with its client, and invalidating the library a
   s.stop = () => void ((stopped = true), realStop());
   stopSavedLinks(client);
   expect(stopped).toBe(true);
+  expect(savedLinksOf(client)).toBeUndefined();
+});
+
+test("React's development double mount (StrictMode: setup, cleanup, setup) keeps the store the children hold working", async () => {
+  // AccountData's effect, as StrictMode runs it: no DOM renderer here, so the effect's own sequence is replayed.
+  const client = new QueryClient();
+  const held = savedLinksFor(client); // what the children got while rendering
+  const stopped: string[] = [];
+  const realStop = held.stop.bind(held);
+  held.stop = () => void (stopped.push("stop"), realStop());
+  const cleanup = holdSavedLinks(client);
+  cleanup();
+  const cleanupAgain = holdSavedLinks(client);
+  await Bun.sleep(10);
+  expect(stopped).toEqual([]);
+  expect(savedLinksOf(client)).toBe(held);
+  // A real unmount (the account's client going away) still stops it.
+  cleanupAgain();
+  await Bun.sleep(10);
+  expect(stopped).toEqual(["stop"]);
   expect(savedLinksOf(client)).toBeUndefined();
 });

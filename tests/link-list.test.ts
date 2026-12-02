@@ -425,6 +425,29 @@ describe("a count read again after a write (review 1)", () => {
   });
 });
 
+describe("a count read again after two writes (review 2)", () => {
+  test("a second write's read is its own: it doesn't apply the count an earlier read started before that write", async () => {
+    const client = new QueryClient();
+    seedList(client, newestFirst(50), allLinks, { more: true, total: 100 });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reads = 0;
+    globalThis.fetch = ((orig) => (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("limit=1")) return orig(input, init);
+      // The first read answers the count as of the first write, after the second write was made.
+      if (++reads === 1) return (await gate, Response.json({ links: [], next: "x", total: 101 }));
+      return Response.json({ links: [], next: "x", total: 102 });
+    }) as typeof fetch)(globalThis.fetch);
+    // Two rows this list hasn't loaded, one write each: each count is read again.
+    patchLists(client, lib, { links: [link("far1", { created_at: "2025-01-01" })], removed: [] });
+    patchLists(client, lib, { links: [link("far2", { created_at: "2025-01-02" })], removed: [] });
+    await Bun.sleep(10);
+    release();
+    await Bun.sleep(10);
+    expect(totalOf(client)).toBe(102);
+  });
+});
+
 describe("the library read again (review 1)", () => {
   test("invalidating the library invalidates the lists too, so a link added elsewhere shows", async () => {
     const client = new QueryClient();

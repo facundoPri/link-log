@@ -198,6 +198,26 @@ export function stopSavedLinks(client: QueryClient) {
   stores.delete(client);
 }
 
+const stopLater = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>();
+
+/**
+ * For the account's effect: keeps its saved-URL lookup while mounted, and returns the cleanup. The cleanup stops it a
+ * task later, and a setup in between cancels that: React's development double mount (StrictMode) runs cleanup and
+ * setup back to back on the same client, and the children keep the store they rendered with.
+ */
+export function holdSavedLinks(client: QueryClient) {
+  clearTimeout(stopLater.get(client));
+  stopLater.delete(client);
+  return () =>
+    void stopLater.set(
+      client,
+      setTimeout(() => {
+        stopLater.delete(client);
+        stopSavedLinks(client);
+      }),
+    );
+}
+
 const normalized = (url: string) => {
   try {
     return normalizeUrl(url);

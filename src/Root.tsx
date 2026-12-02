@@ -8,7 +8,7 @@ import { AuthScreen, ResetPasswordScreen } from "./components/AuthScreen";
 import { SettingsPage } from "./components/SettingsPage";
 import { gateView } from "./session";
 import { createQueryClient } from "./library";
-import { stopSavedLinks } from "./browser/saved";
+import { holdSavedLinks } from "./browser/saved";
 
 // Two signed-in pages: the library and /settings. Back/forward switch between them; pushState
 // fires no popstate of its own, so navigate() sends one.
@@ -67,7 +67,7 @@ export function Root() {
 
 function AccountData({ children }: { children: ReactNode }) {
   const [client] = useState(createQueryClient);
-  // The account's saved-link lookups (debounce, retry, row reads) stop with its cache.
-  useEffect(() => () => stopSavedLinks(client), [client]);
+  // The account's saved-link lookups (debounce, retry, row reads) stop with its cache, not on StrictMode's dev remount.
+  useEffect(() => holdSavedLinks(client), [client]);
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }

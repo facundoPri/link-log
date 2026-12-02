@@ -407,7 +407,8 @@ function patchIds(ids: readonly string[], matches: (l: Link) => boolean, patch: 
 
 /**
  * Reads a list's count again after a write it could not place (`unsure`): one row's page, or a lens view's whole list.
- * A count read before a later write would undo that write's count, so it is dropped when the count moved meanwhile.
+ * A count read before a later write would undo that write's count, so it is dropped when the count moved meanwhile, and
+ * each write's read is its own (the earlier one is cancelled rather than joined).
  */
 async function refreshTotal(client: QueryClient, queryKey: QueryKey, key: ListKey) {
   if (lensIdOf(key)) return void client.invalidateQueries({ queryKey, exact: true });
@@ -415,9 +416,13 @@ async function refreshTotal(client: QueryClient, queryKey: QueryKey, key: ListKe
   const before = totalNow();
   const params = listParams(key);
   params.set("limit", "1");
+  const totalKey = ["link-total", key];
   try {
+    // Its own read: one still on the way started before this write, and joining it would apply that older count. (Only
+    // then is there anything to wait for: the first read starts at once, so the next write finds it on the way.)
+    if (client.getQueryState(totalKey)?.fetchStatus === "fetching") await client.cancelQueries({ queryKey: totalKey, exact: true });
     const { total } = await client.fetchQuery({
-      queryKey: ["link-total", key],
+      queryKey: totalKey,
       queryFn: ({ signal }) => apiRead<LinkPage>(`/links?${params}`, signal),
       staleTime: 0,
       gcTime: 0,
