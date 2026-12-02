@@ -186,6 +186,8 @@ const body: Journey = async ({ page, api, fixture, step, check, shot, note }) =>
     if (sweep) {
       // Every 5px from 320 to 420 with everything selected: Deselect all is whole, as an icon below 360px and as text from there.
       await page.getByRole("checkbox", { name: `Select all ${total} links` }).click();
+      // Past the first page, every id arrives from the server (FAC-599): sweep once all are selected, as above.
+      await check(`The bar says all ${total} are selected before the sweep`, () => page.getByLabel("Selected link actions").getByText(`${total} selected`).first().isVisible());
       const bad: string[] = [];
       for (let width = 320; width <= 420; width += 5) {
         await page.setViewportSize({ width, height: 820 });
