@@ -39,9 +39,9 @@ Communication to and from subagents should be sparse. Communicate primarily thro
    - When you brief a reviewer or verifier with earlier dismissals, say who made each one: the coordinator or the owner. Mark a dismissal contested when an agent has disputed its premise, so the verifier judges it again.
    - Put the failure scenarios you already suspect in the review brief as known risks to probe.
 
-8. Run a **verifier subagent** with a clean context after the review fixes. It runs the app, adds a scenario of its own, and audits each spec claim about "all/every/never X" across the whole repo. Send its findings through an implementer, then review that delta as in step 7.
+8. A rule the spec sets for future code lands in the repo before the verifier runs, as an ADR or a `CODING_STANDARDS.md` rule. An ADR or glossary term decided before the tickets existed goes to main in its own docs PR, not through this branch. Keep rollout state in the PR or the tickets, not in the ADR. Review this delta as in step 7.
 
-9. A rule the spec sets for future code lands in the repo before the PR is ready, as an ADR or a `CODING_STANDARDS.md` rule. An ADR or glossary term decided before the tickets existed goes to main in its own docs PR, not through this branch. Keep rollout state in the PR or the tickets, not in the ADR.
+9. Run a **verifier subagent** with a clean context after the review fixes and the rule step, so no commit lands after the last review. It also checks the rule against the code. It runs the app, adds a scenario of its own, and audits each spec claim about "all/every/never X" across the whole repo. Send its findings through an implementer, then review that delta as in step 7.
 
 10. If a draft PR exists, mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch. The final report:
     - names the commit each verdict covers;
