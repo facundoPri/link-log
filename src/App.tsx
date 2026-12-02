@@ -49,7 +49,7 @@ import {
   SIDEBAR_RAIL,
   type SidebarState,
 } from "./lib/sidebar-width";
-import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, storedInspectorWidth } from "./lib/inspector-width";
+import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, LIST_MIN, storedInspectorWidth } from "./lib/inspector-width";
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { batchJobsOptions, useRunningJobs } from "./entities";
@@ -1160,7 +1160,11 @@ export function App({
         <aside
           ref={inspectorAside}
           className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-2 duration-200 group-has-[[data-dragging]]/app:transition-none"
-          style={{ width: inspectorWidth }}
+          style={{
+            width: inspectorWidth,
+            // The same cap as maxInspectorWidth, kept live when the window or sidebar changes (FAC-568).
+            maxWidth: `max(320px, min(60vw, calc(100vw - ${shownWidth(sidebarState)}px - ${LIST_MIN}px)))`,
+          }}
         >
           <div
             role="separator"
@@ -1175,7 +1179,7 @@ export function App({
               dragEdge(
                 e,
                 inspectorAside.current,
-                (ev) => clampInspectorWidth(ev.clientX, window.innerWidth),
+                (ev) => clampInspectorWidth(ev.clientX, window.innerWidth, shownWidth(sidebarState)),
                 (width) => {
                   setInspectorWidth(width);
                   localStorage.setItem("linklog.inspector", String(width));

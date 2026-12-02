@@ -259,35 +259,8 @@ export function BrowserView({
   const snapshot = browser.snapshot;
   const filtered = !!(query || contentFilter || ws.groupFilter.length || ws.domainFilter.length || Object.values(filters).some((f) => f.keys.length || f.minLevel !== null));
 
-  return (
+  const chips = (
     <>
-      <div className="shrink-0">
-        <div className="flex h-12 items-center gap-2 border-b px-4">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Toggle sidebar" onClick={onToggleSidebar}>
-                <PanelLeft className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              Toggle sidebar <Kbd className="ml-1">⌘\</Kbd>
-            </TooltipContent>
-          </Tooltip>
-          {visible.length > 0 && (
-            <Checkbox
-              aria-label={allPicked ? "Deselect all" : `Select all ${visible.length} tabs`}
-              checked={allPicked ? true : somePicked ? "indeterminate" : false}
-              onCheckedChange={() => pickMany(visible.map((t) => t.tabInstanceId), !allPicked)}
-            />
-          )}
-          <h1 className="flex min-w-0 items-center gap-2 truncate text-sm font-medium">
-            Browser
-            <span className="font-normal tabular text-muted-foreground">
-              · {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
-            </span>
-          </h1>
-          {showsRefreshing(browser.refreshing, snapshot) && <RefreshingSign />}
-          <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden md:flex">
             {ws.groupFilter.map((g) => {
               const group = groups.find((x) => x.groupId === g);
               return (
@@ -334,8 +307,41 @@ export function BrowserView({
                 Clear
               </Button>
             )}
+              </>
+  );
+  return (
+    <>
+      <div className="shrink-0">
+        <div className="flex h-12 items-center gap-2 border-b px-4">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" aria-label="Toggle sidebar" onClick={onToggleSidebar}>
+                <PanelLeft className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              Toggle sidebar <Kbd className="ml-1">⌘\</Kbd>
+            </TooltipContent>
+          </Tooltip>
+          {visible.length > 0 && (
+            <Checkbox
+              aria-label={allPicked ? "Deselect all" : `Select all ${visible.length} tabs`}
+              checked={allPicked ? true : somePicked ? "indeterminate" : false}
+              onCheckedChange={() => pickMany(visible.map((t) => t.tabInstanceId), !allPicked)}
+            />
+          )}
+          <h1 className="sr-only flex shrink-0 items-center gap-1.5 text-sm font-medium @min-[34rem]:not-sr-only">
+            {/* Name and count stay together; they hide together when the toolbar is too narrow for both. */}
+            <span className="max-w-[max(6rem,calc(100cqw-26rem))] truncate">Browser</span>
+            <span className="shrink-0 font-normal tabular text-muted-foreground">
+              · {filtered ? `${visible.length} of ${tabs.length}` : tabs.length} {tabs.length === 1 ? "tab" : "tabs"}
+            </span>
+          </h1>
+          {showsRefreshing(browser.refreshing, snapshot) && <RefreshingSign />}
+          <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden @min-[56rem]:flex">
+            {chips}
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex min-w-0 items-center gap-2">
             {CONTENT_FILTER_IDS.filter((f) => contentCounts[f] > 0 || contentFilter === f).map((f) => (
               <Tooltip key={f}>
                 <TooltipTrigger asChild>
@@ -343,6 +349,7 @@ export function BrowserView({
                     variant={contentFilter === f ? "secondary" : "ghost"}
                     size="sm"
                     aria-pressed={contentFilter === f}
+                    className={contentFilter === f ? "px-2" : "px-2 @max-[22.5rem]:hidden"}
                     aria-label={CONTENT_FILTERS[f].toggle(contentCounts[f])}
                     onClick={() => toggleContentFilter(f)}
                   >
@@ -353,7 +360,7 @@ export function BrowserView({
                 <TooltipContent>{CONTENT_FILTERS[f].tooltip}</TooltipContent>
               </Tooltip>
             ))}
-            <div className="relative">
+            <div className="@container/search relative w-32 min-w-16 shrink @2xl:w-56">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input
                 ref={search}
@@ -361,14 +368,14 @@ export function BrowserView({
                 placeholder="Search tabs"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="h-8 w-32 min-w-24 pl-8 pr-7 @2xl:w-56"
+                className="h-8 w-full pl-8 pr-7"
               />
               {query ? (
                 <button aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground" onClick={() => setQuery("")}>
                   <X className="size-3.5" />
                 </button>
               ) : (
-                <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 sm:inline-flex">/</Kbd>
+                <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 @min-[9rem]/search:sm:inline-flex">/</Kbd>
               )}
             </div>
             <DomainFilter
@@ -388,6 +395,9 @@ export function BrowserView({
             </Tooltip>
           </div>
         </div>
+        {filtered && (
+          <div className="flex flex-wrap items-center gap-1.5 border-b px-4 py-2 @min-[56rem]:hidden">{chips}</div>
+        )}
         {snapshot && browser.connection !== "connected" && (
           <Banner icon={<Unplug className="size-3.5" />}>
             Reconnecting to the extension… showing the last tabs it reported.

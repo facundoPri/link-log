@@ -156,21 +156,22 @@ export function Toolbar({
             onCheckedChange={onToggleAll}
           />
         )}
-        <h1 className="flex min-w-0 items-center gap-2 truncate text-sm font-medium">
-          {lens
-            ? lens.name
-            : tagIds.length && view === "all"
-              ? "Tagged"
-              : titles[view as "all" | "untagged" | "attention"]}
-          <span className="text-muted-foreground tabular font-normal">
-            · {count}
+        <h1 className="sr-only flex shrink-0 items-center gap-1.5 text-sm font-medium @min-[24rem]:not-sr-only">
+          {/* Name and count stay together: the name keeps 6rem, and when the toolbar is too narrow for both they hide together. */}
+          <span className="max-w-[max(6rem,calc(100cqw-18.5rem))] truncate">
+            {lens
+              ? lens.name
+              : tagIds.length && view === "all"
+                ? "Tagged"
+                : titles[view as "all" | "untagged" | "attention"]}
           </span>
+          <span className="shrink-0 text-muted-foreground tabular font-normal">· {count}</span>
         </h1>
-        <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden md:flex">
+        <div className="hidden min-w-0 items-center gap-1.5 overflow-hidden @min-[56rem]:flex">
           {chips}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <div className="relative min-w-0 flex-1 sm:flex-none">
+        <div className="ml-auto flex min-w-0 items-center gap-2">
+          <div className="@container/search relative w-32 min-w-16 shrink @2xl:w-56">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <Input
               ref={searchRef}
@@ -178,7 +179,7 @@ export function Toolbar({
               placeholder="Search"
               value={query}
               onChange={(e) => onQuery(e.target.value)}
-              className="h-8 w-32 min-w-24 pl-8 pr-7 @2xl:w-56"
+              className="h-8 w-full pl-8 pr-7"
             />
             {query ? (
               <button
@@ -189,7 +190,7 @@ export function Toolbar({
                 <X className="size-3.5" />
               </button>
             ) : (
-              <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 sm:inline-flex">
+              <Kbd className="pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 @min-[8rem]/search:sm:inline-flex">
                 /
               </Kbd>
             )}
@@ -263,7 +264,7 @@ export function Toolbar({
         </div>
       </div>
       {filtered && (
-        <div className="flex flex-wrap gap-1.5 border-b px-4 py-2 md:hidden">
+        <div className="flex flex-wrap gap-1.5 border-b px-4 py-2 @min-[56rem]:hidden">
           {chips}
         </div>
       )}

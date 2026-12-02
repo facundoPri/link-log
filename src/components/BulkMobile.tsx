@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronUp, CircleAlert, Plus, X } from "lucide-react";
+import { ArrowLeft, ChevronUp, CircleAlert, Plus, SquareMinus, X } from "lucide-react";
 import type { ActionMeta, ActionState } from "../bulkActions";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -54,7 +54,8 @@ export function BulkMobileBar({
             <span className="block truncate text-[12px] text-muted-foreground">
               {allVisibleSelected ? (
                 <>
-                  All {visibleCount} selected · <span className="font-medium text-foreground underline underline-offset-2">Deselect all</span>
+                  <span className="hidden min-[480px]:inline">All {visibleCount} selected · </span><span className="font-medium text-foreground underline underline-offset-2 max-[359px]:hidden">Deselect all</span>
+                  <SquareMinus role="img" aria-label="Deselect all" className="hidden size-3.5 align-text-bottom text-foreground max-[359px]:inline" />
                 </>
               ) : (
                 <span className="font-medium text-foreground underline underline-offset-2">Select all {visibleCount}</span>
