@@ -45,6 +45,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 !/docs/upload-api.md
 !/docs/slack.md
 !/docs/chrome-web-store-listing.md
+!/docs/chrome-web-store-ci.md
 !/docs/install-extension.md
 !/docs/store/
 !/docs/agents/
