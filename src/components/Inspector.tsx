@@ -117,20 +117,39 @@ const NO_DETAILS: LinkDetails = {
   content_updated_at: null,
 };
 
-/** A short loading state for the parts of the panel that come from the link's details. */
-function DetailsLoading({ failed, onRetry }: { failed: boolean; onRetry: () => void }) {
-  return failed ? (
-    <p role="status" className="text-xs text-muted-foreground">
-      Couldn't load the details.{" "}
-      <button className="underline underline-offset-2" onClick={onRetry}>
-        Retry
-      </button>
-    </p>
-  ) : (
+/** True once `active` has held for `ms` for this `key`: a state that is usually over by then never shows. */
+function useAfter(active: boolean, ms: number, key: string) {
+  const [elapsedFor, setElapsedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active) return setElapsedFor(null);
+    const timer = setTimeout(() => setElapsedFor(key), ms);
+    return () => clearTimeout(timer);
+  }, [active, ms, key]);
+  return active && elapsedFor === key;
+}
+
+/** How long the details may take before the panel shows a loading state, so a quick or cached read never flickers. */
+export const DETAILS_SKELETON_DELAY_MS = 200;
+
+/** The loading state for a part of the panel that comes from the link's details: two bars where its rows will go. */
+export function DetailsSkeleton() {
+  return (
     <div role="status" aria-label="Loading details" className="space-y-1.5">
       <Skeleton className="h-[22px] w-full" />
       <Skeleton className="h-[22px] w-2/3" />
     </div>
+  );
+}
+
+/** The details could not be read. Shown once, in the first part that waits for them. */
+export function DetailsError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <p role="status" className="text-xs text-muted-foreground">
+      Couldn't load the details.{" "}
+      <Button variant="link" size="sm" className="h-auto px-0 text-xs" onClick={onRetry}>
+        Retry
+      </Button>
+    </p>
   );
 }
 
@@ -205,6 +224,8 @@ export function Inspector({
   // The list's row, plus what only this panel shows, which loads when it opens and is kept per link.
   const detailsQuery = useLinkDetails(row.id);
   const loaded = !!detailsQuery.data;
+  const failed = !loaded && detailsQuery.isError;
+  const showSkeleton = useAfter(!loaded && !failed, DETAILS_SKELETON_DELAY_MS, row.id);
   const link = { ...row, ...(detailsQuery.data ?? NO_DETAILS) };
   const content = useLinkContent(link.id, link.content_version);
   const markdown = content.data ?? "";
@@ -833,7 +854,7 @@ export function Inspector({
               </div>
               {!loaded && (
                 <div className="mt-1.5">
-                  <DetailsLoading failed={detailsQuery.isError} onRetry={() => void detailsQuery.refetch()} />
+                  {failed ? <DetailsError onRetry={() => void detailsQuery.refetch()} /> : showSkeleton && <DetailsSkeleton />}
                 </div>
               )}
               {!!evaluated.length && (
@@ -885,7 +906,7 @@ export function Inspector({
                 Lenses
               </h3>
               <div className="mt-1.5 space-y-1.5">
-                {!loaded && <DetailsLoading failed={detailsQuery.isError} onRetry={() => void detailsQuery.refetch()} />}
+                {showSkeleton && <DetailsSkeleton />}
                 {link.lens_results.map((r) => {
                   const lens = lenses.find((l) => l.id === r.lens_id);
                   if (!lens) return null;

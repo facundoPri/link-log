@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { countsKey, emptyLibrary, hydrateLibrary, hydrateLink, libraryKey, linkDetailsKey, mergePatch, patchLibrary } from "../src/library";
 import { LinkRow } from "../src/components/LinkRow";
-import { Inspector } from "../src/components/Inspector";
+import { DetailsError, DetailsSkeleton, Inspector } from "../src/components/Inspector";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import type { Lens, Library, Link, LinkDetails, Tag, WireLibrary, WireLink } from "../src/types";
 
@@ -179,5 +179,33 @@ describe("the link panel", () => {
     const client = new QueryClient();
     client.setQueryData(linkDetailsKey("a"), details());
     expect(render(client)).not.toContain("Post media");
+  });
+});
+
+describe("the details loading and error states", () => {
+  test("the error is one message with a Retry that is the app's link button", () => {
+    const html = renderToStaticMarkup(<DetailsError onRetry={() => {}} />);
+    expect(html.match(/Couldn&#x27;t load the details/g)).toHaveLength(1);
+    expect(html.match(/<button/g)).toHaveLength(1);
+    expect(html).toContain("text-primary underline-offset-4 hover:underline");
+    expect(html).toContain("focus-visible:ring-[3px]");
+    expect(html).toContain("h-auto px-0 text-xs");
+  });
+
+  test("the skeleton is a status the journeys can find", () => {
+    expect(renderToStaticMarkup(<DetailsSkeleton />)).toContain('aria-label="Loading details"');
+  });
+
+  test("a panel with no details yet shows no skeleton and no none-yet text before the delay", () => {
+    const html = renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <TooltipProvider>
+          <Inspector link={hydrateLibrary(wireLibrary({ links: [wireLink("a", { content_state: "ready" })] })).links[0]!} tags={[]} lenses={[]} onClose={() => {}} onChange={() => {}} onDeleted={() => {}} onRunLens={() => {}} onOpenLens={() => {}} onToggleTag={() => {}} onAutoTag={() => {}} onExtract={() => {}} onSelectTrack={() => {}} onRetry={() => {}} onRetryContent={() => {}} onSaveRelated={async () => {}} savedUrls={[]} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    expect(html).not.toContain("Loading details");
+    expect(html).not.toContain("Not auto-tagged yet");
+    expect(html).not.toContain("No lenses applied yet");
   });
 });
