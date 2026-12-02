@@ -186,17 +186,19 @@ export type Capabilities = {
   jev: boolean;
   provider: string;
 };
+/** What the page holds of the library (`GET /api/library?links=0`): the links come a page at a time (`GET /api/links`). */
 export type Library = {
-  links: Link[];
   tags: Tag[];
   lenses: Lens[];
   batches: Batch[];
   capabilities: Capabilities;
 };
-/** `GET /api/library` as the web app reads it (compact rows); `hydrateLibrary` makes a `Library` of it. */
-export type WireLibrary = Omit<Library, "links"> & { links: WireLink[] };
+/** `GET /api/library` with every link, its tags named (`hydrateLibrary`): what an API client reads. */
+export type WholeLibrary = Library & { links: Link[] };
+/** `GET /api/library` with every link, in compact rows; `hydrateLibrary` names their tags. */
+export type WireLibrary = Library & { links: WireLink[] };
 /** `GET /api/library` and a write's reply without `x-linklog-rows`: full rows. */
-export type FullLibrary = Omit<Library, "links"> & { links: FullLink[] };
+export type FullLibrary = Library & { links: FullLink[] };
 /**
  * What a write answers instead of the library: the rows it touched. `links` are rows (`WireLink`) to put in place by id,
  * `removed` are links that no longer exist, and `tags`, `lenses` and `batches` appear only when the write changed

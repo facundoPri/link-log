@@ -47,7 +47,6 @@ export function BrowserInspector({
   domain,
   lenses,
   records,
-  savedUrls,
   read,
   onClose,
   onFocus,
@@ -73,7 +72,6 @@ export function BrowserInspector({
   domain: string;
   lenses: Lens[];
   records: Record<string, LensRecord> | undefined;
-  savedUrls: Set<string>;
   read: (fresh: boolean) => Promise<Capture>;
   onClose: () => void;
   onFocus: () => void;
@@ -317,7 +315,7 @@ export function BrowserInspector({
             />
           </TabsContent>
           <TabsContent value="links" className="mt-3">
-            <LinksPanel related={related} read={!!capture} savedUrls={savedUrls} onSave={onSaveRelated} />
+            <LinksPanel related={related} read={!!capture} onSave={onSaveRelated} />
           </TabsContent>
           <TabsContent value="details" className="mt-3">
             <dl className="divide-y">

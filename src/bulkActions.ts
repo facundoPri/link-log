@@ -208,6 +208,16 @@ export function actionState<T, C>(action: SelectionAction<T, never, C>, selected
 export const actionStates = <T, C>(actions: SelectionAction<T, never, C>[], selected: T[], ctx: C) =>
   actions.map((a) => actionState(a, selected, ctx));
 
+/**
+ * The states while selected links are still being read by id (select all past the loaded rows): every action waits,
+ * so none runs on part of the selection. A read that failed says so instead.
+ */
+export function pendingStates<T>(states: ActionState<T>[], loading: number, failed: boolean): ActionState<T>[] {
+  if (!loading) return states;
+  const reason = failed ? `Couldn't load ${loading} selected ${plural(loading)}. Select them again to retry.` : `Loading ${loading} ${plural(loading)}…`;
+  return states.map((s) => ({ ...s, disabled: true, reason, badge: null }));
+}
+
 /** Runs an action by id on its eligible items, through the registry's runner. */
 export const runAction =
   <T, R, C>(actions: SelectionAction<T, R, C>[], states: ActionState<T>[], runners: R) =>

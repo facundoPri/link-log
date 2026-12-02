@@ -31,6 +31,7 @@ import { captionMenuTracks, youtubeId } from "../lib/youtube";
 import { relativeTime } from "../lib/time";
 import { formatPct, isStale } from "../lib/tags";
 import { relatedLinks } from "../lib/related-links";
+import { useSavedUrls } from "../browser/saved";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
@@ -169,7 +170,6 @@ export function Inspector({
   onRetry,
   onRetryContent,
   onSaveRelated,
-  savedUrls,
   running,
   focusTags,
   jevReason,
@@ -189,7 +189,6 @@ export function Inspector({
   onRetry: () => void;
   onRetryContent: () => void;
   onSaveRelated: (url: string) => Promise<void>;
-  savedUrls: ReadonlySet<string>;
   running?: "extract" | "preview" | "autotag" | "lens" | "query" | null;
   focusTags?: boolean;
   /** Why Auto-tag and lenses can't run (Jev not configured), or null. */
@@ -276,6 +275,7 @@ export function Inspector({
   const hidden = new Set(link.hidden_related_urls || []);
   const visibleRelated = related.filter((item) => !hidden.has(item.url));
   const hiddenRelated = related.filter((item) => hidden.has(item.url));
+  const savedUrls = useSavedUrls(related.map((item) => item.url));
 
   async function setRelatedHidden(url: string, shouldHide: boolean) {
     setHidingUrl(url);

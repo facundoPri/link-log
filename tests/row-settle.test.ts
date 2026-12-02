@@ -2,9 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { batchJobsOptions } from "../src/entities";
 import { countsKey, libraryKey } from "../src/library";
+import type { Link } from "../src/types";
+import { listed, seedList } from "./support/list-cache";
 
 // A row shows "In progress…" from its batch's jobs and its tags and verdicts from the library, two polls on their
-// own clocks. When a job finishes, the library must already hold its result before the job leaves "In progress…",
+// own clocks. When a job finishes, the list must already hold its result before the job leaves "In progress…",
 // or the row shows neither for up to a poll. The result is read for just the links whose jobs finished
 // (`GET /api/links?ids=`), not the whole library, and the counts are read again only then.
 
@@ -25,7 +27,7 @@ function server(jobStatus: () => string, libraryDown = () => false, processing =
     }
     if (path === "/api/library") {
       log.push("library");
-      return Response.json({ links: [{ id: "l1", tags: [], processing }], batches: [], tags: [{ id: "t1", name: "topic", description: "", threshold: 0.8, version: 1 }] });
+      return Response.json({ batches: [], lenses: [], tags: [{ id: "t1", name: "topic", description: "", threshold: 0.8, version: 1 }] });
     }
     if (path === "/api/counts") {
       log.push("counts");
@@ -50,19 +52,20 @@ async function primed(status: () => string, libraryDown?: () => boolean, process
   // The library and counts queries as the app registers them, so a refetch knows how to load them.
   await client.fetchQuery({ queryKey: libraryKey, queryFn: async () => (await fetch("/api/library")).json() });
   await client.fetchQuery({ queryKey: countsKey, queryFn: async () => (await fetch("/api/counts")).json() });
+  seedList(client, [{ id: "l1", tags: [], lens_results: [], created_at: "2026-01-01", processing } as unknown as Link]);
   await client.fetchQuery({ ...batchJobsOptions("b1"), staleTime: 0 });
   return { client, log };
 }
 
 const fetched = (log: string[]) => log.slice(2);
 
-test("a job seen finishing is published only after the library holds its result", async () => {
+test("a job seen finishing is published only after the list holds its result", async () => {
   let status = "running";
   const { client, log } = await primed(() => status);
   status = "done";
   await client.fetchQuery({ ...batchJobsOptions("b1"), staleTime: 0 });
   expect(fetched(log)).toEqual(["jobs:running", "jobs:done", "links:tagged"]);
-  expect(client.getQueryData<{ links: { tags: { name: string }[] }[] }>(libraryKey)!.links[0]!.tags.map((t) => t.name)).toEqual(["topic"]);
+  expect(listed(client)[0]!.tags.map((t) => t.name)).toEqual(["topic"]);
 });
 
 test("the counts are read again when a job settles, not on a poll that found nothing", async () => {

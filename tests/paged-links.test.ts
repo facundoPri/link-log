@@ -14,7 +14,7 @@ import { expect429, setUsed, stayInsideWindows } from "./support/quota";
 import { testSession } from "./support/auth.test-instance";
 import { hydrateLibrary } from "../src/library";
 import { filterLinks, type LinkFilters } from "../src/linkFilter";
-import type { DomainCount, Lens, LensVerdict, Library, LinkIds, LinkPage, SavedUrl, WireLibrary, WireLink } from "../src/types";
+import type { DomainCount, Lens, LensVerdict, WholeLibrary, LinkIds, LinkPage, SavedUrl, WireLibrary, WireLink } from "../src/types";
 
 type Who = { userId: string; cookie: string };
 type Call = ReturnType<typeof client>;
@@ -36,12 +36,12 @@ const getJson = async <T>(call: Call, path: string, who: Who) => {
   expect(res.status).toBe(200);
   return (await res.json()) as T;
 };
-const readLibrary = async (call: Call, who: Who): Promise<Library> => hydrateLibrary(await getJson<WireLibrary>(call, "/api/library", who));
-const lensOf = (lib: Library, name: string) => lib.lenses.find((l) => l.name === name) ?? (() => { throw new Error(`No lens ${name}`); })();
-const tagIdOf = (lib: Library, name: string) => lib.tags.find((t) => t.name === name)?.id ?? (() => { throw new Error(`No tag ${name}`); })();
+const readLibrary = async (call: Call, who: Who): Promise<WholeLibrary> => hydrateLibrary(await getJson<WireLibrary>(call, "/api/library", who));
+const lensOf = (lib: WholeLibrary, name: string) => lib.lenses.find((l) => l.name === name) ?? (() => { throw new Error(`No lens ${name}`); })();
+const tagIdOf = (lib: WholeLibrary, name: string) => lib.tags.find((t) => t.name === name)?.id ?? (() => { throw new Error(`No tag ${name}`); })();
 
 /** The query string the server reads for a case (no cursor, no limit). */
-function paramsOf(lib: Library, c: Case) {
+function paramsOf(lib: WholeLibrary, c: Case) {
   const p = new URLSearchParams();
   if (c.q !== undefined) p.set("q", c.q);
   if (c.tags?.length) p.set("tags", c.tags.map((n) => tagIdOf(lib, n)).join(","));
@@ -54,7 +54,7 @@ function paramsOf(lib: Library, c: Case) {
 }
 
 /** What the client shows today for a case: App.tsx's filter over the whole library. */
-function clientIds(lib: Library, c: Case) {
+function clientIds(lib: WholeLibrary, c: Case) {
   const activeLens = c.lens ? lensOf(lib, c.lens.name) : null;
   const filters: LinkFilters = {
     query: c.q ?? "",
@@ -128,7 +128,7 @@ function lensView(ids: string[], verdicts: LensVerdict[], lens: Lens, c: NonNull
   return kept;
 }
 
-async function serverIds(call: Call, who: Who, lib: Library, c: Case) {
+async function serverIds(call: Call, who: Who, lib: WholeLibrary, c: Case) {
   const pages = await allPages(call, who, paramsOf(lib, c), c.limit);
   if (!c.lens) return { ...pages, shown: pages.ids };
   const lens = lensOf(lib, c.lens.name);
@@ -137,7 +137,7 @@ async function serverIds(call: Call, who: Who, lib: Library, c: Case) {
 }
 
 /** App.tsx's `domains`: each domain with its link count and first favicon, most links first. */
-function clientDomains(lib: Library): DomainCount[] {
+function clientDomains(lib: WholeLibrary): DomainCount[] {
   const map = new Map<string, { count: number; favicon: string | null }>();
   for (const l of lib.links) {
     const d = map.get(l.domain);
@@ -166,7 +166,7 @@ function insertLink(db: TestD1, l: LinkSeed) {
 
 const PERF_EMAIL = "paged-a@linklog.test";
 const TIE = "2026-06-01T12:00:00.000Z";
-let dir: string, db: TestD1, env: Env, call: Call, A: Who, B: Who, lib: Library;
+let dir: string, db: TestD1, env: Env, call: Call, A: Who, B: Who, lib: WholeLibrary;
 
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "paged-links-"));
@@ -426,6 +426,25 @@ describe("one owner never sees another's links", () => {
   test("without a session every endpoint answers 401", async () => {
     for (const path of ["/api/links", "/api/links/ids", "/api/domains", "/api/lenses/perf-lens-00/verdicts"]) expect((await call(path)).status).toBe(401);
     expect((await call("/api/links/lookup", { body: { urls: ["https://a.example/"] } })).status).toBe(401);
+  });
+});
+
+describe("the library without its links (PR B: the page reads the links a page at a time)", () => {
+  test("GET /api/library?links=0 answers the same tags, lenses, batches and capabilities, and no links", async () => {
+    const whole = await getJson<WireLibrary>(call, "/api/library", A);
+    const lean = await getJson<Record<string, unknown>>(call, "/api/library?links=0", A);
+    const { links, ...rest } = whole;
+    expect(links.length).toBeGreaterThan(1000);
+    expect(lean).toEqual(rest);
+    const bytes = JSON.stringify(lean).length;
+    expect(bytes).toBeLessThan(JSON.stringify(whole).length / 50);
+  });
+
+  test("it is the caller's own, and needs a session", async () => {
+    const theirs = await getJson<{ tags: unknown[]; lenses: unknown[] }>(call, "/api/library?links=0", B);
+    const mine = await getJson<{ tags: unknown[]; lenses: unknown[] }>(call, "/api/library?links=0", A);
+    expect(theirs.tags).not.toEqual(mine.tags);
+    expect((await call("/api/library?links=0")).status).toBe(401);
   });
 });
 

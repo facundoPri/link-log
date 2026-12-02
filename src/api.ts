@@ -31,6 +31,9 @@ async function request<T>(path: string, method: string, body: unknown, signal?: 
  */
 export const apiRead = <T>(path: string, signal: AbortSignal) => request<T>(path, "GET", undefined, signal);
 
+/** A server read sent as a POST because what it asks for does not fit a URL (the saved-URL lookup). It takes the query's or caller's signal. */
+export const apiLookup = <T>(path: string, body: unknown, signal: AbortSignal) => request<T>(path, "POST", body, signal);
+
 /** A server write (a mutation). It takes no signal: a query never cancels a write the user started. */
 export const api = <T = LibraryPatch & { duplicate?: boolean; id?: string }>(path: string, method: WriteMethod, body?: unknown) =>
   request<T>(path, method, body);
