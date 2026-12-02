@@ -53,6 +53,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 !/docs/agents/triage-labels.md
 !/docs/agents/domain.md
 !/docs/adr/
+!/docs/perf/
 
 # Isolated Chrome profiles and packaged extensions
 /.profiles/
