@@ -133,6 +133,22 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     });
     await note(`document-${width}`, doc);
     if (doc.y || doc.x) failures.push(`${width}px: the document scrolls to ${doc.x},${doc.y}; it is ${doc.height}px tall in a ${doc.inner}px window`);
+    // A person scrolling: real wheel events over the sidebar, the list and the panel, far past each one's end. A scroll
+    // that reaches the end of an area chains to the document, which is how it ends up scrolled.
+    const wheelAt = async (name: string, x: number, y: number) => {
+      await page.mouse.move(x, y);
+      for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 1500);
+      for (let i = 0; i < 6; i++) await page.mouse.wheel(0, -1500);
+      await page.mouse.wheel(0, 3000);
+      await page.waitForTimeout(150);
+      const at = await scrolled();
+      for (const [where, [px, py]] of Object.entries(at)) if (px || py) failures.push(`${width}px: wheel over the ${name} scrolled the ${where} to ${px},${py}`);
+      await page.evaluate(() => scrollTo(0, 0));
+    };
+    await wheelAt("sidebar", 20, 300);
+    await wheelAt("list", width >= 1100 ? 300 : 300, 300);
+    await wheelAt("panel", width - 100, 300);
+    await wheelAt("window's right edge", width - 2, 650);
     const keys = await scrolled();
     // Below 1100px the panel is a modal drawer, so more rows are clicked only beside the aside.
     if (width >= 1100)
