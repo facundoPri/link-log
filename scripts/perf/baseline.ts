@@ -128,6 +128,9 @@ class Run {
     });
     await this.context.addCookies(COOKIES.map((c) => ({ ...c, url: this.env.origin })));
     await this.context.addInitScript(INIT);
+    // A returning user signed in in this browser, so the page has its signed-in hint (FAC-599: the first reads then start
+    // alongside the session check). The cookie alone stands for a browser that never showed the library.
+    await this.context.addInitScript(`try { localStorage.setItem("linklog.signed-in", "1"); } catch {}`);
     this.page = await this.context.newPage();
     this.cdp = await this.context.newCDPSession(this.page);
     // Playwright turns the HTTP cache off while it intercepts requests; the warm load needs it on.
