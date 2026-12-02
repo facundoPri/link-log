@@ -35,10 +35,48 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note, d1 }) 
     }
     return last;
   };
-  const ids = () => rowsLoc.evaluateAll((els) => els.map((e) => e.getAttribute("data-pick-id")!));
-  const dump = () => rowsLoc.evaluateAll((els) => els.map((e) => [e.getAttribute("data-pick-id")!, (e as HTMLElement).innerText] as const));
+  // The list draws only the rows near the viewport (FAC-599), so a view's rows are read by scrolling it top to bottom.
+  const dump = () =>
+    page.evaluate(async () => {
+      const list = document.querySelector<HTMLElement>("main [role=list]");
+      if (!list) return [] as [string, string][];
+      const scroller = list.parentElement!;
+      const seen = new Map<string, string>();
+      const grab = () => list.querySelectorAll<HTMLElement>("[data-pick-id]").forEach((e) => seen.set(e.getAttribute("data-pick-id")!, e.innerText));
+      const pause = () => new Promise((r) => setTimeout(r, 60));
+      scroller.scrollTop = 0;
+      await pause();
+      for (let i = 0; i < 600; i++) {
+        grab();
+        if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) break;
+        scroller.scrollTop += scroller.clientHeight * 0.6;
+        await pause();
+      }
+      grab();
+      scroller.scrollTop = 0;
+      return [...seen] as [string, string][];
+    });
+  const ids = async () => (await dump()).map(([id]) => id);
   // Click the title: the middle of a row can land on a tag chip, which filters by that tag.
-  const openRow = (id: string) => page.locator(`[data-pick-id="${id}"] p`).first().click();
+  // The row may be outside the drawn window: scroll the list until it is drawn.
+  const openRow = async (id: string) => {
+    await page.evaluate(async (id) => {
+      const list = document.querySelector<HTMLElement>("main [role=list]")!;
+      const scroller = list.parentElement!;
+      scroller.scrollTop = 0;
+      for (let i = 0; i < 600 && !list.querySelector(`[data-pick-id="${id}"]`); i++) {
+        if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) break;
+        scroller.scrollTop += scroller.clientHeight * 0.6;
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      // Drawn is not shown: rows just outside the viewport are drawn too.
+      list.querySelector(`[data-pick-id="${id}"]`)?.scrollIntoView({ block: "center" });
+      await new Promise((r) => setTimeout(r, 150));
+    }, id);
+    const row = page.locator(`[data-pick-id="${id}"] p`).first();
+    if (!(await row.count())) throw new Error(`openRow: row ${id} is not in this view`);
+    await row.click({ timeout: 10_000 }).catch((e) => { throw new Error(`openRow ${id}: ${String(e).split("\n").slice(0, 6).join(" | ")}`); });
+  };
   const reload = async () => {
     await page.reload();
     await page.waitForSelector("[data-pick-id]");
