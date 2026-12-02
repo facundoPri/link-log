@@ -35,6 +35,9 @@ export class SavedLinks {
   /** URLs whose lookup failed, asked again when `retryTimer` fires. */
   private failed = new Set<string>();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Asked for while no view showed the answers (a retry came due, or a refresh): asked when a view comes back. */
+  private retryWaits = false;
+  private refreshWaits = false;
   private listeners = new Set<() => void>();
   private controller = new AbortController();
   version = 0;
@@ -57,8 +60,12 @@ export class SavedLinks {
     if (added) this.schedule();
   }
 
-  /** Asks again for every URL it has looked up, in one request; the answers it has stay until the new ones come. */
+  /**
+   * Asks again for every URL it has looked up, in one request; the answers it has stay until the new ones come. With no
+   * view showing them (the Browser view was left), it waits for the next one instead.
+   */
   refresh() {
+    if (!this.listeners.size) return void (this.refreshWaits = true);
     let added = false;
     for (const url of this.known.keys())
       if (!this.asking.has(url) && !this.wanted.has(url)) this.wanted.add(url), (added = true);
@@ -103,15 +110,20 @@ export class SavedLinks {
     if (signal.aborted) this.asking.clear();
   }
 
-  /** A failed lookup's URLs, asked again on one timer (`stop` clears it). */
+  /** A failed lookup's URLs, asked again on one timer (`stop` clears it), or by the next view if none shows them then. */
   private retry(urls: readonly string[]) {
     for (const url of urls) this.failed.add(url);
     this.retryTimer ??= setTimeout(() => {
       this.retryTimer = null;
-      const again = [...this.failed];
-      this.failed.clear();
-      this.want(again);
+      if (!this.listeners.size) return void (this.retryWaits = true);
+      this.askFailed();
     }, this.retryDelay);
+  }
+
+  private askFailed() {
+    const again = [...this.failed];
+    this.failed.clear();
+    this.want(again);
   }
 
   /** A write's rows: a saved link's URLs now name it; a deleted link's URLs name nothing. */
@@ -141,12 +153,16 @@ export class SavedLinks {
     this.wanted.clear();
     this.failed.clear();
     this.asking.clear();
+    this.retryWaits = this.refreshWaits = false;
   }
 
   snapshot = () => this.version;
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
+    // A view shows the answers again: what waited for one is asked now.
+    if (this.retryWaits) (this.retryWaits = false), this.askFailed();
+    if (this.refreshWaits) (this.refreshWaits = false), this.refresh();
     return () => void this.listeners.delete(listener);
   };
 

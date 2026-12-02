@@ -2,8 +2,8 @@
 // the server for, how a lens view orders its rows, how a write's rows merge into the cached pages and the count, and
 // where "select all" gets its ids.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
-import { allIds, allPicked, cachedIds, fetchPage, lensOrder, listKey, listKeyOf, listParams, listsKey, mergeList, patchLists, selectAllOf, type ListData, type ListKey } from "../src/linkList";
+import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
+import { allIds, allPicked, cachedIds, fetchPage, lensOrder, listKey, listKeyOf, listOptions, listParams, listsKey, mergeList, patchLists, searchDelay, SEARCH_DEBOUNCE_MS, selectAllOf, type ListData, type ListKey } from "../src/linkList";
 import { emptyLibrary, invalidateLibrary, libraryKey } from "../src/library";
 import { listQuery } from "../worker/link-list";
 import type { Lens, LensVerdict, Library, Link, Tag, WireLink } from "../src/types";
@@ -409,11 +409,12 @@ describe("a count read again after a write (review 1)", () => {
     seedList(client, newestFirst(50), allLinks, { more: true, total: 100 });
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    globalThis.fetch = ((answer) => (async (input: RequestInfo | URL, init?: RequestInit) => {
-      await gate;
-      return answer(input, init);
-    }) as typeof fetch)(globalThis.fetch);
-    answers["/api/links"] = () => ({ links: [], next: "x", total: 101 });
+    let reads = 0;
+    globalThis.fetch = (async () => {
+      // The first read counts the row added (101) but not the delete after it; a read after both counts 100.
+      if (++reads === 1) return (await gate, Response.json({ links: [], next: "x", total: 101 }));
+      return Response.json({ links: [], next: "x", total: 100 });
+    }) as unknown as typeof fetch;
     // A row this list hasn't loaded: its count is read again.
     patchLists(client, lib, { links: [link("far", { created_at: "2025-01-01" })], removed: [] });
     // Before that read answers, a loaded row is deleted: 99.
@@ -421,7 +422,9 @@ describe("a count read again after a write (review 1)", () => {
     expect(totalOf(client)).toBe(99);
     release();
     await Bun.sleep(10);
-    expect(totalOf(client)).toBe(99);
+    // 101 is never applied: the count is read again after the delete (QA T3: dropping it left the add uncounted).
+    expect(totalOf(client)).toBe(100);
+    expect(reads).toBe(2);
   });
 });
 
@@ -445,6 +448,42 @@ describe("a count read again after two writes (review 2)", () => {
     release();
     await Bun.sleep(10);
     expect(totalOf(client)).toBe(102);
+  });
+});
+
+describe("QA of #112 round 1", () => {
+  test("T1: a row deleted while the next page is on the way stays deleted when that page comes, and so does the count", async () => {
+    const client = new QueryClient();
+    client.setQueryData(libraryKey, emptyLibrary);
+    const rows = newestFirst(51);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.includes("cursor=")) return (await gate, Response.json({ links: [wire(rows[50]!)], next: null, total: null }));
+      return Response.json({ links: rows.slice(0, 50).map(wire), next: "c2", total: 51 });
+    }) as typeof fetch;
+    await client.fetchInfiniteQuery(listOptions(allLinks));
+    const observer = new InfiniteQueryObserver(client, { ...listOptions(allLinks), staleTime: Infinity });
+    const off = observer.subscribe(() => {});
+    const next = observer.fetchNextPage();
+    await Bun.sleep(5);
+    patchLists(client, lib, { links: [], removed: ["l0"] });
+    expect(totalOf(client)).toBe(50);
+    release();
+    await next;
+    expect(listed(client).map((l) => l.id)).not.toContain("l0");
+    expect(listed(client)).toHaveLength(50);
+    expect(totalOf(client)).toBe(50);
+    off();
+  });
+
+  test("3b: typing a search reads the list after the pause; clearing it reads at once", () => {
+    expect(searchDelay("async", "async c")).toBe(SEARCH_DEBOUNCE_MS);
+    expect(searchDelay("", "a")).toBe(SEARCH_DEBOUNCE_MS);
+    expect(searchDelay("async cache", "")).toBe(0);
+    // Spaces alone don't change the search the server gets.
+    expect(searchDelay("async", "async ")).toBe(0);
   });
 });
 

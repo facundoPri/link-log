@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { api, apiRead, type WriteMethod } from "./api";
 import type { Batch, Lens, LensResult, LensScope, Library, LibraryPatch, Link, Tag } from "./types";
 import { jevUnavailable } from "./attention";
-import { allPicked, listKeyOf, listLinks, listTotal, selectAllOf, useLinkList, type ListKey } from "./linkList";
+import { allPicked, listKeyOf, listLinks, listTotal, selectAllOf, useLinkList, useListSearch, type ListKey } from "./linkList";
 import { readRows, storeRows, useRows, useRowsOf } from "./linkRows";
 import { clipboardUrls } from "./url";
 import { lensIcon, Sidebar, type View } from "./components/Sidebar";
@@ -437,9 +437,11 @@ export function App({
     setLensScoreSort(activeLens?.type === "score");
   }, [activeLensId]);
 
+  // The list searches once typing pauses: each search is a request.
+  const searched = useListSearch(query);
   const listKey = useMemo(
-    () => listKeyOf({ query, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort }),
-    [query, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort],
+    () => listKeyOf({ query: searched, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort }),
+    [searched, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort],
   );
   const list = useLinkList(listKey, view !== "browser");
   const filtered = useMemo(() => listLinks(list.data), [list.data]);
@@ -457,7 +459,7 @@ export function App({
   // A new filter or sort starts at the top of its results.
   useEffect(() => {
     listScroll.current?.scrollTo({ top: 0 });
-  }, [query, domainFilter, context, view, tagIds, ascending, activeLensId, lensFilter, lensMinLevel, lensScoreSort]);
+  }, [searched, domainFilter, context, view, tagIds, ascending, activeLensId, lensFilter, lensMinLevel, lensScoreSort]);
 
   const domains = useDomains().data ?? [];
   const counts = useCounts().data;

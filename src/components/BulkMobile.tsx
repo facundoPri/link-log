@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronUp, CircleAlert, Plus, SquareMinus, X } from "lucide-react";
-import type { ActionMeta, ActionState } from "../bulkActions";
+import { barLabelOf, pendingReason, type ActionMeta, type ActionState } from "../bulkActions";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -200,6 +200,11 @@ export function BulkDrawer({
                 );
               })}
             </div>
+            {pendingReason(states) && (
+              <p role="status" className="mt-2 text-[12px] text-muted-foreground">
+                {pendingReason(states)}
+              </p>
+            )}
             {partial.length > 0 && (
               <p className="mt-2 text-[12px] text-muted-foreground">
                 Numbers show how many of the {selected} selected {selected === 1 ? noun : `${noun}s`} each action can run on.{" "}
@@ -240,7 +245,7 @@ export function BulkDrawer({
                   className={cn("mt-3 h-12 w-full rounded-xl border-destructive/40 text-destructive hover:text-destructive", s.disabled && "opacity-40")}
                 >
                   <Icon className="size-4" />
-                  {s.action.barLabel?.(s.availability.eligible.length) ?? s.action.label}
+                  {barLabelOf(s)}
                 </Button>
               );
             })}

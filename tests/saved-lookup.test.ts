@@ -7,7 +7,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { holdSavedLinks, LOOKUP_DEBOUNCE_MS, SavedLinks, savedLinksFor, savedLinksOf, stopSavedLinks } from "../src/browser/saved";
 import { emptyLibrary, invalidateLibrary, libraryKey } from "../src/library";
 import { IDS_PER_READ, readRows } from "../src/linkRows";
-import { pendingStates, actionStates, BULK_ACTIONS } from "../src/bulkActions";
+import { pendingStates, actionStates, barLabelOf, BULK_ACTIONS, pendingReason } from "../src/bulkActions";
 import type { Link, SavedUrl } from "../src/types";
 
 let asked: string[][];
@@ -130,6 +130,7 @@ test("a lookup that keeps failing retries on its timer until stop(); after stop(
     tries++;
     throw new Error("429");
   }, undefined, 5, 30);
+  failing.subscribe(() => {}); // a view shows its answers
   failing.want(["https://a.test/"]);
   await Bun.sleep(80);
   expect(tries).toBeGreaterThanOrEqual(2);
@@ -154,6 +155,7 @@ test("stop() aborts the rows read for found links, not only the lookup", async (
 });
 
 test("refresh() asks again for every URL looked up, in one lookup, keeping the answers until the new ones come", async () => {
+  store.subscribe(() => {});
   store.want(["https://saved.test/a", "https://b.test/"]);
   await settle();
   saved.set("https://b.test/", "link-b");
@@ -202,4 +204,46 @@ test("React's development double mount (StrictMode: setup, cleanup, setup) keeps
   await Bun.sleep(10);
   expect(stopped).toEqual(["stop"]);
   expect(savedLinksOf(client)).toBeUndefined();
+});
+
+// QA of #112 round 1 (R3): no lookup goes out once no view shows saved badges.
+test("with no view showing its answers, a failed lookup's retry and a refresh wait for the next view instead of asking", async () => {
+  let tries = 0;
+  let fail = true;
+  const s = new SavedLinks(async (urls) => {
+    tries++;
+    if (fail) throw new Error("500");
+    return { links: urls.map((u) => ({ id: "x", url: u, original_url: u })) };
+  }, undefined, 5, 30);
+  const off = s.subscribe(() => {});
+  s.want(["https://a.test/"]);
+  await Bun.sleep(20);
+  expect(tries).toBe(1);
+  // The Browser view is left: its retry comes due with nobody to show it, and the window regains focus.
+  off();
+  await Bun.sleep(60);
+  s.refresh();
+  await Bun.sleep(30);
+  expect(tries).toBe(1);
+  // The view comes back: what waited is asked, once.
+  fail = false;
+  s.subscribe(() => {});
+  await Bun.sleep(30);
+  expect(tries).toBe(2);
+  expect(s.idOf("https://a.test/")).toBe("x");
+  s.stop();
+});
+
+// QA of #112 round 1 (the phone's Actions sheet): while selected rows load, the sheet says so, and no label counts part of them.
+test("while selected rows load, the actions' surfaces say why and Delete doesn't count the loaded part", () => {
+  const link = { id: "a", content_key: "k", content_state: "ready", tags: [], processing: false } as unknown as Link;
+  const ctx = { tags: [], jevReason: null, running: false, openReason: null, opening: false, deleting: false };
+  const states = actionStates(BULK_ACTIONS, Array.from({ length: 50 }, (_, i) => ({ ...link, id: `l${i}` })), ctx);
+  const del = (xs: typeof states) => xs.find((x) => x.action.id === "delete")!;
+  expect(pendingReason(states)).toBeNull();
+  expect(barLabelOf(del(states))).toBe("Delete 50 links");
+  const waiting = pendingStates(states, 1458, false);
+  expect(pendingReason(waiting)).toBe("Loading 1458 links…");
+  expect(barLabelOf(del(waiting))).toBe("Delete");
+  expect(pendingReason(pendingStates(states, 3, true))).toBe("Couldn't load 3 selected links. Select them again to retry.");
 });

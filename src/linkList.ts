@@ -1,4 +1,5 @@
-import { infiniteQueryOptions, keepPreviousData, replaceEqualDeep, useInfiniteQuery, type InfiniteData, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { infiniteQueryOptions, keepPreviousData, replaceEqualDeep, useInfiniteQuery, type InfiniteData, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { apiRead } from "./api";
 import { asciiLower, filterLinks, lensKeeps, type LinkFilters } from "./linkFilter";
 import { hydrateLinks, LIBRARY_PATH, libraryOptions, reconcileLenses, reconcileTags } from "./library";
@@ -405,12 +406,16 @@ function patchIds(ids: readonly string[], matches: (l: Link) => boolean, patch: 
   return kept.length === ids.length && !joined.length ? ids : [...joined, ...kept];
 }
 
+/** How many times a write's count is read while later writes keep moving it; past that, the next write or read corrects it. */
+const MAX_COUNT_READS = 3;
+
 /**
  * Reads a list's count again after a write it could not place (`unsure`): one row's page, or a lens view's whole list.
- * A count read before a later write would undo that write's count, so it is dropped when the count moved meanwhile, and
- * each write's read is its own (the earlier one is cancelled rather than joined).
+ * A count read before a later write would undo that write's count, so when the count moved meanwhile it is read again
+ * (dropping it would leave this write uncounted), and each write's read is its own (the earlier one is cancelled
+ * rather than joined).
  */
-async function refreshTotal(client: QueryClient, queryKey: QueryKey, key: ListKey) {
+async function refreshTotal(client: QueryClient, queryKey: QueryKey, key: ListKey, attempt = 1): Promise<void> {
   if (lensIdOf(key)) return void client.invalidateQueries({ queryKey, exact: true });
   const totalNow = () => client.getQueryData<ListData>(queryKey)?.pages[0]?.total;
   const before = totalNow();
@@ -427,7 +432,8 @@ async function refreshTotal(client: QueryClient, queryKey: QueryKey, key: ListKe
       staleTime: 0,
       gcTime: 0,
     });
-    if (total === null || totalNow() !== before) return;
+    if (total === null) return;
+    if (totalNow() !== before) return attempt < MAX_COUNT_READS ? refreshTotal(client, queryKey, key, attempt + 1) : undefined;
     client.setQueryData<ListData>(queryKey, (data) =>
       data?.pages[0] && data.pages[0].total !== total ? { ...data, pages: data.pages.map((p, i) => (i === 0 ? { ...p, total } : p)) } : data,
     );
@@ -436,14 +442,54 @@ async function refreshTotal(client: QueryClient, queryKey: QueryKey, key: ListKe
   }
 }
 
+/** Writes merged into a list while one of its reads was on the way, to merge again into what that read answers. */
+const mergedDuringRead = new WeakMap<Query, { library: Pick<Library, "lenses">; patch: RowsPatch }[]>();
+
+/**
+ * A read on the way answers with the pages as they were when it started (the next page is added to those), so the
+ * writes merged meanwhile are merged again into its answer: a deleted row would come back, and the count with it.
+ * Merging again is safe on a fresh answer too: a row the server already dropped is no longer held, so nothing counts twice.
+ */
+function mergeAgainAfterRead(client: QueryClient, query: Query, library: Pick<Library, "lenses">, patch: RowsPatch) {
+  const waiting = mergedDuringRead.get(query);
+  if (waiting) return void waiting.push({ library, patch });
+  mergedDuringRead.set(query, [{ library, patch }]);
+  const off = client.getQueryCache().subscribe((e) => {
+    if (e.query !== query || e.type !== "updated") return;
+    // A failed or cancelled read keeps the merged pages (a manual write is what a cancel goes back to).
+    if (e.action.type === "error" || (e.action.type === "setState" && query.state.fetchStatus === "idle")) {
+      off();
+      mergedDuringRead.delete(query);
+      return;
+    }
+    if (e.action.type !== "success" || e.action.manual) return;
+    off();
+    const writes = mergedDuringRead.get(query) ?? [];
+    mergedDuringRead.delete(query);
+    const key = query.queryKey[1] as ListKey;
+    let data = query.state.data as ListData | undefined;
+    let unsure = false;
+    for (const w of writes) {
+      if (!data?.pages.length) break;
+      const merged = mergeList(data, key, w.library, w.patch);
+      data = merged.data;
+      unsure ||= merged.unsure;
+    }
+    if (data && data !== query.state.data) client.setQueryData(query.queryKey, data);
+    if (unsure) void refreshTotal(client, query.queryKey, key);
+  });
+}
+
 /** Merges a write's rows into every cached list, and reads again the counts it could not work out. */
 export function patchLists(client: QueryClient, library: Pick<Library, "lenses">, patch: RowsPatch) {
-  for (const [queryKey, data] of client.getQueriesData<ListData>({ queryKey: listsKey })) {
+  for (const query of client.getQueryCache().findAll({ queryKey: listsKey })) {
+    const data = query.state.data as ListData | undefined;
     if (!data?.pages.length) continue;
-    const key = queryKey[1] as ListKey;
+    const key = query.queryKey[1] as ListKey;
     const merged = mergeList(data, key, library, patch);
-    if (merged.data !== data) client.setQueryData(queryKey, merged.data);
-    if (merged.unsure) void refreshTotal(client, queryKey, key);
+    if (merged.data !== data) client.setQueryData(query.queryKey, merged.data);
+    if (merged.unsure) void refreshTotal(client, query.queryKey, key);
+    if (query.state.fetchStatus === "fetching") mergeAgainAfterRead(client, query, library, patch);
   }
   // The ids "select all" read follow the write, so "all selected" stays true. One still on the way is the list as of
   // just before this write.
@@ -462,4 +508,29 @@ export function listedLinks(client: QueryClient): Link[] {
   for (const [, data] of client.getQueriesData<ListData>({ queryKey: listsKey }))
     for (const page of data?.pages ?? []) for (const l of page.links) if (!seen.has(l.id)) seen.set(l.id, l);
   return [...seen.values()];
+}
+
+/** How long typing pauses before the search reads the list: each read is a request now, not a filter in memory. */
+export const SEARCH_DEBOUNCE_MS = 250;
+
+const searchWords = (q: string) => q.trim().split(/\s+/).filter(Boolean).join(" ");
+
+/** How long the list waits to search for `to` after searching for `from`: none to clear it or when only spaces changed. */
+export function searchDelay(from: string, to: string) {
+  const next = searchWords(to);
+  return !next || next === searchWords(from) ? 0 : SEARCH_DEBOUNCE_MS;
+}
+
+/** The search the list reads: the box's text once typing pauses (`searchDelay`); a clear applies at once. */
+export function useListSearch(query: string) {
+  const [settled, setSettled] = useState(query);
+  const delay = searchDelay(settled, query);
+  // Nothing to wait for: the list follows at once (React's "state from the previous render" pattern, no extra commit).
+  if (!delay && settled !== query) setSettled(query);
+  useEffect(() => {
+    if (!delay) return;
+    const timer = setTimeout(() => setSettled(query), delay);
+    return () => clearTimeout(timer);
+  }, [query, delay]);
+  return delay ? settled : query;
 }
