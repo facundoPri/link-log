@@ -1,8 +1,9 @@
+import { useMemo } from "react";
 import { Link2, Search } from "lucide-react";
 import type { Lens, Link } from "../types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { LinkRow, type LinkJob } from "./LinkRow";
+import { LinkRow, type LinkJob, type RowActions } from "./LinkRow";
 import { usePaintSelection } from "../lib/usePaintSelection";
 
 export function LinkList({
@@ -13,7 +14,7 @@ export function LinkList({
   lens,
   activeId,
   picked,
-  onActivate,
+  pickedSet,
   setPicked,
   onAdd,
   onClearFilters,
@@ -26,23 +27,15 @@ export function LinkList({
   lens?: Lens | null;
   activeId: string | null;
   picked: string[];
-  onActivate: (id: string) => void;
+  pickedSet: ReadonlySet<string>;
   setPicked: (fn: (ids: string[]) => string[]) => void;
   onAdd: () => void;
   onClearFilters: () => void;
-  rowActions: {
-    onToggleTagFilter: (id: string) => void;
-    onDomainFilter: (domain: string) => void;
-    onEditTags: (link: Link) => void;
-    onExtract: (link: Link) => void;
-    onRetry: (link: Link, step?: "content") => void;
-    onDismiss: (link: Link) => void;
-    onUsePreview: (link: Link) => void;
-    onDelete: (link: Link) => void;
-    onCopyUrl: (link: Link) => void;
-  };
+  /** Must keep its identity between renders, or every row renders again. */
+  rowActions: Omit<RowActions, "onPicked">;
 }) {
   const paint = usePaintSelection({ picked, setPicked, count: picked.length, noun: "link" });
+  const actions = useMemo<RowActions>(() => ({ ...rowActions, onPicked: paint.toggle }), [rowActions, paint.toggle]);
   if (!loaded) {
     return (
       <div className="divide-y">
@@ -104,18 +97,8 @@ export function LinkList({
           job={jobsByLink.get(link.id)}
           lens={lens}
           active={activeId === link.id}
-          picked={picked.includes(link.id)}
-          onActivate={() => onActivate(link.id)}
-          onPicked={(c, shift) => paint.toggle(link.id, c, shift)}
-          onToggleTagFilter={rowActions.onToggleTagFilter}
-          onDomainFilter={rowActions.onDomainFilter}
-          onEditTags={() => rowActions.onEditTags(link)}
-          onExtract={() => rowActions.onExtract(link)}
-          onRetry={(step) => rowActions.onRetry(link, step)}
-          onDismiss={() => rowActions.onDismiss(link)}
-          onUsePreview={() => rowActions.onUsePreview(link)}
-          onDelete={() => rowActions.onDelete(link)}
-          onCopyUrl={() => rowActions.onCopyUrl(link)}
+          picked={pickedSet.has(link.id)}
+          actions={actions}
         />
       ))}
     </div>

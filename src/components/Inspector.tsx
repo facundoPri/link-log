@@ -140,7 +140,7 @@ export function Inspector({
   onRetry: () => void;
   onRetryContent: () => void;
   onSaveRelated: (url: string) => Promise<void>;
-  savedUrls: string[];
+  savedUrls: ReadonlySet<string>;
   running?: "extract" | "preview" | "autotag" | "lens" | "query" | null;
   focusTags?: boolean;
   /** Why Auto-tag and lenses can't run (Jev not configured), or null. */
@@ -221,7 +221,6 @@ export function Inspector({
   const hidden = new Set(link.hidden_related_urls || []);
   const visibleRelated = related.filter((item) => !hidden.has(item.url));
   const hiddenRelated = related.filter((item) => hidden.has(item.url));
-  const saved = new Set(savedUrls);
 
   async function setRelatedHidden(url: string, shouldHide: boolean) {
     setHidingUrl(url);
@@ -235,7 +234,7 @@ export function Inspector({
   }
 
   function relatedRow(item: (typeof related)[number], isHidden: boolean) {
-    const isSaved = saved.has(item.url);
+    const isSaved = savedUrls.has(item.url);
     return <div key={item.url} className="flex items-center gap-2 rounded-md border p-2.5">
       <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
       <div className="min-w-0 flex-1">
