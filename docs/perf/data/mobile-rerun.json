@@ -1,0 +1,208 @@
+{
+  "profile": "mobile",
+  "settings": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "cpu": 4,
+    "latency": 150,
+    "down": 200000,
+    "up": 93750,
+    "mobile": true
+  },
+  "runs": 3,
+  "expected": {
+    "all": 1500,
+    "untagged": 183,
+    "attention": 51
+  },
+  "runsData": {
+    "filters": [
+      {
+        "inp_worst_ms": 2944,
+        "inp_median_ms": 728,
+        "settle_median_ms": 732,
+        "settle_worst_ms": 2977.5,
+        "tag_on_ms": 732,
+        "tag_on_inp_ms": 728,
+        "tag_off_ms": 2524.300000011921,
+        "tag_off_inp_ms": 2496,
+        "untagged_ms": 366.19999998807907,
+        "untagged_inp_ms": 368,
+        "attention_ms": 171,
+        "attention_inp_ms": 168,
+        "all_links_ms": 2977.5,
+        "all_links_inp_ms": 2944
+      },
+      {
+        "inp_worst_ms": 3000,
+        "inp_median_ms": 736,
+        "settle_median_ms": 735.3999999761581,
+        "settle_worst_ms": 3031.199999988079,
+        "tag_on_ms": 735.3999999761581,
+        "tag_on_inp_ms": 736,
+        "tag_off_ms": 2456.300000011921,
+        "tag_off_inp_ms": 2424,
+        "untagged_ms": 378.5999999642372,
+        "untagged_inp_ms": 376,
+        "attention_ms": 181.10000002384186,
+        "attention_inp_ms": 184,
+        "all_links_ms": 3031.199999988079,
+        "all_links_inp_ms": 3000
+      },
+      {
+        "inp_worst_ms": 2960,
+        "inp_median_ms": 736,
+        "settle_median_ms": 735.3999999761581,
+        "settle_worst_ms": 2995.100000023842,
+        "tag_on_ms": 735.3999999761581,
+        "tag_on_inp_ms": 736,
+        "tag_off_ms": 2521.399999976158,
+        "tag_off_inp_ms": 2496,
+        "untagged_ms": 367.19999998807907,
+        "untagged_inp_ms": 368,
+        "attention_ms": 164.89999997615814,
+        "attention_inp_ms": 168,
+        "all_links_ms": 2995.100000023842,
+        "all_links_inp_ms": 2960
+      }
+    ],
+    "sidebar": [
+      {
+        "open_ms": 1747.5999999642372,
+        "open_inp_ms": 1744,
+        "open_blocking_ms": 1625,
+        "open_frame_max_ms": 1683.2000000000007,
+        "open_frames_over_33ms": 2,
+        "close_ms": 1808.699999988079,
+        "close_inp_ms": 1256,
+        "close_frame_max_ms": 1216.5999999999985,
+        "close_frames_over_33ms": 3
+      },
+      {
+        "open_ms": 1808,
+        "open_inp_ms": 1800,
+        "open_blocking_ms": 1700,
+        "open_frame_max_ms": 1749.9000000000015,
+        "open_frames_over_33ms": 1,
+        "close_ms": 1801.800000011921,
+        "close_inp_ms": 1272,
+        "close_frame_max_ms": 1233.2999999999956,
+        "close_frames_over_33ms": 3
+      },
+      {
+        "open_ms": 1735.699999988079,
+        "open_inp_ms": 1728,
+        "open_blocking_ms": 1626,
+        "open_frame_max_ms": 1683.2999999999993,
+        "open_frames_over_33ms": 2,
+        "close_ms": 1743.6000000238419,
+        "close_inp_ms": 1240,
+        "close_frame_max_ms": 1200,
+        "close_frames_over_33ms": 2
+      }
+    ],
+    "mutation": [
+      {
+        "click_to_counts_ms": 3802.900000035763,
+        "inp_ms": 160,
+        "response_transfer_kb": 339.947265625,
+        "response_decoded_kb": 4395.5068359375,
+        "tbt_ms": 1608,
+        "longest_task_ms": 821
+      },
+      {
+        "click_to_counts_ms": 3747.800000011921,
+        "inp_ms": 152,
+        "response_transfer_kb": 339.923828125,
+        "response_decoded_kb": 4395.4755859375,
+        "tbt_ms": 1532,
+        "longest_task_ms": 814
+      },
+      {
+        "click_to_counts_ms": 3842.699999988079,
+        "inp_ms": 136,
+        "response_transfer_kb": 339.912109375,
+        "response_decoded_kb": 4395.4443359375,
+        "tbt_ms": 1592,
+        "longest_task_ms": 825
+      }
+    ]
+  },
+  "median": {
+    "filters": {
+      "inp_worst_ms": 2960,
+      "inp_median_ms": 736,
+      "settle_median_ms": 735.4,
+      "settle_worst_ms": 2995.1,
+      "tag_on_ms": 735.4,
+      "tag_on_inp_ms": 736,
+      "tag_off_ms": 2521.4,
+      "tag_off_inp_ms": 2496,
+      "untagged_ms": 367.2,
+      "untagged_inp_ms": 368,
+      "attention_ms": 171,
+      "attention_inp_ms": 168,
+      "all_links_ms": 2995.1,
+      "all_links_inp_ms": 2960
+    },
+    "sidebar": {
+      "open_ms": 1747.6,
+      "open_inp_ms": 1744,
+      "open_blocking_ms": 1626,
+      "open_frame_max_ms": 1683.3,
+      "open_frames_over_33ms": 2,
+      "close_ms": 1801.8,
+      "close_inp_ms": 1256,
+      "close_frame_max_ms": 1216.6,
+      "close_frames_over_33ms": 3
+    },
+    "mutation": {
+      "click_to_counts_ms": 3802.9,
+      "inp_ms": 152,
+      "response_transfer_kb": 339.9,
+      "response_decoded_kb": 4395.5,
+      "tbt_ms": 1592,
+      "longest_task_ms": 821
+    }
+  },
+  "console": [
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0007.jpg:0:0",
+      "flow": "load",
+      "count": 14
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0139.jpg:0:0",
+      "flow": "filters",
+      "count": 4
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0106.jpg:0:0",
+      "flow": "mutation",
+      "count": 1
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0205.jpg:0:0",
+      "flow": "mutation",
+      "count": 1
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0304.jpg:0:0",
+      "flow": "mutation",
+      "count": 1
+    }
+  ],
+  "failedRequests": []
+}

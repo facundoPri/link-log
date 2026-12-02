@@ -1,0 +1,757 @@
+{
+  "profile": "mobile",
+  "settings": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "cpu": 4,
+    "latency": 150,
+    "down": 200000,
+    "up": 93750,
+    "mobile": true
+  },
+  "runs": 3,
+  "expected": {
+    "all": 1500,
+    "untagged": 183,
+    "attention": 50
+  },
+  "runsData": {
+    "load-cold": [
+      {
+        "ttfb_ms": 2.099999964237213,
+        "fcp_ms": 2376,
+        "first_rows_ms": 8166.099999964237,
+        "all_rows_ms": 8166.099999964237,
+        "busy_until_ms": 9277.5,
+        "tbt_ms": 4224,
+        "longest_task_ms": 3155,
+        "long_tasks": 7,
+        "requests": 9,
+        "transfer_kb": 893.9140625,
+        "decoded_kb": 5747.7939453125,
+        "library_transfer_kb": 339.7939453125,
+        "library_decoded_kb": 4395.5068359375,
+        "library_ms": 2288.302000029944,
+        "dom_nodes": 52127,
+        "heap_mb": 293.7594909667969,
+        "first_input_delay_ms": 3,
+        "first_input_duration_ms": 24
+      },
+      {
+        "ttfb_ms": 2.199999988079071,
+        "fcp_ms": 2388,
+        "first_rows_ms": 7928.600000023842,
+        "all_rows_ms": 7928.699999988079,
+        "busy_until_ms": 8761,
+        "tbt_ms": 3825,
+        "longest_task_ms": 2979,
+        "long_tasks": 6,
+        "requests": 9,
+        "transfer_kb": 893.8974609375,
+        "decoded_kb": 5747.7626953125,
+        "library_transfer_kb": 339.7783203125,
+        "library_decoded_kb": 4395.4755859375,
+        "library_ms": 2278.0640000128187,
+        "dom_nodes": 52122,
+        "heap_mb": 293.62017822265625,
+        "first_input_delay_ms": 2.5,
+        "first_input_duration_ms": 16
+      },
+      {
+        "ttfb_ms": 1,
+        "fcp_ms": 2356,
+        "first_rows_ms": 7984.800000011921,
+        "all_rows_ms": 7984.800000011921,
+        "busy_until_ms": 9080.199999988079,
+        "tbt_ms": 4044,
+        "longest_task_ms": 3049,
+        "long_tasks": 6,
+        "requests": 9,
+        "transfer_kb": 893.876953125,
+        "decoded_kb": 5747.7314453125,
+        "library_transfer_kb": 339.7578125,
+        "library_decoded_kb": 4395.4443359375,
+        "library_ms": 2282.2980000055395,
+        "dom_nodes": 52117,
+        "heap_mb": 293.7049331665039,
+        "first_input_delay_ms": 2.5,
+        "first_input_duration_ms": 24
+      }
+    ],
+    "load-warm": [
+      {
+        "ttfb_ms": 1.199999988079071,
+        "fcp_ms": 620,
+        "first_rows_ms": 5575.599999964237,
+        "all_rows_ms": 5575.599999964237,
+        "busy_until_ms": 6460.5,
+        "tbt_ms": 3653,
+        "longest_task_ms": 2781,
+        "long_tasks": 3,
+        "requests": 9,
+        "transfer_kb": 342.14453125,
+        "decoded_kb": 5747.7939453125,
+        "library_transfer_kb": 339.7939453125,
+        "library_decoded_kb": 4395.5068359375,
+        "library_ms": 1911.8869999656454,
+        "dom_nodes": 52127,
+        "heap_mb": 639.785400390625,
+        "first_input_delay_ms": 2.100000023841858,
+        "first_input_duration_ms": 16
+      },
+      {
+        "ttfb_ms": 1.100000023841858,
+        "fcp_ms": 1652,
+        "first_rows_ms": 6548.5,
+        "all_rows_ms": 6548.5,
+        "busy_until_ms": 7545,
+        "tbt_ms": 3710,
+        "longest_task_ms": 2729,
+        "long_tasks": 3,
+        "requests": 9,
+        "transfer_kb": 342.12890625,
+        "decoded_kb": 5747.7626953125,
+        "library_transfer_kb": 339.7783203125,
+        "library_decoded_kb": 4395.4755859375,
+        "library_ms": 1911.8340000277385,
+        "dom_nodes": 52122,
+        "heap_mb": 449.62659072875977,
+        "first_input_delay_ms": 2,
+        "first_input_duration_ms": 16
+      },
+      {
+        "ttfb_ms": 1.399999976158142,
+        "fcp_ms": 668,
+        "first_rows_ms": 6315.199999988079,
+        "all_rows_ms": 6315.199999988079,
+        "busy_until_ms": 7254.899999976158,
+        "tbt_ms": 4394,
+        "longest_task_ms": 3444,
+        "long_tasks": 4,
+        "requests": 9,
+        "transfer_kb": 342.1083984375,
+        "decoded_kb": 5747.7314453125,
+        "library_transfer_kb": 339.7578125,
+        "library_decoded_kb": 4395.4443359375,
+        "library_ms": 1908.9270000113174,
+        "dom_nodes": 52117,
+        "heap_mb": 639.8465461730957,
+        "first_input_delay_ms": 1.600000023841858,
+        "first_input_duration_ms": 16
+      }
+    ],
+    "scroll": [
+      {
+        "scrolled_px": 182567,
+        "duration_s": 40.7412,
+        "fps_avg": 34.117797217558646,
+        "frame_p95_ms": 50,
+        "frame_max_ms": 233.40000000000146,
+        "dropped_frames": 1056,
+        "frames_over_33ms": 311,
+        "long_tasks": 14,
+        "tbt_ms": 71,
+        "longest_task_ms": 79
+      },
+      {
+        "scrolled_px": 182449,
+        "duration_s": 40.71489999998808,
+        "fps_avg": 31.29075596404199,
+        "frame_p95_ms": 50.099999999998545,
+        "frame_max_ms": 266.7000000000007,
+        "dropped_frames": 1170,
+        "frames_over_33ms": 412,
+        "long_tasks": 41,
+        "tbt_ms": 239,
+        "longest_task_ms": 79
+      },
+      {
+        "scrolled_px": 182331,
+        "duration_s": 40.68429999997616,
+        "fps_avg": 30.675223612074717,
+        "frame_p95_ms": 50.099999999998545,
+        "frame_max_ms": 216.59999999999854,
+        "dropped_frames": 1195,
+        "frames_over_33ms": 461,
+        "long_tasks": 46,
+        "tbt_ms": 253,
+        "longest_task_ms": 72
+      }
+    ],
+    "search": [
+      {
+        "keystrokes": 11,
+        "matches": 222,
+        "key_p50_ms": 384,
+        "key_worst_ms": 976,
+        "key_input_delay_max_ms": 0.800000011920929,
+        "tbt_ms": 4053,
+        "long_tasks": 11,
+        "longest_task_ms": 936,
+        "clear_to_all_rows_ms": 2335.5,
+        "clear_interaction_worst_ms": 2328
+      },
+      {
+        "keystrokes": 11,
+        "matches": 222,
+        "key_p50_ms": 392,
+        "key_worst_ms": 1000,
+        "key_input_delay_max_ms": 1.300000011920929,
+        "tbt_ms": 4247,
+        "long_tasks": 11,
+        "longest_task_ms": 943,
+        "clear_to_all_rows_ms": 2553,
+        "clear_interaction_worst_ms": 2464
+      },
+      {
+        "keystrokes": 11,
+        "matches": 222,
+        "key_p50_ms": 416,
+        "key_worst_ms": 896,
+        "key_input_delay_max_ms": 0.699999988079071,
+        "tbt_ms": 4209,
+        "long_tasks": 11,
+        "longest_task_ms": 849,
+        "clear_to_all_rows_ms": 2855.5,
+        "clear_interaction_worst_ms": 2848
+      }
+    ],
+    "filters": [
+      {
+        "inp_worst_ms": 4248,
+        "inp_median_ms": 760,
+        "settle_median_ms": 757.3999999761581,
+        "settle_worst_ms": 4339.699999988079,
+        "tag_on_ms": 757.3999999761581,
+        "tag_on_inp_ms": 760,
+        "tag_off_ms": 3450.900000035763,
+        "tag_off_inp_ms": 3376,
+        "untagged_ms": 458.19999998807907,
+        "untagged_inp_ms": 456,
+        "attention_ms": 221.0999999642372,
+        "attention_inp_ms": 224,
+        "all_links_ms": 4339.699999988079,
+        "all_links_inp_ms": 4248
+      },
+      {
+        "inp_worst_ms": 4640,
+        "inp_median_ms": 920,
+        "settle_median_ms": 920.1000000238419,
+        "settle_worst_ms": 4715.400000035763,
+        "tag_on_ms": 920.1000000238419,
+        "tag_on_inp_ms": 920,
+        "tag_off_ms": 3945.5,
+        "tag_off_inp_ms": 3856,
+        "untagged_ms": 656.3999999761581,
+        "untagged_inp_ms": 648,
+        "attention_ms": 259,
+        "attention_inp_ms": 256,
+        "all_links_ms": 4715.400000035763,
+        "all_links_inp_ms": 4640
+      },
+      {
+        "inp_worst_ms": 4304,
+        "inp_median_ms": 784,
+        "settle_median_ms": 783,
+        "settle_worst_ms": 4386.100000023842,
+        "tag_on_ms": 783,
+        "tag_on_inp_ms": 784,
+        "tag_off_ms": 3374.5,
+        "tag_off_inp_ms": 3320,
+        "untagged_ms": 454.69999998807907,
+        "untagged_inp_ms": 448,
+        "attention_ms": 192,
+        "attention_inp_ms": 192,
+        "all_links_ms": 4386.100000023842,
+        "all_links_inp_ms": 4304
+      }
+    ],
+    "sidebar": [
+      {
+        "open_ms": 2144.300000011921,
+        "open_inp_ms": 2144,
+        "open_blocking_ms": 2028,
+        "open_frame_max_ms": 2566.600000000006,
+        "open_frames_over_33ms": 2,
+        "close_ms": 2033,
+        "close_inp_ms": 1440,
+        "close_frame_max_ms": 1399.8999999999942,
+        "close_frames_over_33ms": 2
+      },
+      {
+        "open_ms": 2074.899999976158,
+        "open_inp_ms": 2072,
+        "open_blocking_ms": 1946,
+        "open_frame_max_ms": 2566.5999999999913,
+        "open_frames_over_33ms": 2,
+        "close_ms": 2054.300000011921,
+        "close_inp_ms": 1528,
+        "close_frame_max_ms": 1483.300000000003,
+        "close_frames_over_33ms": 2
+      },
+      {
+        "open_ms": 1905.699999988079,
+        "open_inp_ms": 1904,
+        "open_blocking_ms": 1796,
+        "open_frame_max_ms": 2366.5,
+        "open_frames_over_33ms": 2,
+        "close_ms": 1877.3999999761581,
+        "close_inp_ms": 1336,
+        "close_frame_max_ms": 1299.8999999999942,
+        "close_frames_over_33ms": 2
+      }
+    ],
+    "inspector": [
+      {
+        "open_ms": 2903.399999976158,
+        "open_inp_ms": 2712,
+        "open_tbt_ms": 2653,
+        "open_longest_task_ms": 2658,
+        "switch_median_ms": 2695.400000035763,
+        "switch_worst_ms": 2852.099999964237,
+        "switch_inp_worst_ms": 2760,
+        "switch_tbt_median_ms": 2493,
+        "close_inp_ms": 2480
+      },
+      {
+        "open_ms": 2704.699999988079,
+        "open_inp_ms": 2544,
+        "open_tbt_ms": 2474,
+        "open_longest_task_ms": 2492,
+        "switch_median_ms": 2706.800000011921,
+        "switch_worst_ms": 2855.899999976158,
+        "switch_inp_worst_ms": 2744,
+        "switch_tbt_median_ms": 2532,
+        "close_inp_ms": 2192
+      },
+      {
+        "open_ms": 2549,
+        "open_inp_ms": 2400,
+        "open_tbt_ms": 2336,
+        "open_longest_task_ms": 2342,
+        "switch_median_ms": 2716.199999988079,
+        "switch_worst_ms": 2794.5,
+        "switch_inp_worst_ms": 2712,
+        "switch_tbt_median_ms": 2514,
+        "close_inp_ms": 2688
+      }
+    ],
+    "refetch": [
+      {
+        "library_requests": 1,
+        "library_transfer_kb": 339.7939453125,
+        "library_decoded_kb": 4395.5068359375,
+        "library_ms": 1953.2429999671876,
+        "long_tasks": 3,
+        "tbt_ms": 2693,
+        "busy_ms": 2843,
+        "longest_task_ms": 1041
+      },
+      {
+        "library_requests": 1,
+        "library_transfer_kb": 339.7783203125,
+        "library_decoded_kb": 4395.4755859375,
+        "library_ms": 2064.8249999503605,
+        "long_tasks": 2,
+        "tbt_ms": 2594,
+        "busy_ms": 2744,
+        "longest_task_ms": 940
+      },
+      {
+        "library_requests": 1,
+        "library_transfer_kb": 339.7578125,
+        "library_decoded_kb": 4395.4443359375,
+        "library_ms": 1912.698999978602,
+        "long_tasks": 3,
+        "tbt_ms": 2657,
+        "busy_ms": 2807,
+        "longest_task_ms": 994
+      }
+    ]
+  },
+  "median": {
+    "load-cold": {
+      "ttfb_ms": 2.1,
+      "fcp_ms": 2376,
+      "first_rows_ms": 7984.8,
+      "all_rows_ms": 7984.8,
+      "busy_until_ms": 9080.2,
+      "tbt_ms": 4044,
+      "longest_task_ms": 3049,
+      "long_tasks": 6,
+      "requests": 9,
+      "transfer_kb": 893.9,
+      "decoded_kb": 5747.8,
+      "library_transfer_kb": 339.8,
+      "library_decoded_kb": 4395.5,
+      "library_ms": 2282.3,
+      "dom_nodes": 52122,
+      "heap_mb": 293.7,
+      "first_input_delay_ms": 2.5,
+      "first_input_duration_ms": 24
+    },
+    "load-warm": {
+      "ttfb_ms": 1.2,
+      "fcp_ms": 668,
+      "first_rows_ms": 6315.2,
+      "all_rows_ms": 6315.2,
+      "busy_until_ms": 7254.9,
+      "tbt_ms": 3710,
+      "longest_task_ms": 2781,
+      "long_tasks": 3,
+      "requests": 9,
+      "transfer_kb": 342.1,
+      "decoded_kb": 5747.8,
+      "library_transfer_kb": 339.8,
+      "library_decoded_kb": 4395.5,
+      "library_ms": 1911.8,
+      "dom_nodes": 52122,
+      "heap_mb": 639.8,
+      "first_input_delay_ms": 2,
+      "first_input_duration_ms": 16
+    },
+    "scroll": {
+      "scrolled_px": 182449,
+      "duration_s": 40.7,
+      "fps_avg": 31.3,
+      "frame_p95_ms": 50.1,
+      "frame_max_ms": 233.4,
+      "dropped_frames": 1170,
+      "frames_over_33ms": 412,
+      "long_tasks": 41,
+      "tbt_ms": 239,
+      "longest_task_ms": 79
+    },
+    "search": {
+      "keystrokes": 11,
+      "matches": 222,
+      "key_p50_ms": 392,
+      "key_worst_ms": 976,
+      "key_input_delay_max_ms": 0.8,
+      "tbt_ms": 4209,
+      "long_tasks": 11,
+      "longest_task_ms": 936,
+      "clear_to_all_rows_ms": 2553,
+      "clear_interaction_worst_ms": 2464
+    },
+    "filters": {
+      "inp_worst_ms": 4304,
+      "inp_median_ms": 784,
+      "settle_median_ms": 783,
+      "settle_worst_ms": 4386.1,
+      "tag_on_ms": 783,
+      "tag_on_inp_ms": 784,
+      "tag_off_ms": 3450.9,
+      "tag_off_inp_ms": 3376,
+      "untagged_ms": 458.2,
+      "untagged_inp_ms": 456,
+      "attention_ms": 221.1,
+      "attention_inp_ms": 224,
+      "all_links_ms": 4386.1,
+      "all_links_inp_ms": 4304
+    },
+    "sidebar": {
+      "open_ms": 2074.9,
+      "open_inp_ms": 2072,
+      "open_blocking_ms": 1946,
+      "open_frame_max_ms": 2566.6,
+      "open_frames_over_33ms": 2,
+      "close_ms": 2033,
+      "close_inp_ms": 1440,
+      "close_frame_max_ms": 1399.9,
+      "close_frames_over_33ms": 2
+    },
+    "inspector": {
+      "open_ms": 2704.7,
+      "open_inp_ms": 2544,
+      "open_tbt_ms": 2474,
+      "open_longest_task_ms": 2492,
+      "switch_median_ms": 2706.8,
+      "switch_worst_ms": 2852.1,
+      "switch_inp_worst_ms": 2744,
+      "switch_tbt_median_ms": 2514,
+      "close_inp_ms": 2480
+    },
+    "refetch": {
+      "library_requests": 1,
+      "library_transfer_kb": 339.8,
+      "library_decoded_kb": 4395.5,
+      "library_ms": 1953.2,
+      "long_tasks": 3,
+      "tbt_ms": 2657,
+      "busy_ms": 2807,
+      "longest_task_ms": 994
+    }
+  },
+  "console": [
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0007.jpg:0:0",
+      "flow": "load-cold",
+      "count": 15
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0040.jpg:0:0",
+      "flow": "scroll",
+      "count": 6
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0073.jpg:0:0",
+      "flow": "scroll",
+      "count": 6
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0106.jpg:0:0",
+      "flow": "scroll",
+      "count": 6
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0139.jpg:0:0",
+      "flow": "scroll",
+      "count": 9
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0172.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0271.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0205.jpg:0:0",
+      "flow": "scroll",
+      "count": 4
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0238.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0304.jpg:0:0",
+      "flow": "scroll",
+      "count": 4
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0337.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0370.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0403.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0436.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0469.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0502.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0535.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0568.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0634.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0700.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0733.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0766.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0799.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0832.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0865.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1030.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0898.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/0997.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1063.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1129.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1228.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1261.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1327.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1360.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1393.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1426.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1459.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    },
+    {
+      "type": "error",
+      "text": "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "location": "https://img.perf.example/1492.jpg:0:0",
+      "flow": "scroll",
+      "count": 3
+    }
+  ],
+  "failedRequests": []
+}
