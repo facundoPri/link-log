@@ -37,6 +37,7 @@
   --radius: 0.5rem;
   --ease-out-strong: cubic-bezier(0.2, 0, 0, 1);
   --ease-in-out-strong: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @theme inline {
@@ -76,6 +77,7 @@
   --radius-xl: calc(var(--radius) + 4px);
   --ease-out-strong: var(--ease-out-strong);
   --ease-in-out-strong: var(--ease-in-out-strong);
+  --ease-drawer: var(--ease-drawer);
 }
 
 /* Tag palette: 8 hues, constant lightness so they read as one family. Index by hash. */
@@ -100,7 +102,14 @@
   svg { flex-shrink: 0; }
   ::selection { background: var(--brand-soft); }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+    /* A spinner says work is running and moves nothing across the screen, so it keeps turning. */
+    .animate-spin { animation-duration: 1s !important; animation-iteration-count: infinite !important; }
   }
 }
 

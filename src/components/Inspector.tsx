@@ -66,6 +66,7 @@ import { LensVerdict } from "./LensVerdict";
 import { lensIcon } from "./Sidebar";
 import { MarkdownView } from "./MarkdownView";
 import { PreservedPreview } from "./PreservedPreview";
+import { scrollBehavior } from "../lib/motion";
 
 const sourceLabel: Record<string, string> = {
   web: "Page text",
@@ -257,7 +258,7 @@ export function Inspector({
       const target = heading || body;
       scroller.scrollTo({
         top: scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 56,
-        behavior: "smooth",
+        behavior: scrollBehavior(),
       });
       setJumpToMedia(null);
     });

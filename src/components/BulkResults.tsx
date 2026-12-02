@@ -37,7 +37,7 @@ export function BulkResultCard({
     <section
       aria-label={`${KIND_LABEL[result.kind] ?? "Batch"} results`}
       className={cn(
-        "w-[440px] max-w-[calc(100vw-2rem)] rounded-lg border bg-popover px-3 py-2 shadow-md animate-in fade-in slide-in-from-bottom-2 duration-200",
+        "w-[440px] max-w-[calc(100vw-2rem)] rounded-lg border bg-popover px-3 py-2 shadow-md animate-in fade-in slide-in-from-bottom-2 duration-200 ease-out-strong",
         className,
       )}
     >

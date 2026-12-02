@@ -57,7 +57,7 @@ export function BulkDock({
         <div
           role="toolbar"
           aria-label={`Selected ${noun} actions`}
-          className="selection-bar flex items-center gap-1 rounded-xl border bg-popover p-1.5 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200"
+          className="selection-bar flex items-center gap-1 rounded-xl border bg-popover p-1.5 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-150 ease-out-strong"
         >
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -143,7 +143,7 @@ export function BulkChip({
     <div
       role="toolbar"
       aria-label={`Selected ${noun} actions`}
-      className="selection-bar fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-1 rounded-full border bg-popover p-1 pl-3 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200"
+      className="selection-bar fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] left-1/2 z-40 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-1 rounded-full border bg-popover p-1 pl-3 shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-150 ease-out-strong"
     >
       {selected > 0 && <span className="whitespace-nowrap text-[13px] font-medium tabular">{selected} selected</span>}
       {failed > 0 && (
