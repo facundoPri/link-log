@@ -1,16 +1,19 @@
 import { useCallback } from "react";
-import { QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRead } from "./api";
-import type { Batch, Counts, Lens, LibraryPatch, Library, Link, Tag } from "./types";
+import type { Batch, Counts, Job, Lens, LibraryPatch, Library, Link, Tag } from "./types";
 
 // How library data stays current:
 // - A view reads the cache, shows it right away and revalidates when it opens and when the window
 //   regains focus or the network comes back.
-// - The library polls only while work is in flight (`busy`).
+// - While work is in flight (`busy`) the page polls `GET /api/batches?active`, which is about 1 KB, never the library:
+//   it merges the batches' counters into the cache, and reads the links of the jobs that settled (`GET /api/links?ids=`,
+//   from the jobs poll in entities.ts) with `reloadLinks`.
 // - A write answers with a `LibraryPatch`, the rows it touched, which `patchLibrary` merges into the cache. An
 //   action that starts work without returning one invalidates the library once the server accepts the work, so its
 //   batch shows in Activity and polling starts.
-// - The sidebar's numbers come from `GET /api/counts`, which every change to the library invalidates.
+// - The sidebar's numbers come from `GET /api/counts`, which every change to the library invalidates: a write, a
+//   settled job, a read of the whole library. A poll that finds nothing new leaves them alone.
 export const libraryKey = ["library"] as const;
 export const countsKey = ["counts"] as const;
 export const POLL_MS = 1800;
@@ -31,7 +34,7 @@ export const busy = (library: Library | undefined) =>
 export const createQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-/** The whole library from `GET /api/library`. It polls only while work is in flight. */
+/** The whole library from `GET /api/library`. It reads again when a view opens or the window regains focus, never on a timer. */
 export function useLibrary() {
   return useQuery({
     queryKey: libraryKey,
@@ -41,10 +44,66 @@ export function useLibrary() {
       if (client.getQueryData(countsKey)) void client.invalidateQueries({ queryKey: countsKey });
       return library;
     },
-    refetchInterval: (query) => (busy(query.state.data) ? POLL_MS : false),
     // Kept while no view reads it (Settings), for as long as the account's client lives.
     gcTime: Infinity,
   });
+}
+
+export const batchJobsKey = (batchId: string) => ["batch", batchId] as const;
+export const isLive = (job: Pick<Job, "status">) => ["queued", "running", "waiting"].includes(job.status);
+
+export const activeBatchesKey = ["active-batches"] as const;
+// The library lists the 30 newest batches (see Library in GLOSSARY.md).
+const BATCHES_LISTED = 30;
+/** The most links `GET /api/links?ids=` answers in one request. */
+const LINKS_PER_READ = 100;
+
+/**
+ * One poll while work is in flight: the batches that have active jobs, and the ones the cache holds as active (so the
+ * one that just finished reports its final counters). The answer is merged into the cached library's batches; the
+ * rows, the tags and the counts are not read. What it does not carry is found by its own means:
+ * - A batch the cache has never listed (work started elsewhere) means links the page does not hold: the library is read.
+ * - Nothing active while a link still reads processing, and no batch's jobs being watched to settle it: those links are
+ *   read, so `busy` can end. (When jobs are watched, the jobs poll reads the links of the jobs that settle.)
+ */
+export const activeBatchesOptions = {
+  queryKey: activeBatchesKey,
+  queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+    const held = client.getQueryData<Library>(libraryKey)?.batches.filter((b) => b.active > 0).map((b) => b.id) ?? [];
+    const { batches } = await apiRead<{ batches: Batch[] }>(`/batches?active${held.length ? `&ids=${held.join()}` : ""}`, signal);
+    const library = client.getQueryData<Library>(libraryKey);
+    if (!library) return batches;
+    const listed = new Set(library.batches.map((b) => b.id));
+    const oldest = library.batches.at(-1)?.created_at ?? "";
+    // An active batch older than the 30 newest is never listed; it must not read the library on every poll.
+    if (batches.some((b) => !listed.has(b.id) && (library.batches.length < BATCHES_LISTED || b.created_at > oldest))) {
+      void client.invalidateQueries({ queryKey: libraryKey });
+      return batches;
+    }
+    const merged = mergePatch(library, { links: [], removed: [], batches });
+    if (merged !== library) client.setQueryData(libraryKey, merged);
+    const stuck = merged.links.filter((l) => l.processing).map((l) => l.id);
+    const watched = client.getQueriesData<Job[]>({ queryKey: ["batch"] }).some(([, jobs]) => jobs?.some(isLive));
+    if (!batches.some((b) => b.active > 0) && stuck.length && !watched) await reloadLinks(client, stuck, signal);
+    return batches;
+  },
+};
+
+/** Polls the active batches while work is in flight (`busy`). Call it once, where the library is shown. */
+export function useActiveBatches() {
+  const { data } = useLibrary();
+  useQuery({ ...activeBatchesOptions, enabled: busy(data), refetchInterval: POLL_MS, notifyOnChangeProps: [] });
+}
+
+/**
+ * Reads these links again, as a write's patch carries them, and merges them into the library (`GET /api/links?ids=`,
+ * up to 100 per request). The counts are read again once, after the links are in the cache.
+ */
+export async function reloadLinks(client: QueryClient, ids: string[], signal: AbortSignal) {
+  const chunks = Array.from({ length: Math.ceil(ids.length / LINKS_PER_READ) }, (_, i) => ids.slice(i * LINKS_PER_READ, (i + 1) * LINKS_PER_READ));
+  const parts = await Promise.all(chunks.map((chunk) => apiRead<LibraryPatch>(`/links?ids=${chunk.join()}`, signal)));
+  const patch: LibraryPatch = { links: parts.flatMap((p) => p.links), removed: parts.flatMap((p) => p.removed) };
+  if (ids.length) patchLibrary(client, patch);
 }
 
 const TAG_FIELDS = ["name", "description", "threshold", "version"] as const;
@@ -52,7 +111,6 @@ const TAG_FIELDS = ["name", "description", "threshold", "version"] as const;
 const recency = (l: Link) => l.last_saved_at ?? l.created_at;
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 const newestFirst = (a: Link, b: Link) => cmp(recency(b), recency(a)) || cmp(b.created_at, a.created_at) || cmp(b.id, a.id);
-const BATCHES_LISTED = 30;
 
 /** Makes each link's tags the tag list's rows (renamed, edited, deleted), keeping every link that needs no change. */
 function reconcileTags(links: Link[], tags: Tag[]) {
@@ -114,8 +172,13 @@ export function mergePatch(library: Library, patch: LibraryPatch): Library {
   }
   if (patch.batches?.length) {
     const incoming = new Map(patch.batches.map((b) => [b.id, b]));
-    const merged: Batch[] = [...batches.map((b) => incoming.get(b.id) ?? b), ...patch.batches.filter((b) => !batches.some((x) => x.id === b.id))];
-    batches = merged.sort((a, b) => cmp(b.created_at, a.created_at)).slice(0, BATCHES_LISTED);
+    // A batch whose numbers did not change keeps its identity, so a poll that finds nothing new changes nothing.
+    const merged: Batch[] = [
+      ...batches.map((b) => (incoming.has(b.id) ? replaceEqualDeep(b, incoming.get(b.id)!) : b)),
+      ...patch.batches.filter((b) => !batches.some((x) => x.id === b.id)),
+    ];
+    const next = merged.sort((a, b) => cmp(b.created_at, a.created_at)).slice(0, BATCHES_LISTED);
+    if (next.length !== batches.length || next.some((b, i) => b !== batches[i])) batches = next;
   }
   const unchanged = links.length === library.links.length && links.every((l, i) => l === library.links[i]);
   if (unchanged && tags === library.tags && lenses === library.lenses && batches === library.batches) return library;

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Job, JobUsage, UsageEvent } from "../../src/types";
-import { batchesTouching, json, libraryReply } from "../store";
+import { activeBatches, batchesTouching, json, libraryReply, revalidated } from "../store";
 import { enqueue, NothingToRun, cancelJob, JobFinished, cancelDependents, promoteWaiting, startNext } from "../jobs";
 import { restoredContentStateSql } from "../content-state";
 import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "../usage";
@@ -95,6 +95,12 @@ export const activityRoutes = new Hono<AppEnv>()
       { cancelled: results[0]!.meta.changes, dependents: batch.kind === "extract" ? results[1]!.meta.changes : 0 },
     );
   })
+  // The batches with work in flight, and the ones named in `ids` (the page's own active ones) whatever their state.
+  .get("/batches", async (c) => {
+    if (c.req.query("active") === undefined) throw badRequest("Ask for the active batches.");
+    const named = (c.req.query("ids") ?? "").split(",").filter(Boolean);
+    return revalidated(c, { batches: await activeBatches(c.env, ownerOf(c), named) });
+  })
   .get("/batches/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);
     const batch = await ownedBatch(env.DB, userId, c.req.param("id"));
@@ -125,7 +131,7 @@ export const activityRoutes = new Hono<AppEnv>()
           model: row.ocr_model,
         };
     }
-    return json({ jobs: jobs.results.map((j) => ({ ...j, usage: byJob.get(j.id) ?? null })) });
+    return revalidated(c, { jobs: jobs.results.map((j) => ({ ...j, usage: byJob.get(j.id) ?? null })) });
   })
   .get("/usage", async (c) => {
     const env = c.env, userId = ownerOf(c);

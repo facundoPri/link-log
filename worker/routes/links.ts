@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { contentKeyBelongs, contentPrefix, getOwnedLink, json, library, libraryReply, text } from "../store";
+import { contentKeyBelongs, contentPrefix, getOwnedLink, json, library, libraryPatch, libraryReply, RELOADED_LINKS, revalidated, text } from "../store";
 import { libraryCounts } from "../counts";
 import { enqueue, linkIdle } from "../jobs";
 import { settleAttention } from "../attention";
@@ -11,8 +11,14 @@ import { assertNoActiveJob, createsTags, enrich, setTags, tagLinks, tagNames, ur
 
 /** Library, links and their content. Every handler runs behind requireSession. */
 export const linkRoutes = new Hono<AppEnv>()
-  .get("/library", async (c) => json(await library(c.env, ownerOf(c))))
-  .get("/counts", async (c) => json(await libraryCounts(c.env, ownerOf(c))))
+  .get("/library", async (c) => revalidated(c, await library(c.env, ownerOf(c))))
+  .get("/counts", async (c) => revalidated(c, await libraryCounts(c.env, ownerOf(c))))
+  // The rows of some links, as a write's patch carries them: what the page reloads when their jobs settle.
+  .get("/links", async (c) => {
+    const ids = [...new Set((c.req.query("ids") ?? "").split(",").filter(Boolean))];
+    if (!ids.length || ids.length > RELOADED_LINKS) throw badRequest(`Ask for between 1 and ${RELOADED_LINKS} links.`);
+    return json(await libraryPatch(c.env, ownerOf(c), { links: ids }));
+  })
   .post("/import", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
     if (
