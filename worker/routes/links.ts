@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { contentKeyBelongs, contentPrefix, getOwnedLink, json, library, libraryPatch, libraryReply, linkDetails, RELOADED_LINKS, revalidated, rowShapeOf, text } from "../store";
 import { libraryCounts } from "../counts";
+import { decodeCursor, domainCounts, lensVerdicts, linkIds, linkPage, listQuery, pageSize, savedUrls } from "../link-list";
 import { enqueue, linkIdle } from "../jobs";
 import { settleAttention } from "../attention";
 import { canUsePreview, readPreview, storePreview, usePreviewStatement, dropUnusedPreview } from "../preview-content";
@@ -14,11 +15,23 @@ export const linkRoutes = new Hono<AppEnv>()
   .get("/library", async (c) => revalidated(c, await library(c.env, ownerOf(c), rowShapeOf(c))))
   .get("/counts", async (c) => revalidated(c, await libraryCounts(c.env, ownerOf(c))))
   // The rows of some links, as a write's patch carries them: what the page reloads when their jobs settle.
+  // Without `ids`: one page of the filtered list (worker/link-list.ts has the filters, the order and what the cursor
+  // guarantees).
   .get("/links", async (c) => {
+    if (c.req.query("ids") === undefined) {
+      const q = listQuery((name) => c.req.query(name));
+      return revalidated(c, await linkPage(c.env, ownerOf(c), q, pageSize(c.req.query("limit")), decodeCursor(c.req.query("cursor"))));
+    }
     const ids = [...new Set((c.req.query("ids") ?? "").split(",").filter(Boolean))];
     if (!ids.length || ids.length > RELOADED_LINKS) throw badRequest(`Ask for between 1 and ${RELOADED_LINKS} links.`);
     return json(await libraryPatch(c.env, ownerOf(c), { links: ids }, rowShapeOf(c)));
   })
+  // What "select all" picks: the filtered list's ids, in order.
+  .get("/links/ids", async (c) => revalidated(c, await linkIds(c.env, ownerOf(c), listQuery((name) => c.req.query(name)))))
+  // The Browser view's saved badges: which of these URLs the owner saved. A read sent as a POST, with its own limit.
+  .post("/links/lookup", async (c) => json({ links: await savedUrls(c.env, ownerOf(c), c.get("body")) }))
+  .get("/lenses/:id/verdicts", async (c) => revalidated(c, await lensVerdicts(c.env, ownerOf(c), c.req.param("id"))))
+  .get("/domains", async (c) => revalidated(c, await domainCounts(c.env, ownerOf(c))))
   // What only the link panel shows about one link, so the list does not carry it.
   .get("/links/:id/details", async (c) => {
     const details = await linkDetails(c.env, ownerOf(c), c.req.param("id"));

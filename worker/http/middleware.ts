@@ -3,7 +3,7 @@ import { createMiddleware } from "hono/factory";
 import { findBySecret } from "../api-key-table";
 import { createAuth } from "../auth";
 import { ConfigError, hostAllowed, readConfig } from "../config";
-import { LIMITS, chargeOrThrow } from "../limits";
+import { LIMITS, chargeOrThrow, type Limit, type QuotaCode } from "../limits";
 import { json } from "../store";
 import { HttpError, errorType, type AppContext, type AppEnv } from "./context";
 
@@ -114,10 +114,19 @@ async function readJsonObject(c: AppContext): Promise<Record<string, unknown>> {
   return body as Record<string, unknown>;
 }
 
+/** Reads sent as a POST, because their input does not fit a URL: each has its own per-user limit instead of the write quota. */
+const READS_BY_POST: Record<string, { key: string; limit: Limit; code: QuotaCode }> = {
+  "/api/links/lookup": { key: "lookups", limit: LIMITS.lookupsPerUser, code: "lookups" },
+};
+
 /** Per-user write quota (shared by the private and the public API), then a bounded JSON object body. */
 export const writeQuotaAndBody = createMiddleware<AppEnv>(async (c, next) => {
   if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-    await chargeOrThrow(c.env.DB, [{ key: `writes:${c.get("principal").userId}`, limit: LIMITS.writesPerUser, cost: 1, code: "writes" }]);
+    const userId = c.get("principal").userId;
+    const read = c.req.method === "POST" ? READS_BY_POST[c.req.path] : undefined;
+    await chargeOrThrow(c.env.DB, [read
+      ? { key: `${read.key}:${userId}`, limit: read.limit, cost: 1, code: read.code }
+      : { key: `writes:${userId}`, limit: LIMITS.writesPerUser, cost: 1, code: "writes" }]);
   }
   c.set("body", await readJsonObject(c));
   await next();

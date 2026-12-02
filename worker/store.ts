@@ -265,6 +265,14 @@ export async function library(env: Env, userId: string, shape: RowShape = "full"
   return { ...(await read(env, userId, shape)), capabilities: capabilities(env) };
 }
 
+/** The compact rows of these links, in the order of `ids`; one that is not the owner's, or no longer exists, is left out. */
+export async function compactRows(env: Env, userId: string, ids: string[]): Promise<WireLink[]> {
+  if (!ids.length) return [];
+  const rows = (await read(env, userId, "compact", { links: ids, batches: [], tags: false, lenses: false })).links as WireLink[];
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.flatMap((id) => byId.get(id) ?? []);
+}
+
 /**
  * The rows a write touched, as the client merges them (`mergePatch`): every touched link that still exists (compact or
  * full, by `shape`), the ids that no longer exist as `removed`, and the tag list, lens list and touched batches only when the write
