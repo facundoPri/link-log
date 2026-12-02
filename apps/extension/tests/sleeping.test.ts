@@ -19,6 +19,8 @@ let local: ReturnType<typeof memoryKV>;
 let s: Services;
 let c: Connection;
 let seq = 0;
+/** How long a woken tab may take to load. Short by default so a hung tab fails fast; a test that needs a slow runner to be safe raises it. */
+let readyTimeoutMs = 150;
 
 /** One service-worker lifetime over the same storage and browser. */
 async function boot() {
@@ -29,7 +31,7 @@ async function boot() {
   const hub = new Hub(kv, registry, groups);
   hub.grants = ["http://*/*", "https://*/*"];
   const cache = new ResultCache(kv, mutex);
-  const loader = new LoadQueue(kv, mutex, registry, cache, hub, { concurrency: N, readyTimeoutMs: 150, settleMs: 0, renderWaitMs: 60, pollMs: 2 }, local);
+  const loader = new LoadQueue(kv, mutex, registry, cache, hub, { concurrency: N, readyTimeoutMs, settleMs: 0, renderWaitMs: 60, pollMs: 2 }, local);
   hub.cache = cache;
   hub.loader = loader;
   s = { registry, cache, groups, hub, opens: new OpenLedger(kv), loader, ids: { installationId: "inst", browserSessionId: "sess" } };
@@ -93,6 +95,7 @@ function holdNextTabQuery() {
 
 beforeEach(() => {
   seq = 0;
+  readyTimeoutMs = 150;
 });
 
 describe("Sleeping tabs", () => {
@@ -363,11 +366,24 @@ describe("Load content", () => {
   });
 
   test("retry requeues only the failed tabs", async () => {
+    // A tab that loads in 5 ms must never time out, however slow the runner: the bound is an hour, and the
+    // hung tab reaches it by moving the clock, not by waiting (a 150 ms bound failed healthy tabs under load, FAC-595).
+    readyTimeoutMs = 3_600_000;
     await setup();
     sleepingTabs(3);
     fake.loadPlans.set(2, { hang: true });
     await run("loadContent", { tabs: await refs([1, 2, 3]) });
-    await settled();
+    await until("tabs 1 and 3 done, tab 2 still loading", async () => {
+      const run = (await snapshot()).loadRun;
+      return run?.done === 2 && run.awake === 1;
+    });
+    const real = Date.now.bind(Date);
+    const jump = spyOn(Date, "now").mockImplementation(() => real() + readyTimeoutMs + 1);
+    try {
+      await settled();
+    } finally {
+      jump.mockRestore();
+    }
     fake.loadPlans.delete(2);
     await run("loadControl", { action: "retry" });
     const snap = await settled();
