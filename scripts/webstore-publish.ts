@@ -125,6 +125,7 @@ export function createStoreClient(fetchFn: Fetch, token: string, publisherId: st
     upload: (zip: Uint8Array<ArrayBuffer>) =>
       call<{ uploadState?: string; crxVersion?: string }>("upload", `${API}/upload/v2/${name}:upload`, { method: "POST", body: zip }),
     publish: () => call<{ state?: string }>("publish", `${API}/v2/${name}:publish`, { method: "POST" }),
+    cancelSubmission: () => call<unknown>("cancelSubmission", `${API}/v2/${name}:cancelSubmission`, { method: "POST" }),
   };
 }
 
@@ -205,8 +206,16 @@ export async function submitToStore(options: SubmitOptions): Promise<Outcome> {
     throw new StoreError(`Chrome Web Store publish of ${version} returned state ${published.state ?? "(none)"}; see the Developer Dashboard.`);
   }
 
+  // fetchStatus names no draft version, so after an async upload (whose response has no crxVersion) the
+  // version the store read is first visible on the submitted revision. A wrong one must not stay in review.
   const after = (await store.fetchStatus()).submittedItemRevisionStatus;
-  log(`Store review status: ${after?.state ?? published.state} (${versionOf(after) ?? version}).`);
+  const submittedVersion = versionOf(after);
+  if (submittedVersion && submittedVersion !== version) {
+    await store.cancelSubmission();
+    throw new StoreError(`The store read version ${submittedVersion} from the uploaded ZIP, expected ${version}; the submission was cancelled.`);
+  }
+  if (!submittedVersion) log(`Could not confirm which version the store submitted for ${version}; check the Developer Dashboard.`);
+  log(`Store review status: ${after?.state ?? published.state} (${submittedVersion ?? version}).`);
   return "submitted";
 }
 

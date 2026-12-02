@@ -1,6 +1,6 @@
 # Chrome Web Store updates from CI
 
-Every extension release (`extension-release.yml`, FAC-319) also submits its ZIP to the Chrome Web Store. GitHub stays the source of truth: the `package` job builds the ZIP and creates the GitHub release; the `store` job then uploads **that same ZIP** and submits it for review. The first store version is manual (the API cannot create items).
+Every extension release (`extension-release.yml`, FAC-319) also submits its ZIP to the Chrome Web Store. GitHub stays the source of truth: the `package` job builds the ZIP and creates the GitHub release; the `store` job then downloads **the ZIP attached to that release** (`gh release download`; it fails if the release or asset is missing, never a rebuild) and submits it for review, so a manual retry uploads exactly what was released. The first store version is manual (the API cannot create items).
 
 ## What the `store` job does
 
@@ -19,6 +19,8 @@ Every extension release (`extension-release.yml`, FAC-319) also submits its ZIP 
 | this version `REJECTED` | job fails: raise the extension version |
 | item taken down | job fails |
 | none of the above | `upload`, wait while `IN_PROGRESS`, `publish`, `fetchStatus` |
+
+The version the store read from the ZIP is checked against the expected one: from the `upload` response when it answers at once, otherwise (async upload; `fetchStatus` shows no draft version) from the submitted revision right after `publish`. A mismatch cancels the submission (`cancelSubmission`) and fails the job.
 
 A failed upload or publish fails the `store` job with the step, the HTTP status and Google's reason (never a token or a secret).
 

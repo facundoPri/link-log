@@ -15,6 +15,8 @@ export type FakeStoreOptions = {
   takenDown?: boolean;
   /** Upload answers IN_PROGRESS and reports SUCCEEDED from the n-th fetchStatus after it (0 = never finishes). */
   asyncUploadPolls?: number;
+  /** With asyncUploadPolls: the version the store ends up reading from the package (default: the one uploaded). */
+  asyncReadsAs?: string;
   /** Fails the endpoint (by method name) with this HTTP status and message. */
   fail?: Partial<Record<"token" | "upload" | "publish" | "fetchStatus", { status: number; message: string }>>;
   /** What upload reports for the package state instead of SUCCEEDED. */
@@ -54,7 +56,7 @@ export function fakeWebStore(publisherId: string, itemId: string, options: FakeS
     if (url === `${base}/v2/${name}:fetchStatus` && method === "GET") {
       if (store.fail?.fetchStatus) return error(store.fail.fetchStatus.status, store.fail.fetchStatus.message);
       if (store.pendingAsync && store.asyncUploadPolls && ++store.polls >= store.asyncUploadPolls) {
-        store.draft = store.pendingAsync;
+        store.draft = store.asyncReadsAs ?? store.pendingAsync;
         store.pendingAsync = undefined;
         return json({ ...status(), lastAsyncUploadState: "SUCCEEDED" });
       }
@@ -78,6 +80,11 @@ export function fakeWebStore(publisherId: string, itemId: string, options: FakeS
       if (!store.draft) return error(400, "No uploaded package to publish.");
       store.submitted = { state: "PENDING_REVIEW", crxVersion: store.draft };
       return json({ name, itemId, state: "PENDING_REVIEW" });
+    }
+    if (url === `${base}/v2/${name}:cancelSubmission` && method === "POST") {
+      if (!store.submitted) return error(400, "No submission to cancel.");
+      store.submitted = { ...store.submitted, state: "CANCELLED" };
+      return json({ name, itemId });
     }
     return error(404, `fake web store: no route for ${method} ${url}`);
   };

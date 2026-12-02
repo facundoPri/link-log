@@ -6,7 +6,7 @@ name: Extension release
 # check.yml makes every such PR raise the version.
 # A manual run on main publishes the same way (e.g. to retry); on another ref it only builds
 # the zip as a run artifact.
-# After the package job (which creates the GitHub release) the store job submits that same zip to the
+# After the package job (which creates the GitHub release) the store job submits that release's zip to the
 # Chrome Web Store for review (FAC-319), when the CWS_* secrets exist; without them it does nothing.
 # The store lags GitHub by its review, and a rejected update leaves it behind: docs/chrome-web-store-ci.md.
 on:
@@ -126,7 +126,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Linklog extension $VERSION" --notes-file notes.md
 
-  # Submits the zip the package job built to the Chrome Web Store. Rerunning it for a version the store
+  # Submits the zip attached to the GitHub release to the Chrome Web Store. Rerunning it for a version the store
   # already has is a no-op (scripts/webstore-publish.ts asks fetchStatus first). A failure here fails
   # only this job: the GitHub release above is already published and stays the source of truth.
   store:
@@ -152,11 +152,14 @@ jobs:
           CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
           CWS_ITEM_ID: ${{ secrets.CWS_ITEM_ID }}
         run: bun scripts/webstore-publish.ts --check
+      # The asset attached to the GitHub release, so the store gets exactly the bytes that were released
+      # (a rebuild of the same code is not guaranteed to match). gh fails when the release or asset is missing.
       - if: steps.store.outputs.configured == 'true'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: linklog-extension-${{ needs.package.outputs.version }}
-          path: store-zip
+        name: Download the release ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: gh release download "extension-v$VERSION" --repo "$GITHUB_REPOSITORY" --pattern "linklog-extension-$VERSION.zip" --dir store-zip
       - if: steps.store.outputs.configured == 'true'
         name: Upload and submit for review
         env:

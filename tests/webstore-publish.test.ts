@@ -182,6 +182,26 @@ describe("submitToStore: a failure is a thrown, readable error", () => {
     expect(s.publishes()).toBe(0);
   });
 
+  test("an async upload that the store read as another version is not left submitted: cancelled, and the run fails", async () => {
+    const s = await setup({ published: OLD, asyncUploadPolls: 2, asyncReadsAs: "0.3.9" });
+    await expect(s.run("0.3.5")).rejects.toThrow("read version 0.3.9 from the uploaded ZIP, expected 0.3.5");
+    expect(s.store.calls.some((c) => c.url.endsWith(":cancelSubmission"))).toBe(true);
+    expect(s.store.store.submitted?.state).toBe("CANCELLED");
+  });
+
+  test("an async upload that the store read as the expected version is submitted and kept", async () => {
+    const s = await setup({ published: OLD, asyncUploadPolls: 2 });
+    expect(await s.run("0.3.5")).toBe("submitted");
+    expect(s.store.calls.some((c) => c.url.endsWith(":cancelSubmission"))).toBe(false);
+    expect(s.store.store.submitted?.state).toBe("PENDING_REVIEW");
+  });
+
+  test("a synchronous upload read as another version still stops before publish", async () => {
+    const s = await setup({ published: OLD });
+    await expect(s.run("0.3.5", { zip: zipFor("0.3.9") })).rejects.toThrow("expected 0.3.5");
+    expect(s.publishes()).toBe(0);
+  });
+
   test("a version the store rejected is reported as rejected, not retried", async () => {
     const s = await setup({ published: OLD, submitted: { state: "REJECTED", crxVersion: "0.3.5" } });
     await expect(s.run("0.3.5")).rejects.toThrow("rejected 0.3.5");

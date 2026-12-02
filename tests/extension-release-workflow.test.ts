@@ -18,12 +18,17 @@ describe("extension-release.yml: Chrome Web Store job (FAC-319)", () => {
     expect(pkg.steps.some((s) => s.run?.includes("gh release create"))).toBe(true);
   });
 
-  test("uploads the ZIP the package job built, not a rebuild", () => {
+  test("uploads the ZIP attached to the GitHub release, not the run's artifact or a rebuild", () => {
     expect(pkg.outputs?.version).toBeDefined();
-    const download = store.steps.find((s) => s.uses?.startsWith("actions/download-artifact@"));
-    expect(download?.with?.name).toContain("linklog-extension-");
-    expect(download?.with?.name).toContain("needs.package.outputs.version");
+    expect(store.steps.some((s) => s.uses?.startsWith("actions/download-artifact@"))).toBe(false);
     expect(store.steps.some((s) => s.run?.includes("extension:package") || s.run?.includes("build.ts"))).toBe(false);
+    const download = store.steps.find((s) => s.run?.includes("gh release download"));
+    expect(download?.run).toContain('"extension-v$VERSION"');
+    expect(download?.run).toContain('--pattern "linklog-extension-$VERSION.zip"');
+    expect(download?.env?.VERSION).toContain("needs.package.outputs.version");
+    expect(download?.env?.GH_TOKEN).toContain("github.token");
+    // A missing release or asset must fail the job, not fall through to uploading nothing.
+    expect(download?.run).not.toContain("|| true");
   });
 
   test("secrets reach only the step that runs the script, never the job or a third-party action", () => {
