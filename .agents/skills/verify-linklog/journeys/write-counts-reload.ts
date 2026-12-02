@@ -2,17 +2,21 @@
 // already be right WITHOUT a reload. Each write is: action -> let the page settle -> read the UI -> read the real totals
 // from GET /library -> full reload -> read the UI again -> expect all three equal. Any difference is a bug.
 //
+// The library list is virtualized (FAC-599), so the DOM holds only the rows near the viewport: the list is read at the top
+// (`aria-setsize` is the size the page announces) and rows are found by scrolling (`reveal`), never by assuming they are drawn.
 // Launch with `V up --fast-retries`. The journey fails (exit 1) when any write's counts or list differ, and its
 // `matrix.json` / `matrix.md` evidence is what the QA comment's table is made from. A write whose control could not
 // be driven is reported as `not run`, never as a pass.
 import type { Journey } from "../scripts/journey";
 // By path, like infinite-scroll: CI's Browser journeys job selects journeys by the package name, and this one (restored by
-// QA for #112) fails on main too ("list≠library": it compares the list with the whole library), so it is run by hand.
+// QA for #112) is a QA journey for a seeded instance, so it is not run in CI: run it by hand with a verify lease.
 import { PROTOCOL_VERSION, lensBucket, lensSelectedKeys } from "../../../../packages/browser-protocol/src/index";
 import { connectExtension, installExtensionBridge } from "../scripts/helpers";
 
 type Counts = Record<string, number | null>;
-type Snap = { mode: "sidebar" | "rail"; list: string[]; counts: Counts; header: Counts | null };
+// The list is virtualized (FAC-599): the DOM holds the rows near the viewport, so `list` is the window at the top of the
+// list and `total` is what the list announces (aria-setsize on every row) -- the number of links the page has loaded.
+type Snap = { mode: "sidebar" | "rail"; list: string[]; total: number | null; counts: Counts; header: Counts | null };
 type Row = {
   write: string;
   rows: number;
@@ -89,10 +93,39 @@ export default (async (ctx) => {
     }
   });
 
+  // ---- the virtualized list -----------------------------------------------------------------------------------------
+  /** Scrolls the element that scrolls the list (the closest scrolling ancestor of role=list) to the top, or by a step. */
+  const scrollList = async (to: "top" | "step") => {
+    const moved = await page.evaluate((how) => {
+      const list = document.querySelector('[role="list"]');
+      let el = list?.parentElement ?? null;
+      while (el && !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) el = el.parentElement;
+      if (!el) return false;
+      const before = el.scrollTop;
+      el.scrollTop = how === "top" ? 0 : before + el.clientHeight * 0.7;
+      return how === "top" ? true : Math.abs(el.scrollTop - before) >= 1;
+    }, to);
+    await Bun.sleep(to === "top" ? 250 : 150);
+    return moved;
+  };
+  /** Only the rows near the viewport are in the DOM: scroll from the top until the locator matches (the pages load as it scrolls). */
+  const reveal = async (loc: ReturnType<typeof page.locator>) => {
+    await scrollList("top");
+    for (let i = 0; i < 80; i++) {
+      if (await loc.count()) {
+        await loc.first().scrollIntoViewIfNeeded();
+        return loc;
+      }
+      if (!(await scrollList("step"))) await Bun.sleep(700); // at the end: give the next page a moment to arrive
+    }
+    return loc;
+  };
+
   // ---- reading -----------------------------------------------------------------------------------------------------
   /** What the page shows: the rows, every count in the sidebar or the rail, and the open lens's header chips. */
-  const read = async (lensName?: string): Promise<Snap> =>
-    page.evaluate((lens) => {
+  const read = async (lensName?: string): Promise<Snap> => {
+    await scrollList("top");
+    return page.evaluate((lens) => {
       const counts: Record<string, number | null> = {};
       const num = (t: string | null | undefined) => (t && /^\d+$/.test(t.trim()) ? Number(t.trim()) : null);
       let mode: "sidebar" | "rail" = "sidebar";
@@ -122,8 +155,11 @@ export default (async (ctx) => {
           }
         }
       }
-      return { mode, list: [...document.querySelectorAll("[data-pick-id]")].map((e) => e.getAttribute("data-pick-id")!), counts, header };
+      const items = [...document.querySelectorAll('[role="listitem"][aria-setsize]')];
+      const total = items.length ? Number(items[0]!.getAttribute("aria-setsize")) : null;
+      return { mode, list: [...document.querySelectorAll("[data-pick-id]")].map((e) => e.getAttribute("data-pick-id")!), total, counts, header };
     }, lensName);
+  };
 
   /** The real totals, counted from the whole library by the rules each number states. */
   const truth = async (lensName?: string) => {
@@ -228,7 +264,7 @@ export default (async (ctx) => {
       const real = await truth(lensName);
       const srv = await serverCounts();
       await shot(`w${id}-before-reload`);
-      row.rows = now.list.length;
+      row.rows = now.total ?? now.list.length;
       row.before = fmt(now.counts, now.header);
       row.truth = fmt(real.counts, real.header);
       await page.reload();
@@ -243,8 +279,17 @@ export default (async (ctx) => {
       cmp("counts before reload≠real totals", now.counts, real.counts);
       cmp("counts after reload≠real totals", after.counts, real.counts);
       cmp("GET /counts≠real totals", srv, real.counts);
-      cmp("list before≠after reload", now.list, after.list);
-      if (view === "all") cmp("list≠library", [...now.list].sort(), [...real.ids].sort());
+      cmp("list size before≠after reload", now.total, after.total);
+      // The drawn window is a few rows past the viewport and its size varies by one or two (overscan, a row kept mounted for focus),
+      // so compare the rows both windows drew, from the top.
+      const drawn = Math.min(now.list.length, after.list.length);
+      cmp("list rows at the top before≠after reload", now.list.slice(0, drawn), after.list.slice(0, drawn));
+      if (view === "all") {
+        cmp("list size≠library size", now.total, real.ids.length);
+        const stray = now.list.filter((id) => !real.ids.includes(id));
+        if (stray.length) diffs.push(`rows drawn that are not in the library: ${JSON.stringify(stray)}`);
+        if (now.list.length < Math.min(now.total ?? 0, 6)) diffs.push(`only ${now.list.length} of ${now.total} rows drawn at the top`);
+      }
       if (lensName) {
         cmp("lens header before≠after reload", now.header, after.header);
         cmp("lens header≠real", now.header, real.header);
@@ -295,7 +340,7 @@ export default (async (ctx) => {
     await palette.waitFor({ state: "hidden" });
   }
   const openInspector = async (title: string) => {
-    await page.getByText(title, { exact: true }).first().click();
+    await (await reveal(page.getByText(title, { exact: true }))).first().click();
     await page.getByRole("button", { name: "Close inspector" }).waitFor();
   };
   const closeInspector = async () => {
@@ -392,10 +437,10 @@ export default (async (ctx) => {
   // Needs attention: Dismiss, Retry, Use preview, hide a related link
   const g1 = flagged(gone[0]!), g2 = flagged(gone[1]!);
   await write("Dismiss a flagged link", async () => {
-    await rowOf(g1.id).getByRole("button", { name: "Dismiss", exact: true }).click();
+    await (await reveal(rowOf(g1.id))).getByRole("button", { name: "Dismiss", exact: true }).click();
   }, "all", async () => ((await api.library()).links.find((l: any) => l.id === g1.id).attention_kind === null ? [] : ["the stored link is still flagged"]));
   await write("Retry a flagged link", async () => {
-    await rowOf(g2.id).getByRole("button", { name: "Retry", exact: true }).click();
+    await (await reveal(rowOf(g2.id))).getByRole("button", { name: "Retry", exact: true }).click();
   });
   // The product falls back to the preview on its own, so the state Use preview is for (content failed for good, preview
   // metadata usable, nothing stored) is written straight into D1; the click and its reply are the real UI and Worker.
@@ -403,8 +448,8 @@ export default (async (ctx) => {
   ctx.d1("UPDATE links SET content_key=NULL,content_source=NULL,content_state='failed',content_reason='empty',attention_kind='content',attention_reason='empty',attention_at=? WHERE id=?", new Date().toISOString(), w.id);
   await write("Use preview on a content-failed link", async () => {
     await page.reload();
-    await rowOf(w.id).getByRole("button", { name: "Use preview", exact: true }).waitFor();
-    await rowOf(w.id).getByRole("button", { name: "Use preview", exact: true }).click();
+    await (await reveal(rowOf(w.id))).getByRole("button", { name: "Use preview", exact: true }).waitFor();
+    await (await reveal(rowOf(w.id))).getByRole("button", { name: "Use preview", exact: true }).click();
   }, "all", async () => {
     const l = (await api.library()).links.find((x: any) => x.id === w.id);
     return l.content_source === "preview" && l.attention_kind === null ? [] : [`Use preview did not store the preview (content_source=${l.content_source}, attention=${l.attention_kind})`];
@@ -424,8 +469,8 @@ export default (async (ctx) => {
     await deleteFromInspector();
   });
   await write("Delete several links", async () => {
-    await page.getByRole("checkbox", { name: `Select ${L[ok[3]!].title}` }).first().click({ force: true });
-    await page.getByRole("checkbox", { name: `Select ${L[ok[4]!].title}` }).first().click({ force: true });
+    await (await reveal(page.getByRole("checkbox", { name: `Select ${L[ok[3]!].title}` }))).first().click({ force: true });
+    await (await reveal(page.getByRole("checkbox", { name: `Select ${L[ok[4]!].title}` }))).first().click({ force: true });
     await page.keyboard.press("ControlOrMeta+k");
     await palette.getByRole("option", { name: /^Delete/ }).click();
     await page.getByRole("alertdialog", { name: "Delete 2 links?" }).getByRole("button", { name: "Delete 2 links" }).click();
@@ -486,7 +531,7 @@ export default (async (ctx) => {
   // Lenses on the six marked links: a yes/no, a pick-one and a pick-many lens, each run on the selection at creation.
   const pick = async () => {
     for (const l of lensLinks) {
-      const box = page.getByRole("checkbox", { name: `Select ${l.title}` }).first();
+      const box = (await reveal(page.getByRole("checkbox", { name: `Select ${l.title}` }))).first();
       if (!(await box.isChecked())) await box.click({ force: true });
     }
   };
@@ -534,7 +579,7 @@ export default (async (ctx) => {
   }
   await write("[rail] Add a link", () => addLinks([art("rail-new")]));
   await write("[rail] Dismiss a flagged link", async () => {
-    await rowOf(railLinks[2].id).getByRole("button", { name: "Dismiss", exact: true }).click();
+    await (await reveal(rowOf(railLinks[2].id))).getByRole("button", { name: "Dismiss", exact: true }).click();
   });
   await write("[rail] Edit tags: add a tag", async () => {
     await openInspector(railLinks[0].title);
