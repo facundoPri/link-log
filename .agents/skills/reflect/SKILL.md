@@ -30,6 +30,8 @@ Where the transcript lives depends on your harness:
 
 Outside Cursor, take the newest candidates first and confirm one by finding the conversation's opening user prompt in its first user message. If none matches, pass a tight digest of the session instead.
 
+To read lines of a Claude Code transcript (1-based line numbers, role, timestamp, tool input, truncated tool result), run `python3 -I ~/.agents/skills/retro/transcript.py <transcript> <regex>` or `--lines N-M`; tell each reviewer.
+
 ## 2. Spawn three reviewers in parallel
 
 One message, three `Task` calls, `subagent_type: generalPurpose`, agent mode (`readonly: false`). Reviewers need MCP access to look up the tickets, chat threads, and observability traces the transcript references, and readonly strips MCPs.
