@@ -22,7 +22,8 @@ async function request<T>(path: string, method: string, body?: unknown, signal?:
     response = await fetch(`/api${path}`, {
       method,
       signal,
-      headers: { "Content-Type": "application/json" },
+      // Writes ask for the patch reply (the rows they touched), as src/api.ts does; without it the server answers with the whole library.
+      headers: { "Content-Type": "application/json", ...(method === "GET" ? {} : { "x-linklog-patch": "1" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
