@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { apiRead } from "./api";
 import type { Link, LibraryPatch } from "./types";
@@ -69,16 +69,21 @@ export function useRows(): Rows {
 export function useRowsOf(ids: readonly string[], loaded: ReadonlyMap<string, Link>, hydrate: (links: LibraryPatch["links"]) => Link[], onGone: (ids: string[]) => void) {
   const client = useQueryClient();
   const rows = useRows();
-  const missing = ids.filter((id) => !loaded.has(id) && !rows.has(id));
-  const missingKey = missing.join();
+  const missingKey = ids.filter((id) => !loaded.has(id) && !rows.has(id)).join();
+  // The same ids in a new array are the same read.
+  const missing = useMemo(() => (missingKey ? missingKey.split(",") : []), [missingKey]);
   const [failed, setFailed] = useState(false);
   // Ids being read: each answer shrinks `missing`, and must not start the rest again.
   const reading = useRef(new Set<string>());
   const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
-  useEffect(() => {
-    const todo = missing.filter((id) => !reading.current.has(id));
-    if (!todo.length) return;
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      controller.current = null;
+    },
+    [],
+  );
+  const read = useEffectEvent((todo: string[]) => {
     setFailed(false);
     for (const id of todo) reading.current.add(id);
     controller.current ??= new AbortController();
@@ -91,8 +96,11 @@ export function useRowsOf(ids: readonly string[], loaded: ReadonlyMap<string, Li
       .finally(() => {
         for (const id of todo) reading.current.delete(id);
       });
-    // `missing` is read through its key: the same ids are one read.
-  }, [missingKey]);
+  });
+  useEffect(() => {
+    const todo = missing.filter((id) => !reading.current.has(id));
+    if (todo.length) read(todo);
+  }, [missing]);
   const links = ids.flatMap((id) => loaded.get(id) ?? rows.get(id) ?? []);
   return { links, loading: missing.length, failed };
 }

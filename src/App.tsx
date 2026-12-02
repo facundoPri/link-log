@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link2, ListChecks, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, apiRead, type WriteMethod } from "./api";
@@ -362,8 +362,6 @@ export function App({
   // Keyboard: / search, ⌘\ sidebar, ⌘A select all, Esc close inspector, ↑/↓ navigate while inspector open.
   // ⌘K and the action keys belong to each view's SelectionSurface.
   const filteredRef = useRef<Link[]>([]);
-  const selectAllRef = useRef(async () => {});
-  const loadMoreRef = useRef(async (): Promise<Link[]> => []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       // Browser view has its own search, selection and Escape handling.
@@ -390,7 +388,7 @@ export function App({
         !dialog
       ) {
         e.preventDefault();
-        void selectAllRef.current();
+        void selectAllEvent();
         return;
       }
       if (e.key === "Escape" && !dialog && !e.defaultPrevented) {
@@ -413,7 +411,7 @@ export function App({
         } else if (e.key === "ArrowDown" && i === list.length - 1) {
           // The last loaded row: the next page is read, and its first row opens.
           e.preventDefault();
-          void loadMoreRef.current().then((more) => {
+          void loadNextEvent().then((more) => {
             const after = more[more.findIndex((l) => l.id === activeId) + 1];
             if (after) setActiveId((cur) => (cur === activeId ? after.id : cur));
           });
@@ -453,7 +451,8 @@ export function App({
   const loadMore = useCallback(() => {
     if (list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage();
   }, [list.hasNextPage, list.isFetchingNextPage, list.fetchNextPage]);
-  loadMoreRef.current = async () => (list.hasNextPage ? listLinks((await list.fetchNextPage()).data) : filtered);
+  // The inspector's ArrowDown on the last loaded row: the next page, and the rows it brings.
+  const loadNextEvent = useEffectEvent(async () => (list.hasNextPage ? listLinks((await list.fetchNextPage()).data) : filtered));
   useActiveBatches(filtered);
   // A new filter or sort starts at the top of its results.
   useEffect(() => {
@@ -483,16 +482,19 @@ export function App({
       toast.error("Couldn't select every link", { description: (e as Error).message });
     }
   };
+  const selectAllEvent = useEffectEvent(selectAll);
+  // An answer that comes back after the filters changed selects nothing.
   const latestKey = useRef<ListKey>(listKey);
-  latestKey.current = listKey;
-  selectAllRef.current = selectAll;
+  useLayoutEffect(() => {
+    latestKey.current = listKey;
+  });
 
   // The open link: a loaded row, or (once the filters change) the row kept for it in the row cache.
   const activeLink = (activeId && rowOf(activeId)) || null;
   useEffect(() => {
     const row = activeId ? loadedById.get(activeId) : undefined;
     if (row) storeRows(queryClient, [row]);
-  }, [activeId, loadedById]);
+  }, [queryClient, activeId, loadedById]);
   useEffect(() => {
     if (activeId && !activeLink) setActiveId(null);
   }, [activeId, activeLink]);

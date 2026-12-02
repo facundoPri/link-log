@@ -152,28 +152,30 @@ const normalized = (url: string) => {
 export function useSavedUrls(urls: readonly string[]) {
   const client = useQueryClient();
   const store = storeFor(client);
+  // The same URLs in a new array are the same request.
   const key = urls.join("\n");
-  useEffect(() => store.want(urls), [store, key]);
+  const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
+  useEffect(() => store.want(wanted), [store, wanted]);
   const version = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
-  return useMemo(() => new Set(urls.filter((u) => !!store.idOf(u))), [store, key, version]);
+  return useMemo(() => new Set(wanted.filter((u) => version >= 0 && !!store.idOf(u))), [store, wanted, version]);
 }
 
 /** Finds the library link a tab's URL was saved as (same normalization as saving), looking the tabs' URLs up as they appear. */
 export function useSavedLookup(tabs: readonly BrowserTab[]) {
   const client = useQueryClient();
   const store = storeFor(client);
-  const urls = useMemo(() => [...new Set(tabs.flatMap((t) => normalized(t.url) ?? []))], [tabs]);
-  const key = urls.join("\n");
-  useEffect(() => store.want(urls), [store, key]);
-  useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const key = [...new Set(tabs.flatMap((t) => normalized(t.url) ?? []))].join("\n");
+  const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
+  useEffect(() => store.want(wanted), [store, wanted]);
+  const version = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
   const rows = useRows();
   return useCallback(
     (tab: BrowserTab): Link | undefined => {
       const url = normalized(tab.url);
-      const id = url ? store.idOf(url) : null;
+      // Every answer moves `version`, so the callback changes with what the store knows.
+      const id = url && version >= 0 ? store.idOf(url) : null;
       return id ? rows.get(id) : undefined;
     },
-    // `store.version` changes with every answer; the hook re-renders on it, and this callback must follow.
-    [store, rows, store.version],
+    [store, rows, version],
   );
 }

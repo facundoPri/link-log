@@ -329,6 +329,14 @@ export default (async ({ page, api, step, check, shot, note, aria }) => {
     // A reload empties the measured sizes: every row below the first screen is still the 76 px estimate.
     await page.reload();
     await check("Row 1 is drawn after the reload", () => row(1).isVisible(), { timeout: 30_000 });
+    // The list loads 50 rows a page (FAC-599 PR B), and a page that arrives adds its rows to the height. The drive
+    // covers about 470 rows, so their pages are loaded first by jumping to the end of the loaded rows, which draws
+    // only the rows at each end: the rows the drive crosses stay unmeasured.
+    const deep = await check("The rows the drive crosses are loaded (600)", async () => {
+      await list.evaluate((el) => el.parentElement!.scrollTo({ top: el.parentElement!.scrollHeight }));
+      return (await row(600).count()) > 0 || (await state()).lastVisible >= 600;
+    }, { timeout: 60_000 });
+    await note(`drive-${name}-preload`, { deep });
     await scrollTo(0);
     await page.waitForTimeout(250);
     await page.evaluate(startSampler);
