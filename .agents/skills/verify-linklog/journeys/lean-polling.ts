@@ -82,11 +82,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   const counts = (await api.get("/counts")) as { tags: Record<string, number> };
   const tagId = (await api.library()).tags.find((t: { name: string }) => t.name === TAG).id as string;
   await check(`API: /counts says ${COUNT} links carry the tag`, () => counts.tags[tagId] === COUNT);
-  const nav = page.getByRole("navigation", { name: "Library" });
-  await check(`Sidebar: the tag shows ${COUNT}`, async () => {
-    const button = nav.getByRole("button", { name: new RegExp(`^${TAG}`) }).first();
-    return (await button.isVisible()) && Number((await button.innerText()).replace(/\D+/g, "")) === COUNT;
-  });
+  await check(`Sidebar: the tag shows ${COUNT}`, async () => new RegExp(`${TAG}\\s+${COUNT}\\b`).test(await page.locator("aside").first().innerText()));
 
   await step("A read sent with its ETag answers 304 with no body");
   const counts304 = `${new URL(page.url()).origin}/api/counts`;

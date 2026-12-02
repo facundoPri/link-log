@@ -1,13 +1,16 @@
 // api-submit-live-activity (FAC-182): with the page idle and never reloaded, a batch submitted through
 // the public API appears when Activity is reopened, its progress stays live, and once the work settles the
-// page stops polling GET /api/library. api-submit-activity.ts reloads first, so it can't catch this.
+// page stops polling (GET /api/batches?active since FAC-600 slice 2; the library itself is no longer polled).
+// api-submit-activity.ts reloads first, so it can't catch this.
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
 
+/** The reads a poll makes: the whole library, or the active batches. */
 const libraryGets = (page: Page) => {
   const seen: number[] = [];
   page.on("request", (r) => {
-    if (r.method() === "GET" && new URL(r.url()).pathname === "/api/library") seen.push(Date.now());
+    const url = new URL(r.url());
+    if (r.method() === "GET" && (url.pathname === "/api/library" || (url.pathname === "/api/batches" && url.searchParams.has("active")))) seen.push(Date.now());
   });
   return { since: (t: number) => seen.filter((s) => s >= t).length };
 };
@@ -19,14 +22,16 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   const gets = libraryGets(page);
   const { key } = await api.send("POST", "/auth/api-key/create", { name });
 
-  await step("The page is idle: no batch is active, so it doesn't poll the library");
+  await step("The page is idle: no batch is active, so it doesn't poll");
   await check("API: no link is processing and no batch is active", async () => {
     const lib = await api.library();
     return !lib.links.some((l: { processing: boolean }) => l.processing) && !lib.batches.some((b: { active: number }) => b.active > 0);
   }, { timeout: 60_000 });
+  // The check above read the library through the page; let that request finish before counting.
+  await page.waitForTimeout(500);
   const idleFrom = Date.now();
   await page.waitForTimeout(5000);
-  await check("No GET /api/library in 5 s while idle", () => gets.since(idleFrom) === 0);
+  await check("No poll in 5 s while idle", () => gets.since(idleFrom) === 0);
 
   await step("Open Activity, then close it");
   const activity = page.getByRole("button", { name: /^(Activity|Extracting)/ });
@@ -74,5 +79,5 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await page.waitForTimeout(6000);
   const after = gets.since(settledFrom);
   await note("04-idle-gets", { libraryGetsIn6s: after });
-  await check("No GET /api/library in 6 s once the work settled", () => after === 0);
+  await check("No poll in 6 s once the work settled", () => after === 0);
 }) satisfies Journey;
