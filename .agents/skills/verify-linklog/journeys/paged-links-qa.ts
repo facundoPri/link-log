@@ -12,7 +12,8 @@
 // 3 POST /links/lookup: results, write quota untouched, 429 after 60 a minute
 // 4 isolation: Demo B with Demo A's ids, and unauthenticated calls
 // 5 perf: bytes and median time of the pages against /library
-import { lensBucket, lensSelectedKeys } from "@linklog/browser-protocol";
+// A QA journey for a seeded instance, run by hand: imported by path so CI's Browser journeys job (which selects journeys by the package name) skips it.
+import { lensBucket, lensSelectedKeys } from "../../../../packages/browser-protocol/src/lens";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { hydrateLibrary } from "../../../../src/library";
