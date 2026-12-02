@@ -234,6 +234,18 @@ describe("qa-publish records the first pass", () => {
     expect(loadFirstPass(7)!.journeys).toEqual([other, journey]);
   });
 
+  test("it records each journey's status: the report's, and unknown for a journey it cannot see", () => {
+    const other = ".agents/skills/verify-linklog/journeys/bulk-open.ts";
+    expect(publishIn([evidence, "7", "--journey", other, "--journey", journey]).code).toBe(0);
+    expect(loadFirstPass(7)!.statuses).toEqual({ [other]: "unknown", [journey]: "passed" });
+  });
+
+  test("a failed journey is recorded as failed", () => {
+    writeFileSync(join(evidence, "report.json"), JSON.stringify({ journey: join(repo, journey), commit: "abc1234", status: "failed", checks: [{ ok: false }] }));
+    expect(publishIn([evidence, "7"]).code).toBe(0);
+    expect(loadFirstPass(7)!.statuses).toEqual({ [journey]: "failed" });
+  });
+
   test("a dry run records nothing", () => {
     expect(publishIn([evidence, "7", "--dry-run"]).code).toBe(0);
     expect(loadFirstPass(7)).toBeNull();

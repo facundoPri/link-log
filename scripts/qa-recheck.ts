@@ -14,15 +14,17 @@
 //      every journey) all pass, and fails otherwise; "not covered" stays as it was. The verdict is "passes" when every journey
 //      passed and no criterion failed, else "does not pass". It heads the comment (report.json `verdict`).
 //   5. `verify.ts down`, then `slots.ts release <id>`: always, even when a step failed.
+//      A criterion QA failed while its journey(s) passed (or have no recorded status) was failed by judgment: nothing a script
+//      checks. It goes out "not covered", needing an agent, and the verdict is then "needs a QA pass" (never "passes").
 // --dry-run runs everything but posts nothing: qa-publish --dry-run prints the comment a real run would post.
 // A recheck does not replace the first pass (qa-publish --no-record). Use it only when the fix didn't change the UI the
 // journeys cover; otherwise run a normal QA pass (the guide in .agents/skills/verify-linklog/SKILL.md).
-// Exit: 0 verdict "passes" (posted, or printed with --dry-run), 1 "does not pass" or something failed, 2 usage, 75 no lease
-// (or qa-up's own 75). Prints `VERDICT: passes|does not pass` last.
+// Exit: 0 verdict "passes" (posted, or printed with --dry-run), 1 "does not pass", "needs a QA pass" or something failed,
+// 2 usage, 75 no lease (or qa-up's own 75). Prints `VERDICT: passes|does not pass|needs a QA pass` last.
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { loadFirstPass } from "./lib/qa-record";
+import { type JourneyStatus, loadFirstPass } from "./lib/qa-record";
 import { type Criterion, loadCriteria } from "./qa-publish";
 import { parsePr } from "./qa-up";
 
@@ -60,12 +62,23 @@ async function runCaptured(cwd: string, cmd: string[]) {
 
 const journeyName = (path: string) => basename(path, extname(path));
 
-/** The evidence of `name`'s first-pass criteria, rebuilt from the journeys that just ran. */
-export function recheckCriteria(first: Criterion[], ran: Ran[], files: (name: string) => string[]): { criteria: Criterion[]; failed: boolean } {
+export const JUDGMENT = "failed by QA's judgment, not by a journey check; needs an agent recheck";
+
+/**
+ * The first pass's criteria, rebuilt from the journeys that just ran. `before(name)` is a journey's status in the first pass.
+ * A criterion that was `fail` while none of its journeys had failed was QA's call, which rerunning a passing journey cannot
+ * settle: it becomes "not covered" and `judged` is set.
+ */
+export function recheckCriteria(first: Criterion[], ran: Ran[], files: (name: string) => string[], before: (name: string) => JourneyStatus): { criteria: Criterion[]; failed: boolean; judged: boolean } {
   let failed = false;
+  let judged = false;
   const criteria = first.map((c): Criterion => {
     if (c.result === "not covered") return c;
     const tied = c.journey ? ran.filter((r) => r.name === journeyName(c.journey!)) : ran;
+    if (c.result === "fail" && !tied.some((r) => before(r.name) === "failed")) {
+      judged = true;
+      return { criterion: c.criterion, result: "not covered", evidence: [], note: [JUDGMENT, c.note].filter(Boolean).join("\n\n") };
+    }
     const bad = tied.filter((r) => !r.ok);
     const evidence: string[] = [];
     for (const r of tied) {
@@ -83,7 +96,7 @@ export function recheckCriteria(first: Criterion[], ran: Ran[], files: (name: st
     });
     return { criterion: c.criterion, result: bad.length ? "fail" : "pass", evidence, note: [c.note, ...why].filter(Boolean).join("\n\n") || undefined };
   });
-  return { criteria, failed };
+  return { criteria, failed, judged };
 }
 
 function parseRun(out: string, root: string) {
@@ -192,9 +205,10 @@ async function main() {
     const dir = join(root, ".cache", "qa-recheck", `recheck-${pr}-${stamp}`);
     mkdirSync(dir, { recursive: true });
     const written = new Map(ran.map((r) => [r.name, collect(r.dir!, dir, r.name)]));
-    const { criteria, failed } = recheckCriteria(firstCriteria, ran, (name) => written.get(name) ?? []);
+    const statusOf = (name: string): JourneyStatus => first.statuses[first.journeys.find((j) => journeyName(j) === name) ?? ""] ?? "unknown";
+    const { criteria, failed, judged } = recheckCriteria(firstCriteria, ran, (name) => written.get(name) ?? [], statusOf);
     const allOk = ran.every((r) => r.ok) && !failed;
-    verdict = allOk ? "passes" : "does not pass";
+    verdict = !allOk ? "does not pass" : judged ? "needs a QA pass" : "passes";
     writeFileSync(join(dir, "criteria.json"), JSON.stringify(criteria, null, 2) + "\n");
     writeFileSync(
       join(dir, "report.json"),
@@ -204,7 +218,7 @@ async function main() {
     const published = await run(root, [bun, join(SCRIPTS, "qa-publish.ts"), dir, String(pr), "--no-record", ...(values["dry-run"] ? ["--dry-run"] : []), ...(values.repo ? ["--repo", values.repo] : [])]);
     if (published !== 0) throw new Stop(`qa-publish failed (exit ${published}); the evidence is in ${dir}.`);
     shown = verdict;
-    code = allOk ? 0 : 1;
+    code = verdict === "passes" ? 0 : 1;
   } catch (e) {
     if (!(e instanceof Stop)) throw e;
     console.error(`✗ ${e.message}`);

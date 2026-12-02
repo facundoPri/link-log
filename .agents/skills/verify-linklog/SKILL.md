@@ -156,7 +156,9 @@ After Eng fixes what the first pass reported, do not start another QA agent when
 bun scripts/qa-recheck.ts <PR> --lease <id> [--dry-run]   # lease: from your coordinator, like any heavy run
 ```
 
-It finds the first pass's journeys and criteria by PR number (no record: exit 1, "no first pass recorded; run a normal QA pass"; no `--lease`: exit 75, nothing started). With the lease it runs `attach`, `qa-up`, each journey, `qa-publish` and `down`, then `release`, even when a step fails. A covered criterion passes when the journey(s) behind it pass; "not covered" stays as the first pass wrote it. The comment starts with `Verdict: **passes**` or `**does not pass**` (the script exits 1 for the second). `--dry-run` runs the same but prints the comment instead of posting it.
+It finds the first pass's journeys and criteria by PR number (no record: exit 1, "no first pass recorded; run a normal QA pass"; no `--lease`: exit 75, nothing started). With the lease it runs `attach`, `qa-up`, each journey, `qa-publish` and `down`, then `release`, even when a step fails. A covered criterion passes when the journey(s) behind it pass; "not covered" stays as the first pass wrote it. The comment starts with `Verdict: **passes**`, `**does not pass**` or `**needs a QA pass**` (the script exits 1 for the last two). `--dry-run` runs the same but prints the comment instead of posting it.
+
+A criterion QA failed while its journey passed (a visual bug no check asserts) cannot be rechecked by script: it comes back "not covered" with the verdict "needs a QA pass". So before handing a visual bug to Eng, put its check in the journey (`widthSweep`, an `expect`), so the recheck can see it fail and pass.
 
 Run a normal QA pass instead when the fix changed what the journey looks at: a new control or state, a moved layout, a changed copy. A script cannot write new criteria or journeys.
 

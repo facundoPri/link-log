@@ -26,13 +26,14 @@
 // agent: the journey(s) that ran (from report.json, or each --journey, a path in this repo) and a copy of criteria.json, in
 // ~/.linklog/qa/<PR>/ (LINKLOG_QA_DIR; see scripts/lib/qa-record.ts). A criterion may name the journey that proves it:
 // { "criterion": "...", "journey": "add-link", ... } (file name without .ts); without one it depends on every journey.
-// A first pass that ran several journeys passes each with --journey. qa-recheck publishes with --no-record, so its own
-// comment does not replace the first pass. A `verdict` (and `recheck: { of: <sha> }`) in report.json heads the comment.
+// A first pass that ran several journeys passes each with --journey. It also records each journey's status (report.json's;
+// "unknown" for the others): qa-recheck cannot recheck by script a criterion QA failed while its journey passed.
+// qa-recheck publishes with --no-record, so its own comment does not replace the first pass. A `verdict` (and `recheck: { of: <sha> }`) in report.json heads the comment.
 // Exit: 0 done, 1 refused or failed, 2 usage.
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { recordFirstPass } from "./lib/qa-record";
+import { type JourneyStatus, recordFirstPass } from "./lib/qa-record";
 import { parsePr } from "./qa-up";
 
 const IMAGES = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
@@ -152,18 +153,24 @@ function convert(from: string, gif: string) {
   tool([...base, "-vf", "fps=8,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse", "-loop", "0", gif], `ffmpeg (${basename(gif)})`);
 }
 
-/** The journeys this first pass ran, as paths in the repo: each --journey, else the one report.json names. Null when unknown. */
-function journeysOf(root: string, flags: string[]): string[] | string {
+/**
+ * The journeys this first pass ran, as paths in the repo (each --journey, else the one report.json names), each with the
+ * status report.json gives it ("unknown" for a journey whose report is not in this evidence dir). A string is why not.
+ */
+function journeysOf(root: string, flags: string[]): { journeys: string[]; statuses: Record<string, JourneyStatus> } | string {
   const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"]);
   if (top.exitCode !== 0) return "run qa-publish inside the repo checkout, so the journeys can be recorded as paths in it";
   const repo = realpathSync(top.stdout.toString().trim());
   let named = flags;
-  if (!named.length) {
-    try {
-      const j = (JSON.parse(readFileSync(join(root, "report.json"), "utf8")) as { journey?: unknown }).journey;
-      if (typeof j === "string" && j) named = [j];
-    } catch {}
-  }
+  let reported: { rel: string; status: JourneyStatus } | null = null;
+  try {
+    const r = JSON.parse(readFileSync(join(root, "report.json"), "utf8")) as { journey?: unknown; status?: unknown };
+    if (typeof r.journey === "string" && r.journey) {
+      const rel = relative(repo, resolve(repo, r.journey));
+      reported = { rel, status: r.status === "passed" || r.status === "failed" ? r.status : "unknown" };
+      if (!named.length) named = [r.journey];
+    }
+  } catch {}
   if (!named.length) return "no journey is known (no report.json, no --journey)";
   const rels: string[] = [];
   for (const j of named) {
@@ -172,7 +179,7 @@ function journeysOf(root: string, flags: string[]): string[] | string {
     if (!rel || rel.startsWith("..") || isAbsolute(rel)) return `journey ${j} is outside the repo`;
     if (!rels.includes(rel)) rels.push(rel);
   }
-  return rels;
+  return { journeys: rels, statuses: Object.fromEntries(rels.map((r) => [r, reported?.rel === r ? reported.status : "unknown"])) as Record<string, JourneyStatus> };
 }
 
 async function main() {
@@ -224,14 +231,14 @@ async function main() {
     console.log(tool(["gh", "pr", "comment", String(pr), "--body-file", bodyFile, ...target], "gh pr comment"));
 
     if (!values["no-record"]) {
-      const journeys = journeysOf(root, values.journey ?? []);
-      if (typeof journeys === "string") console.error(`first pass not recorded: ${journeys}. qa-recheck ${pr} will say there is no first pass.`);
+      const known = journeysOf(root, values.journey ?? []);
+      if (typeof known === "string") console.error(`first pass not recorded: ${known}. qa-recheck ${pr} will say there is no first pass.`);
       else {
         let commit: string | null = null;
         try {
           commit = (JSON.parse(readFileSync(join(root, "report.json"), "utf8")) as { commit?: string }).commit ?? null;
         } catch {}
-        console.log(`first pass recorded: ${recordFirstPass(pr, { journeys, commit, criteriaFile: join(root, "criteria.json") })}`);
+        console.log(`first pass recorded: ${recordFirstPass(pr, { ...known, commit, criteriaFile: join(root, "criteria.json") })}`);
       }
     }
   } catch (e) {

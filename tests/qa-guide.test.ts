@@ -60,6 +60,13 @@ describe("How to test each thing", () => {
     expect(r).toContain("--lease");
   });
 
+  test("a recheck cannot judge a visual bug no check asserts: put its check in the journey", () => {
+    const g = section("How to test each thing");
+    expect(g).toMatch(/failed while its journey passed/i);
+    expect(g).toMatch(/needs a QA pass/);
+    expect(g).toMatch(/widthSweep/);
+  });
+
   test("it lists the validations that are always required", () => {
     const g = guide();
     expect(g).toMatch(/Always required/i);

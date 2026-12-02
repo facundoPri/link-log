@@ -114,10 +114,10 @@ const recorded = () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().s
 const posted = () => (existsSync(ghLog) ? readFileSync(ghLog, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { tool: string; args: string[]; body: string | null }) : []);
 
 /** What a first pass leaves (the format scripts/lib/qa-record.ts writes): journeys, and criteria.json. */
-function firstPass(pr: number, criteria: unknown, journeys = [`${JOURNEYS}/alpha.ts`, `${JOURNEYS}/beta.ts`]) {
+function firstPass(pr: number, criteria: unknown, journeys = [`${JOURNEYS}/alpha.ts`, `${JOURNEYS}/beta.ts`], statuses: Record<string, string> | undefined = Object.fromEntries(journeys.map((j) => [j, "passed"]))) {
   const root = join(qaStore, String(pr));
   mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, "first-pass.json"), JSON.stringify({ pr, commit: "1111111", recordedAt: "2026-12-01T14:30:00.000Z", journeys }));
+  writeFileSync(join(root, "first-pass.json"), JSON.stringify({ pr, commit: "1111111", recordedAt: "2026-12-01T14:30:00.000Z", journeys, statuses }));
   writeFileSync(join(root, "criteria.json"), JSON.stringify(criteria, null, 2));
 }
 const CRITERIA = [
@@ -269,6 +269,55 @@ describe("qa-recheck: the run", () => {
     expect(posted().filter((c) => c.args[1] === "comment")).toEqual([]);
     expect(recorded().map((c) => c.cmd)).toEqual(["up", "down"]);
     expect(leaseActive(id)).toBe(false);
+  });
+});
+
+// The Lead's review of FAC-594: QA often fails a criterion from what it saw (overflow at 320 px) while the journey passed, since
+// no check asserts it. Rerunning that journey passes again, so a script must not turn the criterion into a pass.
+describe("qa-recheck: a criterion QA failed by judgment", () => {
+  const overflow = { criterion: "Nothing overflows at 320px", result: "fail", journey: "alpha", evidence: ["01-saved.png"], note: "The title is cut off." };
+  const judgment = "failed by QA's judgment, not by a journey check; needs an agent recheck";
+  const commentOf = () => posted().find((c) => c.args[1] === "comment")!.body!;
+
+  test("the journey passed in the first pass: the criterion is not covered, and the verdict is 'needs a QA pass'", () => {
+    firstPass(7, [CRITERIA[0], overflow], [`${JOURNEYS}/alpha.ts`], { [`${JOURNEYS}/alpha.ts`]: "passed" });
+    const id = lease();
+    const r = recheck(["7", "--lease", id]);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/VERDICT: needs a QA pass/);
+    const body = commentOf();
+    expect(body).toMatch(/Verdict: \*\*needs a QA pass\*\*/);
+    expect(body).toMatch(/Nothing overflows at 320px: ⚠️ not covered/);
+    expect(body).not.toMatch(/Nothing overflows at 320px: ✅/);
+    expect(body).toContain(judgment);
+    expect(body).toContain("The title is cut off."); // QA's own note stays
+    expect(body).toMatch(/Alpha does its thing: ✅ pass/); // the rest was still rechecked
+    expect(recorded().map((c) => c.cmd)).toEqual(["up", "run", "down"]);
+    expect(leaseActive(id)).toBe(false);
+  });
+
+  test("the journey's first-pass status is unknown (an old record, or a journey given with --journey): same", () => {
+    firstPass(7, [overflow], [`${JOURNEYS}/alpha.ts`], undefined);
+    const r = recheck(["7", "--lease", lease(), "--dry-run"]);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/Verdict: \*\*needs a QA pass\*\*/);
+    expect(r.out).toMatch(/Nothing overflows at 320px: ⚠️ not covered/);
+  });
+
+  test("a criterion that failed with its journey is rechecked: passing now is a pass", () => {
+    firstPass(7, [{ ...overflow, criterion: "Saving works" }], [`${JOURNEYS}/alpha.ts`], { [`${JOURNEYS}/alpha.ts`]: "failed" });
+    const r = recheck(["7", "--lease", lease()]);
+    expect(r.code, r.err + r.out).toBe(0);
+    expect(commentOf()).toMatch(/Saving works: ✅ pass/);
+    expect(commentOf()).toMatch(/Verdict: \*\*passes\*\*/);
+  });
+
+  test("a journey that fails now still makes the verdict 'does not pass'", () => {
+    firstPass(7, [CRITERIA[0], overflow], [`${JOURNEYS}/alpha.ts`], { [`${JOURNEYS}/alpha.ts`]: "passed" });
+    breakJourney("alpha");
+    const r = recheck(["7", "--lease", lease()]);
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/VERDICT: does not pass/);
   });
 });
 
