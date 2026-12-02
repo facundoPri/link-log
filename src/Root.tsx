@@ -2,11 +2,13 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import { QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { App } from "./App";
+import { forgetEarlyReads, rememberSignedIn } from "./api";
 import { authClient, onUnauthorized, signOutAndReset } from "./auth-client";
 import { AuthScreen, ResetPasswordScreen } from "./components/AuthScreen";
 import { SettingsPage } from "./components/SettingsPage";
 import { gateView } from "./session";
 import { createQueryClient } from "./library";
+import { holdSavedLinks } from "./browser/saved";
 
 // Two signed-in pages: the library and /settings. Back/forward switch between them; pushState
 // fires no popstate of its own, so navigate() sends one.
@@ -37,8 +39,16 @@ export function Root() {
     );
   }, []);
 
-  if (path === "/reset-password") return <ResetPasswordScreen />;
   const view = gateView({ isPending, hasSession: !!data, settled: settled.current });
+  useEffect(() => {
+    if (view === "loading") return;
+    const signedIn = view !== "auth" && !!data;
+    rememberSignedIn(signedIn);
+    // Whoever signs in next reads their own library, not what the page loaded with.
+    if (!signedIn) forgetEarlyReads();
+  }, [view, data]);
+
+  if (path === "/reset-password") return <ResetPasswordScreen />;
   if (view === "loading") return <div className="min-h-dvh bg-background" aria-busy="true" />;
   if (view === "auth" || !data) return <AuthScreen onSignedIn={() => void refetch()} />;
   const account = { email: data.user.email };
@@ -57,5 +67,7 @@ export function Root() {
 
 function AccountData({ children }: { children: ReactNode }) {
   const [client] = useState(createQueryClient);
+  // The account's saved-link lookups (debounce, retry, row reads) stop with its cache, not on StrictMode's dev remount.
+  useEffect(() => holdSavedLinks(client), [client]);
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 }

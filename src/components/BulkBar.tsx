@@ -1,5 +1,5 @@
 import { ChevronDown, CircleAlert, MoreHorizontal, X } from "lucide-react";
-import type { ActionMeta, ActionState } from "../bulkActions";
+import { barLabelOf, type ActionMeta, type ActionState } from "../bulkActions";
 import type { SelectionNoun } from "./SelectionSurface";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -89,7 +89,7 @@ export function BulkDock({
                       onClick={() => onInvoke(s.action)}
                     >
                       <Icon className="size-3.5" />
-                      {s.action.barLabel?.(s.availability.eligible.length) ?? s.action.label}
+                      {barLabelOf(s)}
                       {s.badge && (
                         <span className="rounded bg-muted px-1 text-2xs tabular text-muted-foreground">{s.badge}</span>
                       )}

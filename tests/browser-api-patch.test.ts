@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { call, catalogQuery } from "../src/browser/api";
 import { api } from "../src/api";
 import { countsKey, emptyLibrary, libraryKey, patchLibrary } from "../src/library";
+import { listed, seedList } from "./support/list-cache";
 import type { Library, LibraryPatch, Link } from "../src/types";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -47,7 +48,8 @@ test("both transports ask the same way", async () => {
 test("the patch a Browser save answers with lands in the list and refreshes the counts", async () => {
   const client = new QueryClient();
   const old = link("old");
-  client.setQueryData(libraryKey, { ...emptyLibrary, links: [old] } satisfies Library);
+  client.setQueryData(libraryKey, emptyLibrary satisfies Library);
+  seedList(client, [old]);
   client.setQueryData(countsKey, { all: 1 });
   const reply = { links: [link("saved", { created_at: "2026-02-01" })], removed: [], batches: [], results: [{ url: "https://example.com", status: "saved" }] };
   const { data } = await (async () => {
@@ -56,6 +58,6 @@ test("the patch a Browser save answers with lands in the list and refreshes the 
   })();
   const { results: _results, ...patch } = data;
   patchLibrary(client, patch as unknown as LibraryPatch);
-  expect(client.getQueryData<Library>(libraryKey)!.links.map((l) => l.id)).toEqual(["saved", "old"]);
+  expect(listed(client).map((l) => l.id)).toEqual(["saved", "old"]);
   expect(client.getQueryState(countsKey)!.isInvalidated).toBe(true);
 });

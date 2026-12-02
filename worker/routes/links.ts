@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { contentKeyBelongs, contentPrefix, getOwnedLink, json, library, libraryPatch, libraryReply, linkDetails, RELOADED_LINKS, revalidated, rowShapeOf, text } from "../store";
+import { contentKeyBelongs, contentPrefix, getOwnedLink, json, library, libraryPatch, libraryWithoutLinks, libraryReply, linkDetails, RELOADED_LINKS, revalidated, rowShapeOf, text } from "../store";
 import { libraryCounts } from "../counts";
 import { decodeCursor, domainCounts, lensVerdicts, linkIds, linkPage, listQuery, pageSize, savedUrls } from "../link-list";
 import { enqueue, linkIdle } from "../jobs";
@@ -12,7 +12,10 @@ import { assertNoActiveJob, createsTags, enrich, setTags, tagLinks, tagNames, ur
 
 /** Library, links and their content. Every handler runs behind requireSession. */
 export const linkRoutes = new Hono<AppEnv>()
-  .get("/library", async (c) => revalidated(c, await library(c.env, ownerOf(c), rowShapeOf(c))))
+  // `links=0`: the tags, lenses, batches and capabilities only, for the web app, which reads the links a page at a time.
+  .get("/library", async (c) =>
+    revalidated(c, c.req.query("links") === "0" ? await libraryWithoutLinks(c.env, ownerOf(c)) : await library(c.env, ownerOf(c), rowShapeOf(c))),
+  )
   .get("/counts", async (c) => revalidated(c, await libraryCounts(c.env, ownerOf(c))))
   // The rows of some links, as a write's patch carries them: what the page reloads when their jobs settle.
   // Without `ids`: one page of the filtered list (worker/link-list.ts has the filters, the order and what the cursor

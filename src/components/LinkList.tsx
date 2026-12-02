@@ -12,8 +12,15 @@ import { cn } from "../lib/utils";
 const estimateSize = () => 76;
 const rowOf = (el: EventTarget | null) => (el instanceof Element ? (el.closest<HTMLElement>("[data-pick-id]")?.dataset.pickId ?? null) : null);
 
+/** Rows from the end of the loaded ones at which the next page is asked for. */
+const LOAD_AHEAD = 10;
+
 export function LinkList({
   links,
+  total,
+  hasMore,
+  moreError,
+  onLoadMore,
   loaded,
   filtered,
   jobsByLink,
@@ -28,7 +35,15 @@ export function LinkList({
   scrollRef,
   mobile,
 }: {
+  /** The loaded rows, in order. */
   links: Link[];
+  /** Every match, loaded or not. */
+  total: number;
+  /** More pages follow the loaded rows: a quiet loading row closes the list, and nearing it reads the next page. */
+  hasMore: boolean;
+  /** Reading the next page failed: the closing row offers to try again. */
+  moreError: boolean;
+  onLoadMore: () => void;
   loaded: boolean;
   filtered: boolean;
   jobsByLink: Map<string, LinkJob>;
@@ -56,9 +71,9 @@ export function LinkList({
   const activeIndex = activeId === null ? undefined : indexOf.get(activeId);
   const focusedIndex = focusedId === null ? undefined : indexOf.get(focusedId);
   const rangeExtractor = useCallback((range: Range) => keepMounted(range, activeIndex, focusedIndex), [activeIndex, focusedIndex]);
-  const getItemKey = useCallback((i: number) => links[i]!.id, [links]);
+  const getItemKey = useCallback((i: number) => links[i]?.id ?? "more", [links]);
   const virtualizer = useVirtualizer({
-    count: links.length,
+    count: links.length + (hasMore ? 1 : 0),
     getScrollElement: () => scrollRef.current,
     estimateSize,
     overscan: mobile ? 5 : 8,
@@ -117,6 +132,13 @@ export function LinkList({
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [scrollRef]);
+
+  // Drawing a row within LOAD_AHEAD of the loaded end reads the next page, so it is there before the user gets to it.
+  const lastDrawn = virtualizer.getVirtualItems().at(-1)?.index ?? -1;
+  const nearEnd = hasMore && !moreError && lastDrawn >= links.length - LOAD_AHEAD;
+  useEffect(() => {
+    if (nearEnd) onLoadMore();
+  }, [nearEnd, links.length, onLoadMore]);
 
   if (!loaded) {
     return (
@@ -182,13 +204,26 @@ export function LinkList({
       }}
     >
       {virtualizer.getVirtualItems().map((item) => {
-        const link = links[item.index]!;
+        const link = links[item.index];
+        if (!link)
+          return (
+            <div
+              key={item.key}
+              ref={virtualizer.measureElement}
+              role="none"
+              data-index={item.index}
+              className="absolute inset-x-0 top-0 border-t"
+              style={{ transform: `translateY(${item.start - virtualizer.options.scrollMargin}px)` }}
+            >
+              <MoreRow error={moreError} onRetry={onLoadMore} />
+            </div>
+          );
         return (
           <div
             key={item.key}
             ref={virtualizer.measureElement}
             role="listitem"
-            aria-setsize={links.length}
+            aria-setsize={Math.max(total, links.length)}
             aria-posinset={item.index + 1}
             data-index={item.index}
             className={cn("absolute inset-x-0 top-0", item.index > 0 && "border-t")}
@@ -208,5 +243,31 @@ export function LinkList({
     </div>
     <p role="status" className="sr-only">{paint.live}</p>
     </>
+  );
+}
+
+/** The list's last row while more pages follow: a quiet placeholder the size of a row, or a retry when reading failed. */
+function MoreRow({ error, onRetry }: { error: boolean; onRetry: () => void }) {
+  return (
+    <div role="status" className="flex min-h-[76px] items-center gap-3 px-4 py-3 text-[13px] text-muted-foreground">
+      {error ? (
+        <>
+          <span>Couldn't load more links.</span>
+          <Button variant="ghost" size="sm" onClick={onRetry}>
+            Try again
+          </Button>
+        </>
+      ) : (
+        <>
+          <Skeleton className="size-4" />
+          <Skeleton className="h-12 w-[72px] rounded-md" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+          <span className="sr-only">Loading more links…</span>
+        </>
+      )}
+    </div>
   );
 }

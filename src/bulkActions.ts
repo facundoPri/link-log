@@ -191,6 +191,8 @@ export type ActionState<T = unknown> = {
   reason: string | null;
   /** "eligible/total" when only some links qualify. */
   badge: string | null;
+  /** Waits for selected links still being read (`pendingStates`): its counts are only the loaded part. */
+  pending?: boolean;
 };
 
 export function actionState<T, C>(action: SelectionAction<T, never, C>, selected: T[], ctx: C): ActionState<T> {
@@ -207,6 +209,23 @@ export function actionState<T, C>(action: SelectionAction<T, never, C>, selected
 
 export const actionStates = <T, C>(actions: SelectionAction<T, never, C>[], selected: T[], ctx: C) =>
   actions.map((a) => actionState(a, selected, ctx));
+
+/**
+ * The states while selected links are still being read by id (select all past the loaded rows): every action waits,
+ * so none runs on part of the selection. A read that failed says so instead.
+ */
+export function pendingStates<T>(states: ActionState<T>[], loading: number, failed: boolean): ActionState<T>[] {
+  if (!loading) return states;
+  const reason = failed ? `Couldn't load ${loading} selected ${plural(loading)}. Select them again to retry.` : `Loading ${loading} ${plural(loading)}…`;
+  return states.map((s) => ({ ...s, disabled: true, reason, badge: null, pending: true }));
+}
+
+/** Why every action waits while selected links load, for a surface with no tooltips (the phone's Actions sheet). */
+export const pendingReason = (states: readonly ActionState[]) => states.find((s) => s.pending)?.reason ?? null;
+
+/** A button's label ("Delete 3 links"), with no count while the selected links load: it would count only the loaded part. */
+export const barLabelOf = (s: ActionState) =>
+  (!s.pending && s.action.barLabel?.(s.availability.eligible.length)) || s.action.label;
 
 /** Runs an action by id on its eligible items, through the registry's runner. */
 export const runAction =

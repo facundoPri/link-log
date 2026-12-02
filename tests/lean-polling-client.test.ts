@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { activeBatchesOptions, busy, countsKey, emptyLibrary, libraryKey, reloadLinks } from "../src/library";
 import type { Batch, Library, Link } from "../src/types";
+import { listed, seedList } from "./support/list-cache";
 
 const realFetch = globalThis.fetch;
 afterEach(() => void (globalThis.fetch = realFetch));
@@ -32,8 +33,10 @@ beforeEach(() => {
 });
 
 /** The library and counts queries registered as the app registers them, so an invalidation knows how to refetch. */
-async function primed(library: Partial<Library>) {
+async function primed({ links = [], ...library }: Partial<Library> & { links?: Link[] }) {
   answers["/api/library"] = () => ({ ...emptyLibrary, ...library });
+  // The rows the page shows: the loaded list of All links.
+  seedList(client, links);
   answers["/api/counts"] = () => ({ all: 0 });
   const library_ = { queryKey: libraryKey, queryFn: async () => (await fetch("/api/library")).json() };
   // The page watches the library, so invalidating it reads it again; nothing watches the counts here.
@@ -57,11 +60,12 @@ test("a poll with nothing new asks for the active batches only, and the library 
 
 test("a counter that moved is merged into its batch; the rows are not touched", async () => {
   const before = await primed({ links: [link("l1", { processing: true })], batches: [batch("b1"), batch("b0", { created_at: "2026-01-01", active: 0, done: 5, total: 5 })] });
+  const rows = listed(client);
   answers["/api/batches"] = () => ({ batches: [batch("b1", { done: 4, active: 6 })] });
   await poll();
   expect(cached().batches.find((b) => b.id === "b1")).toMatchObject({ done: 4, active: 6 });
   expect(cached().batches[1]).toBe(before.batches[1]!);
-  expect(cached().links).toBe(before.links);
+  expect(listed(client)).toBe(rows);
   expect(calls).toEqual(["/api/batches?active&ids=b1"]);
 });
 
@@ -106,15 +110,15 @@ test("nothing active while a link still reads processing: those links are read a
   await poll();
   expect(calls).toEqual(["/api/batches?active", "/api/links?ids=l1"]);
   expect(client.getQueryState(countsKey)!.isInvalidated).toBe(true);
-  expect(cached().links.find((l) => l.id === "l1")).toMatchObject({ title: "Done", processing: false });
-  expect(busy(cached())).toBe(false);
+  expect(listed(client).find((l) => l.id === "l1")).toMatchObject({ title: "Done", processing: false });
+  expect(busy(cached(), listed(client))).toBe(false);
 });
 
 test("busy: a processing link or an active batch, nothing else", () => {
-  expect(busy(undefined)).toBe(false);
-  expect(busy({ ...emptyLibrary, links: [link("a")], batches: [batch("b", { active: 0 })] })).toBe(false);
-  expect(busy({ ...emptyLibrary, links: [link("a", { processing: true })] })).toBe(true);
-  expect(busy({ ...emptyLibrary, batches: [batch("b")] })).toBe(true);
+  expect(busy(undefined, [link("a", { processing: true })])).toBe(false);
+  expect(busy({ ...emptyLibrary, batches: [batch("b", { active: 0 })] }, [link("a")])).toBe(false);
+  expect(busy(emptyLibrary, [link("a", { processing: true })])).toBe(true);
+  expect(busy({ ...emptyLibrary, batches: [batch("b")] }, [])).toBe(true);
 });
 
 test("reloading links patches them into the library and reads the counts again, a hundred ids per request", async () => {
@@ -128,8 +132,8 @@ test("reloading links patches them into the library and reads the counts again, 
   await reloadLinks(client, ids, new AbortController().signal);
   expect(calls.map((c) => c.split("=")[1]!.split(",").length)).toEqual([100, 100, 30]);
   expect(client.getQueryState(countsKey)!.isInvalidated).toBe(true);
-  expect(cached().links).toHaveLength(115);
-  expect(cached().links.every((l) => l.title === "Done" && !l.processing)).toBe(true);
+  expect(listed(client)).toHaveLength(115);
+  expect(listed(client).every((l) => l.title === "Done" && !l.processing)).toBe(true);
 });
 
 test("reloading no link asks for nothing", async () => {

@@ -3,6 +3,8 @@ import { QueryClient } from "@tanstack/react-query";
 import { rowPropsEqual, type RowActions, type RowProps } from "../src/components/LinkRow";
 import { keepKnown } from "../src/lib/keepKnown";
 import { emptyLibrary, libraryKey, patchLibrary } from "../src/library";
+import { listKey } from "../src/linkList";
+import { allLinks, listed, seedList } from "./support/list-cache";
 import type { Lens, Library, Link, WireLink } from "../src/types";
 
 // A library row re-renders only when something it shows changed. The comparator below is what React.memo
@@ -60,27 +62,41 @@ describe("rowPropsEqual", () => {
 });
 
 describe("a write that changes one link keeps the identity of the others", () => {
-  test("patchLibrary shares unchanged links with the library it replaces", () => {
+  const holding = (links: Link[]) => {
     const client = new QueryClient();
+    client.setQueryData<Library>(libraryKey, emptyLibrary);
+    seedList(client, links);
+    return client;
+  };
+
+  test("patchLibrary shares unchanged links with the list it replaces", () => {
     const one = (id: string, title: string) => link(id, { title });
-    const before: Library = { ...emptyLibrary, links: [one("a", "A"), one("b", "B"), one("c", "C")] };
-    client.setQueryData(libraryKey, before);
-    const stored = client.getQueryData<Library>(libraryKey)!;
+    const client = holding([one("a", "A"), one("b", "B"), one("c", "C")]);
+    const stored = listed(client);
     patchLibrary(client, { links: [one("b", "B edited") as unknown as WireLink], removed: [] });
-    const after = client.getQueryData<Library>(libraryKey)!;
-    expect(after.links[0]).toBe(stored.links[0]!);
-    expect(after.links[1]).not.toBe(stored.links[1]!);
-    expect(after.links[2]).toBe(stored.links[2]!);
+    const after = listed(client);
+    expect(after[0]).toBe(stored[0]!);
+    expect(after[1]).not.toBe(stored[1]!);
+    expect(after[2]).toBe(stored[2]!);
   });
 
-  test("a patch whose rows equal the cached ones leaves the whole library untouched", () => {
-    const client = new QueryClient();
-    const lib: Library = { ...emptyLibrary, links: [link("a"), link("b")] };
-    client.setQueryData(libraryKey, lib);
-    const stored = client.getQueryData<Library>(libraryKey)!;
+  test("a patch whose rows equal the cached ones leaves the whole list untouched", () => {
+    const rows = [link("a"), link("b")];
+    const client = holding(rows);
+    const stored = client.getQueryData(listKey(allLinks));
     // A fresh parse of the reply: equal contents, new objects.
-    patchLibrary(client, { links: JSON.parse(JSON.stringify(lib.links)), removed: [] });
-    expect(client.getQueryData<Library>(libraryKey)).toBe(stored);
+    patchLibrary(client, { links: JSON.parse(JSON.stringify(rows)), removed: [] });
+    expect(client.getQueryData<unknown>(listKey(allLinks))).toBe(stored);
+  });
+
+  test("a row removed above others keeps theirs (rows are shared by id, not by position)", () => {
+    const rows = [link("a"), link("b"), link("c")];
+    const client = holding(rows);
+    const stored = listed(client);
+    patchLibrary(client, { links: [], removed: ["a"] });
+    expect(listed(client)).toEqual([stored[1]!, stored[2]!]);
+    expect(listed(client)[0]).toBe(stored[1]!);
+    expect(listed(client)[1]).toBe(stored[2]!);
   });
 });
 

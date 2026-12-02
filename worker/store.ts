@@ -114,7 +114,7 @@ function parseResult(r: LensResultRow) {
  * with these ids, and the tag and lens lists when asked for. Every query is scoped to the owner directly or through
  * an owned link/batch; ids are one JSON parameter, because D1 allows at most 100 bound parameters.
  */
-async function read(env: Env, userId: string, shape: RowShape, only?: { links: string[]; batches: string[]; tags: boolean; lenses: boolean }) {
+async function read(env: Env, userId: string, shape: RowShape, only?: { links: string[]; batches: string[]; tags: boolean; lenses: boolean }, withLinks = true) {
   const compact = shape === "compact";
   const empty = { results: [] as never[] };
   const bind = (statement: D1PreparedStatement, ids: string[] | undefined) =>
@@ -123,7 +123,7 @@ async function read(env: Env, userId: string, shape: RowShape, only?: { links: s
   const ownedLinks = `SELECT id FROM links WHERE user_id=?1${linkIds ? " AND id IN (SELECT value FROM json_each(?2))" : ""}`;
   const batchFilter = only ? " AND b.id IN (SELECT value FROM json_each(?2))" : "";
   const usageFilter = only ? " AND batch_id IN (SELECT value FROM json_each(?2))" : "";
-  const noLinks = only && !only.links.length;
+  const noLinks = !withLinks || (only && !only.links.length);
   const noBatches = only && !only.batches.length;
   const [links, tags, joins, evaluations, batches, lensRows, lensResults, usageRows, mediaRows, hiddenRows] =
     await Promise.all([
@@ -263,6 +263,12 @@ async function read(env: Env, userId: string, shape: RowShape, only?: { links: s
 /** The whole library: what `GET /api/library` answers, and what a client that does not ask for a patch gets. */
 export async function library(env: Env, userId: string, shape: RowShape = "full") {
   return { ...(await read(env, userId, shape)), capabilities: capabilities(env) };
+}
+
+/** The library without its links (`GET /api/library?links=0`): the web app reads the links a page at a time. */
+export async function libraryWithoutLinks(env: Env, userId: string) {
+  const { links: _links, ...rest } = await read(env, userId, "compact", undefined, false);
+  return { ...rest, capabilities: capabilities(env) };
 }
 
 /** The compact rows of these links, in the order of `ids`; one that is not the owner's, or no longer exists, is left out. */

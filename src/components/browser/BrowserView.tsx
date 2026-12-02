@@ -54,7 +54,6 @@ const CONTENT_FILTER_ICON: Record<ContentFilter, ReactNode> = {
 };
 export function BrowserView({
   ws,
-  library,
   actions,
   picked,
   setPicked,
@@ -65,7 +64,6 @@ export function BrowserView({
   surfaceRef,
 }: {
   ws: BrowserWorkspace;
-  library: Library;
   actions: Actions;
   picked: string[];
   setPicked: (fn: (ids: string[]) => string[]) => void;
@@ -97,7 +95,7 @@ export function BrowserView({
     });
   }, [tabs, setPicked]);
 
-  const savedOf = useSavedLookup(library);
+  const savedOf = useSavedLookup(ws.tabs);
   const domains = useMemo(() => {
     const map = new Map<string, { name: string; count: number; favicon: string | null }>();
     for (const t of tabs) {

@@ -2,8 +2,8 @@ import { useCallback, useMemo } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, apiRead } from "./api";
-import { batchJobsKey, isLive, libraryKey, POLL_MS, reloadLinks, usePatchLibrary } from "./library";
-import type { Batch, Job, Library, LibraryPatch, Settings, Usage, UsageTotals } from "./types";
+import { batchJobsKey, heldLinks, isLive, POLL_MS, reloadLinks, usePatchLibrary } from "./library";
+import type { Batch, Job, LibraryPatch, Settings, Usage, UsageTotals } from "./types";
 
 export { batchJobsKey };
 
@@ -19,7 +19,7 @@ export const batchJobsOptions = (batchId: string) => ({
     const before = client.getQueryData<Job[]>(batchJobsKey(batchId));
     const wasLive = new Set(before?.filter(isLive).map((j) => j.id));
     const processing = new Set(
-      before ? [] : client.getQueryData<Library>(libraryKey)?.links.filter((l) => l.processing).map((l) => l.id),
+      before ? [] : heldLinks(client).filter((l) => l.processing).map((l) => l.id),
     );
     const settled = [
       ...new Set(jobs.flatMap((j) => (!isLive(j) && j.link_id && (wasLive.has(j.id) || processing.has(j.link_id)) ? [j.link_id] : []))),

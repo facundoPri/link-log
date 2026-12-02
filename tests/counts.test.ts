@@ -5,7 +5,7 @@ import { lensBucket, lensSelectedKeys } from "@linklog/browser-protocol";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
-import type { Counts, Library } from "../src/types";
+import type { Counts, FullLibrary } from "../src/types";
 
 let db: TestD1, env: Env, call: ReturnType<typeof client>;
 let A: { userId: string; cookie: string }, B: { userId: string; cookie: string };
@@ -19,7 +19,7 @@ const write = async (path: string, who: { cookie: string }, body: unknown = {}, 
   (await call(`/api${path}`, { method, body, cookie: who.cookie, headers: { "x-linklog-patch": "1" } })).json() as Promise<any>;
 
 /** What the sidebar counted on the client before this endpoint (libraryCounts, tagCounts, LensHeader). */
-function expected(lib: Library): Counts {
+function expected(lib: FullLibrary): Counts {
   const tags: Counts["tags"] = {};
   for (const l of lib.links) for (const t of l.tags) tags[t.id] = (tags[t.id] ?? 0) + 1;
   const lenses: Counts["lenses"] = {};
@@ -57,7 +57,7 @@ async function seed(who: typeof A, prefix: string, n: number) {
   await mk("Kind", "choice", { options: [{ key: "a", label: "A" }, { key: "b", label: "B" }] });
   await mk("Topics", "multi", { options: [{ key: "x", label: "X" }, { key: "y", label: "Y" }] });
   await mk("Depth", "score", { levels: [{ label: "low" }, { label: "mid" }, { label: "high" }] });
-  const lib = (await get("/library", who)).data as Library;
+  const lib = (await get("/library", who)).data as FullLibrary;
   const batch = db.sqlite.query("SELECT id FROM batches WHERE user_id=? LIMIT 1").get(who.userId) as { id: string };
   const byName = Object.fromEntries(lib.lenses.map((l) => [l.name, l.id]));
   lib.links.forEach((l, i) => {
@@ -82,7 +82,7 @@ beforeEach(async () => {
 
 test("each count equals what the full library gives, in under 5 KB", async () => {
   await seed(A, "a", 60);
-  const lib = (await get("/library", A)).data as Library;
+  const lib = (await get("/library", A)).data as FullLibrary;
   const counts = await get("/counts", A);
   expect(counts.status).toBe(200);
   expect(counts.bytes).toBeLessThan(5000);
@@ -101,8 +101,8 @@ test("an empty library counts zero", async () => {
 test("one owner's counts never include another's links, tags or lens results", async () => {
   await seed(A, "a", 30);
   await seed(B, "b", 12);
-  const libA = (await get("/library", A)).data as Library;
-  const libB = (await get("/library", B)).data as Library;
+  const libA = (await get("/library", A)).data as FullLibrary;
+  const libB = (await get("/library", B)).data as FullLibrary;
   const a = (await get("/counts", A)).data as Counts, b = (await get("/counts", B)).data as Counts;
   expect(a).toEqual(expected(libA));
   expect(b).toEqual(expected(libB));
@@ -115,7 +115,7 @@ test("one owner's counts never include another's links, tags or lens results", a
 test("counts follow a write: dismissing, tagging and deleting move them", async () => {
   await seed(A, "a", 20);
   const before = (await get("/counts", A)).data as Counts;
-  const lib = (await get("/library", A)).data as Library;
+  const lib = (await get("/library", A)).data as FullLibrary;
   const flagged = lib.links.find((l) => l.attention_kind)!;
   await write(`/links/${flagged.id}/dismiss`, A);
   const bare = lib.links.find((l) => !l.tags.length)!;

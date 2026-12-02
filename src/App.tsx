@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link2, ListChecks, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, apiRead, type WriteMethod } from "./api";
-import type { Batch, Lens, LensResult, LensScope, Library, LibraryPatch, Link, Tag, WireLibrary } from "./types";
+import type { Batch, Lens, LensResult, LensScope, Library, LibraryPatch, Link, Tag } from "./types";
 import { jevUnavailable } from "./attention";
-import { filterLinks } from "./linkFilter";
+import { allPicked, listKeyOf, listLinks, listTotal, selectAllOf, useLinkList, useListSearch, type ListKey } from "./linkList";
+import { readRows, storeRows, useRows, useRowsOf } from "./linkRows";
 import { clipboardUrls } from "./url";
 import { lensIcon, Sidebar, type View } from "./components/Sidebar";
 import { SidebarRail } from "./components/SidebarRail";
@@ -30,7 +31,7 @@ import { BrowserInspector } from "./components/browser/BrowserInspector";
 import { BrowserDialogs } from "./components/browser/BrowserDialogs";
 import { useBrowserActions } from "./browser/useBrowserActions";
 import { BATCH_WORDS, cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
-import { actionStates, BULK_ACTIONS, lacksContent, runAction, type BulkRunners } from "./bulkActions";
+import { actionStates, BULK_ACTIONS, lacksContent, pendingStates, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
 import { keepKnown } from "./lib/keepKnown";
@@ -55,7 +56,7 @@ import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, LIST_MIN, storedInspector
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { batchJobsOptions, useRunningJobs } from "./entities";
-import { emptyLibrary, useActiveBatches, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
+import { emptyLibrary, hydrateLinks, useActiveBatches, useCounts, useDomains, useLibrary, usePatchLibrary } from "./library";
 import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -108,7 +109,6 @@ export function App({
   const loaded = !libraryQuery.isPending;
   const loadError = libraryQuery.isLoadingError ? libraryQuery.error.message : "";
   const patchLibrary = usePatchLibrary();
-  const invalidateLibrary = useInvalidateLibrary();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
@@ -155,10 +155,6 @@ export function App({
     };
   }, []);
   const listScroll = useRef<HTMLDivElement>(null);
-  const pendingNewUrls = useMemo(() => {
-    const saved = new Set(library.links.flatMap((link) => [link.original_url, link.url]));
-    return pendingUrls.filter((url) => !saved.has(url));
-  }, [pendingUrls, library.links]);
   const sidebarAside = useRef<HTMLElement>(null);
   const [sidebarState, setSidebarState] = useState<SidebarState>(() => ({
     rail: parseRail(localStorage.getItem("linklog.sidebar")),
@@ -214,7 +210,6 @@ export function App({
     localStorage.setItem("linklog.sidebar.width", serialize(sidebarState.width));
   }, [sidebarState]);
 
-  useActiveBatches();
   const jobsByLink = useRunningJobs(library.batches);
   const queryClient = useQueryClient();
 
@@ -393,7 +388,7 @@ export function App({
         !dialog
       ) {
         e.preventDefault();
-        setPicked(filteredRef.current.map((l) => l.id));
+        void selectAllEvent();
         return;
       }
       if (e.key === "Escape" && !dialog && !e.defaultPrevented) {
@@ -413,6 +408,13 @@ export function App({
         if (next) {
           e.preventDefault();
           setActiveId(next.id);
+        } else if (e.key === "ArrowDown" && i === list.length - 1) {
+          // The last loaded row: the next page is read, and its first row opens.
+          e.preventDefault();
+          void loadNextEvent().then((more) => {
+            const after = more[more.findIndex((l) => l.id === activeId) + 1];
+            if (after) setActiveId((cur) => (cur === activeId ? after.id : cur));
+          });
         }
       }
     };
@@ -422,10 +424,7 @@ export function App({
 
   useEffect(() => {
     setTagIds((current) => keepKnown(current, new Set(library.tags.map((t) => t.id))));
-    const linkIds = new Set(library.links.map((l) => l.id));
-    setPicked((current) => keepKnown(current, linkIds));
-    if (activeId && !linkIds.has(activeId)) setActiveId(null);
-  }, [library, activeId]);
+  }, [library.tags]);
 
   const activeLens =
     typeof view === "object"
@@ -438,42 +437,77 @@ export function App({
     setLensScoreSort(activeLens?.type === "score");
   }, [activeLensId]);
 
-  const filtered = useMemo(
-    () => filterLinks(library.links, { query, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort }),
-    [library.links, query, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort],
+  // The list searches once typing pauses: each search is a request.
+  const searched = useListSearch(query);
+  const listKey = useMemo(
+    () => listKeyOf({ query: searched, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort }),
+    [searched, domainFilter, context, view, tagIds, ascending, activeLens, lensFilter, lensMinLevel, lensScoreSort],
   );
+  const list = useLinkList(listKey, view !== "browser");
+  const filtered = useMemo(() => listLinks(list.data), [list.data]);
+  const total = listTotal(list.data);
+  // The first page of these filters failed (a later page's failure is the list's own closing row).
+  const listError = list.isError && !list.isFetchNextPageError ? list.error.message : "";
+  const hasMore = !!list.hasNextPage;
   filteredRef.current = filtered;
+  const loadMore = useCallback(() => {
+    if (list.hasNextPage && !list.isFetchingNextPage) void list.fetchNextPage();
+  }, [list.hasNextPage, list.isFetchingNextPage, list.fetchNextPage]);
+  // The inspector's ArrowDown on the last loaded row: the next page, and the rows it brings.
+  const loadNextEvent = useEffectEvent(async () => (list.hasNextPage ? listLinks((await list.fetchNextPage()).data) : filtered));
+  useActiveBatches(filtered);
   // A new filter or sort starts at the top of its results.
   useEffect(() => {
     listScroll.current?.scrollTo({ top: 0 });
-  }, [query, domainFilter, context, view, tagIds, ascending, activeLensId, lensFilter, lensMinLevel, lensScoreSort]);
+  }, [searched, domainFilter, context, view, tagIds, ascending, activeLensId, lensFilter, lensMinLevel, lensScoreSort]);
 
-  const domains = useMemo(() => {
-    const map = new Map<string, { count: number; favicon: string | null }>();
-    for (const l of library.links) {
-      const d = map.get(l.domain);
-      if (d) {
-        d.count++;
-        if (!d.favicon && l.favicon) d.favicon = l.favicon;
-      } else {
-        map.set(l.domain, { count: 1, favicon: l.favicon });
-      }
+  const domains = useDomains().data ?? [];
+  const counts = useCounts().data;
+  const rows = useRows();
+  const loadedById = useMemo(() => new Map(filtered.map((l) => [l.id, l])), [filtered]);
+  const hydrate = useCallback((wire: LibraryPatch["links"]) => hydrateLinks(wire, library.tags), [library.tags]);
+  const rowOf = (id: string) => loadedById.get(id) ?? rows.get(id);
+  const pendingNewUrls = useMemo(() => {
+    const saved = new Set(filtered.flatMap((link) => [link.original_url, link.url]));
+    return pendingUrls.filter((url) => !saved.has(url));
+  }, [pendingUrls, filtered]);
+
+  // "Select all": every link the filters match, loaded or not (the server's ids past the loaded pages). While the
+  // previous filters' rows still show, it picks none of them: it waits for this list's ids.
+  const selectAll = async () => {
+    const key = listKey;
+    const { now, rest } = selectAllOf(queryClient, key, { data: list.data, placeholder: list.isPlaceholderData });
+    if (now) setPicked(now);
+    if (!rest) return;
+    try {
+      const ids = await rest;
+      if (latestKey.current === key) setPicked(ids);
+    } catch (e) {
+      toast.error("Couldn't select every link", { description: (e as Error).message });
     }
-    return [...map.entries()]
-      .map(([name, v]) => ({ name, count: v.count, favicon: v.favicon }))
-      .sort((a, b) => b.count - a.count);
-  }, [library.links]);
+  };
+  const selectAllEvent = useEffectEvent(selectAll);
+  // An answer that comes back after the filters changed selects nothing.
+  const latestKey = useRef<ListKey>(listKey);
+  useLayoutEffect(() => {
+    latestKey.current = listKey;
+  });
 
-
-  const activeLink = library.links.find((l) => l.id === activeId) ?? null;
+  // The open link: a loaded row, or (once the filters change) the row kept for it in the row cache.
+  const activeLink = (activeId && rowOf(activeId)) || null;
+  useEffect(() => {
+    const row = activeId ? loadedById.get(activeId) : undefined;
+    if (row) storeRows(queryClient, [row]);
+  }, [queryClient, activeId, loadedById]);
+  useEffect(() => {
+    if (activeId && !activeLink) setActiveId(null);
+  }, [activeId, activeLink]);
+  // Selected links past the loaded rows are read by id; the actions wait for them (pendingStates).
+  const picks = useRowsOf(picked, loadedById, hydrate, (gone) => setPicked((cur) => cur.filter((id) => !gone.includes(id))));
   const visibleOrder = new Map(filtered.map((link, index) => [link.id, index]));
-  const pickedLinks = library.links
-    .filter((link) => pickedSet.has(link.id))
-    .sort(
-      (a, b) =>
-        (visibleOrder.get(a.id) ?? library.links.length) -
-        (visibleOrder.get(b.id) ?? library.links.length),
-    );
+  const pickedLinks = [...picks.links].sort(
+    (a, b) => (visibleOrder.get(a.id) ?? Infinity) - (visibleOrder.get(b.id) ?? Infinity) || 0,
+  );
   const activeBatch = library.batches.find((b) => b.active > 0);
   const isFiltered = !!(
     query ||
@@ -565,7 +599,7 @@ export function App({
 
   const requestExtract = (ids: string[], fromSelection = false) => {
     extractFromSelection.current = fromSelection;
-    const targets = library.links.filter((l) => ids.includes(l.id));
+    const targets = ids.flatMap((id) => rowOf(id) ?? []);
     if (targets.length === 1 && !targets[0]!.content_key) {
       void doExtract(ids);
       return;
@@ -584,9 +618,8 @@ export function App({
         patchLibrary,
         async (chunk) => {
           // Only decides what was deleted; the cache refreshes through its query, so this read can't overwrite a newer write.
-          const lib = await apiRead<WireLibrary>("/library", new AbortController().signal).finally(() => void invalidateLibrary());
-          const listed = new Set(lib.links.map((l) => l.id));
-          return new Set(chunk.filter((id) => listed.has(id)));
+          const { links } = await readRows(chunk, new AbortController().signal);
+          return new Set(links.map((l) => l.id));
         },
       );
     } finally {
@@ -630,14 +663,18 @@ export function App({
     open: (links) => void openLinks.open(links),
     delete: (links) => setConfirmDelete(links.map((l) => l.id)),
   };
-  const bulkStates = actionStates(BULK_ACTIONS, pickedLinks, {
-    tags: library.tags,
-    jevReason,
-    running,
-    openReason: openUnavailable(ws.browser),
-    opening: openLinks.opening,
-    deleting,
-  });
+  const bulkStates = pendingStates(
+    actionStates(BULK_ACTIONS, pickedLinks, {
+      tags: library.tags,
+      jevReason,
+      running,
+      openReason: openUnavailable(ws.browser),
+      opening: openLinks.opening,
+      deleting,
+    }),
+    picks.loading,
+    picks.failed,
+  );
   const linkEntry: LinkEntry = {
     command: { label: "Add links…", description: "Save to your Library, with optional tags", icon: Plus },
     submitLabel: (n) => `Save ${plural(n, "link")} to Library`,
@@ -666,12 +703,14 @@ export function App({
     newLabel: "New lens…",
     onNew: () => setDialog({ lens: "new" }),
   };
-  const allVisibleSelected = filtered.length > 0 && filtered.every((l) => pickedSet.has(l.id));
+  // Every match is selected: this list's own ids (its loaded rows, a lens view's order, or the ids "select all" read,
+  // which writes keep current) are all picked. Picks made under other filters don't count toward it.
+  const allVisibleSelected = !list.isPlaceholderData && allPicked(queryClient, listKey, list.data, pickedSet);
   // The bar, chip or mobile bar covers the list's end while links are selected and while it reports a run.
   const bulkSurfaceShown = view !== "browser" && (picked.length > 0 || results.length > 0);
   const selectFailed = (r: BulkResult) => {
-    const ids = new Set(library.links.map((l) => l.id));
-    setPicked(r.failed.map((f) => f.linkId).filter((id) => ids.has(id)));
+    // A failed link deleted since is dropped once its row is read (useRowsOf).
+    setPicked(r.failed.map((f) => f.linkId));
     setResults((cur) => cur.filter((x) => x.batchId !== r.batchId));
   };
   const dismissResult = (r: BulkResult) => setResults((cur) => cur.filter((x) => x.batchId !== r.batchId));
@@ -794,11 +833,8 @@ export function App({
     },
   });
 
-  const savedTab = useSavedLookup(library);
-  const savedUrlSet = useMemo(
-    () => new Set(library.links.flatMap((l) => [l.original_url, l.url])),
-    [library.links],
-  );
+  // Only the Browser view's inspector reads it: elsewhere it asks for nothing (no lookup once the view is left).
+  const savedTab = useSavedLookup(ws.tabs, view === "browser");
   const activeTab =
     view === "browser" ? ws.tabs.find((t) => t.tabInstanceId === ws.activeTabId) ?? null : null;
   const browserInspector = activeTab && (
@@ -811,7 +847,6 @@ export function App({
       domain={tabDomain(activeTab)}
       lenses={ws.activeLenses}
       records={ws.runner.results[activeTab.tabInstanceId]}
-      savedUrls={savedUrlSet}
       read={async (fresh) => {
         const { captures } = await ws.browser.request(
           "capture",
@@ -877,7 +912,6 @@ export function App({
         );
       }}
       onSaveRelated={(url) => save(url)}
-      savedUrls={savedUrlSet}
       focusTags={focusTags}
     />
   );
@@ -995,7 +1029,6 @@ export function App({
         {view === "browser" ? (
           <BrowserView
             ws={ws}
-            library={library}
             actions={browserActions}
             surfaceRef={surface}
             picked={browserPicked}
@@ -1012,7 +1045,7 @@ export function App({
         <Toolbar
           view={view}
           lens={activeLens}
-          count={filtered.length}
+          count={total}
           query={query}
           tagIds={tagIds}
           tags={library.tags}
@@ -1022,12 +1055,9 @@ export function App({
           ascending={ascending}
           searchRef={search}
           allPicked={allVisibleSelected}
+          toggleAllDisabled={list.isPlaceholderData}
           somePicked={filtered.some((l) => pickedSet.has(l.id))}
-          onToggleAll={() =>
-            allVisibleSelected
-              ? pickMany(filtered.map((l) => l.id), false)
-              : pickMany(filtered.map((l) => l.id), true)
-          }
+          onToggleAll={() => (allVisibleSelected ? setPicked([]) : void selectAll())}
           onQuery={setQuery}
           onToggleDomain={toggleDomainFilter}
           onClearDomains={() => {
@@ -1066,22 +1096,26 @@ export function App({
         )}
         <div ref={listScroll} className={`min-h-0 flex-1 overflow-y-auto ${bulkSurfaceShown ? "pb-24 max-[700px]:pb-32" : ""}`}>
           <PendingLinks urls={pendingNewUrls} />
-          {loadError ? (
+          {loadError || listError ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
               <p className="text-sm font-medium">Couldn't load your library</p>
-              <p className="text-xs text-muted-foreground">{loadError}</p>
+              <p className="text-xs text-muted-foreground">{loadError || listError}</p>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => void libraryQuery.refetch()}
+                onClick={() => void Promise.all([libraryQuery.refetch(), list.refetch()])}
               >
                 Retry
               </Button>
             </div>
-          ) : pendingNewUrls.length && !library.links.length ? null : (
+          ) : pendingNewUrls.length && !filtered.length ? null : (
             <LinkList
               links={filtered}
-              loaded={loaded}
+              total={total}
+              hasMore={hasMore}
+              moreError={list.isFetchNextPageError}
+              onLoadMore={loadMore}
+              loaded={loaded && !list.isPending}
               filtered={isFiltered}
               jobsByLink={jobsByLink}
               lens={activeLens}
@@ -1155,7 +1189,7 @@ export function App({
           narrow={narrow}
           mobile={mobile}
           selected={picked.length}
-          visibleCount={filtered.length}
+          visibleCount={total}
           allVisibleSelected={allVisibleSelected}
           states={bulkStates}
           ref={surface}
@@ -1163,19 +1197,19 @@ export function App({
           commands={[
             {
               id: "select-all",
-              label: `Select all ${filtered.length} visible`,
+              label: `Select all ${total} visible`,
               description: "Then pick an action here",
               icon: ListChecks,
               shortcut: "⌘A",
               keepOpen: true,
-              disabled: filtered.length ? null : "No links to select",
-              onSelect: () => setPicked(filtered.map((l) => l.id)),
+              disabled: total ? null : "No links to select",
+              onSelect: () => void selectAll(),
             },
           ]}
           picker={(id) => (id === "lens" ? lensPicker : null)}
           results={results}
           onRun={runAction(BULK_ACTIONS, bulkStates, bulkRunners)}
-          onSelectAll={() => setPicked(filtered.map((l) => l.id))}
+          onSelectAll={() => void selectAll()}
           onClear={() => setPicked([])}
           onSelectFailed={selectFailed}
           onDismissResult={dismissResult}
@@ -1261,9 +1295,7 @@ export function App({
             <AlertDialogTitle>Delete “{deleteTag?.name}”?</AlertDialogTitle>
             <AlertDialogDescription>
               It will be removed from{" "}
-              {deleteTag
-                ? library.links.filter((l) => l.tags.some((t) => t.id === deleteTag.id)).length
-                : 0}{" "}
+              {deleteTag ? (counts?.tags[deleteTag.id] ?? 0) : 0}{" "}
               links. Scores are kept.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1292,15 +1324,7 @@ export function App({
             <AlertDialogTitle>Delete “{deleteLens?.name}”?</AlertDialogTitle>
             <AlertDialogDescription>
               Its{" "}
-              {deleteLens
-                ? library.links.reduce(
-                    (n, l) =>
-                      n +
-                      l.lens_results.filter((r) => r.lens_id === deleteLens.id)
-                        .length,
-                    0,
-                  )
-                : 0}{" "}
+              {deleteLens ? (counts?.lenses[deleteLens.id]?.total ?? 0) : 0}{" "}
               results are removed too.
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1385,10 +1409,7 @@ export function App({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {(() => {
-                const withContent = (confirmExtract ?? []).filter(
-                  (id) =>
-                    library.links.find((l) => l.id === id)?.content_key,
-                ).length;
+                const withContent = (confirmExtract ?? []).filter((id) => rowOf(id)?.content_key).length;
                 return withContent
                   ? `${withContent} of ${confirmExtract?.length} already have context — extracting again replaces it and uses browser time.`
                   : "This fetches each page in a headless browser.";

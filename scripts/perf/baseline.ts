@@ -7,6 +7,9 @@
 //   bun scripts/perf/baseline.ts --profile mobile --runs 3
 //   bun scripts/perf/baseline.ts --profile mobile --traces           # also one traced run per flow
 //   --flows load,scroll,search,filters,sidebar,inspector,refetch,mutation   (default: all)
+//   --returning-user   the browser has the signed-in hint a returning user's has (`linklog.signed-in` in localStorage),
+//                      so the page reads its first page and library alongside the session check (FAC-599). Without it,
+//                      each context carries only the session cookie, as a browser that never showed the library.
 //
 // Profiles (CDP): desktop = no CPU throttle, 10 Mbps / 40 ms RTT (Lighthouse's desktop preset), 1440x900;
 //                 mobile  = 4x CPU throttle, 1.6 Mbps down / 750 Kbps up / 150 ms RTT (Lighthouse slow 4G), 390x844 @3x touch.
@@ -29,6 +32,7 @@ const PROFILE = (arg("--profile", "desktop") as "desktop" | "mobile");
 const RUNS = Number(arg("--runs", "3"));
 const FLOWS = (arg("--flows") ?? "load,scroll,search,filters,sidebar,inspector,refetch,mutation").split(",");
 const TRACES = flag("--traces");
+const RETURNING_USER = flag("--returning-user");
 const runDir = resolve(ROOT, arg("--run") ?? readFileSync(join(ROOT, ".cache/verify-linklog/current"), "utf8").trim());
 const session = JSON.parse(readFileSync(join(runDir, "session.json"), "utf8")) as { ui: string; accounts: { email: string; cookie: string }[] };
 const manifest = JSON.parse(readFileSync(join(runDir, "seed-manifest.json"), "utf8")) as { contentLinkIds: string[]; links: number; topTag: string };
@@ -85,6 +89,13 @@ const INIT = `(() => {
 
 type Metrics = Record<string, number>;
 
+/**
+ * The "library part" of the traffic: what the list, its counts and its filters read (FAC-597's ≤ 60 KB bar). Before FAC-599
+ * that was the whole library in one response; with a paged list it is the library without links, the list's pages,
+ * the ids behind select all, rows read by id, lens verdicts, counts and domains. A dismiss is counted for the mutation flow.
+ */
+const LIBRARY_PART = /\/api\/(library(\?|$)|links(\?|$|\/ids|\/lookup)|links\/[^/]+\/dismiss|lenses\/[^/]+\/verdicts|counts|domains)/;
+
 async function expectedCounts() {
   const library = (await (await fetch(`${session.ui}/api/library`, { headers: { Cookie: session.accounts[0]!.cookie } })).json()) as { links: { tags: unknown[]; attention_kind: string | null }[] };
   return { all: library.links.length, untagged: library.links.filter((l) => !l.tags.length).length, attention: library.links.filter((l) => l.attention_kind !== null).length };
@@ -121,6 +132,7 @@ class Run {
     });
     await this.context.addCookies(COOKIES.map((c) => ({ ...c, url: this.env.origin })));
     await this.context.addInitScript(INIT);
+    if (RETURNING_USER) await this.context.addInitScript(`try { localStorage.setItem("linklog.signed-in", "1"); } catch {}`);
     this.page = await this.context.newPage();
     this.cdp = await this.context.newCDPSession(this.page);
     // Playwright turns the HTTP cache off while it intercepts requests; the warm load needs it on.
@@ -140,7 +152,7 @@ class Run {
     this.cdp.on("Network.requestWillBeSent", (e) => {
       if (e.request.url.includes("img.perf.example")) return;
       this.net.requests++;
-      if (/\/api\/(library(\?|$)|links\/[^/]+\/dismiss)/.test(e.request.url)) { this.libIds.add(e.requestId); this.libStart.set(e.requestId, e.timestamp); }
+      if (LIBRARY_PART.test(e.request.url)) { this.libIds.add(e.requestId); this.libStart.set(e.requestId, e.timestamp); }
     });
     if (flag("--debug-net")) this.cdp.on("Network.responseReceived", (e) => { if (!e.response.url.includes("img.perf")) console.log(`  [net ${this.flow}] ${e.response.status} cache=${e.response.fromDiskCache || false} ${e.response.url.replace(this.env.origin, "")}`); });
     this.cdp.on("Network.dataReceived", (e) => {
@@ -258,18 +270,32 @@ class Run {
     this.flow = "scroll";
     await this.page.evaluate(() => (document.querySelector("[role=list]")!.parentElement as HTMLElement).scrollTo(0, 0));
     await Bun.sleep(400);
-    const box = await this.page.evaluate(() => { const el = document.querySelector("[role=list]")!.parentElement as HTMLElement; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, total: el.scrollHeight - el.clientHeight, h: el.clientHeight }; });
+    const box = await this.page.evaluate(() => { const el = document.querySelector("[role=list]")!.parentElement as HTMLElement; const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    // The end is drawn when the row whose position is the list's size is on the page (a full list: its last row).
+    const atEnd = `(() => { const el = document.querySelector("[role=list]").parentElement; if (el.scrollHeight - el.scrollTop - el.clientHeight > 2) return false; const i = document.querySelector('main [role=listitem][aria-setsize]'); return !i || !!document.querySelector('main [role=listitem][aria-posinset="' + i.getAttribute('aria-setsize') + '"]'); })()`;
+    const left = () => this.page.evaluate(() => { const el = document.querySelector("[role=list]")!.parentElement as HTMLElement; return el.scrollHeight - el.scrollTop - el.clientHeight; });
     const from = await this.now();
     await this.page.evaluate(() => (window as any).__p.startFrames());
     // A brisk flick, like a trackpad or a thumb (px/s); the gesture runs through the compositor like real input.
-    await this.cdp.send("Input.synthesizeScrollGesture", { x: box.x, y: box.y, yDistance: -box.total, speed: PROFILES.mobile ? 4500 : 5000, gestureSourceType: PROFILES.mobile ? "touch" : "mouse", preventFling: true });
+    // A paged list grows as it scrolls: flick again over what is left until the last row is drawn.
+    let scrolled = 0, gestures = 0;
+    const deadline = Date.now() + 120_000;
+    while (!(await this.page.evaluate(atEnd)) && Date.now() < deadline) {
+      const distance = await left();
+      if (distance < 2) { await Bun.sleep(16); continue; }
+      gestures++;
+      scrolled += distance;
+      await this.cdp.send("Input.synthesizeScrollGesture", { x: box.x, y: box.y, yDistance: -distance, speed: PROFILES.mobile ? 4500 : 5000, gestureSourceType: PROFILES.mobile ? "touch" : "mouse", preventFling: true });
+    }
+    const end = await this.now();
     const frames = (await this.page.evaluate(() => (window as any).__p.stopFrames())) as number[];
+    if (!(await this.page.evaluate(atEnd))) throw new Error("scroll: the last row was not drawn after 120 s");
     const b = await this.blocking(from);
     const jank = frames.filter((f) => f > 33.4).length;
     const settled = frames.length ? frames : [0];
     const total = frames.reduce((a, f) => a + f, 0) || 1;
     return {
-      scrolled_px: box.total, duration_s: total / 1000, fps_avg: (frames.length / total) * 1000, frame_p95_ms: pct(settled, 0.95), frame_max_ms: Math.max(...settled),
+      scrolled_px: scrolled, gestures, to_end_ms: end - from, duration_s: total / 1000, fps_avg: (frames.length / total) * 1000, frame_p95_ms: pct(settled, 0.95), frame_max_ms: Math.max(...settled),
       dropped_frames: frames.reduce((a, f) => a + Math.max(0, Math.round(f / 16.7) - 1), 0), frames_over_33ms: jank, long_tasks: b.count, tbt_ms: b.tbt, longest_task_ms: b.longest,
     } as Metrics;
   }
@@ -576,7 +602,7 @@ async function main() {
     proxy.stop();
   }
   const summary = Object.fromEntries(Object.entries(results).map(([flow, runs]) => [flow, Object.fromEntries(Object.keys(runs[0]!).map((k) => [k, r1(median(runs.map((m) => m[k] ?? 0)))]))]));
-  writeFileSync(join(outDir, `${PROFILE}.json`), JSON.stringify({ profile: PROFILE, settings: PROFILES, runs: RUNS, expected: counts, runsData: results, median: summary, console: [...consoleLog.values()], failedRequests: [...failedRequests.keys()] }, null, 2));
+  writeFileSync(join(outDir, `${PROFILE}.json`), JSON.stringify({ profile: PROFILE, settings: PROFILES, returningUser: RETURNING_USER, runs: RUNS, expected: counts, runsData: results, median: summary, console: [...consoleLog.values()], failedRequests: [...failedRequests.keys()] }, null, 2));
   console.log(JSON.stringify(summary, null, 1));
   console.log(`console entries: ${consoleLog.size}; failed requests: ${failedRequests.size}\nwrote ${join(outDir, `${PROFILE}.json`)}`);
 }

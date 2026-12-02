@@ -5,7 +5,7 @@ Linklog saves the links a user collects, extracts what each one says, and organi
 ## Library
 
 **Library**:
-Everything one user has saved: links, tags, lenses and results, and the 30 newest batches. It lists only those 30 batches, so a client waiting for a batch must settle without it once the batch is no longer listed.
+Everything one user has saved: links, tags, lenses and results, and batches. The page reads it in two parts: the library read holds the tags, the lenses and the 30 newest batches, and the links come a page at a time for each filter (a lens view reads its ids and verdicts, then the rows by id). It lists only those 30 batches, so a client waiting for a batch must settle without it once the batch is no longer listed.
 _Avoid_: Collection, workspace
 
 **Link**:

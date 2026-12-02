@@ -9,6 +9,7 @@ import { LinkRow, type RowActions } from "../src/components/LinkRow";
 import { DetailsError, DetailsSkeleton, Inspector } from "../src/components/Inspector";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import type { Lens, Library, Link, LinkDetails, Tag, WireLibrary, WireLink } from "../src/types";
+import { listed, seedList } from "./support/list-cache";
 
 const tag = (id: string, name = id, version = 1): Tag => ({ id, name, description: `about ${name}`, threshold: 0.8, version });
 const wireLink = (id: string, over: Partial<WireLink> = {}): WireLink =>
@@ -39,32 +40,42 @@ describe("a row's tags", () => {
 });
 
 describe("merging a patch of compact rows", () => {
-  const library = (links: Link[], tags: Tag[]): Library => ({ ...emptyLibrary, links, tags });
+  /** A client holding this library, its rows the loaded list of All links. */
+  const holding = (wire: WireLibrary) => {
+    const client = new QueryClient();
+    const { links, ...library } = hydrateLibrary(wire);
+    client.setQueryData<Library>(libraryKey, library);
+    seedList(client, links);
+    return client;
+  };
 
   test("its rows are hydrated against the tag list, the patch's own when it carries one", () => {
-    const before = library([], [tag("t1")]);
-    const next = mergePatch(before, { links: [wireLink("a", { tags: [["t1", "manual", null], ["t2", "auto", 0.5]] })], removed: [], tags: [tag("t1"), tag("t2", "new")] });
-    expect(next.links[0]!.tags.map((t) => [t.name, t.probability])).toEqual([["t1", null], ["new", 0.5]]);
+    const client = holding(wireLibrary({ tags: [tag("t1")] }));
+    patchLibrary(client, { links: [wireLink("a", { tags: [["t1", "manual", null], ["t2", "auto", 0.5]] })], removed: [], tags: [tag("t1"), tag("t2", "new")] });
+    expect(listed(client)[0]!.tags.map((t) => [t.name, t.probability])).toEqual([["t1", null], ["new", 0.5]]);
   });
 
   test("a rename keeps each link's origin and confidence", () => {
-    const hydrated = hydrateLibrary(wireLibrary({ tags: [tag("t1", "old")], links: [wireLink("a", { tags: [["t1", "auto", 0.9]] })] }));
-    const next = mergePatch(hydrated, { links: [], removed: [], tags: [tag("t1", "renamed", 2)] });
-    expect(next.links[0]!.tags[0]).toMatchObject({ name: "renamed", version: 2, origin: "auto", probability: 0.9 });
+    const client = holding(wireLibrary({ tags: [tag("t1", "old")], links: [wireLink("a", { tags: [["t1", "auto", 0.9]] })] }));
+    patchLibrary(client, { links: [], removed: [], tags: [tag("t1", "renamed", 2)] });
+    expect(listed(client)[0]!.tags[0]).toMatchObject({ name: "renamed", version: 2, origin: "auto", probability: 0.9 });
   });
 
   test("rows the patch does not name keep their identity", () => {
-    const hydrated = hydrateLibrary(wireLibrary({ tags: [tag("t1")], links: [wireLink("a", { tags: [["t1", "manual", null]] }), wireLink("b")] }));
-    const next = mergePatch(hydrated, { links: [wireLink("b", { title: "Changed" })], removed: [] });
-    expect(next.links.find((l) => l.id === "a")).toBe(hydrated.links.find((l) => l.id === "a")!);
-    expect(next.links.find((l) => l.id === "b")!.title).toBe("Changed");
+    const client = holding(wireLibrary({ tags: [tag("t1")], links: [wireLink("a", { tags: [["t1", "manual", null]] }), wireLink("b")] }));
+    const a = listed(client)[0]!;
+    patchLibrary(client, { links: [wireLink("b", { title: "Changed" })], removed: [] });
+    expect(listed(client).find((l) => l.id === "a")).toBe(a);
+    expect(listed(client).find((l) => l.id === "b")!.title).toBe("Changed");
   });
 });
 
 describe("the link panel's details in the cache", () => {
   const seeded = () => {
     const client = new QueryClient();
-    client.setQueryData(libraryKey, hydrateLibrary(wireLibrary({ tags: [tag("t1")], links: [wireLink("a"), wireLink("b"), wireLink("c")] })));
+    const { links, ...library } = hydrateLibrary(wireLibrary({ tags: [tag("t1")], links: [wireLink("a"), wireLink("b"), wireLink("c")] }));
+    client.setQueryData<Library>(libraryKey, library);
+    seedList(client, links);
     client.setQueryData(countsKey, { all: 3 });
     for (const id of ["a", "b", "c"]) client.setQueryData(linkDetailsKey(id), details());
     return client;
@@ -87,13 +98,13 @@ describe("the link panel's details in the cache", () => {
   test("a patch that carries a tag the cache does not list reads the library again", () => {
     const client = seeded();
     patchLibrary(client, { links: [wireLink("a", { tags: [["created-elsewhere", "manual", null]] })], removed: [] });
-    expect(client.getQueryState(libraryKey)!.isInvalidated).toBe(true);
+    expect(client.getQueryState(libraryKey)!.fetchStatus).toBe("fetching");
   });
 
   test("a patch of known tags does not", () => {
     const client = seeded();
     patchLibrary(client, { links: [wireLink("a", { tags: [["t1", "manual", null]] })], removed: [] });
-    expect(client.getQueryState(libraryKey)!.isInvalidated).toBe(false);
+    expect(client.getQueryState(libraryKey)!.fetchStatus).toBe("idle");
   });
 });
 
@@ -154,7 +165,7 @@ describe("the link panel", () => {
     renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <TooltipProvider>
-          <Inspector link={library.links[0]!} tags={library.tags} lenses={[lens]} onClose={noop} onChange={noop} onDeleted={noop} onRunLens={noop} onOpenLens={noop} onToggleTag={noop} onAutoTag={noop} onExtract={noop} onSelectTrack={noop} onRetry={noop} onRetryContent={noop} onSaveRelated={async () => {}} savedUrls={new Set()} />
+          <Inspector link={library.links[0]!} tags={library.tags} lenses={[lens]} onClose={noop} onChange={noop} onDeleted={noop} onRunLens={noop} onOpenLens={noop} onToggleTag={noop} onAutoTag={noop} onExtract={noop} onSelectTrack={noop} onRetry={noop} onRetryContent={noop} onSaveRelated={async () => {}} />
         </TooltipProvider>
       </QueryClientProvider>,
     );
@@ -201,7 +212,7 @@ describe("the details loading and error states", () => {
     const html = renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
-          <Inspector link={hydrateLibrary(wireLibrary({ links: [wireLink("a", { content_state: "ready" })] })).links[0]!} tags={[]} lenses={[]} onClose={() => {}} onChange={() => {}} onDeleted={() => {}} onRunLens={() => {}} onOpenLens={() => {}} onToggleTag={() => {}} onAutoTag={() => {}} onExtract={() => {}} onSelectTrack={() => {}} onRetry={() => {}} onRetryContent={() => {}} onSaveRelated={async () => {}} savedUrls={new Set()} />
+          <Inspector link={hydrateLibrary(wireLibrary({ links: [wireLink("a", { content_state: "ready" })] })).links[0]!} tags={[]} lenses={[]} onClose={() => {}} onChange={() => {}} onDeleted={() => {}} onRunLens={() => {}} onOpenLens={() => {}} onToggleTag={() => {}} onAutoTag={() => {}} onExtract={() => {}} onSelectTrack={() => {}} onRetry={() => {}} onRetryContent={() => {}} onSaveRelated={async () => {}} />
         </TooltipProvider>
       </QueryClientProvider>,
     );

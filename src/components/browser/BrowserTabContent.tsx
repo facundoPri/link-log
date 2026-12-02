@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useSavedUrls } from "../../browser/saved";
 
 export type Read =
   | { status: "idle" }
@@ -262,15 +263,14 @@ export function TranscriptBlock({ loading, text }: { loading: boolean; text: str
 export function LinksPanel({
   related,
   read,
-  savedUrls,
   onSave,
 }: {
   related: { url: string; label: string }[];
   read: boolean;
-  savedUrls: Set<string>;
   onSave: (url: string) => Promise<unknown>;
 }) {
   const [savingUrl, setSavingUrl] = useState<string | null>(null);
+  const savedUrls = useSavedUrls(related.map((item) => item.url));
   if (!related.length)
     return (
       <div className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">

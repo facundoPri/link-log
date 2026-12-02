@@ -745,6 +745,8 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     for (let i = 1; i <= 24; i++) await api.ensure("/tags", { name: `qa-fade-${String(i).padStart(2, "0")}` });
     await page.setViewportSize({ width: 900, height: 560 });
     await page.reload();
+    // The sidebar is drawn before the library answers; measure the middle once its 24 tags are in it.
+    await page.locator("aside").first().getByRole("button", { name: /qa-fade-24/ }).first().waitFor({ state: "attached", timeout: 30_000 });
     const mid = () => page.locator("aside").first().locator("[data-scroll-fade]");
     // The 16px fade is a mask on the scroller: the colour stop is 16px in from the edge while there is more to scroll that way.
     const fade = () =>
