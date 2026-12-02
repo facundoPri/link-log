@@ -7,6 +7,9 @@
 //   bun scripts/perf/baseline.ts --profile mobile --runs 3
 //   bun scripts/perf/baseline.ts --profile mobile --traces           # also one traced run per flow
 //   --flows load,scroll,search,filters,sidebar,inspector,refetch,mutation   (default: all)
+//   --returning-user   the browser has the signed-in hint a returning user's has (`linklog.signed-in` in localStorage),
+//                      so the page reads its first page and library alongside the session check (FAC-599). Without it,
+//                      each context carries only the session cookie, as a browser that never showed the library.
 //
 // Profiles (CDP): desktop = no CPU throttle, 10 Mbps / 40 ms RTT (Lighthouse's desktop preset), 1440x900;
 //                 mobile  = 4x CPU throttle, 1.6 Mbps down / 750 Kbps up / 150 ms RTT (Lighthouse slow 4G), 390x844 @3x touch.
@@ -29,6 +32,7 @@ const PROFILE = (arg("--profile", "desktop") as "desktop" | "mobile");
 const RUNS = Number(arg("--runs", "3"));
 const FLOWS = (arg("--flows") ?? "load,scroll,search,filters,sidebar,inspector,refetch,mutation").split(",");
 const TRACES = flag("--traces");
+const RETURNING_USER = flag("--returning-user");
 const runDir = resolve(ROOT, arg("--run") ?? readFileSync(join(ROOT, ".cache/verify-linklog/current"), "utf8").trim());
 const session = JSON.parse(readFileSync(join(runDir, "session.json"), "utf8")) as { ui: string; accounts: { email: string; cookie: string }[] };
 const manifest = JSON.parse(readFileSync(join(runDir, "seed-manifest.json"), "utf8")) as { contentLinkIds: string[]; links: number; topTag: string };
@@ -128,9 +132,7 @@ class Run {
     });
     await this.context.addCookies(COOKIES.map((c) => ({ ...c, url: this.env.origin })));
     await this.context.addInitScript(INIT);
-    // A returning user signed in in this browser, so the page has its signed-in hint (FAC-599: the first reads then start
-    // alongside the session check). The cookie alone stands for a browser that never showed the library.
-    await this.context.addInitScript(`try { localStorage.setItem("linklog.signed-in", "1"); } catch {}`);
+    if (RETURNING_USER) await this.context.addInitScript(`try { localStorage.setItem("linklog.signed-in", "1"); } catch {}`);
     this.page = await this.context.newPage();
     this.cdp = await this.context.newCDPSession(this.page);
     // Playwright turns the HTTP cache off while it intercepts requests; the warm load needs it on.
@@ -600,7 +602,7 @@ async function main() {
     proxy.stop();
   }
   const summary = Object.fromEntries(Object.entries(results).map(([flow, runs]) => [flow, Object.fromEntries(Object.keys(runs[0]!).map((k) => [k, r1(median(runs.map((m) => m[k] ?? 0)))]))]));
-  writeFileSync(join(outDir, `${PROFILE}.json`), JSON.stringify({ profile: PROFILE, settings: PROFILES, runs: RUNS, expected: counts, runsData: results, median: summary, console: [...consoleLog.values()], failedRequests: [...failedRequests.keys()] }, null, 2));
+  writeFileSync(join(outDir, `${PROFILE}.json`), JSON.stringify({ profile: PROFILE, settings: PROFILES, returningUser: RETURNING_USER, runs: RUNS, expected: counts, runsData: results, median: summary, console: [...consoleLog.values()], failedRequests: [...failedRequests.keys()] }, null, 2));
   console.log(JSON.stringify(summary, null, 1));
   console.log(`console entries: ${consoleLog.size}; failed requests: ${failedRequests.size}\nwrote ${join(outDir, `${PROFILE}.json`)}`);
 }
