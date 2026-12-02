@@ -1,8 +1,8 @@
 // sidebar-resize: the navigation sidebar's right edge drags between 168 and 216px, collapses to a 48px icon rail when the
 // drag goes below 120px (red edge while held), and expands back to the last width from the toolbar toggle, ⌘\, Enter on
 // the handle, → or a drag to the right. Every rail icon keeps its target and shows its name and count in a tooltip. The
-// handle is a 1px line (3px ring colour on hover or drag) with a 9px grab area, width changes animate 200ms except
-// while dragging or under reduced motion, truncated labels get a tooltip and labels that fit don't. Phone width is
+// handle is a 1px line (3px ring colour on hover or drag) with a 9px grab area, width changes in one frame and the sidebar's content
+// fades in over 150ms (labels slide in from the rail side on expand; FAC-604), truncated labels get a tooltip and labels that fit don't. Phone width is
 // unchanged: no handle, the Sheet shows the full sidebar. In Browser mode the rail lists the window's groups as colour dots
 // (click filters, tooltip = name + tab count) and the browser lenses as aria-pressed toggles (FAC-561 S1 + S2 + S3, FAC-577).
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
@@ -166,7 +166,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     await check("While dragging the width follows the pointer to 190px", async () => Math.abs((await width()) - 190) <= 1);
     await check("While dragging the line is 3px in the ring colour and the width does not animate", async () => {
       const l = await line();
-      return l.width === 3 && l.color === l.ring && (await aside.evaluate((el) => getComputedStyle(el).transitionProperty)) === "none";
+      return l.width === 3 && l.color === l.ring && (await aside.evaluate((el) => getComputedStyle(el).transitionDuration)) === "0s";
     });
     await page.mouse.up();
   }
@@ -291,24 +291,24 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await shot("08-rail-account-menu");
   await page.keyboard.press("Escape");
 
-  await step("Expand with the toolbar toggle: it animates 200ms and returns to the last width");
+  await step("Expand with the toolbar toggle: the width changes in one frame, the content fades in over 150ms");
   {
     const samples = sampleWidths(page, 700);
     await toggle.click();
     const widths = await samples;
     await note("toggle-expand-widths", widths);
-    await check("The width passed through values between 48 and 168", async () => widths.some((w) => w > 48 && w < 168));
+    await check("The width never passes through values between 48 and 168", async () => widths.every((w) => w === 48 || w === 168));
     await check("It ends at 168px", async () => widths.at(-1) === 168);
   }
-  await check("Computed transition is 200ms with --ease-out-strong", async () =>
+  await check("The sidebar has no width transition, and its content fades in 150ms with --ease-out-strong", async () =>
     aside.evaluate((el) => {
-      const cs = getComputedStyle(el);
       const probe = document.createElement("i");
       probe.style.transitionTimingFunction = "var(--ease-out-strong)";
       document.body.append(probe);
       const strong = getComputedStyle(probe).transitionTimingFunction;
       probe.remove();
-      return cs.transitionProperty === "width" && cs.transitionDuration === "0.2s" && cs.transitionTimingFunction === strong;
+      const content = getComputedStyle(el.firstElementChild!);
+      return getComputedStyle(el).transitionDuration === "0s" && content.animationName === "enter" && content.animationDuration === "0.15s" && content.animationTimingFunction === strong;
     }));
   await check("The sidebar shows its labels again", () => aside.getByText("All links", { exact: true }).isVisible());
   await check("The mode is open", async () => (await storedMode()) === "open");
@@ -396,7 +396,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     const samples = sampleWidths(page, 700);
     await page.keyboard.press("ArrowLeft");
     const widths = await samples;
-    await check("A keyboard step animates", async () => widths.some((w) => w > 208 && w < 216) || widths.includes(208));
+    await check("A keyboard step changes the width in one frame", async () => widths.at(-1) === 208 && widths.every((w) => w === 216 || w === 208));
   }
   await page.locator("body").click({ position: { x: 700, y: 5 } });
   await check("Tab reaches the handle from the page", async () => {
@@ -414,7 +414,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await handle.dblclick();
   await check("Double-click on the rail expands to 216px", async () => (await width()) === 216);
 
-  await step("Link panel (FAC-578): it animates in, follows its own edge with no transition, and stays put while the sidebar is dragged");
+  await step("Link panel (FAC-578, FAC-604): it animates in 150ms, follows its own edge with no transition, and stays put while the sidebar is dragged");
   await page.getByText("gone.qa.example").first().click();
   const panelHandle = page.getByRole("separator", { name: "Resize inspector" });
   const panel = panelHandle.locator("..");
@@ -424,11 +424,11 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
       return { left: Math.round(el.getBoundingClientRect().left), width: Math.round(el.getBoundingClientRect().width), transition: cs.transitionProperty, transitionMs: cs.transitionDuration, animation: cs.animationName, animationMs: cs.animationDuration };
     });
   await check("The panel is open", () => panelHandle.isVisible());
-  await check("Opening it animates in 200ms", async () => {
+  await check("Opening it animates in 150ms", async () => {
     const p = await panel.evaluate((el) => ({ name: getComputedStyle(el).animationName, ms: getComputedStyle(el).animationDuration }));
-    return p.name !== "none" && p.ms === "0.2s";
+    return p.name !== "none" && p.ms === "0.15s";
   });
-  await check("At rest its width keeps a 200ms transition", async () => (await panelState()).transitionMs === "0.2s" && (await panelState()).transition !== "none");
+  await check("At rest its width keeps a 150ms transition", async () => (await panelState()).transitionMs === "0.15s" && (await panelState()).transition !== "none");
   await check("The opening animation has finished", () => panel.evaluate((el) => el.getAnimations().every((a) => a.playState === "finished")));
   {
     const box = (await panelHandle.boundingBox())!;
@@ -447,7 +447,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     await check("Its edge is within 1px of the pointer, frame after frame", async () => lag.every((d) => d <= 1));
     await page.mouse.up();
   }
-  await check("Released, the transition is back to 200ms", async () => (await panelState()).transitionMs === "0.2s" && (await panelState()).transition !== "none");
+  await check("Released, the transition is back to 150ms", async () => (await panelState()).transitionMs === "0.15s" && (await panelState()).transition !== "none");
   {
     const before = await panelState();
     const frames = page.evaluate(
