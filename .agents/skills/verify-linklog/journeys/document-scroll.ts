@@ -113,7 +113,8 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     await page.setViewportSize({ width, height: 700 });
     await page.reload();
     await settle(page);
-    await check(`${width}px: the list is there`, async () => (await rows.count()) > 100);
+    // The list draws only the rows near the viewport (FAC-599): its size says how many links it holds.
+    await check(`${width}px: the list is there, with every seeded link`, async () => (await rows.count()) > 0 && Number(await page.locator("main [role=listitem]").first().getAttribute("aria-setsize")) >= 231);
     const drawer = width < 1100;
 
     // 2. The opening animation, sampled on every frame, natural and with the app root pushed sideways.

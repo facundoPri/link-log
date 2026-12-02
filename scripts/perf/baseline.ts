@@ -79,6 +79,8 @@ const INIT = `(() => {
   });
   p.startFrames = () => { p.frames = []; p.sampling = true; let last = performance.now(); const tick = (t) => { if (!p.sampling) return; p.frames.push(t - last); last = t; requestAnimationFrame(tick); }; requestAnimationFrame(tick); };
   p.stopFrames = () => { p.sampling = false; return p.frames; };
+  // Rows in the list: a virtual list says it in aria-setsize (FAC-599); a full list has every row in the DOM.
+  p.rows = () => { const i = document.querySelector('main [role=listitem][aria-setsize]'); return i ? Number(i.getAttribute('aria-setsize')) : document.querySelectorAll('[data-pick-id]').length; };
 })()`;
 
 type Metrics = Record<string, number>;
@@ -221,7 +223,7 @@ class Run {
     const countsOk = `(() => { const n = document.querySelector('nav[aria-label=Library]')?.textContent ?? ''; return n.includes('All links${wantCounts.all}Untagged${wantCounts.untagged}Needs attention${wantCounts.attention}'); })()`;
     if (kind === "cold") {
       // Install the observers before the first paint, and read the app-level marks when they fire.
-      await this.page.addInitScript(`(() => { const mark = (name, pred) => { const check = () => { try { if (!pred()) return false; } catch { return false; } requestAnimationFrame(() => requestAnimationFrame(() => { window.__p[name] = performance.now(); })); return true; }; const start = () => { if (check()) return; const mo = new MutationObserver(() => { if (check()) mo.disconnect(); }); mo.observe(document, { subtree: true, childList: true }); }; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start(); }; mark('firstRow', () => ${ready}); mark('allRows', () => document.querySelectorAll('[data-pick-id]').length >= ${manifest.links}); ${PROFILES.mobile ? '' : `mark('counts', () => ${countsOk});`} })()`);
+      await this.page.addInitScript(`(() => { const mark = (name, pred) => { const check = () => { try { if (!pred()) return false; } catch { return false; } requestAnimationFrame(() => requestAnimationFrame(() => { window.__p[name] = performance.now(); })); return true; }; const start = () => { if (check()) return; const mo = new MutationObserver(() => { if (check()) mo.disconnect(); }); mo.observe(document, { subtree: true, childList: true }); }; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start(); }; mark('firstRow', () => ${ready}); mark('allRows', () => window.__p.rows() >= ${manifest.links}); ${PROFILES.mobile ? '' : `mark('counts', () => ${countsOk});`} })()`);
       await this.page.goto(this.env.origin, { waitUntil: "commit" });
     } else await this.page.reload({ waitUntil: "commit" });
     // On a phone the sidebar (and its counts) lives in a closed sheet: its numbers are measured by the sidebar flow.
@@ -272,6 +274,14 @@ class Run {
     } as Metrics;
   }
 
+  /** A virtual list draws only the rows near the viewport: scroll page by page until the row is drawn (a no-op on a full list). */
+  async mountRow(selector: string, present = `!!document.querySelector(${JSON.stringify(selector)})`) {
+    for (let i = 0; i < 400 && !(await this.page.evaluate(present)); i++) {
+      await this.page.evaluate(() => { const el = document.querySelector("[role=list]")!.parentElement as HTMLElement; el.scrollTop += el.clientHeight * 0.8; });
+      await Bun.sleep(50);
+    }
+  }
+
   async resetList() {
     await this.page.evaluate(() => (document.querySelector("[role=list]")?.parentElement as HTMLElement | null)?.scrollTo(0, 0));
     await Bun.sleep(300);
@@ -292,7 +302,7 @@ class Run {
     const bt = await this.blocking(from);
     const rows = await this.page.locator("[data-pick-id]").count();
     const clearFrom = await this.now();
-    const clear = await this.settle(`document.querySelectorAll('[data-pick-id]').length >= ${manifest.links}`, async () => { await this.page.keyboard.press("ControlOrMeta+A"); await this.page.keyboard.press("Backspace"); });
+    const clear = await this.settle(`window.__p.rows() >= ${manifest.links}`, async () => { await this.page.keyboard.press("ControlOrMeta+A"); await this.page.keyboard.press("Backspace"); });
     await this.quiet(clearFrom, 600);
     const cleared = await this.interactions(clearFrom);
     const ds = typed.map((i) => i.d);
@@ -310,11 +320,11 @@ class Run {
     const firstId = await this.page.evaluate(() => document.querySelector("[data-pick-id]")!.getAttribute("data-pick-id"));
     const sortButton = () => this.page.locator('[aria-label*="ecently saved first"]').first();
     const stepsRun: [string, () => Promise<unknown>, string][] = [
-      ["tag on", () => this.sidebarItem(manifest.topTag).click(), `document.querySelectorAll('[data-pick-id]').length < ${manifest.links}`],
-      ["tag off", () => this.sidebarItem(manifest.topTag).click(), `document.querySelectorAll('[data-pick-id]').length >= ${manifest.links}`],
-      ["untagged", () => this.sidebarItem("Untagged").click(), `document.querySelectorAll('[data-pick-id]').length === ${this.env.counts.untagged}`],
-      ["attention", () => this.sidebarItem("Needs attention").click(), `document.querySelectorAll('[data-pick-id]').length === ${this.env.counts.attention}`],
-      ["all links", () => this.sidebarItem("All links").click(), `document.querySelectorAll('[data-pick-id]').length >= ${manifest.links}`],
+      ["tag on", () => this.sidebarItem(manifest.topTag).click(), `window.__p.rows() < ${manifest.links}`],
+      ["tag off", () => this.sidebarItem(manifest.topTag).click(), `window.__p.rows() >= ${manifest.links}`],
+      ["untagged", () => this.sidebarItem("Untagged").click(), `window.__p.rows() === ${this.env.counts.untagged}`],
+      ["attention", () => this.sidebarItem("Needs attention").click(), `window.__p.rows() === ${this.env.counts.attention}`],
+      ["all links", () => this.sidebarItem("All links").click(), `window.__p.rows() >= ${manifest.links}`],
       // Mobile keeps sorting inside the Filter menu, which this baseline does not drive.
       ...(PROFILES.mobile ? [] : [
         ["sort", () => sortButton().click(), `document.querySelector('[data-pick-id]')?.getAttribute('data-pick-id') !== ${JSON.stringify(firstId)}`],
@@ -410,6 +420,7 @@ class Run {
         await Bun.sleep(400);
       }
       const row = this.page.locator(`[data-pick-id="${id}"]`);
+      await this.mountRow(`[data-pick-id="${id}"]`);
       await row.scrollIntoViewIfNeeded();
       await Bun.sleep(500);
       const w = (await row.boundingBox())!.width;
@@ -464,6 +475,7 @@ class Run {
     // A Needs attention link: Dismiss is a POST that answers with the whole library.
     const attention = this.page.locator("[data-pick-id]", { has: this.page.locator("button", { hasText: /^Dismiss$/ }) });
     const row = attention.first();
+    await this.mountRow(`[data-pick-id]:has(button)`, `[...document.querySelectorAll('[data-pick-id]')].some((r) => [...r.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Dismiss'))`);
     await row.scrollIntoViewIfNeeded();
     await Bun.sleep(400);
     this.resetNet();
