@@ -20,6 +20,8 @@ export const MAX_PAGE_SIZE = 200;
 /** The most ids "select all" gets in one answer. */
 export const MAX_IDS = 10_000;
 export const MAX_LOOKUP_URLS = 1000;
+/** The most search words, tags and domains a list request may send, each: every word scans six columns and the tags of every link. */
+export const MAX_LIST_ITEMS = 32;
 /** URLs per lookup statement. */
 const LOOKUP_GROUP = 200;
 
@@ -34,7 +36,11 @@ export type ListQuery = {
 /** Where a page starts: the sort key, created_at and id of the last link of the page before. */
 type Cursor = [key: string, createdAt: string, id: string];
 
-const list = (value: string | undefined) => (value ?? "").split(",").filter(Boolean);
+function capped(items: string[], what: string) {
+  if (items.length > MAX_LIST_ITEMS) throw badRequest(`Send at most ${MAX_LIST_ITEMS} ${what}.`);
+  return items;
+}
+const list = (value: string | undefined, what: string) => capped((value ?? "").split(",").filter(Boolean), what);
 
 /** The filters of `GET /api/links` and `GET /api/links/ids`; anything it does not know is a 400. */
 export function listQuery(query: (name: string) => string | undefined): ListQuery {
@@ -49,9 +55,9 @@ export function listQuery(query: (name: string) => string | undefined): ListQuer
   else throw badRequest("Unknown view.");
   return {
     // As the client splits its search box: trimmed, on any whitespace.
-    words: (query("q") ?? "").trim().split(/\s+/).filter(Boolean),
-    tags: list(query("tags")),
-    domains: list(query("domain")),
+    words: capped((query("q") ?? "").trim().split(/\s+/).filter(Boolean), "search words"),
+    tags: list(query("tags"), "tags"),
+    domains: list(query("domain"), "domains"),
     context: context as ListQuery["context"],
     view: parsedView,
     asc: asc === "1",
@@ -105,7 +111,8 @@ async function assertOwnLens(db: D1Database, userId: string, q: ListQuery) {
 }
 
 /**
- * The ids of the matching links from `cursor` on, at most `limit`, and the count of every match. A link inserted or moved
+ * The ids of the matching links from `cursor` on, at most `limit`, and the count of every match on a first page (no
+ * cursor; null after one, since it does not change between pages of the same query). A link inserted or moved
  * above the cursor (a new or re-saved link, newest first) is not in later pages; one that moves below it (oldest first)
  * comes again at its new place. A link that stays where it was is never repeated or skipped.
  */
@@ -117,9 +124,9 @@ async function matching(db: D1Database, userId: string, q: ListQuery, limit: num
   const [page, count] = await db.batch<{ id: string; k: string; created_at: string } | { n: number }>([
     db.prepare(`SELECT l.id,${KEY} k,l.created_at FROM links l WHERE ${[...where, ...after].join(" AND ")} ORDER BY ${orderBy(q.asc)} LIMIT ?`)
       .bind(...params, ...afterParams, limit),
-    db.prepare(`SELECT count(*) n FROM links l WHERE ${where.join(" AND ")}`).bind(...params),
+    ...(cursor ? [] : [db.prepare(`SELECT count(*) n FROM links l WHERE ${where.join(" AND ")}`).bind(...params)]),
   ]);
-  return { rows: page!.results as { id: string; k: string; created_at: string }[], total: Number((count!.results[0] as { n: number }).n) };
+  return { rows: page!.results as { id: string; k: string; created_at: string }[], total: count ? Number((count.results[0] as { n: number }).n) : null };
 }
 
 /** `GET /api/links`: one page of compact rows, the next page's cursor and the count of every match. */
@@ -137,7 +144,7 @@ export async function linkPage(env: Env, userId: string, q: ListQuery, limit: nu
 /** `GET /api/links/ids`: what "select all" picks, in the list's order. */
 export async function linkIds(env: Env, userId: string, q: ListQuery): Promise<LinkIds> {
   const { rows, total } = await matching(env.DB, userId, q, MAX_IDS, null);
-  return { ids: rows.map((r) => r.id), total };
+  return { ids: rows.map((r) => r.id), total: total! };
 }
 
 /** `GET /api/lenses/:id/verdicts`: the owner's results for one of their lenses that the client can read. */

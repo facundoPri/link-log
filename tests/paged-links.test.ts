@@ -74,7 +74,7 @@ function clientIds(lib: Library, c: Case) {
 /** Every page of `GET /api/links`, followed through `next` until it is null. */
 async function allPages(call: Call, who: Who, params: URLSearchParams, limit = 50) {
   const links: WireLink[] = [];
-  const totals: number[] = [];
+  let total: number | null = null;
   let cursor: string | null = null;
   let requests = 0;
   do {
@@ -87,11 +87,14 @@ async function allPages(call: Call, who: Who, params: URLSearchParams, limit = 5
     if (page.next) expect(page.links.length).toBe(limit);
     if (!page.links.length) expect(requests).toBe(0);
     links.push(...page.links);
-    totals.push(page.total);
+    // Only the first page counts the matches; a page after a cursor answers null and the client keeps the first one.
+    if (requests === 0) expect(typeof page.total).toBe("number");
+    else expect(page.total).toBeNull();
+    if (requests === 0) total = page.total;
     cursor = page.next;
     if (++requests > 5000) throw new Error("The cursor never ended.");
   } while (cursor);
-  return { links, ids: links.map((l) => l.id), totals, requests };
+  return { links, ids: links.map((l) => l.id), total, requests };
 }
 
 /**
@@ -257,8 +260,8 @@ describe("the paged list equals the client's filter on the perf seed", () => {
     const got = await serverIds(call, A, lib, c);
     expect(got.shown).toEqual(expected);
     expect(new Set(got.ids).size).toBe(got.ids.length);
-    // The total is every matching link, the same on every page.
-    expect(new Set(got.totals)).toEqual(new Set([got.ids.length]));
+    // The first page's total is every matching link.
+    expect(got.total).toBe(got.ids.length);
     if (!c.lens) expect(got.ids.length).toBe(expected.length);
   });
 
@@ -348,17 +351,37 @@ describe("requests the server refuses or caps", () => {
     expect((await call("/api/lenses/perf-lens-00/verdicts", { cookie: B.cookie })).status).toBe(404);
   });
 
-  test("lists longer than D1's 100 bound parameters are one parameter each", async () => {
-    const tags = Array.from({ length: 150 }, (_, i) => (i ? `t-${i}` : tagIdOf(lib, "reading list")));
-    const domains = Array.from({ length: 150 }, (_, i) => (i ? `d-${i}.example` : "ties.example"));
-    const words = Array.from({ length: 150 }, () => "e").join(" ");
-    const p = new URLSearchParams({ tags: tags.join(","), domain: domains.join(","), q: words });
-    const res = await call(`/api/links?${p}`, { cookie: A.cookie });
-    expect(res.status).toBe(200);
-    expect(((await res.json()) as LinkPage).total).toBe(0);
-    const one = await getJson<LinkPage>(call, `/api/links?${new URLSearchParams({ domain: domains.join(","), q: words })}`, A);
-    expect(one.links.map((l) => l.id)).toEqual(clientIds(lib, { domains, q: words }));
+  // At most 32 search words, tags and domains each; every list is one JSON parameter, so even all three full stay far
+  // under D1's 100 bound parameters.
+  const tags32 = () => Array.from({ length: 32 }, (_, i) => (i ? `t-${i}` : tagIdOf(lib, "reading list")));
+  const domains32 = Array.from({ length: 32 }, (_, i) => (i ? `d-${i}.example` : "ties.example"));
+  const words32 = Array.from({ length: 32 }, () => "e");
+
+  test("32 words, 32 tags and 32 domains at once are one parameter each", async () => {
+    const p = new URLSearchParams({ tags: tags32().join(","), domain: domains32.join(","), q: words32.join(" ") });
+    for (const path of ["/api/links", "/api/links/ids"]) {
+      const res = await call(`${path}?${p}`, { cookie: A.cookie });
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as LinkPage).total).toBe(0);
+    }
+    const one = await getJson<LinkPage>(call, `/api/links?${new URLSearchParams({ domain: domains32.join(","), q: words32.join(" ") })}`, A);
+    expect(one.links.map((l) => l.id)).toEqual(clientIds(lib, { domains: domains32, q: words32.join(" ") }));
     expect(one.total).toBeGreaterThan(0);
+  });
+
+  test("a 33rd search word answers 400", async () => {
+    for (const path of ["/api/links", "/api/links/ids"])
+      expect((await call(`${path}?${new URLSearchParams({ q: [...words32, "e"].join(" ") })}`, { cookie: A.cookie })).status).toBe(400);
+  });
+
+  test("a 33rd tag answers 400", async () => {
+    for (const path of ["/api/links", "/api/links/ids"])
+      expect((await call(`${path}?${new URLSearchParams({ tags: [...tags32(), "t-33"].join(",") })}`, { cookie: A.cookie })).status).toBe(400);
+  });
+
+  test("a 33rd domain answers 400", async () => {
+    for (const path of ["/api/links", "/api/links/ids"])
+      expect((await call(`${path}?${new URLSearchParams({ domain: [...domains32, "d-33.example"].join(",") })}`, { cookie: A.cookie })).status).toBe(400);
   });
 
   test("a long search word is not a LIKE pattern, so D1's 50-byte limit does not apply", async () => {
@@ -447,7 +470,8 @@ describe("the list changes between pages", () => {
     const after = await rest({ limit: "5" }, first.next);
     // c-new and c-10 now sort above the cursor; the client sees them through page 1 (PR B).
     expect([...served, ...after]).toEqual(ids20.filter((id) => !["c-10", "c-07"].includes(id)).reverse());
-    expect((await page({ limit: "5", cursor: first.next! })).total).toBe(20);
+    expect(first.total).toBe(20);
+    expect((await page({ limit: "5", cursor: first.next! })).total).toBeNull();
   });
 
   test("oldest first: a new or re-saved link moves to the end, so a re-saved one can come again", async () => {
