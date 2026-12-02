@@ -150,6 +150,9 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     for (const [where, [x, y]] of Object.entries(pos)) if (x || y) failures.push(`${width}px: after opening links the ${where} is scrolled to ${x},${y}`);
     if (forced) failures.push(`${width}px: the app root can be scrolled sideways by ${forced}px while links open`);
   }
+  // Later journeys share this instance: leave no links behind.
+  const mine = (await api.library()).links.filter((l: any) => l.id === link.id || urls.includes(l.original_url ?? l.url)).map((l: any) => l.id);
+  for (let i = 0; i < mine.length; i += 100) await api.send("POST", "/links/delete", { ids: mine.slice(i, i + 100) });
   await check("No horizontal overflow in any case", () => {
     if (failures.length) throw new Error(failures.join("\n"));
     return true;
