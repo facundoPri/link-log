@@ -34,6 +34,8 @@ export class SavedLinks {
   private timer: ReturnType<typeof setTimeout> | null = null;
   /** URLs whose lookup failed, asked again when `retryTimer` fires. */
   private failed = new Set<string>();
+  /** URLs already retried once: another failure gives up until they are asked for again (`want`). */
+  private retried = new Set<string>();
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Asked for while no view showed the answers (a retry came due, or a refresh): asked when a view comes back. */
   private retryWaits = false;
@@ -96,7 +98,7 @@ export class SavedLinks {
         const { links } = await this.lookup(chunk, signal);
         const byUrl = new Map<string, string>();
         for (const l of links) byUrl.set(l.url, l.id), byUrl.set(l.original_url, l.id);
-        for (const url of chunk) this.known.set(url, byUrl.get(url) ?? null);
+        for (const url of chunk) this.known.set(url, byUrl.get(url) ?? null), this.retried.delete(url);
         const found = [...new Set(links.map((l) => l.id))];
         if (found.length) this.onFound(found, signal);
       } catch {
@@ -110,9 +112,15 @@ export class SavedLinks {
     if (signal.aborted) this.asking.clear();
   }
 
-  /** A failed lookup's URLs, asked again on one timer (`stop` clears it), or by the next view if none shows them then. */
+  /**
+   * A failed lookup's URLs, asked again once on one timer (`stop` clears it), or by the next view if none shows them
+   * then. A second failure gives up: the URLs are asked again when a view asks for them again (the tabs change).
+   */
   private retry(urls: readonly string[]) {
-    for (const url of urls) this.failed.add(url);
+    const again = urls.filter((url) => !this.retried.has(url));
+    for (const url of urls) this.retried.delete(url);
+    if (!again.length) return;
+    for (const url of again) this.failed.add(url), this.retried.add(url);
     this.retryTimer ??= setTimeout(() => {
       this.retryTimer = null;
       if (!this.listeners.size) return void (this.retryWaits = true);
@@ -254,14 +262,17 @@ export function useSavedUrls(urls: readonly string[]) {
   return useMemo(() => new Set(wanted.filter((u) => version >= 0 && !!store.idOf(u))), [store, wanted, version]);
 }
 
+const subscribeNothing = () => () => {};
+
 /** Finds the library link a tab's URL was saved as (same normalization as saving), looking the tabs' URLs up as they appear. */
-export function useSavedLookup(tabs: readonly BrowserTab[]) {
+export function useSavedLookup(tabs: readonly BrowserTab[], active = true) {
   const client = useQueryClient();
   const store = savedLinksFor(client);
-  const key = [...new Set(tabs.flatMap((t) => normalized(t.url) ?? []))].join("\n");
+  // Inactive (a view that isn't showing), it asks for nothing and doesn't count as a view showing the answers.
+  const key = active ? [...new Set(tabs.flatMap((t) => normalized(t.url) ?? []))].join("\n") : "";
   const wanted = useMemo(() => (key ? key.split("\n") : []), [key]);
   useEffect(() => store.want(wanted), [store, wanted]);
-  const version = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const version = useSyncExternalStore(active ? store.subscribe : subscribeNothing, store.snapshot, store.snapshot);
   const rows = useRows();
   return useCallback(
     (tab: BrowserTab): Link | undefined => {

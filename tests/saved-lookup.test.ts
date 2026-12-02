@@ -247,3 +247,21 @@ test("while selected rows load, the actions' surfaces say why and Delete doesn't
   expect(barLabelOf(del(waiting))).toBe("Delete");
   expect(pendingReason(pendingStates(states, 3, true))).toBe("Couldn't load 3 selected links. Select them again to retry.");
 });
+
+// QA of #112 round 1 (4c): a refused lookup retries once, not for ever; asking for the URL again tries again.
+test("a lookup refused twice gives up until its URLs are asked for again", async () => {
+  let tries = 0;
+  const s = new SavedLinks(async () => {
+    tries++;
+    throw new Error("500");
+  }, undefined, 5, 30);
+  s.subscribe(() => {});
+  s.want(["https://a.test/"]);
+  await Bun.sleep(150);
+  expect(tries).toBe(2);
+  // Asked for again (the tabs changed): it starts over, a try and one retry, then waits again.
+  s.want(["https://a.test/"]);
+  await Bun.sleep(150);
+  expect(tries).toBe(4);
+  s.stop();
+});

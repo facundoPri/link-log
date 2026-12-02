@@ -833,7 +833,8 @@ export function App({
     },
   });
 
-  const savedTab = useSavedLookup(ws.tabs);
+  // Only the Browser view's inspector reads it: elsewhere it asks for nothing (no lookup once the view is left).
+  const savedTab = useSavedLookup(ws.tabs, view === "browser");
   const activeTab =
     view === "browser" ? ws.tabs.find((t) => t.tabInstanceId === ws.activeTabId) ?? null : null;
   const browserInspector = activeTab && (
