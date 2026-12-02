@@ -221,8 +221,11 @@ export type Counts = {
   /** Per lens id: links with a result, and results per verdict (see lensBucket). */
   lenses: Record<string, { total: number; buckets: Record<string, number> }>;
 };
-/** `GET /api/links`: one page of the filtered list, the cursor of the next page (null on the last), and every match's count. */
-export type LinkPage = { links: WireLink[]; next: string | null; total: number };
+/**
+ * `GET /api/links`: one page of the filtered list, the cursor of the next page (null on the last), and every match's
+ * count on the first page (null on a page after a cursor: keep the first page's).
+ */
+export type LinkPage = { links: WireLink[]; next: string | null; total: number | null };
 /** `GET /api/links/ids`: the ids of the filtered list in its order, at most 10,000, and every match's count. */
 export type LinkIds = { ids: string[]; total: number };
 /** `GET /api/lenses/:id/verdicts`: one of the owner's results for that lens. */
