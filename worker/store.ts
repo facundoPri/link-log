@@ -234,22 +234,21 @@ async function read(env: Env, userId: string, shape: RowShape, only?: { links: s
     const { link_id, ...result } = parsed;
     lensByLink.set(link_id, [...(lensByLink.get(link_id) || []), compact ? { lens_id: result.lens_id, answer: result.answer } : result]);
   }
-  const rows = links.results.map(({ user_id: _owner, active_kind, ...l }) => {
-    const row = {
-      ...l,
-      processing: !!active_kind,
-      previewing: active_kind === "preview" || (l.status === "pending" && active_kind === "extract"),
-      lens_results: lensByLink.get(l.id) || [],
-    };
-    if (compact) return { ...row, tags: wireTags.get(l.id) || [] } as WireLink;
-    return {
-      ...row,
-      tags: membership.get(l.id) || [],
-      evaluations: scores.get(l.id) || [],
-      media: mediaByLink.get(l.id) || [],
-      hidden_related_urls: hiddenByLink.get(l.id) || [],
-    } as unknown as FullLink;
+  const rowOf = ({ user_id: _owner, active_kind, ...l }: (typeof links.results)[number]) => ({
+    ...l,
+    processing: !!active_kind,
+    previewing: active_kind === "preview" || (l.status === "pending" && active_kind === "extract"),
+    lens_results: lensByLink.get(l.id) || [],
   });
+  const rows = compact
+    ? (links.results.map((l) => ({ ...rowOf(l), tags: wireTags.get(l.id) || [] })) as unknown as WireLink[])
+    : (links.results.map((l) => ({
+        ...rowOf(l),
+        tags: membership.get(l.id) || [],
+        evaluations: scores.get(l.id) || [],
+        media: mediaByLink.get(l.id) || [],
+        hidden_related_urls: hiddenByLink.get(l.id) || [],
+      })) as unknown as FullLink[]);
   return {
     links: rows,
     tags: tags.results,
@@ -267,17 +266,17 @@ export async function library(env: Env, userId: string, shape: RowShape = "full"
 }
 
 /**
- * The rows a write touched, as the client merges them (`mergePatch`): every touched link that still exists as a full
- * row, the ids that no longer exist as `removed`, and the tag list, lens list and touched batches only when the write
+ * The rows a write touched, as the client merges them (`mergePatch`): every touched link that still exists (compact or
+ * full, by `shape`), the ids that no longer exist as `removed`, and the tag list, lens list and touched batches only when the write
  * changed them. The queries are the library's, narrowed to those ids.
  */
 export async function libraryPatch(env: Env, userId: string, touched: Touched, shape: RowShape = "full"): Promise<LibraryPatch | FullLibraryPatch> {
   const ids = [...new Set(touched.links ?? [])];
   const batches = [...new Set(touched.batches ?? [])];
   const rows = await read(env, userId, shape, { links: ids, batches, tags: !!touched.tags, lenses: !!touched.lenses });
-  const found = new Set(rows.links.map((l) => l.id));
+  const found = new Set<string>(rows.links.map((l) => l.id));
   return {
-    links: rows.links,
+    links: rows.links as WireLink[] & FullLink[],
     removed: ids.filter((id) => !found.has(id)),
     ...(touched.tags && { tags: rows.tags }),
     ...(touched.lenses && { lenses: rows.lenses }),

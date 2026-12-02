@@ -12,6 +12,9 @@ _Avoid_: Collection, workspace
 A URL saved once in one user's library, with its preview and content.
 _Avoid_: Bookmark, entry, item
 
+**Link details**:
+What only the link panel shows about a link: its tag evaluations, full lens results, media, hidden related links, content details and original metadata. The list's rows leave them out, and the panel reads them when it opens.
+
 **Preview**:
 The title, description, image and favicon read from a link's page.
 _Avoid_: Metadata

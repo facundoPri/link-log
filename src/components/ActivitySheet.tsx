@@ -223,15 +223,7 @@ function BatchJobs({ batch }: { batch: Batch }) {
                   <span className="flex min-w-0 flex-1 justify-end">
                     <LensVerdict
                       lens={lens}
-                      result={{
-                        lens_id: lens.id,
-                        answer,
-                        lens_version: lens.version,
-                        content_version: 0,
-                        model: result?.model ?? "",
-                        evaluated_at: "",
-                        batch_id: batch.id,
-                      }}
+                      result={{ lens_id: lens.id, answer }}
                       size="sm"
                       tipSide="bottom"
                       tipAlign="end"

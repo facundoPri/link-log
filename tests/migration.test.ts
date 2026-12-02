@@ -5,7 +5,7 @@ import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
 import { assign, conflicts, inventory } from "../scripts/adjudicate-legacy";
-import type { Library } from "../src/types";
+import type { FullLibrary as Library } from "../src/types";
 
 const TABLES = ["links", "tags", "link_tags", "batches", "jobs", "tag_evaluations", "usage_events", "lenses", "lens_results", "media_items", "hidden_related_links", "provider_leases", "browser_requests", "browser_targets", "browser_groups", "settings"];
 

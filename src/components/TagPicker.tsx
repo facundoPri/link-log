@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Check, Plus } from "lucide-react";
-import type { Link, Tag } from "../types";
+import type { Evaluation, Link, Tag } from "../types";
 import { formatPct } from "../lib/tags";
 import { TagDot } from "./TagChip";
 import {
@@ -20,6 +20,7 @@ export function TagPicker({
   trigger,
   tags,
   link,
+  evaluations = [],
   onToggle,
   onCreate,
   open: openProp,
@@ -29,6 +30,8 @@ export function TagPicker({
   tags: Tag[];
   /** Its tag membership is toggled via onToggle/onCreate. */
   link: Link;
+  /** What the auto-tagger evaluated for the link (from its details, so empty until they load): shown beside a tag it did not assign. */
+  evaluations?: Evaluation[];
   onToggle: (name: string) => void;
   onCreate: (name: string) => void;
   /** Controlled open state (optional). */
@@ -71,7 +74,7 @@ export function TagPicker({
             </CommandEmpty>
             {tags.map((t) => {
               const isAssigned = assigned.has(t.name);
-              const score = link?.evaluations.find((e) => e.tag_id === t.id);
+              const score = evaluations.find((e) => e.tag_id === t.id);
               return (
                 <CommandItem
                   key={t.id}

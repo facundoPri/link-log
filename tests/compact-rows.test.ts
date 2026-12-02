@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
-import type { Library, LibraryPatch, LinkDetails } from "../src/types";
+import type { FullLibrary, FullLibraryPatch, LibraryPatch, LinkDetails, WireLibrary } from "../src/types";
 
 let db: TestD1, env: Env, call: ReturnType<typeof client>, cookie: string;
 let ids: string[], tagIds: Record<string, string>, lensIds: Record<string, string>;
@@ -35,7 +35,7 @@ beforeEach(async () => {
   await send("/import", "POST", { urls, tags: ["alpha", "beta"] });
   await send("/lenses", "POST", { name: "Worth it", type: "noul", question: "Worth it?" });
   await send("/lenses", "POST", { name: "Kind", type: "choice", question: "Kind?", options: [{ key: "a", label: "A" }, { key: "b", label: "B" }] });
-  const full = (await get<Library>("/library", {})).data;
+  const full = (await get<FullLibrary>("/library", {})).data;
   ids = full.links.map((l) => l.id);
   tagIds = Object.fromEntries(full.tags.map((t) => [t.name, t.id]));
   lensIds = Object.fromEntries(full.lenses.map((l) => [l.name, l.id]));
@@ -68,8 +68,8 @@ describe("the library with compact rows", () => {
   });
 
   test("the tag list and the lenses are the same as in the full library", async () => {
-    const compact = (await get<Library>("/library")).data;
-    const full = (await get<Library>("/library", {})).data;
+    const compact = (await get<WireLibrary>("/library")).data;
+    const full = (await get<FullLibrary>("/library", {})).data;
     expect(compact.tags).toEqual(full.tags);
     expect(compact.lenses).toEqual(full.lenses);
     expect(compact.batches).toEqual(full.batches);
@@ -77,7 +77,7 @@ describe("the library with compact rows", () => {
   });
 
   test("without the header the rows are the full ones, as before", async () => {
-    const { data } = await get<Library>("/library", {});
+    const { data } = await get<FullLibrary>("/library", {});
     const row = data.links[0]!;
     expect(row.evaluations.length).toBeGreaterThan(0);
     expect(row.media).toHaveLength(1);
@@ -94,14 +94,14 @@ describe("the library with compact rows", () => {
   });
 
   test("a compact library is far smaller than the full one", async () => {
-    const compact = await get<Library>("/library");
-    const full = await get<Library>("/library", {});
+    const compact = await get<WireLibrary>("/library");
+    const full = await get<FullLibrary>("/library", {});
     expect(compact.bytes).toBeLessThan(full.bytes * 0.55);
   });
 
   test("the compact library answers with an ETag that depends on the shape asked for", async () => {
-    const compact = await get<Library>("/library");
-    const full = await get<Library>("/library", {});
+    const compact = await get<WireLibrary>("/library");
+    const full = await get<FullLibrary>("/library", {});
     expect(compact.headers.get("etag")).not.toBe(full.headers.get("etag"));
     expect(compact.headers.get("vary")?.toLowerCase()).toContain("x-linklog-rows");
     const again = await call("/api/library", { cookie, headers: { ...COMPACT, "if-none-match": compact.headers.get("etag")! } });
@@ -124,21 +124,21 @@ describe("a write replies with compact rows", () => {
     expect(data.links).toHaveLength(1);
     const row = data.links[0]!;
     for (const key of DETAIL_KEYS) expect(row).not.toHaveProperty(key);
-    expect(row.tags.map((t) => (t as unknown as [string])[0]).sort()).toEqual([tagIds.alpha, data.tags!.find((t) => t.name === "gamma")!.id].sort());
+    expect(row.tags.map((t) => (t as unknown as [string])[0]).sort()).toEqual([tagIds.alpha!, data.tags!.find((t) => t.name === "gamma")!.id].sort());
     expect(new TextEncoder().encode(JSON.stringify(data)).length).toBeLessThan(5000);
   });
 
   test("removing a lens result leaves the row without it, and the details without it too", async () => {
     const reply = await send<LibraryPatch>(`/links/${ids[3]}/lenses/${lensIds["Worth it"]}`, "DELETE", {}, patch);
-    expect(reply.data.links[0]!.lens_results.map((r) => r.lens_id)).toEqual([lensIds.Kind]);
+    expect(reply.data.links[0]!.lens_results.map((r) => r.lens_id)).toEqual([lensIds.Kind!]);
     const details = (await get<LinkDetails>(`/links/${ids[3]}/details`)).data;
-    expect(details.lens_results.map((r) => r.lens_id)).toEqual([lensIds.Kind]);
+    expect(details.lens_results.map((r) => r.lens_id)).toEqual([lensIds.Kind!]);
     const other = (await get<LinkDetails>(`/links/${ids[4]}/details`)).data;
     expect(other.lens_results).toHaveLength(2);
   });
 
   test("a request with the patch header only still gets the full rows", async () => {
-    const { data } = await send<LibraryPatch>(`/links/${ids[0]}/dismiss`, "POST", {}, { "x-linklog-patch": "1" });
+    const { data } = await send<FullLibraryPatch>(`/links/${ids[0]}/dismiss`, "POST", {}, { "x-linklog-patch": "1" });
     expect(data.links[0]!.evaluations.length).toBeGreaterThan(0);
   });
 
@@ -157,7 +157,7 @@ describe("GET /api/links/:id/details", () => {
     expect(data.evaluations[0]).not.toHaveProperty("link_id");
     expect(data.lens_results.map((r) => r.lens_id).sort()).toEqual([lensIds["Worth it"]!, lensIds.Kind!].sort());
     expect(data.lens_results.find((r) => r.lens_id === lensIds["Worth it"])).toEqual({
-      lens_id: lensIds["Worth it"], answer: { type: "noul", noul: 0.9 }, lens_version: 1, content_version: 1, model: "m", evaluated_at: "2026-01-01", batch_id: expect.any(String),
+      lens_id: lensIds["Worth it"]!, answer: { type: "noul", noul: 0.9 }, lens_version: 1, content_version: 1, model: "m", evaluated_at: "2026-01-01", batch_id: expect.any(String),
     });
     expect(data.media).toEqual([expect.objectContaining({ media_key: `m-${ids[0]}`, kind: "image", ocr_state: "done" })]);
     expect(data.media[0]).not.toHaveProperty("link_id");

@@ -181,9 +181,7 @@ export const LinkRow = memo(function LinkRow({ link, job, lens, active, picked, 
               key={tag.id}
               tag={tag}
               origin={tag.origin}
-              score={
-                link.evaluations.find((e) => e.tag_id === tag.id)?.probability
-              }
+              score={tag.probability ?? undefined}
               onClick={() => actions.onToggleTagFilter(tag.id)}
             />
           ))}

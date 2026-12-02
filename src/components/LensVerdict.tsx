@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Lens, LensResult } from "../types";
+import type { Lens, RowLensResult } from "../types";
 import { lensBucket, lensSelectedKeys } from "@linklog/browser-protocol";
 import { cn } from "../lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -34,7 +34,7 @@ export function LensVerdict({
   tipAlign,
 }: {
   lens: Lens;
-  result: LensResult;
+  result: RowLensResult;
   size?: "sm" | "md";
   /** Where the tooltip opens; Activity opens it below, aligned to the chip's right edge, clear of the row titles. */
   tipSide?: Side;

@@ -14,10 +14,6 @@ export function tagStyle(name: string): CSSProperties {
   } as CSSProperties;
 }
 
-export function confidence(link: Link, tagId: string): Evaluation | undefined {
-  return link.evaluations.find((e) => e.tag_id === tagId);
-}
-
 export function isStale(
   evaluation: Evaluation,
   tag: Tag,

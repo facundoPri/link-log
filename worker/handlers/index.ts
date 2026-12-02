@@ -20,7 +20,8 @@ export type JobContext = {
   step: WorkflowStep;
   /** user_id is resolved from the persisted batch by loadOwnedJob. */
   job: JobRow & { kind: string; config: string; user_id: string };
-  link: Link;
+  /** The links row: the list's fields and the stored content details. */
+  link: Link & { content_details?: string | null };
   config: JobConfig;
   /** How the steps that ran ended, for the failure path to settle Needs attention. */
   progress: { preview?: "ok" | "failed" };

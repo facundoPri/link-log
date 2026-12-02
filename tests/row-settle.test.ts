@@ -25,7 +25,7 @@ function server(jobStatus: () => string, libraryDown = () => false, processing =
     }
     if (path === "/api/library") {
       log.push("library");
-      return Response.json({ links: [{ id: "l1", tags: [], processing }], batches: [], tags: [] });
+      return Response.json({ links: [{ id: "l1", tags: [], processing }], batches: [], tags: [{ id: "t1", name: "topic", description: "", threshold: 0.8, version: 1 }] });
     }
     if (path === "/api/counts") {
       log.push("counts");
@@ -37,7 +37,7 @@ function server(jobStatus: () => string, libraryDown = () => false, processing =
         return Response.json({ error: "Unavailable" }, { status: 503 });
       }
       log.push(`links:${tagged ? "tagged" : "untagged"}`);
-      return Response.json({ links: [{ id: "l1", tags: tagged ? ["topic"] : [], processing: false }], removed: [] });
+      return Response.json({ links: [{ id: "l1", tags: tagged ? [["t1", "auto", 0.9]] : [], processing: false }], removed: [] });
     }
     throw new Error(`unexpected ${path}`);
   }) as typeof fetch;
@@ -62,7 +62,7 @@ test("a job seen finishing is published only after the library holds its result"
   status = "done";
   await client.fetchQuery({ ...batchJobsOptions("b1"), staleTime: 0 });
   expect(fetched(log)).toEqual(["jobs:running", "jobs:done", "links:tagged"]);
-  expect(client.getQueryData<{ links: { tags: string[] }[] }>(libraryKey)!.links[0]!.tags).toEqual(["topic"]);
+  expect(client.getQueryData<{ links: { tags: { name: string }[] }[] }>(libraryKey)!.links[0]!.tags.map((t) => t.name)).toEqual(["topic"]);
 });
 
 test("the counts are read again when a job settles, not on a poll that found nothing", async () => {
