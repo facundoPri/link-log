@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { allIds, fetchPage, lensOrder, listKey, listKeyOf, listParams, mergeList, patchLists, type ListData, type ListKey } from "../src/linkList";
 import { emptyLibrary, libraryKey } from "../src/library";
+import { listQuery } from "../worker/link-list";
 import type { Lens, LensVerdict, Library, Link, Tag, WireLink } from "../src/types";
 import { allLinks, listed, pages, seedList, totalOf } from "./support/list-cache";
 
@@ -40,6 +41,21 @@ describe("what the list asks the server for", () => {
     expect(k).toEqual({ q: "cache latency", tags: ["t1"], domains: ["a.test", "b.test"], context: "with", view: "untagged", asc: true, lens: null });
     expect(listParams(k).toString()).toBe("q=cache+latency&tags=t1&domain=a.test%2Cb.test&context=with&view=untagged&asc=1");
     expect(listParams(allLinks).toString()).toBe("");
+  });
+
+  test("the server accepts every parameter the list sends (an unknown one is a 400)", async () => {
+    const client = new QueryClient();
+    answers["/api/library"] = () => emptyLibrary;
+    answers["/api/links"] = () => ({ links: [], next: "c2", total: 0 });
+    const every = key({ q: "a b", tags: ["t1"], domains: ["a.test"], context: "without", view: "attention", asc: true });
+    await fetchPage(client, every, null, new AbortController().signal);
+    await fetchPage(client, every, "c2", new AbortController().signal);
+    const sent = calls.filter((c) => c.startsWith("/api/links?"));
+    expect(sent).toHaveLength(2);
+    // GET /api/links takes the filters plus `limit` and `cursor`; GET /api/links/ids takes the filters only.
+    for (const url of sent) expect(() => listQuery(Object.fromEntries(new URL(url, "http://x").searchParams), ["limit", "cursor"])).not.toThrow();
+    expect(() => listQuery(Object.fromEntries(listParams(every)))).not.toThrow();
+    expect(() => listQuery(Object.fromEntries(listParams(key({ view: "lens:x" }))))).not.toThrow();
   });
 
   test("a lens view is the lens's id, with its own filters sorted so the same picks are the same list", () => {
