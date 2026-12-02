@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { QueryClient } from "@tanstack/react-query";
 import { countsKey, emptyLibrary, libraryKey, mergePatch, patchLibrary } from "../src/library";
 import { keepKnown } from "../src/lib/keepKnown";
-import type { Batch, Lens, Library, Link, LibraryPatch, Tag } from "../src/types";
+import type { Batch, Lens, Library, Link, LibraryPatch, Tag, WireLink } from "../src/types";
 
 const tag = (id: string, name = id, version = 1): Tag => ({ id, name, description: "", threshold: 0.8, version });
 const link = (id: string, over: Partial<Link> = {}): Link =>
@@ -12,7 +12,9 @@ const batch = (id: string, created_at: string, over: Partial<Batch> = {}): Batch
   ({ id, kind: "extract", config: "{}", created_at, total: 1, done: 0, failed: 0, retryable_failed: 0, cancelled: 0, active: 1, waiting: 0, ...over }) as Batch;
 const lens = (id: string, version = 1): Lens => ({ id, name: id, type: "noul", version, threshold: 0.8 }) as unknown as Lens;
 const lib = (over: Partial<Library> = {}): Library => ({ ...emptyLibrary, ...over });
-const patch = (over: Partial<LibraryPatch> = {}): LibraryPatch => ({ links: [], removed: [], ...over });
+/** A row as the Worker sends it: each tag is `[id, origin, p]`. */
+const wire = (l: Link): WireLink => ({ ...l, tags: l.tags.map((t) => [t.id, t.origin ?? "manual", t.probability ?? null] as const) as unknown as WireLink["tags"] });
+const patch = ({ links = [], ...over }: Omit<Partial<LibraryPatch>, "links"> & { links?: Link[] } = {}): LibraryPatch => ({ links: links.map(wire), removed: [], ...over });
 
 test("a changed link replaces its row by id and every other row keeps its identity", () => {
   const [a, b, c] = [link("a"), link("b"), link("c")];

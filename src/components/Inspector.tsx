@@ -22,13 +22,14 @@ import {
 import { api } from "../api";
 import { deleteLink } from "../batches";
 import { useLinkContent } from "../entities";
-import type { Lens, LibraryPatch, Link, Tag, ContentDetails, MediaItem } from "../types";
+import { useLinkDetails } from "../library";
+import type { Lens, LibraryPatch, Link, LinkDetails, Tag, ContentDetails, MediaItem } from "../types";
 import { canRetryPreview } from "../attention";
 import { failureMessage } from "../failures";
 import { cn } from "../lib/utils";
 import { captionMenuTracks, youtubeId } from "../lib/youtube";
 import { relativeTime } from "../lib/time";
-import { confidence, formatPct, isStale } from "../lib/tags";
+import { formatPct, isStale } from "../lib/tags";
 import { relatedLinks } from "../lib/related-links";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -104,8 +105,56 @@ function MediaPreview({ item, original, onShowInContent }: { item: MediaItem; or
   );
 }
 
+/** The details of a link whose details have not loaded: nothing to show yet, which is not the same as "none". */
+const NO_DETAILS: LinkDetails = {
+  evaluations: [],
+  lens_results: [],
+  media: [],
+  hidden_related_urls: [],
+  content_details: null,
+  original_metadata: null,
+  metadata_error: null,
+  content_updated_at: null,
+};
+
+/** True once `active` has held for `ms` for this `key`: a state that is usually over by then never shows. */
+function useAfter(active: boolean, ms: number, key: string) {
+  const [elapsedFor, setElapsedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!active) return setElapsedFor(null);
+    const timer = setTimeout(() => setElapsedFor(key), ms);
+    return () => clearTimeout(timer);
+  }, [active, ms, key]);
+  return active && elapsedFor === key;
+}
+
+/** How long the details may take before the panel shows a loading state, so a quick or cached read never flickers. */
+export const DETAILS_SKELETON_DELAY_MS = 200;
+
+/** The loading state for a part of the panel that comes from the link's details: two bars where its rows will go. */
+export function DetailsSkeleton() {
+  return (
+    <div role="status" aria-label="Loading details" className="space-y-1.5">
+      <Skeleton className="h-[22px] w-full" />
+      <Skeleton className="h-[22px] w-2/3" />
+    </div>
+  );
+}
+
+/** The details could not be read. Shown once, in the first part that waits for them. */
+export function DetailsError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <p role="status" className="text-xs text-muted-foreground">
+      Couldn't load the details.{" "}
+      <Button variant="link" size="sm" className="h-auto px-0 text-xs" onClick={onRetry}>
+        Retry
+      </Button>
+    </p>
+  );
+}
+
 export function Inspector({
-  link,
+  link: row,
   tags,
   lenses,
   onClose,
@@ -172,6 +221,12 @@ export function Inspector({
   const scrollArea = useRef<HTMLDivElement>(null);
   const contentBody = useRef<HTMLDivElement>(null);
 
+  // The list's row, plus what only this panel shows, which loads when it opens and is kept per link.
+  const detailsQuery = useLinkDetails(row.id);
+  const loaded = !!detailsQuery.data;
+  const failed = !loaded && detailsQuery.isError;
+  const showSkeleton = useAfter(!loaded && !failed, DETAILS_SKELETON_DELAY_MS, row.id);
+  const link = { ...row, ...(detailsQuery.data ?? NO_DETAILS) };
   const content = useLinkContent(link.id, link.content_version);
   const markdown = content.data ?? "";
   // Shown text may be a placeholder (the previous version) or still loading; editing starts from the current text only.
@@ -217,7 +272,7 @@ export function Inspector({
   let details: ContentDetails | null = null;
   try { details = link.content_details ? JSON.parse(link.content_details) as ContentDetails : null; } catch { /* older record */ }
   const selectableTracks = captionMenuTracks(details?.transcript?.tracks || []);
-  const related = relatedLinks(markdown, link.url);
+  const related = loaded ? relatedLinks(markdown, link.url) : [];
   const hidden = new Set(link.hidden_related_urls || []);
   const visibleRelated = related.filter((item) => !hidden.has(item.url));
   const hiddenRelated = related.filter((item) => hidden.has(item.url));
@@ -288,7 +343,7 @@ export function Inspector({
 
   const evaluated = [...link.evaluations]
     .map((e) => ({ e, tag: tags.find((t) => t.id === e.tag_id) }))
-    .filter((x): x is { e: Link["evaluations"][0]; tag: Tag } => !!x.tag)
+    .filter((x): x is { e: LinkDetails["evaluations"][0]; tag: Tag } => !!x.tag)
     .sort((a, b) => b.e.probability - a.e.probability);
 
   return (
@@ -433,7 +488,7 @@ export function Inspector({
                 key={tag.id}
                 tag={tag}
                 origin={tag.origin}
-                score={confidence(link, tag.id)?.probability}
+                score={tag.probability ?? undefined}
                 onClick={() => onToggleTag(tag.id)}
                 onRemove={() =>
                   setLinkTags(
@@ -445,6 +500,7 @@ export function Inspector({
             <TagPicker
               tags={tags}
               link={link}
+              evaluations={link.evaluations}
               onToggle={toggleTag}
               onCreate={(name) => setLinkTags([...link.tags.map((t) => t.name), name])}
               open={pickerOpen}
@@ -765,7 +821,7 @@ export function Inspector({
                   Auto-tag
                 </h3>
                 <div className="ml-auto flex items-center gap-2">
-                  {!evaluated.length && (
+                  {loaded && !evaluated.length && (
                     <span className="text-2xs text-muted-foreground">
                       Not auto-tagged yet.
                     </span>
@@ -796,6 +852,11 @@ export function Inspector({
                   )}
                 </div>
               </div>
+              {!loaded && (
+                <div className="mt-1.5">
+                  {failed ? <DetailsError onRetry={() => void detailsQuery.refetch()} /> : showSkeleton && <DetailsSkeleton />}
+                </div>
+              )}
               {!!evaluated.length && (
                 <div className="mt-1.5 space-y-1">
                   {evaluated.map(({ e, tag }) => (
@@ -845,6 +906,7 @@ export function Inspector({
                 Lenses
               </h3>
               <div className="mt-1.5 space-y-1.5">
+                {showSkeleton && <DetailsSkeleton />}
                 {link.lens_results.map((r) => {
                   const lens = lenses.find((l) => l.id === r.lens_id);
                   if (!lens) return null;
@@ -926,7 +988,7 @@ export function Inspector({
                     </div>
                   );
                 })}
-                {!link.lens_results.length && (
+                {loaded && !link.lens_results.length && (
                   <p className="text-xs text-muted-foreground">
                     No lenses applied yet.
                   </p>

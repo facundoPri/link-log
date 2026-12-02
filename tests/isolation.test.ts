@@ -7,7 +7,7 @@ import { testSession } from "./support/auth.test-instance";
 import { loadOwnedJob } from "../worker/workflow";
 import { recover } from "../worker/jobs";
 import { measured } from "../worker/usage";
-import type { Library } from "../src/types";
+import type { FullLibrary as Library } from "../src/types";
 
 type Lib = Library & { id?: string; duplicate?: boolean; batchId?: string };
 let db: TestD1, env: Env, r2: FakeR2, queued: { id: string }[], call: ReturnType<typeof client>;

@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { QueryClient, replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRead } from "./api";
-import type { Batch, Counts, Job, Lens, LibraryPatch, Library, Link, Tag } from "./types";
+import type { Batch, Counts, Job, Lens, LibraryPatch, Library, Link, LinkDetails, Tag, WireLibrary, WireLink } from "./types";
 
 // How library data stays current:
 // - A view reads the cache, shows it right away and revalidates when it opens and when the window
@@ -12,10 +12,14 @@ import type { Batch, Counts, Job, Lens, LibraryPatch, Library, Link, Tag } from 
 // - A write answers with a `LibraryPatch`, the rows it touched, which `patchLibrary` merges into the cache. An
 //   action that starts work without returning one invalidates the library once the server accepts the work, so its
 //   batch shows in Activity and polling starts.
+// - The list holds compact rows (`Link`): what a row draws and what the filters read, with a tag as `[id, origin, p]`
+//   that `hydrateLink` resolves against the tag list. What only the link panel shows comes from
+//   `GET /api/links/:id/details`, cached per link and read again when a patch names that link.
 // - The sidebar's numbers come from `GET /api/counts`, which every change to the library invalidates: a write, a
 //   settled job, a read of the whole library. A poll that finds nothing new leaves them alone.
 export const libraryKey = ["library"] as const;
 export const countsKey = ["counts"] as const;
+export const linkDetailsKey = (id: string) => ["link-details", id] as const;
 export const POLL_MS = 1800;
 
 export const emptyLibrary: Library = {
@@ -34,12 +38,31 @@ export const busy = (library: Library | undefined) =>
 export const createQueryClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
+/** A row as the list holds it: each `[id, origin, p]` tag becomes the tag with the link's origin and confidence. A tag the list does not have is dropped. */
+export function hydrateLink(link: WireLink, tags: ReadonlyMap<string, Tag>): Link {
+  return {
+    ...link,
+    tags: link.tags.flatMap(([id, origin, probability]) => {
+      const tag = tags.get(id);
+      return tag ? [{ ...tag, origin, probability }] : [];
+    }),
+  };
+}
+
+const byId = (tags: Tag[]) => new Map(tags.map((t) => [t.id, t]));
+
+/** `GET /api/library` as the cache holds it. */
+export function hydrateLibrary(wire: WireLibrary): Library {
+  const tags = byId(wire.tags);
+  return { ...wire, links: wire.links.map((l) => hydrateLink(l, tags)) };
+}
+
 /** The whole library from `GET /api/library`. It reads again when a view opens or the window regains focus, never on a timer. */
 export function useLibrary() {
   return useQuery({
     queryKey: libraryKey,
     queryFn: async ({ signal, client }) => {
-      const library = await apiRead<Library>("/library", signal);
+      const library = hydrateLibrary(await apiRead<WireLibrary>("/library", signal));
       // What a poll or a refocus brought can move any count.
       if (client.getQueryData(countsKey)) void client.invalidateQueries({ queryKey: countsKey });
       return library;
@@ -121,7 +144,7 @@ function reconcileTags(links: Link[], tags: Tag[]) {
       const current = byId.get(t.id);
       if (!current) return (changed = true), [];
       if (TAG_FIELDS.every((f) => current[f] === t[f])) return [t];
-      return (changed = true), [{ ...current, origin: t.origin }];
+      return (changed = true), [{ ...current, origin: t.origin, probability: t.probability }];
     });
     return changed ? { ...link, tags: next } : link;
   });
@@ -153,7 +176,8 @@ export function mergePatch(library: Library, patch: LibraryPatch): Library {
   }
   if (patch.links.length || patch.removed.length) {
     const removed = new Set(patch.removed);
-    const incoming = new Map(patch.links.map((l) => [l.id, l]));
+    const known = byId(tags);
+    const incoming = new Map(patch.links.map((l) => [l.id, hydrateLink(l, known)]));
     const placed = new Set<string>();
     let moved = false;
     const next: Link[] = [];
@@ -167,7 +191,7 @@ export function mergePatch(library: Library, patch: LibraryPatch): Library {
         next.push(row);
       }
     }
-    for (const row of patch.links) if (!placed.has(row.id) && !removed.has(row.id)) (moved = true), next.push(row);
+    for (const row of incoming.values()) if (!placed.has(row.id) && !removed.has(row.id)) (moved = true), next.push(row);
     links = moved ? next.sort(newestFirst) : next;
   }
   if (patch.batches?.length) {
@@ -193,14 +217,31 @@ export function patchLibrary(client: QueryClient, patch: LibraryPatch) {
   // The counts are asked for first: rendering the new rows blocks the page, and their request travels meanwhile.
   void client.invalidateQueries({ queryKey: countsKey });
   void client.cancelQueries({ queryKey: libraryKey });
+  // What the link panel read about these links may have changed with them; a deleted link's details are gone.
+  for (const { id } of patch.links) void client.invalidateQueries({ queryKey: linkDetailsKey(id) });
+  for (const id of patch.removed) client.removeQueries({ queryKey: linkDetailsKey(id) });
   const current = client.getQueryData<Library>(libraryKey);
-  if (current) client.setQueryData(libraryKey, mergePatch(current, patch));
-  else void client.invalidateQueries({ queryKey: libraryKey });
+  if (!current) return void client.invalidateQueries({ queryKey: libraryKey });
+  client.setQueryData(libraryKey, mergePatch(current, patch));
+  // A row that names a tag the cache has never listed (created on another device): the rows need the whole list to name it.
+  const listed = new Set((patch.tags ?? current.tags).map((t) => t.id));
+  if (patch.links.some((l) => l.tags.some(([id]) => !listed.has(id)))) void client.invalidateQueries({ queryKey: libraryKey });
 }
 
 export function usePatchLibrary() {
   const client = useQueryClient();
   return useCallback((patch: LibraryPatch) => patchLibrary(client, patch), [client]);
+}
+
+/**
+ * What the link panel shows about one link and the list does not carry (evaluations, full lens results, media,
+ * hidden related URLs, content details, original metadata). Kept per link; a patch that names the link reads it again.
+ */
+export function useLinkDetails(id: string) {
+  return useQuery({
+    queryKey: linkDetailsKey(id),
+    queryFn: ({ signal }) => apiRead<LinkDetails>(`/links/${id}/details`, signal),
+  });
 }
 
 /** The sidebar's numbers for the whole library, from `GET /api/counts`. Undefined until the first answer. */

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link2, ListChecks, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, apiRead, type WriteMethod } from "./api";
-import type { Batch, Lens, LensResult, LensScope, Library, LibraryPatch, Link, Tag } from "./types";
+import type { Batch, Lens, LensResult, LensScope, Library, LibraryPatch, Link, Tag, WireLibrary } from "./types";
 import { jevUnavailable, needsAttention } from "./attention";
 import { clipboardUrls } from "./url";
 import { lensIcon, Sidebar, type View } from "./components/Sidebar";
@@ -641,7 +641,7 @@ export function App({
         patchLibrary,
         async (chunk) => {
           // Only decides what was deleted; the cache refreshes through its query, so this read can't overwrite a newer write.
-          const lib = await apiRead<Library>("/library", new AbortController().signal).finally(() => void invalidateLibrary());
+          const lib = await apiRead<WireLibrary>("/library", new AbortController().signal).finally(() => void invalidateLibrary());
           const listed = new Set(lib.links.map((l) => l.id));
           return new Set(chunk.filter((id) => listed.has(id)));
         },

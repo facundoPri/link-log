@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
-import type { Library, LibraryPatch } from "../src/types";
+import type { FullLibrary as Library, FullLibraryPatch as LibraryPatch } from "../src/types";
 
 const MAX = 5000;
 let db: TestD1, env: Env, call: ReturnType<typeof client>, cookie: string;

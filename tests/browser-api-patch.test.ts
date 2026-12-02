@@ -4,7 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { call, catalogQuery } from "../src/browser/api";
 import { api } from "../src/api";
 import { countsKey, emptyLibrary, libraryKey, patchLibrary } from "../src/library";
-import type { Library, Link } from "../src/types";
+import type { Library, LibraryPatch, Link } from "../src/types";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 const realFetch = globalThis.fetch;
@@ -55,7 +55,7 @@ test("the patch a Browser save answers with lands in the list and refreshes the 
     return call<typeof reply>("/browser/save", "POST", { urls: ["https://example.com"] });
   })();
   const { results: _results, ...patch } = data;
-  patchLibrary(client, patch);
+  patchLibrary(client, patch as unknown as LibraryPatch);
   expect(client.getQueryData<Library>(libraryKey)!.links.map((l) => l.id)).toEqual(["saved", "old"]);
   expect(client.getQueryState(countsKey)!.isInvalidated).toBe(true);
 });
