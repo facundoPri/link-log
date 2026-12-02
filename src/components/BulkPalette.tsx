@@ -16,6 +16,9 @@ import { clipboardUrls } from "../url";
 import { LinkEntryRows, LinkEntrySummary, togglePick } from "./LinkEntryPage";
 import type { EntryPick, LinkEntry, PaletteCommand, Picker, SelectionNoun } from "./SelectionSurface";
 
+// The palette is the most frequent keyboard surface: it opens in the key press's own frame and closes the same way.
+export const PALETTE_INSTANT = "data-[state=open]:animate-none! data-[state=closed]:animate-none!";
+
 const gutter = (group: string) =>
   cn(
     "grid grid-cols-[4.5rem_1fr] items-start !px-1.5 !py-1",
@@ -93,8 +96,7 @@ export function BulkPalette({
   const submitLinks = () => {
     if (links?.length && !entry.problem(links, picks)) onSubmitLinks(links, picks);
   };
-  // Reopened while still animating out, the dialog keeps its content mounted and skips its autofocus; a new page
-  // remounts the input.
+  // A new page remounts the input, and the dialog's autofocus doesn't reach it.
   useEffect(() => {
     if (open) input.current?.focus();
   }, [open, onLinksPage]);
@@ -107,7 +109,8 @@ export function BulkPalette({
       shouldFilter={!onLinksPage}
       description={selected ? `Act on ${plural(selected, noun)}` : "Commands for this view"}
       showCloseButton={false}
-      className="top-[18%] translate-y-0 sm:max-w-[600px]"
+      className={`top-[18%] translate-y-0 sm:max-w-[600px] ${PALETTE_INSTANT}`}
+      overlayClassName={PALETTE_INSTANT}
     >
       <div className="flex items-center gap-2 border-b px-3 py-2 text-[12px] text-muted-foreground">
         {onLinksPage ? (

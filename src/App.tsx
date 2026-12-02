@@ -61,6 +61,7 @@ import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import {
   Sheet,
@@ -960,10 +961,18 @@ export function App({
         <aside
           ref={sidebarAside}
           data-rail={railShown || undefined}
-          className="group/sidebar relative shrink-0 border-r bg-sidebar transition-[width] duration-200 ease-out-strong motion-reduce:transition-none data-dragging:transition-none"
+          className="group/sidebar relative shrink-0 border-r bg-sidebar"
           style={{ width: dragShown?.width ?? shownWidth(sidebarState) }}
         >
-          <div className="h-full overflow-hidden">{railShown ? sidebarRail : sidebar}</div>
+          <div
+            key={railShown ? "rail" : "full"}
+            className={cn(
+              "h-full overflow-hidden animate-in fade-in-0 duration-150 ease-out-strong group-data-dragging/sidebar:animate-none motion-reduce:animate-none",
+              !railShown && "slide-in-from-left-2",
+            )}
+          >
+            {railShown ? sidebarRail : sidebar}
+          </div>
           <div
             role="separator"
             aria-orientation="vertical"
@@ -1003,7 +1012,7 @@ export function App({
           >
             <span
               aria-hidden
-              className="absolute inset-y-0 left-1 w-px bg-border transition-[left,width,background-color] duration-150 group-hover/handle:left-[3px] group-hover/handle:w-[3px] group-hover/handle:bg-ring group-focus-visible/handle:left-[3px] group-focus-visible/handle:w-[3px] group-focus-visible/handle:bg-ring group-data-dragging/sidebar:left-[3px] group-data-dragging/sidebar:w-[3px] group-data-dragging/sidebar:bg-ring group-data-collapse/sidebar:bg-destructive! motion-reduce:transition-none"
+              className="absolute inset-y-0 left-[3px] w-[3px] scale-x-[0.34] bg-border transition-[scale,background-color] duration-150 ease-out-strong group-hover/handle:scale-x-100 group-hover/handle:bg-ring group-focus-visible/handle:scale-x-100 group-focus-visible/handle:bg-ring group-data-dragging/sidebar:scale-x-100 group-data-dragging/sidebar:bg-ring group-data-collapse/sidebar:bg-destructive! motion-reduce:transition-none"
             />
           </div>
         </aside>
@@ -1127,7 +1136,7 @@ export function App({
       {showInspector && !narrow && (
         <aside
           ref={inspectorAside}
-          className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-2 duration-200 group-has-[[data-dragging]]/app:transition-none"
+          className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-1 duration-150 ease-out-strong group-has-[[data-dragging]]/app:transition-none"
           style={{
             width: inspectorWidth,
             // The same cap as maxInspectorWidth, kept live when the window or sidebar changes (FAC-568).
