@@ -7,7 +7,8 @@
 // asks only for URLs it has not looked up.
 // Needs the perf seed: `bun scripts/seed-perf-library.ts --content 0` after `up`.
 import type { Request } from "playwright-core";
-import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
+// Needs the perf seed, so it is run by hand: imported by path so CI's Browser journeys job (which selects journeys by the package name) skips it.
+import { PROTOCOL_VERSION } from "../../../../packages/browser-protocol/src/browser";
 import { connectExtension, installExtensionBridge, settle } from "../scripts/helpers";
 import { listState } from "../scripts/virtual-list";
 import type { Journey } from "../scripts/journey";

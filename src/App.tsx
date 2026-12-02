@@ -699,11 +699,13 @@ export function App({
     newLabel: "New lens…",
     onNew: () => setDialog({ lens: "new" }),
   };
-  // Every match is selected: the loaded rows, and past them the ids "select all" read.
+  // Every match is selected: the loaded rows, and past them the ids "select all" read. A write drops those ids (they
+  // may no longer be the list's), and then as many picks as the list has matches stand for the rest.
+  const restIds = hasMore ? cachedIds(queryClient, listKey) : undefined;
   const allVisibleSelected =
     filtered.length > 0 &&
     filtered.every((l) => pickedSet.has(l.id)) &&
-    (!hasMore || !!cachedIds(queryClient, listKey)?.every((id) => pickedSet.has(id)));
+    (!hasMore || (restIds ? restIds.every((id) => pickedSet.has(id)) : pickedSet.size >= total));
   // The bar, chip or mobile bar covers the list's end while links are selected and while it reports a run.
   const bulkSurfaceShown = view !== "browser" && (picked.length > 0 || results.length > 0);
   const selectFailed = (r: BulkResult) => {
