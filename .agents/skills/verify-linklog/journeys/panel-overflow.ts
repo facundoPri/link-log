@@ -126,11 +126,14 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
       const mine = (await api.library()).links.filter((l: any) => urls.includes(l.original_url ?? l.url)).sort((a: any, b: any) => when(b).localeCompare(when(a)));
       const row = page.getByText(mine[n].title, { exact: true });
       await page.evaluate(() => document.querySelector("main [role=list]")!.parentElement!.scrollTo({ top: 0 }));
-      for (let i = 0; i < 40 && !(await row.count()); i++)
+      // Each step waits for the list to draw the rows it scrolled to, so no row is skipped.
+      for (let i = 0; i < 40 && !(await row.count()); i++) {
         await page.evaluate(() => {
           const s = document.querySelector("main [role=list]")!.parentElement!;
           s.scrollTop += s.clientHeight / 2;
         });
+        await page.waitForTimeout(100);
+      }
       return row;
     };
     await rows.first().click();
