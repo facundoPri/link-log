@@ -3,7 +3,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { rowPropsEqual, type RowActions, type RowProps } from "../src/components/LinkRow";
 import { keepKnown } from "../src/lib/keepKnown";
 import { emptyLibrary, libraryKey, patchLibrary } from "../src/library";
-import type { Lens, Library, Link } from "../src/types";
+import type { Lens, Library, Link, WireLink } from "../src/types";
 
 // A library row re-renders only when something it shows changed. The comparator below is what React.memo
 // asks on every App render (a poll every 1.8 s, a filter click, a toast), for every row.
@@ -66,7 +66,7 @@ describe("a write that changes one link keeps the identity of the others", () =>
     const before: Library = { ...emptyLibrary, links: [one("a", "A"), one("b", "B"), one("c", "C")] };
     client.setQueryData(libraryKey, before);
     const stored = client.getQueryData<Library>(libraryKey)!;
-    patchLibrary(client, { links: [one("b", "B edited")], removed: [] });
+    patchLibrary(client, { links: [one("b", "B edited") as unknown as WireLink], removed: [] });
     const after = client.getQueryData<Library>(libraryKey)!;
     expect(after.links[0]).toBe(stored.links[0]!);
     expect(after.links[1]).not.toBe(stored.links[1]!);

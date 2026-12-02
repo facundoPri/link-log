@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { countsKey, emptyLibrary, hydrateLibrary, hydrateLink, libraryKey, linkDetailsKey, mergePatch, patchLibrary } from "../src/library";
-import { LinkRow } from "../src/components/LinkRow";
+import { LinkRow, type RowActions } from "../src/components/LinkRow";
 import { DetailsError, DetailsSkeleton, Inspector } from "../src/components/Inspector";
 import { TooltipProvider } from "../src/components/ui/tooltip";
 import type { Lens, Library, Link, LinkDetails, Tag, WireLibrary, WireLink } from "../src/types";
@@ -122,10 +122,11 @@ describe("every request asks for compact rows", () => {
 describe("what a row shows", () => {
   const lens: Lens = { id: "l1", name: "Worth it", type: "noul", scope: "library", question: "?", options: [], levels: [], criteria: { yes: "", no: "" }, threshold: 0.8, version: 1, created_at: "2026-01-01" };
   const noop = () => {};
+  const actions: RowActions = { onActivate: noop, onPicked: noop, onToggleTagFilter: noop, onDomainFilter: noop, onEditTags: noop, onExtract: noop, onRetry: noop, onDismiss: noop, onUsePreview: noop, onDelete: noop, onCopyUrl: noop };
   const render = (link: Link, activeLens: Lens | null) =>
     renderToStaticMarkup(
       <TooltipProvider>
-        <LinkRow link={link} lens={activeLens} active={false} picked={false} onActivate={noop} onPicked={noop} onToggleTagFilter={noop} onDomainFilter={noop} onEditTags={noop} onExtract={noop} onRetry={noop} onDismiss={noop} onUsePreview={noop} onDelete={noop} onCopyUrl={noop} />
+        <LinkRow link={link} lens={activeLens} active={false} picked={false} actions={actions} />
       </TooltipProvider>,
     );
 
@@ -153,7 +154,7 @@ describe("the link panel", () => {
     renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <TooltipProvider>
-          <Inspector link={library.links[0]!} tags={library.tags} lenses={[lens]} onClose={noop} onChange={noop} onDeleted={noop} onRunLens={noop} onOpenLens={noop} onToggleTag={noop} onAutoTag={noop} onExtract={noop} onSelectTrack={noop} onRetry={noop} onRetryContent={noop} onSaveRelated={async () => {}} savedUrls={[]} />
+          <Inspector link={library.links[0]!} tags={library.tags} lenses={[lens]} onClose={noop} onChange={noop} onDeleted={noop} onRunLens={noop} onOpenLens={noop} onToggleTag={noop} onAutoTag={noop} onExtract={noop} onSelectTrack={noop} onRetry={noop} onRetryContent={noop} onSaveRelated={async () => {}} savedUrls={new Set()} />
         </TooltipProvider>
       </QueryClientProvider>,
     );
@@ -200,7 +201,7 @@ describe("the details loading and error states", () => {
     const html = renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
-          <Inspector link={hydrateLibrary(wireLibrary({ links: [wireLink("a", { content_state: "ready" })] })).links[0]!} tags={[]} lenses={[]} onClose={() => {}} onChange={() => {}} onDeleted={() => {}} onRunLens={() => {}} onOpenLens={() => {}} onToggleTag={() => {}} onAutoTag={() => {}} onExtract={() => {}} onSelectTrack={() => {}} onRetry={() => {}} onRetryContent={() => {}} onSaveRelated={async () => {}} savedUrls={[]} />
+          <Inspector link={hydrateLibrary(wireLibrary({ links: [wireLink("a", { content_state: "ready" })] })).links[0]!} tags={[]} lenses={[]} onClose={() => {}} onChange={() => {}} onDeleted={() => {}} onRunLens={() => {}} onOpenLens={() => {}} onToggleTag={() => {}} onAutoTag={() => {}} onExtract={() => {}} onSelectTrack={() => {}} onRetry={() => {}} onRetryContent={() => {}} onSaveRelated={async () => {}} savedUrls={new Set()} />
         </TooltipProvider>
       </QueryClientProvider>,
     );
