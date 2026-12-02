@@ -55,7 +55,7 @@ import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, LIST_MIN, storedInspector
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { batchJobsOptions, useRunningJobs } from "./entities";
-import { emptyLibrary, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
+import { emptyLibrary, useActiveBatches, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
 import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -213,6 +213,7 @@ export function App({
     localStorage.setItem("linklog.sidebar.width", serialize(sidebarState.width));
   }, [sidebarState]);
 
+  useActiveBatches();
   const jobsByLink = useRunningJobs(library.batches);
   const queryClient = useQueryClient();
 

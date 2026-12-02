@@ -2,27 +2,36 @@ import { useCallback, useMemo } from "react";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, apiRead } from "./api";
-import { libraryKey, POLL_MS, usePatchLibrary } from "./library";
-import type { Batch, Job, LibraryPatch, Settings, Usage, UsageTotals } from "./types";
+import { batchJobsKey, isLive, libraryKey, POLL_MS, reloadLinks, usePatchLibrary } from "./library";
+import type { Batch, Job, Library, LibraryPatch, Settings, Usage, UsageTotals } from "./types";
 
-export const batchJobsKey = (batchId: string) => ["batch", batchId] as const;
-
-const isLive = (job: Job) => ["queued", "running", "waiting"].includes(job.status);
+export { batchJobsKey };
 
 export const batchJobsOptions = (batchId: string) => ({
   queryKey: batchJobsKey(batchId),
   queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
     const jobs = (await apiRead<{ jobs: Job[] }>(`/batches/${batchId}`, signal)).jobs;
     // A job settles with its result (tags, verdict) in one transaction, but rows read the result from the library,
-    // which polls on its own clock. Load it before publishing the finished job, so a row goes from "In progress…"
-    // straight to its result and never shows neither.
+    // which this poll updates only for the links that settle. Load those links before publishing the finished jobs, so
+    // a row goes from "In progress…" straight to its result and never shows neither. A job counts as settled when it
+    // was live in the last poll, or when this is the first read of the batch and its link still reads processing (it
+    // finished before anyone watched it).
     const before = client.getQueryData<Job[]>(batchJobsKey(batchId));
-    if (before?.some((p) => isLive(p) && jobs.some((j) => j.id === p.id && !isLive(j))))
+    const wasLive = new Set(before?.filter(isLive).map((j) => j.id));
+    const processing = new Set(
+      before ? [] : client.getQueryData<Library>(libraryKey)?.links.filter((l) => l.processing).map((l) => l.id),
+    );
+    const settled = [
+      ...new Set(jobs.flatMap((j) => (!isLive(j) && j.link_id && (wasLive.has(j.id) || processing.has(j.link_id)) ? [j.link_id] : []))),
+    ];
+    if (settled.length)
       try {
-        await client.refetchQueries({ queryKey: libraryKey }, { throwOnError: true });
-      } catch {
-        // Without the result, keep the jobs as they were (still in progress); the next poll tries again.
-        return before;
+        await reloadLinks(client, settled, signal);
+      } catch (error) {
+        // Without the result, keep the jobs as they were (still in progress); the next poll tries again. A first
+        // read has none to keep: it fails, and the next poll is a first read again.
+        if (before) return before;
+        throw error;
       }
     return jobs;
   },

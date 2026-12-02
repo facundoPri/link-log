@@ -15,6 +15,25 @@ import { badRequest, ownerOf, type AppContext } from "./http/context";
 import { browserRunAvailable } from "./adapters/browser-run";
 export const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+
+/** What a validator names: the quoted hash `"abc"`, with or without the `W/` a proxy adds when it recompresses. */
+const matches = (header: string | undefined, etag: string) =>
+  !!header && (header.trim() === "*" || header.split(",").some((t) => t.trim().replace(/^W\//, "") === etag));
+
+/**
+ * A read the page repeats (the library, the counts, a batch's jobs, the active batches), answered with an ETag: a hash
+ * of the body. The browser keeps the body, asks again with the ETag, and gets a 304 with no body while nothing changed.
+ * `no-cache` makes it ask every time and `private` keeps it out of shared caches, so it never serves stale data and
+ * is never shared across accounts. The Worker still reads the data to hash it; what the 304 saves is the download.
+ */
+export async function revalidated(c: AppContext, body: unknown) {
+  const text = JSON.stringify(body);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  const etag = `"${Array.from(digest.subarray(0, 12), (b) => b.toString(16).padStart(2, "0")).join("")}"`;
+  const headers = { ETag: etag, "Cache-Control": "private, no-cache" };
+  if (matches(c.req.header("if-none-match"), etag)) return new Response(null, { status: 304, headers });
+  return new Response(text, { headers: { ...headers, "Content-Type": "application/json" } });
+}
 export function capabilities(env: Env) {
   const provider = env.JEV_PROVIDER || "cloudflare";
   return {
@@ -39,6 +58,23 @@ export async function batchesTouching(db: D1Database, linkIds: string[], since: 
     .bind(JSON.stringify(linkIds), since)
     .all<{ batch_id: string }>();
   return rows.results.map((r) => r.batch_id);
+}
+
+/** The most batches a poll names, and the most links a reload asks for, in one request. */
+export const NAMED_BATCHES = 30;
+export const RELOADED_LINKS = 100;
+
+/**
+ * The owner's batches with a queued, running or waiting job, plus the ones the page names in `named` whatever their
+ * state, so a batch that just finished reports its final counters. The rows are the library's (`read`).
+ */
+export async function activeBatches(env: Env, userId: string, named: string[]) {
+  const active = await env.DB
+    .prepare("SELECT b.id FROM batches b WHERE b.user_id=? AND EXISTS (SELECT 1 FROM jobs j WHERE j.batch_id=b.id AND j.status IN ('queued','running','waiting'))")
+    .bind(userId)
+    .all<{ id: string }>();
+  const ids = [...new Set([...active.results.map((r) => r.id), ...named.slice(0, NAMED_BATCHES)])];
+  return (await read(env, userId, { links: [], batches: ids, tags: false, lenses: false })).batches;
 }
 
 /** What a write touched: the links it changed or removed, and whether it changed the tag or lens lists or these batches. */
