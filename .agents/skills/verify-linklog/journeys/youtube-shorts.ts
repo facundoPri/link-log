@@ -1,4 +1,4 @@
-import { widthSweep } from "../scripts/helpers";
+import { settle, widthSweep } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 
 export default (async (ctx) => {
@@ -39,11 +39,13 @@ export default (async (ctx) => {
   const select = panel.getByRole("button", { name: "Use Spanish (auto-generated)" });
   await check("One-click choice", () => select.isVisible());
   await widthSweep(ctx, "choose");
+  await settle(page);
   await select.focus();
   await page.keyboard.press("Enter");
   await saved(spanish, "es");
   await check("Manual choice recorded", () => panel.getByText(/es · selected manually/).isVisible());
   await widthSweep(ctx, "selected");
+  await settle(page);
   await panel.getByRole("button", { name: "Re-extract content" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Extract", exact: true }).click();
   await check("Re-extraction keeps the manual choice", async () => {
@@ -62,12 +64,14 @@ export default (async (ctx) => {
   await save("QAnoCaption", "partial");
   await check("No public captions", () => panel.getByText(/no public captions/).isVisible());
   await widthSweep(ctx, "none");
+  await settle(page);
   await close.click();
 
   await step("Retry a failed lookup");
   const retry = await save("QAtryAgain1", "partial");
   await check("Temporary failure", () => panel.getByText(/captions could not be fetched/).isVisible());
   await widthSweep(ctx, "retry");
+  await settle(page);
   await panel.getByRole("button", { name: "Retry getting content" }).click();
   await saved(retry, "en");
 }) satisfies Journey;
