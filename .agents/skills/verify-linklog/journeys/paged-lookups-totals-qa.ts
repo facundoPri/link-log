@@ -181,8 +181,8 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   const victim = library.find((l) => l.id === first)!;
   // Open the link first: the inspector stays open while the list scrolls to the end.
   await page.getByText(victim.title, { exact: true }).first().click({ timeout: 10_000 });
-  const inspector = page.getByRole("button", { name: "Close inspector" }).locator("xpath=ancestor::*[.//button[@aria-label='Link actions']][1]");
-  await inspector.getByRole("button", { name: "Link actions" }).waitFor({ timeout: 10_000 });
+  const inspector = page.getByRole("region", { name: "Details" });
+  await inspector.getByRole("button", { name: "Delete link" }).waitFor({ timeout: 10_000 });
   const cursor = /\/api\/links\?.*cursor=/;
   await page.route(cursor, async (route) => {
     await new Promise((r) => setTimeout(r, 6000));
@@ -190,8 +190,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   });
   await list.evaluate((el) => el.parentElement!.scrollTo({ top: el.parentElement!.scrollHeight }));
   await soft("A page read is in flight (the loading row is showing)", () => page.locator("main [role=list] [role=status]").isVisible(), 5000);
-  await inspector.getByRole("button", { name: "Link actions" }).click({ timeout: 10_000 });
-  await page.getByRole("menuitem", { name: "Delete" }).click({ timeout: 10_000 });
+  await inspector.getByRole("button", { name: "Delete link" }).click({ timeout: 10_000 });
   await page.getByRole("alertdialog", { name: "Delete this link?" }).getByRole("button", { name: "Delete" }).click({ timeout: 10_000 });
   await soft(`The header counts ${n0 - 1} right after the delete`, async () => (await header.textContent())?.trim() === `· ${n0 - 1}`, 5000, async () => (await header.textContent())?.trim());
   await page.waitForTimeout(7000);
@@ -257,9 +256,8 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   const doomedId = (await list.locator("[data-pick-id]").nth(3).getAttribute("data-pick-id"))!;
   const doomed = rows2.find((l) => l.id === doomedId)!;
   await page.getByText(doomed.title, { exact: true }).first().click();
-  const inspector3 = page.getByRole("button", { name: "Close inspector" }).locator("xpath=ancestor::*[.//button[@aria-label='Link actions']][1]");
-  await inspector3.getByRole("button", { name: "Link actions" }).click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const inspector3 = page.getByRole("region", { name: "Details" });
+  await inspector3.getByRole("button", { name: "Delete link" }).click();
   await page.getByRole("alertdialog", { name: "Delete this link?" }).getByRole("button", { name: "Delete" }).click();
   const del = true;
   await page.waitForTimeout(6000);

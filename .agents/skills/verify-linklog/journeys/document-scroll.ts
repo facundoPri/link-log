@@ -207,13 +207,13 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await settle(page);
   await page.getByText(longLink.title, { exact: true }).first().click();
   await settle(page);
-  const tabs = page.getByRole("tab", { name: /^Content/ });
+  const tabs = page.getByRole("region", { name: "Content" });
   await check("The panel shows the long page", () => tabs.isVisible());
   const sticky = () => page.evaluate(() => {
-    const list = [...document.querySelectorAll<HTMLElement>("[role=tablist]")].find((l) => l.textContent?.startsWith("Content"))!;
+    const list = document.querySelector<HTMLElement>('[aria-label="Content"] .sticky')!;
     let sc: HTMLElement | null = list.parentElement;
     while (sc && !/(auto|scroll)/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
-    const e = [...document.querySelectorAll<HTMLElement>("*")].find((x) => x.textContent === "Editing" && getComputedStyle(x.parentElement!).position === "sticky");
+    const e = [...document.querySelectorAll<HTMLElement>("*")].find((x) => /^Edit v\d+ Markdown$/.test(x.textContent ?? "") && getComputedStyle(x.parentElement!).position === "sticky");
     return { position: getComputedStyle(list).position, scrolled: sc!.scrollTop, gap: Math.round(list.getBoundingClientRect().top - sc!.getBoundingClientRect().top), editing: e ? Math.round(e.parentElement!.getBoundingClientRect().top - sc!.getBoundingClientRect().top) : null };
   });
   await page.getByText("TAIL-MARKER", { exact: true }).waitFor({ state: "attached" });
@@ -223,15 +223,15 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await at(1280, "panel scrolled");
   const st = await sticky();
   await note("sticky-tabs", st);
-  if (st.position !== "sticky" || st.scrolled < 200 || st.gap !== 0) regressFails.push(`the panel's tab bar is not stuck to the top after scrolling the panel ${st.scrolled}px: ${JSON.stringify(st)}`);
+  if (st.position !== "sticky" || st.scrolled < 200 || st.gap !== 0) regressFails.push(`the panel's tools is not stuck to the top after scrolling the panel ${st.scrolled}px: ${JSON.stringify(st)}`);
   await shot("sticky-tabs");
-  await page.getByRole("button", { name: "Edit content" }).click();
+  await page.getByRole("button", { name: /^Edit v\d+ Markdown$/ }).click();
   await page.waitForTimeout(400);
   for (let i = 0; i < 3; i++) await page.mouse.wheel(0, 500);
   await page.waitForTimeout(300);
   const ed = await sticky();
   await note("sticky-editing", ed);
-  if (ed.editing === null || Math.abs(ed.editing - 36) > 2) regressFails.push(`the panel's "Editing" bar is not stuck below the tab bar: ${JSON.stringify(ed)}`);
+  if (ed.editing === null || Math.abs(ed.editing) > 2) regressFails.push(`the panel's "Editing" bar is not stuck to the panel: ${JSON.stringify(ed)}`);
   await shot("sticky-editing");
   await page.keyboard.press("Escape");
   await at(1280, "after sticky checks");

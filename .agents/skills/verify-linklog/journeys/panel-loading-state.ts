@@ -57,21 +57,11 @@ export default (async ({ page, step, check, shot, note }) => {
     });
     return state;
   };
-  // Open a row, then the Analysis tab as soon as it exists (Radix opens a tab on mousedown), so the time to the first
-  // skeleton is measured from opening the panel, not from a slow tab click.
   const openAnalysis = async (id: string) => {
     await page.evaluate((id) => {
       (document.querySelector(`[data-pick-id="${id}"] p`) as HTMLElement).click();
     }, id);
-    await page.evaluate(() => new Promise<void>((res) => {
-      const tick = () => {
-        const tab = [...document.querySelectorAll("[role=tab]")].find((e) => e.textContent?.trim() === "Analysis") as HTMLElement | undefined;
-        if (!tab) return void requestAnimationFrame(tick);
-        tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
-        res();
-      };
-      tick();
-    }));
+    await page.getByRole("region", { name: "Analysis" }).scrollIntoViewIfNeeded();
   };
   const timing = async () => {
     const t = await page.evaluate(() => (window as any).__t as { req: number | null; first: number | null; seen: number; frames: number });
@@ -147,12 +137,12 @@ export default (async ({ page, step, check, shot, note }) => {
     await error.first().waitFor({ timeout: 30_000 });
     await page.waitForTimeout(400);
     const errors = await error.count();
-    const inAuto = await page.locator("section", { has: page.getByRole("heading", { name: /^Auto-tag$/i }) }).getByText("Couldn't load the details.").count();
-    const inLenses = await page.locator("section", { has: page.getByRole("heading", { name: /^Lenses$/i }) }).getByText("Couldn't load the details.").count();
+    const inAuto = await page.locator("section:not([aria-label])", { has: page.getByRole("heading", { name: /^Auto-tag$/i }) }).getByText("Couldn't load the details.").count();
+    const inLenses = await page.locator("section:not([aria-label])", { has: page.getByRole("heading", { name: /^Lenses$/i }) }).getByText("Couldn't load the details.").count();
     await check(`${w}px: the error shows once (${errors})`, () => errors === 1);
     await check(`${w}px: …in the Auto-tag section only (Auto-tag ${inAuto}, Lenses ${inLenses})`, () => inAuto === 1 && inLenses === 0);
     await check(`${w}px: Lenses shows no skeleton and no "none yet" text beside the error`, async () => (await loading.count()) === 0 && (await page.getByText("No lenses applied yet.").count()) === 0);
-    const retry = page.locator("section", { has: page.getByRole("heading", { name: /^Auto-tag$/i }) }).getByRole("button", { name: "Retry", exact: true });
+    const retry = page.locator("section:not([aria-label])", { has: page.getByRole("heading", { name: /^Auto-tag$/i }) }).getByRole("button", { name: "Retry", exact: true });
     const style = await retry.evaluate((el) => { const s = getComputedStyle(el); return { background: s.backgroundColor, border: s.borderTopWidth, classes: el.className }; });
     out[`retry-${w}`] = { background: style.background, border: style.border };
     await check(`${w}px: Retry is the link-style button (no fill, no border, primary text, underline on hover)`, () => style.background === "rgba(0, 0, 0, 0)" && style.border === "0px" && /text-primary/.test(style.classes) && /underline-offset-4/.test(style.classes) && /hover:underline/.test(style.classes));

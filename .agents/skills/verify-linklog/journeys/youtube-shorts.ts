@@ -4,11 +4,11 @@ import type { Journey } from "../scripts/journey";
 export default (async (ctx) => {
   const { page, api, check, step } = ctx;
   await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
-  const panel = page.getByRole("tabpanel", { name: "Content" });
+  const panel = page.getByRole("region", { name: "Content" });
   const close = page.getByRole("button", { name: "Close inspector" });
   async function capture(name: string) {
     await widthSweep(ctx, name, { widths: [390, 320, 1280] });
-    await check("The mobile drawer has closed", async () => await panel.count() === 1 && await page.getByRole("complementary").getByRole("tabpanel", { name: "Content" }).isVisible());
+    await check("The mobile drawer has closed", async () => await panel.count() === 1 && await page.getByRole("complementary").getByRole("region", { name: "Content" }).isVisible());
   }
   async function save(id: string, state: string) {
     const url = "https://www.youtube.com/shorts/" + id;
@@ -22,7 +22,7 @@ export default (async (ctx) => {
       return l && !l.processing && l.content_state === state && l;
     }, { timeout: 60000 });
     await page.getByText(link.title, { exact: true }).first().click();
-    await page.getByRole("tab", { name: "Content" }).click();
+    await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
     if (state === "partial") {
       await check("Only the title is stored", async () => (await api.get(`/links/${link.id}/content`)).markdown === link.title);
       await check("Metadata remains labeled", () => panel.getByText("Metadata available as content").isVisible());
@@ -45,11 +45,12 @@ export default (async (ctx) => {
   await capture("choose");
   await select.focus();
   await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Refresh preview & content" }).click();
   await saved(spanish, "es");
   await check("Manual choice recorded", () => panel.getByText(/es · selected manually/).isVisible());
   await capture("selected");
-  await panel.getByRole("button", { name: "Re-extract content" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Extract", exact: true }).click();
+  await page.getByRole("button", { name: "Refetch" }).click();
+  await page.getByRole("dialog", { name: /^Refetch from/ }).getByRole("button", { name: "Refresh preview & content" }).click();
   await check("Re-extraction keeps the manual choice", async () => {
     const link = await api.link(spanish.url);
     return !link.processing && link.content_version === spanish.content_version + 2;
@@ -73,5 +74,6 @@ export default (async (ctx) => {
   await check("Temporary failure", () => panel.getByText(/captions could not be fetched/).isVisible());
   await capture("retry");
   await panel.getByRole("button", { name: "Retry getting content" }).click();
+  await page.getByRole("button", { name: "Retry content only" }).click();
   await saved(retry, "en");
 }) satisfies Journey;

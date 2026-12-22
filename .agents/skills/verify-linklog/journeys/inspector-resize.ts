@@ -21,10 +21,10 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
       ),
     );
 
-  await step("Open the first link on its Content tab");
+  await step("Open the first link in the reader");
   await page.reload();
   await page.getByText(links[0].title, { exact: true }).first().click();
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   const handle = page.getByRole("separator", { name: "Resize inspector" });
   await check("Content is rendered", () => page.getByText(/HEAD-MARKER/).first().isVisible());
   await check("Handle is visible", () => handle.isVisible());

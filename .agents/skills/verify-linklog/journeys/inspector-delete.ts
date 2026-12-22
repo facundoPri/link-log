@@ -17,12 +17,8 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
 
   await step("Delete it from the Inspector");
   await row.click();
-  // The row has its own "Link actions" menu; take the one beside "Close inspector".
-  const inspector = page
-    .getByRole("button", { name: "Close inspector" })
-    .locator("xpath=ancestor::*[.//button[@aria-label='Link actions']][1]");
-  await inspector.getByRole("button", { name: "Link actions" }).click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const inspector = page.getByRole("region", { name: "Details" });
+  await inspector.getByRole("button", { name: "Delete link" }).click();
   const confirm = page.getByRole("alertdialog", { name: "Delete this link?" });
   await check("Confirmation opens", () => confirm.isVisible());
   const gets: string[] = [];

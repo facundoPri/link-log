@@ -256,7 +256,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note, d1 }) 
     await page.waitForTimeout(700);
   };
   const panelText = async () => {
-    const root = page.getByRole("tablist").first().locator("xpath=ancestor::*[.//button[@aria-label='Close inspector']][1]");
+    const root = page.getByRole("region", { name: "Link inspector" });
     return (await root.innerText()) as string;
   };
   const panels: Record<string, Record<string, unknown>> = {};
@@ -265,11 +265,11 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note, d1 }) 
     await settlePanel();
     const rec: Record<string, unknown> = {};
     for (const tab of ["Content", "Links", "Analysis", "Details"]) {
-      const t = page.getByRole("tab", { name: new RegExp(`^${tab}`) });
+      const t = page.getByRole("region", { name: tab, exact: true });
       if (!(await t.count())) { rec[tab] = "(no tab)"; continue; }
-      await t.click();
+      await t.scrollIntoViewIfNeeded();
       await settlePanel();
-      const text = norm(await panelText());
+      const text = norm(await t.innerText());
       rec[tab] = tab === "Content" ? { len: text.length, sha: sha(text), head: text.slice(0, 400), media: text.match(/\d+ media · \d+ with OCR/)?.[0] ?? null, transcript: text.match(/Transcript: [^·]*(· [A-Za-z ]+)?/)?.[0] ?? null } : text;
       if (tab === "Links") rec.linksTabLabel = norm(await t.innerText());
       if (n === 0 && tab !== "Content") await shot(`07-panel-${tab.toLowerCase()}`);
@@ -285,21 +285,21 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note, d1 }) 
   });
   await check("Analysis lists each lens result", () => byId.get(E1.id)!.lens_results.every((r: any) => an(E1.id).includes(full.lenses.find((x) => x.id === r.lens_id).name)));
   await check("Details show the preview-kept metadata and its error", () => /First captured preview/.test(panels[E2.id]!.Details as string) && /First title kept/.test(panels[E2.id]!.Details as string) && /Preview blocked by the site/.test(panels[E2.id]!.Details as string));
-  await check("Content tab shows media with its OCR count", () => (panels[E1.id]!.Content as any).media === "3 media · 1 with OCR");
-  await check("Content tab shows the transcript line", () => /Transcript: en/.test((panels[E1.id]!.Content as any).transcript ?? ""));
-  await check("Links tab is listed", () => String(panels[E1.id]!.linksTabLabel).startsWith("Links"));
+  await check("Content shows media with its OCR count", () => (panels[E1.id]!.Content as any).media === "3 media · 1 with OCR");
+  await check("Content shows the transcript line", () => /Transcript: en/.test((panels[E1.id]!.Content as any).transcript ?? ""));
+  await check("Links section is listed", () => String(panels[E1.id]!.linksTabLabel).startsWith("Links"));
 
   await step("Panel: hide and unhide a related link");
   for (const u of (await api.library()).links.find((l: any) => l.id === E1.id).hidden_related_urls as string[]) await api.send("PUT", `/links/${E1.id}/related-links`, { url: u, hidden: false });
   await reload();
   await openRow(E1.id);
   await settlePanel();
-  await page.getByRole("tab", { name: /^Links/ }).click();
+  await page.getByRole("region", { name: /^Links/ }).scrollIntoViewIfNeeded();
   const hideBtn = page.getByRole("button", { name: /^Hide / }).first();
   const hideLabel = (await hideBtn.getAttribute("aria-label"))!.replace(/^Hide /, "");
   await hideBtn.click();
   await check("API: the link has a hidden related URL", async () => ((await api.library()).links.find((l: any) => l.id === E1.id).hidden_related_urls.length === 1));
-  await check("The tab shows a Hidden links (1) group", () => page.getByRole("button", { name: /hidden links/i }).first().isVisible());
+  await check("The section shows a Hidden links (1) group", () => page.getByRole("button", { name: /hidden links/i }).first().isVisible());
   await page.getByRole("button", { name: "Expand hidden links" }).click();
   await check("Expanded, it lists the link with a Show button", () => page.getByRole("button", { name: `Show ${hideLabel}` }).first().isVisible());
   out.hiddenRelated = { label: hideLabel, afterHide: norm(await panelText()).slice(0, 600) };
@@ -329,7 +329,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note, d1 }) 
   await waitStable();
   await openRow(mine.id);
   await settlePanel();
-  await page.getByRole("tab", { name: "Analysis" }).click();
+  await page.getByRole("region", { name: "Analysis" }).scrollIntoViewIfNeeded();
   await settlePanel();
   await check("The open panel lists the lens result", () => page.getByRole("button", { name: LENS, exact: true }).isVisible());
   const panelBefore = norm(await panelText());

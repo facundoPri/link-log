@@ -117,13 +117,21 @@ export function useCancelBatches() {
   );
 }
 
-/** A link's content at one version. A new version loads in place of the old text of the same link, not a blank. */
-export function useLinkContent(linkId: string, version: number) {
+export function useLinkContent(linkId: string, version: number, enabled: boolean) {
   return useQuery({
     queryKey: ["link-content", linkId, version],
-    queryFn: async ({ signal }) => (await apiRead<{ markdown: string }>(`/links/${linkId}/content`, signal)).markdown,
-    placeholderData: (previous, previousQuery) =>
-      previousQuery?.queryKey[1] === linkId ? previous : undefined,
+    enabled,
+    queryFn: async ({ signal }) => (await apiRead<{ markdown: string }>(`/links/${linkId}/content?version=${version}`, signal)).markdown,
+  });
+}
+
+type ContentVersion = { version: number; source: string | null; saved_at: string | null };
+
+export function useContentVersions(linkId: string, latest: number) {
+  return useQuery({
+    queryKey: ["link-versions", linkId, latest],
+    enabled: latest > 1,
+    queryFn: async ({ signal }) => (await apiRead<{ versions: ContentVersion[] }>(`/links/${linkId}/versions`, signal)).versions,
   });
 }
 

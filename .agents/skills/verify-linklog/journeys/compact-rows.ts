@@ -81,7 +81,7 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   const opened = Date.now();
   await article(tagged.title).click();
   await check("The panel opens with the link's title", () => page.getByRole("button", { name: "Close inspector" }).isVisible());
-  await page.getByRole("tab", { name: "Analysis" }).click();
+  await page.getByRole("region", { name: "Analysis" }).scrollIntoViewIfNeeded();
   // The checks below are read straight from the page: `check` itself can take seconds to start.
   const loading = page.getByRole("status", { name: "Loading details" });
   const shownAfter = await loading.first().waitFor({ state: "visible", timeout: 2_500 }).then(() => Date.now() - opened, () => null);
@@ -101,13 +101,13 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await step("The same link opens again with no loading state, then revalidates");
   await page.getByRole("button", { name: "Close inspector" }).click();
   await article(links[1]!.title).click();
-  await page.getByRole("tab", { name: "Analysis" }).click();
+  await page.getByRole("region", { name: "Analysis" }).scrollIntoViewIfNeeded();
   const otherLoading = await loading.first().waitFor({ state: "visible", timeout: 2_500 }).then(() => true, () => false);
   await check("The other link loads its own details", () => otherLoading);
   await check("…and shows them", () => page.getByRole("button", { name: LENS, exact: true }).isVisible(), { timeout: 10_000 });
   await page.getByRole("button", { name: "Close inspector" }).click();
   await article(tagged.title).click();
-  await page.getByRole("tab", { name: "Analysis" }).click();
+  await page.getByRole("region", { name: "Analysis" }).scrollIntoViewIfNeeded();
   await check("The first link's details are already there", () => page.getByRole("button", { name: LENS, exact: true }).isVisible());
   await check("No loading state this time", async () => (await page.getByRole("status", { name: "Loading details" }).count()) === 0);
   slow = false;
@@ -133,7 +133,7 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
 
   await step("A quick details response never shows a loading state");
   await article(links[2]!.title).click();
-  await page.getByRole("tab", { name: "Analysis" }).click();
+  await page.getByRole("region", { name: "Analysis" }).scrollIntoViewIfNeeded();
   let flashed = false;
   const watch = setInterval(() => void loading.count().then((n) => n && (flashed = true)).catch(() => {}), 20);
   await page.getByText(/Auto-tag/).first().waitFor();
@@ -149,7 +149,7 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await page.reload(); // the cache starts empty: a link with details already read would not show the error
   await check("Rows are listed again", () => page.getByText(links[1]!.title, { exact: true }).first().isVisible());
   await article(links[1]!.title).click();
-  await page.getByRole("tab", { name: "Analysis" }).click();
+  await page.getByRole("region", { name: "Analysis" }).scrollIntoViewIfNeeded();
   const error = page.getByText("Couldn't load the details.");
   await check("The error shows", () => error.first().isVisible(), { timeout: 30_000 });
   await check("…once, not in Lenses too", async () => (await error.count()) === 1);
