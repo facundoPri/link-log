@@ -284,6 +284,7 @@ const frontmatter = `---\ntitle: "${pageTitle}"\n---\n`;
 
 for (const [label, result, title, reason] of [
   ["frontmatter only", frontmatter, pageTitle, "empty"],
+  ["nested page metadata", '---\ntitle: "News"\nmeta:\n  "og:title": "News"\n---', undefined, "empty"],
   ["a repeated frontmatter title", `${frontmatter}\n# ${pageTitle}\n`, undefined, "empty"],
   ["a repeated Browser title", `# ${pageTitle}`, pageTitle, "empty"],
   ["a login wall repeating its title", "# Log in to continue", "Log in to continue", "login_wall"],
@@ -310,7 +311,9 @@ test("real web adapter: frontmatter without a usable preview leaves a visible fa
 
 for (const [label, result] of [
   ["short text", "OK"],
-  ["text between rules", "---\nOne line between rules\n---"],
+  ["a notice between rules", "---\nNotice: Station closed until noon\n---"],
+  ["prose between rules", "---\nupdate: Trains delayed\n\nTake the bus.\n---"],
+  ["a link between rules", "---\nhttps://example.org\n---"],
   ["a distinct headline", `${frontmatter}# Trains resume at noon`],
   ["a short paragraph after a repeated title", `${frontmatter}# ${pageTitle}\n\nGo!`],
   ["an image", `${frontmatter}![Map](https://example.org/map.png)`],
