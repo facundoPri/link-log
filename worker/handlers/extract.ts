@@ -1,10 +1,11 @@
 import { extractMetadata, metadataStatement } from "../metadata";
+import { legacyTikTokShell } from "../content-state";
 import { adapterFor } from "../adapters";
 import type { Discovered } from "../adapters/types";
 import { transcribeImage, OCR_MODEL } from "../ocr";
 import type { MediaItem, ContentDetails } from "../../src/types";
 import type { WorkflowStepContext } from "cloudflare:workers";
-import { classify, logFailure, logResidualFailure, LinkFailure } from "../failures";
+import { ADAPTER_MESSAGES, classify, logFailure, logResidualFailure, LinkFailure } from "../failures";
 import type { FailureReason } from "../../src/failures";
 import type { JobContext, JobHandler } from "./index";
 import { displayMetadataStatement } from "../display-metadata";
@@ -204,6 +205,11 @@ export const extractHandler: JobHandler = {
     const chosenTrack = config.track === "auto" ? undefined : config.track || previousManual;
     const discovered = await step.do("discover-content", { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" },
       () => adapter.discover!(env, metadata.url, linkJob, chosenTrack));
+    const tiktok = discovered.details.type === "tiktok-video" || discovered.details.type === "tiktok-photo";
+    if (tiktok && link.content_key && !discovered.text) {
+      const shell = await step.do("check-previous-tiktok", () => legacyTikTokShell(env, link));
+      if (!shell) throw new Error(ADAPTER_MESSAGES.tiktokUnavailable);
+    }
     await step.do("save-discovered-media", async () => {
       const now = new Date().toISOString();
       const oldRows = await env.DB.prepare("SELECT media_key,url FROM media_items WHERE link_id=?").bind(link.id).all<{media_key:string;url:string}>();
@@ -243,12 +249,12 @@ export const extractHandler: JobHandler = {
       await displayMetadataStatement(env.DB, job.user_id, link.id, job.id, {
         title: discovered.title,
         image: [...discovered.media].sort((a,b) => a.position - b.position).find(m => m.preview_url)?.preview_url,
-        description: discovered.details.type === "instagram-post" || discovered.details.type === "x-post" ? discovered.text : undefined,
+        description: tiktok || discovered.details.type === "instagram-post" || discovered.details.type === "x-post" ? discovered.text : undefined,
       }, metadata.url).run();
     });
     // A generic adapter heading, extraction notes, or an image alone is not page content.
     // Keep details for manual transcript recovery, then let terminal fallback use genuine metadata.
-    if (!discovered.text.trim() && !media.some(m => m.ocr_state === "done" && m.ocr_text?.trim())) {
+    if (!tiktok && !discovered.text.trim() && !media.some(m => m.ocr_state === "done" && m.ocr_text?.trim())) {
       await step.do("save-unavailable-details", async () => {
         await env.DB.prepare(`UPDATE links SET content_details=? WHERE id=? AND content_key IS NULL AND ${running}`).bind(JSON.stringify(content.details), link.id, job.id).run();
       });

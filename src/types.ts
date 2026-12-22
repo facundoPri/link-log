@@ -102,7 +102,7 @@ export type MediaItem = {
   ocr_model: string | null;
 };
 export type ContentDetails = {
-  type: "youtube-video" | "youtube-post" | "instagram-post" | "instagram-reel" | "x-post" | "web";
+  type: "youtube-video" | "youtube-post" | "instagram-post" | "instagram-reel" | "x-post" | "tiktok-video" | "tiktok-photo" | "web";
   completeness: "verified" | "unverified";
   issues: string[];
   transcript?: {
