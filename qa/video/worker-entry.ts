@@ -13,6 +13,7 @@ import { exceedsFixtureWindow, fixtureJev } from "../../worker/ai/fixture";
 import { FIXTURE_IP, fixtureFor, type BrowserSpec, type PreviewSpec } from "./fixtures";
 import { shellMarkdown, tiktokFixture } from "./tiktok";
 import { installQaYoutube } from "./youtube";
+import { shortResponse } from "./youtube-shorts";
 import { xFixture } from "./x-post";
 import { fakeSlack } from "./fake-slack";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
@@ -115,11 +116,15 @@ async function fakeTypesafe(request: Request): Promise<Response> {
 globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = new Request(input as RequestInfo, init);
   const url = new URL(request.url);
+  if (current?.QA_ALLOW_NET !== "1") {
+    const video = await shortResponse(request, url, hit);
+    if (video) return video;
+  }
   const x = current?.QA_ALLOW_NET === "1" ? undefined : await xFixture(url, hit);
   if (x) return x;
   if (url.hostname === "cloudflare-dns.com" && url.pathname === "/dns-query") {
     const name = url.searchParams.get("name") ?? "";
-    if (name === "www.tiktok.com" && current?.QA_ALLOW_NET !== "1") return Response.json({ Answer: [{ type: 1, data: FIXTURE_IP }] });
+    if ((name === "www.tiktok.com" || name === "www.youtube.com") && current?.QA_ALLOW_NET !== "1") return Response.json({ Answer: [{ type: 1, data: FIXTURE_IP }] });
     const fixture = fixtureFor(name);
     if (!fixture && current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
     // Non-fixture hosts resolve to nothing: they read as "could not be reached", never as a real site.

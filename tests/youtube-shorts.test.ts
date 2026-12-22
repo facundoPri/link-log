@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { youtubeAdapter, youtubeId } from "../worker/adapters/youtube";
-import { transcriptVideoId } from "../src/lib/youtube";
+import { transcriptNotice, transcriptVideoId } from "../src/lib/youtube";
 import { fakes, resetClock, setup } from "./worker-harness";
 
 const id = "QAShort1234";
@@ -13,20 +13,20 @@ afterEach(() => {
 });
 
 test("Library and Browser agree on the video, including a mobile Short", () => {
-  for (const url of [short, watch, short.replace("www.", "m.") + "?si=123", watch.replace("www.", "m.")]) {
+  for (const url of [short, watch, short + "?v=another1234", short.replace("www.", "m.") + "?si=123", watch.replace("www.", "m.")]) {
     expect(youtubeId(url)).toBe(id);
     expect(transcriptVideoId(url)).toBe(id);
   }
 });
 
-function player(languages: string[], tags: string[] = [], failure?: "player" | "caption") {
+function player(languages: string[], tags: string[] = [], failure?: "player" | "caption" | "empty" | "mismatch") {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.pathname === "/watch") return new Response('"INNERTUBE_API_KEY":"fixture"');
     if (url.pathname === "/youtubei/v1/player") {
       if (failure === "player") return new Response(null, { status: 503 });
       return Response.json({
-        videoDetails: { videoId: id, title: "Test video" },
+        videoDetails: { videoId: failure === "mismatch" ? "OtherId0001" : id, title: "Test video" },
         playabilityStatus: { status: "OK" },
         streamingData: { adaptiveFormats: tags.map((tag) => ({
           mimeType: "audio/mp4", url: "https://example.test/audio?xtags=" + encodeURIComponent(tag),
@@ -36,6 +36,7 @@ function player(languages: string[], tags: string[] = [], failure?: "player" | "
         })) } },
       });
     }
+    if (failure === "empty") return new Response('<transcript><text start="0" dur="1">  </text></transcript>');
     if (failure === "caption") throw new Error("private provider detail");
     return new Response(`<transcript><text start="0" dur="1">Speech in ${url.pathname.slice(1)}</text></transcript>`);
   }) as typeof fetch;
@@ -66,12 +67,28 @@ test("a lone automatic caption, a dub and conflicting signals do not identify or
 test("an inaccessible player or caption is retryable, distinct from no tracks", async () => {
   player([]);
   expect((await discover(short)).details.transcript?.reason).toBe("unavailable");
-  for (const failure of ["player", "caption"] as const) {
+  for (const failure of ["player", "caption", "empty", "mismatch"] as const) {
     player(["en"], [], failure);
     const result = await discover(short);
     expect(result.details.transcript?.reason).toBe("fetch-failed");
     expect(JSON.stringify(result.details)).not.toContain("private provider detail");
   }
+});
+
+test("a vanished manual choice keeps its language without silently changing to English", async () => {
+  player(["en"]);
+  const result = await discover(short, "es");
+  expect(result.text).toBe("");
+  expect(result.details.transcript).toMatchObject({ reason: "needs-selection", requestedLanguage: "es" });
+  expect(transcriptNotice(result.details)).toContain("no longer available");
+});
+
+test("old lookup errors do not read as a confirmed absence of captions", async () => {
+  player([]);
+  const { details } = await discover(short);
+  expect(transcriptNotice(details)).toContain("no public captions");
+  details.issues.unshift("private provider detail");
+  expect(transcriptNotice(details)).toBe("YouTube captions could not be fetched. Try again.");
 });
 
 test("retry updates preview-only details and leaves a saved manual transcript intact", async () => {
