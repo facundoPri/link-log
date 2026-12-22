@@ -6,7 +6,7 @@ afterEach(() => { globalThis.fetch = original; resetClock(); });
 
 const id = "1598038818472759297";
 const url = `https://x.com/sama/status/${id}`;
-async function saveX(redirect?: string, available = true) {
+async function saveX(redirect?: string, available = true, article = false) {
   const s = await setup();
   resetClock();
   tick(0);
@@ -17,7 +17,7 @@ async function saveX(redirect?: string, available = true) {
     if (target.hostname === "cloudflare-dns.com") return Response.json({ Answer: [{ type: 1, data: "93.184.215.14" }] });
     calls.push(target.href);
     if (target.hostname === "cdn.syndication.twimg.com") return source.available ? Response.json({
-      id_str: id, text: "A useful reply with more details", user: { name: "Sam Altman", screen_name: "sama" },
+      id_str: id, article: article ? {} : undefined, text: "A useful reply with more details", user: { name: "Sam Altman", screen_name: "sama" },
       in_reply_to_status_id_str: "121", parent: source.parent ? { id_str: "121", user: { screen_name: "parent" }, text: "Original post" } : null,
     }) : new Response(null, { status: 403 });
     if (target.hostname === "publish.x.com") return Response.json({
@@ -58,6 +58,7 @@ test("X632 preview redirects cannot silently switch the saved post or its adapte
 
 test("X632 a partial reply can stay unchanged or improve while its parent remains unavailable", async () => {
   const s = await saveX(undefined, false);
+  s.db.run("UPDATE links SET description='A longer unrelated preview teaser'");
   for (const available of [false, true]) {
     s.source.available = available;
     s.source.parent = false;
@@ -67,4 +68,23 @@ test("X632 a partial reply can stay unchanged or improve while its parent remain
     expect(s.link().content_state).toBe("partial");
   }
   expect((await s.api(`/links/${s.linkId}/content`)).data.markdown).toContain("more details");
+});
+
+test("X632 a short preview cannot mask the loss of a parent on a partial refresh", async () => {
+  const s = await saveX(undefined, true, true);
+  s.db.run("UPDATE links SET description='Teaser'");
+  s.source.parent = false;
+  await s.api(`/links/${s.linkId}/retry`, "POST", { step: "content" });
+  await s.runQueued();
+  expect((await s.api(`/links/${s.linkId}/content`)).data.markdown).toContain("Original post");
+});
+
+test("X632 a metadata-only web shell can recover through oEmbed", async () => {
+  const s = await saveX();
+  s.source.available = false;
+  s.r2.set("shell.md", '---\ntitle: "X"\ndescription: "X"\n---');
+  s.db.run("UPDATE links SET content_key='shell.md',content_source='web',content_details=NULL,title='X',title_source='metadata'");
+  await s.api(`/links/${s.linkId}/retry`, "POST", { step: "content" });
+  await s.runQueued();
+  expect(s.link()).toMatchObject({ title: "Sam Altman (@sama) on X", content_source: "x-post", content_state: "partial" });
 });

@@ -278,25 +278,26 @@ function xText(post: AnyObject, issues: string[]): string {
   return expanded || text;
 }
 
-function xPost(name: unknown, handle: unknown, text: string, media: RawMedia[], issues: string[]): Discovered {
+function xPost(name: unknown, handle: unknown, text: string, media: RawMedia[], issues: string[], replyTo?: string): Discovered {
   if (typeof name !== "string" || !name.trim() || !xHandle(handle))
     throw new Error(ADAPTER_MESSAGES.xPostMissing);
   return {
-    source: "x-post", title: `${name.trim()} (@${handle}) on X`, text, media,
-    details: { type: "x-post", completeness: issues.length ? "unverified" : "verified", issues },
+    source: "x-post", title: `${name.trim()} (@${handle}) on X`, text: replyTo ? `${text}\n\n${replyTo}` : text, media,
+    details: { type: "x-post", post: { textLength: text.length, hasParent: !!replyTo }, completeness: issues.length ? "unverified" : "verified", issues },
   };
 }
 
 function syndicationPost(post: AnyObject, id: string): Discovered {
   if (post.id_str !== id || !isObject(post.user)) throw new Error(ADAPTER_MESSAGES.xPostMissing);
   const issues: string[] = [];
-  let text = xText(post, issues);
+  const text = xText(post, issues);
+  let replyTo: string | undefined;
   if (post.in_reply_to_status_id_str || post.parent) {
     const parent = post.parent;
     if (isObject(parent) && typeof parent.id_str === "string" && /^\d{1,20}$/.test(parent.id_str) && parent.id_str === post.in_reply_to_status_id_str &&
         isObject(parent.user) && xHandle(parent.user.screen_name) &&
         typeof parent.text === "string" && parent.text.trim()) {
-      text += `\n\nReplying to @${parent.user.screen_name}: ${xText(parent, issues)}`;
+      replyTo = `Replying to @${parent.user.screen_name}: ${xText(parent, issues)}`;
     } else issues.push("The post this replies to was unavailable.");
   }
   const attachments = Array.isArray(post.mediaDetails) ? post.mediaDetails : [];
@@ -314,7 +315,7 @@ function syndicationPost(post: AnyObject, id: string): Discovered {
   if (media.length < Math.max(attachments.length, listed) || photos > media.filter(m => m.kind === "image").length ||
       (post.video && !media.some(m => m.kind === "video")) || (post.mediaDetails !== undefined && !Array.isArray(post.mediaDetails)))
     issues.push("Some images or video previews were unavailable.");
-  return xPost(post.user.name, post.user.screen_name, text, media, issues);
+  return xPost(post.user.name, post.user.screen_name, text, media, issues, replyTo);
 }
 
 async function oEmbedPost(id: string): Promise<Discovered> {

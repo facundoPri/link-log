@@ -1,6 +1,6 @@
 import { isPublicPost, tiktokTarget } from "../../src/post-url";
 import { extractMetadata, metadataStatement } from "../metadata";
-import { legacyTikTokShell } from "../content-state";
+import { legacyPostShell } from "../content-state";
 import { adapterFor } from "../adapters";
 import type { Discovered } from "../adapters/types";
 import { transcribeImage, OCR_MODEL } from "../ocr";
@@ -214,9 +214,12 @@ export const extractHandler: JobHandler = {
     const retained = new Map(previous.map(item => [item.media_key, item]));
     const incomplete = tiktok ? ADAPTER_MESSAGES.tiktokIncomplete : ADAPTER_MESSAGES.xIncomplete;
     if (refreshPost) {
+      const saved = previousDetails?.post;
+      const next = discovered.details.post;
+      if (saved?.hasParent && !next?.hasParent) throw new Error(incomplete);
       const weakerText = discovered.details.completeness === "unverified" &&
-        (previousDetails?.completeness !== "unverified" || discovered.text.length < (link.description?.length ?? 0));
-      if (weakerText && !(tiktok && await step.do("check-previous-tiktok", () => legacyTikTokShell(env, link))))
+        (previousDetails?.completeness !== "unverified" || !saved || !next || next.textLength < saved.textLength);
+      if (weakerText && !await step.do("check-previous-post", () => legacyPostShell(env, link)))
         throw new Error(incomplete);
       const cover = previous[0];
       if (tiktok && cover && !discovered.media.length && cover.media_key === tiktokTarget(new URL(metadata.url))?.id)

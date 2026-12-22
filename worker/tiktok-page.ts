@@ -63,6 +63,6 @@ export function tiktokPost(target: ReturnType<typeof tiktokTarget>, script: stri
   return {
     source, text: caption, title: author ? `${author} on TikTok` : caption.slice(0, 100),
     media: cover ? [{ media_key: target.id, position: 0, kind: target.kind === "video" ? "video" : "image", url: cover, preview_url: cover }] : [],
-    details: { type: source, completeness: issues.length ? "unverified" : "verified", issues },
+    details: { type: source, post: { textLength: caption.length }, completeness: issues.length ? "unverified" : "verified", issues },
   };
 }
