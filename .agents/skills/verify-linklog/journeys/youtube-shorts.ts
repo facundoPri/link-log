@@ -1,4 +1,4 @@
-import { settle, widthSweep } from "../scripts/helpers";
+import { widthSweep } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 
 export default (async (ctx) => {
@@ -6,6 +6,10 @@ export default (async (ctx) => {
   await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
   const panel = page.getByRole("tabpanel", { name: "Content" });
   const close = page.getByRole("button", { name: "Close inspector" });
+  async function capture(name: string) {
+    await widthSweep(ctx, name, { widths: [390, 320, 1280] });
+    await check("The mobile drawer has closed", async () => await panel.count() === 1 && await page.getByRole("complementary").getByRole("tabpanel", { name: "Content" }).isVisible());
+  }
   async function save(id: string, state: string) {
     const url = "https://www.youtube.com/shorts/" + id;
     await page.getByRole("button", { name: "Add link" }).first().click();
@@ -38,14 +42,12 @@ export default (async (ctx) => {
   const spanish = await save("QAesUnknown", "partial");
   const select = panel.getByRole("button", { name: "Use Spanish (auto-generated)" });
   await check("One-click choice", () => select.isVisible());
-  await widthSweep(ctx, "choose");
-  await settle(page);
+  await capture("choose");
   await select.focus();
   await page.keyboard.press("Enter");
   await saved(spanish, "es");
   await check("Manual choice recorded", () => panel.getByText(/es · selected manually/).isVisible());
-  await widthSweep(ctx, "selected");
-  await settle(page);
+  await capture("selected");
   await panel.getByRole("button", { name: "Re-extract content" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Extract", exact: true }).click();
   await check("Re-extraction keeps the manual choice", async () => {
@@ -63,15 +65,13 @@ export default (async (ctx) => {
   await step("No captions");
   await save("QAnoCaption", "partial");
   await check("No public captions", () => panel.getByText(/no public captions/).isVisible());
-  await widthSweep(ctx, "none");
-  await settle(page);
+  await capture("none");
   await close.click();
 
   await step("Retry a failed lookup");
   const retry = await save("QAtryAgain1", "partial");
   await check("Temporary failure", () => panel.getByText(/captions could not be fetched/).isVisible());
-  await widthSweep(ctx, "retry");
-  await settle(page);
+  await capture("retry");
   await panel.getByRole("button", { name: "Retry getting content" }).click();
   await saved(retry, "en");
 }) satisfies Journey;
