@@ -1,4 +1,4 @@
-import { tiktokTarget, tiktokTags } from "./tiktok-page";
+import { tiktokTarget, tiktokPost } from "./tiktok-page";
 import ipaddr from "ipaddr.js";
 import { youtubeId } from "./adapters/youtube";
 import { decodeHTML } from "entities";
@@ -137,7 +137,7 @@ export async function readPublicPage(input: string) {
       if (!location) throw new Error("Missing destination");
       url = new URL(normalizeUrl(new URL(location, url).href));
       const next = tiktokTarget(url);
-      if (target && (!next || (target.kind !== "short" && (target.id !== next.id || target.kind !== next.kind))))
+      if (target && (!next || (target.kind !== "short" && target.id !== next.id)))
         throw new LinkFailure("blocked", { technical: "Unexpected TikTok redirect" });
       target = next;
       response = undefined;
@@ -199,17 +199,17 @@ export async function readPublicPage(input: string) {
   await rewriter.transform(new Response(data)).text();
   if (accessPageTitle(decodeHTML(title)) || accessPageTitle(decodeHTML(meta["og:title"] || "")))
     throw new LinkFailure("login_wall", { technical: "Access page title" });
-  return { url, meta, title, icon, script, target };
+  return { url, meta, title, icon, target, post: tiktokPost(target, script, meta) };
 }
 
 async function pageMetadata(input: string): Promise<Metadata> {
-  const { url, meta, title, icon, target } = await readPublicPage(input);
+  const { url, meta, title, icon, target, post } = await readPublicPage(input);
   if (target) {
-    const tags = tiktokTags(meta);
+    if (!post) throw new LinkFailure("empty");
     return {
       status: "ready", url: url.href, domain: domainOf(url.href),
-      title: tags.author ? `${tags.author} on TikTok` : "", description: tags.caption.slice(0, 1000),
-      image: tags.image, favicon: null,
+      title: post.title.slice(0, 500), description: post.text.slice(0, 1000),
+      image: post.media[0]?.preview_url ?? null, favicon: null,
     };
   }
   // YouTube sometimes returns only its app shell, with no video metadata.

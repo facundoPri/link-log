@@ -14,20 +14,21 @@ const short = "https://vt.tiktok.com/TT625/";
 const cover = "https://p16-common-sign.tiktokcdn.com/cover.jpg?x=1&y=2";
 const page = (fields = {}) => tiktokPage({ statusCode: 0, itemInfo: { itemStruct: { ...nasaPost, video: { cover }, ...fields } } });
 
-async function save(url: string, html: string, redirect?: string) {
+async function save(url: string, html: string, redirect?: string, privateHost?: string) {
   const s = await setup();
   resetClock(); // Restore the actual preview and adapter registry.
   tick(0);
   const requests: string[] = [];
+  const response = { html };
   globalThis.fetch = (async (input, init) => {
     const req = new Request(input, init);
     const u = new URL(req.url);
-    if (u.hostname === "cloudflare-dns.com") return Response.json({ Answer: [{ type: 1, data: "93.184.215.14" }] });
+    if (u.hostname === "cloudflare-dns.com") return Response.json({ Answer: [{ type: 1, data: u.searchParams.get("name") === privateHost ? "127.0.0.1" : "93.184.215.14" }] });
     requests.push(req.url);
     if (req.redirect !== "manual") throw Error("Automatic redirects");
     if (redirect && req.url === url) return Response.redirect(redirect);
     if (req.url === cover) return new Response(new Uint8Array([255, 216, 255]), { headers: { "content-type": "image/jpeg" } });
-    return new Response(html, { headers: { "content-type": "text/html" } });
+    return new Response(response.html, { headers: { "content-type": "text/html" } });
   }) as typeof fetch;
   Object.assign(s.env, { AI: { run: async () => ({ choices: [{ message: { content: "[[NO_VISIBLE_TEXT]]" } }] }) } });
   fakes.browser = () => Response.json({ success: true, result: shellMarkdown });
@@ -35,7 +36,7 @@ async function save(url: string, html: string, redirect?: string) {
   await s.runQueued();
   const link = () => s.db.query("SELECT * FROM links WHERE id=?").get(id) as Record<string, unknown>;
   const content = async () => (await s.api(`/links/${id}/content`)).data.markdown;
-  return { ...s, id, link, content, requests };
+  return { ...s, id, link, content, requests, response };
 }
 
 test("TT625 short link saves the exact public post, author, caption and still preview", async () => {
@@ -52,7 +53,7 @@ test("TT625 retry from an old web shell replaces its title and stored Markdown w
   const s = await save(short, page(), nasaVideo);
   const key = s.link().content_key as string;
   s.r2.set(key, shellMarkdown);
-  s.db.query("UPDATE links SET title='TikTok - Make Your Day',title_source='metadata',description='',image=NULL,content_details=NULL,content_source='web',content_state='ready' WHERE id=?").run(s.id);
+  s.db.query("UPDATE links SET title='TikTok - Make Your Day',title_source='metadata',description='Visit TikTok to discover videos!',image='https://p.tiktokcdn.com/old',content_details=NULL,content_source='web',content_state='ready' WHERE id=?").run(s.id);
   s.requests.length = 0;
   expect((await s.api(`/links/${s.id}/retry`, "POST", { step: "content" })).status).toBe(200);
   await s.runQueued();
@@ -83,7 +84,7 @@ for (const [name, html] of [
 }
 
 test("TT625 a photo with a caption keeps its image and never uses video media", async () => {
-  const s = await save(nasaVideo.replace("/video/", "/photo/"), page({ video: undefined, imagePost: { cover: { imageURL: { urlList: [cover] } } } }));
+  const s = await save(nasaVideo.replace("/video/", "/photo/"), page({ video: undefined, imagePost: { cover: { imageURL: { urlList: ["https://example.test/bad.jpg", cover] } } } }));
   expect(s.link()).toMatchObject({ content_source: "tiktok-photo", image: cover, description: nasaCaption });
   expect(s.db.query("SELECT kind FROM media_items").get()).toEqual({ kind: "image" });
 });
@@ -119,4 +120,39 @@ test("TT625 a still-restricted retry cannot restore a known empty web shell to r
   await s.api(`/links/${s.id}/retry`, "POST", { step: "content" });
   await s.runQueued();
   expect(s.link()).toMatchObject({ content_state: "partial", content_error: expect.stringContaining("TikTok") });
+});
+
+test("TT625 a restricted retry keeps the previous real caption, cover and media", async () => {
+  const s = await save(nasaVideo, page());
+  s.response.html = limitedPage;
+  await s.api(`/links/${s.id}/retry`, "POST", { step: "content" });
+  await s.runQueued();
+  expect(await s.content()).toContain(nasaCaption);
+  expect(s.link()).toMatchObject({ content_error: expect.stringContaining("TikTok"), image: cover });
+  expect(s.db.query("SELECT url FROM media_items").get()).toEqual({ url: cover });
+});
+
+test("TT625 a post without caption does not promote generic Open Graph text", async () => {
+  const html = page({ desc: "" }).replace("</head>", '<meta property="og:title" content="TikTok · NASA"><meta property="og:description" content="Watch more videos"></head>');
+  const s = await save(nasaVideo, html);
+  expect(s.link()).toMatchObject({ content_state: "partial", description: "" });
+  expect(await s.content()).not.toContain("Watch more videos");
+});
+
+test("TT625 a redirect may correct the post type but never change the post ID", async () => {
+  const photo = nasaVideo.replace("/video/", "/photo/");
+  const s = await save(nasaVideo, page(), photo);
+  expect(s.link()).toMatchObject({ url: photo, content_source: "tiktok-photo" });
+  const other = await save(nasaVideo, limitedPage, limitedVideo);
+  expect(other.requests).not.toContain(limitedVideo);
+  expect(other.link().content_state).toBe("failed");
+});
+
+test("TT625 checks public DNS at the redirected destination and at the initial host", async () => {
+  const redirected = await save(short, page(), nasaVideo, "www.tiktok.com");
+  expect(redirected.requests).not.toContain(nasaVideo);
+  expect(redirected.link().content_state).toBe("failed");
+  const direct = await save(nasaVideo, page(), undefined, "www.tiktok.com");
+  expect(direct.requests).toEqual([]);
+  expect(direct.link().content_state).toBe("failed");
 });

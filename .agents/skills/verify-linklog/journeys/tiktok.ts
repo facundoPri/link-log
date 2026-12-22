@@ -1,5 +1,5 @@
 import type { Journey } from "../scripts/journey";
-import { settle } from "../scripts/helpers";
+import { settle, widthSweep } from "../scripts/helpers";
 import { limitedVideo, nasaCaption, nasaVideo } from "../../../../qa/video/tiktok";
 
 export default (async ({ page, api, step, check, shot, note }) => {
@@ -28,12 +28,12 @@ export default (async ({ page, api, step, check, shot, note }) => {
     if (name === "public") {
       await check("NASA author and caption saved", () => link.content_source === "tiktok-video" && link.content_state === "ready"
         && link.title === "NASA (@nasa) on TikTok" && link.description === nasaCaption && markdown.includes(nasaCaption), { timeout: 500 });
-      await check("Caption visible", () => page.getByText(nasaCaption).first().isVisible());
+      await check("Caption visible in the inspector and the list", async () => await page.getByText(nasaCaption, { exact: true }).count() >= 2);
     } else {
       await check("Partial post has an author and an explanation", () => link.content_state === "partial" && link.title.includes("Example Observatory") && markdown.includes("caption"));
       await check("Inspector explains the missing caption", () => page.getByRole("status").filter({ hasText: /caption/ }).first().isVisible());
     }
-    await shot(name + "-verified");
+    await widthSweep({ page, check, shot, note }, name);
     await page.getByRole("button", { name: "Close inspector" }).click();
   }
 }) satisfies Journey;

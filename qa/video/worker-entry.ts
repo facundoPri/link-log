@@ -116,14 +116,14 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   const url = new URL(request.url);
   if (url.hostname === "cloudflare-dns.com" && url.pathname === "/dns-query") {
     const name = url.searchParams.get("name") ?? "";
-    if (name === "www.tiktok.com") return Response.json({ Answer: [{ type: 1, data: FIXTURE_IP }] });
+    if (name === "www.tiktok.com" && current?.QA_ALLOW_NET !== "1") return Response.json({ Answer: [{ type: 1, data: FIXTURE_IP }] });
     const fixture = fixtureFor(name);
     if (!fixture && current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
     // Non-fixture hosts resolve to nothing: they read as "could not be reached", never as a real site.
     const answer = fixture && fixture.dns !== "nxdomain" && url.searchParams.get("type") === "A" ? [{ name, type: 1, TTL: 60, data: FIXTURE_IP }] : [];
     return Response.json({ Status: !fixture || fixture.dns === "nxdomain" ? 3 : 0, Answer: answer }, { headers: { "content-type": "application/dns-json" } });
   }
-  if (url.hostname === "www.tiktok.com") {
+  if (url.hostname === "www.tiktok.com" && current?.QA_ALLOW_NET !== "1") {
     const html = tiktokFixture(url);
     return new Response(html, { status: html ? 200 : 404, headers: { "content-type": "text/html" } });
   }
