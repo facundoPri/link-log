@@ -203,7 +203,8 @@ export const extractHandler: JobHandler = {
     try {
       previousDetails = link.content_details ? JSON.parse(link.content_details) as ContentDetails : null;
     } catch { /* old content has no details */ }
-    const previousManual = previousDetails?.transcript?.reason === "manual" ? previousDetails.transcript.selectedLanguage ?? undefined : undefined;
+    const transcript = previousDetails?.transcript;
+    const previousManual = transcript?.requestedLanguage ?? (transcript?.reason === "manual" ? transcript.selectedLanguage ?? undefined : undefined);
     const chosenTrack = config.track === "auto" ? undefined : config.track || previousManual;
     const discovered = await step.do("discover-content", { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" },
       () => adapter.discover!(env, metadata.url, linkJob, chosenTrack));
@@ -298,8 +299,10 @@ export const extractHandler: JobHandler = {
     // Keep details for manual transcript recovery, then let terminal fallback use genuine metadata.
     if (!tiktok && !discovered.text.trim() && !media.some(m => m.ocr_state === "done" && m.ocr_text?.trim())) {
       await step.do("save-unavailable-details", async () => {
-        await env.DB.prepare(`UPDATE links SET content_details=? WHERE id=? AND content_key IS NULL AND ${running}`).bind(JSON.stringify(content.details), link.id, job.id).run();
+        await env.DB.prepare(`UPDATE links SET content_details=? WHERE id=? AND (content_key IS NULL OR (content_source='preview' AND ?='youtube-video')) AND ${running}`)
+          .bind(JSON.stringify(content.details), link.id, discovered.details.type, job.id).run();
       });
+      if (discovered.details.transcript?.reason === "fetch-failed") throw new Error(ADAPTER_MESSAGES.transcriptFailed);
       throw new LinkFailure("empty");
     }
     const key = `${contentPrefix(job.user_id, link.id)}${job.id}.md`;

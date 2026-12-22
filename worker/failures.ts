@@ -60,9 +60,7 @@ export function browserFailure(status: number, error: { code?: number; message?:
 
 // Content adapters' own messages that are written for users. Anything else is shown as a plain reason.
 export const ADAPTER_MESSAGES = {
-  trackGone: "The requested subtitle track is no longer available.",
-  transcriptEmpty: "The selected transcript was empty.",
-  englishTranscriptEmpty: "The English transcript was empty.",
+  transcriptFailed: "YouTube captions could not be fetched. Try again.",
   youtubePostMissing: "The exact YouTube post was not present in the public page.",
   instagramLogin: "The exact Instagram post was not available without signing in.",
   tiktokUnavailable: "The public TikTok page did not provide the post content.",

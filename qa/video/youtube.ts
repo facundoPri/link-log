@@ -1,6 +1,6 @@
 // QA-only YouTube: the transcript source Browser and Library read (worker/adapters/youtube.ts) answers locally for two fixture
 // videos, and the real adapter answers every other id against the QA fetch, which refuses youtube.com.
-import { youtubeAdapter } from "../../worker/adapters/youtube";
+import { youtubeAdapter, youtubeId } from "../../worker/adapters/youtube";
 import type { Discovered } from "../../worker/adapters/types";
 
 export const QA_VIDEO_WITH_TRANSCRIPT = "QAwithTrans";
@@ -23,8 +23,9 @@ const answer = (title: string, text: string, issues: string[]): Discovered => ({
 export function installQaYoutube() {
   const real = youtubeAdapter.discover!;
   youtubeAdapter.discover = async (env, url, job, track) => {
-    if (url.endsWith(`=${QA_VIDEO_WITH_TRANSCRIPT}`)) return answer("QA fixture video", QA_TRANSCRIPT_LINES.join("\n\n"), []);
-    if (url.endsWith(`=${QA_VIDEO_WITHOUT_TRANSCRIPT}`)) return answer("QA fixture video without captions", "", ["No public transcript is available; paste subtitles manually."]);
+    const id = youtubeId(url);
+    if (id === QA_VIDEO_WITH_TRANSCRIPT) return answer("QA fixture video", QA_TRANSCRIPT_LINES.join("\n\n"), []);
+    if (id === QA_VIDEO_WITHOUT_TRANSCRIPT) return answer("QA fixture video without captions", "", ["No public transcript is available; paste subtitles manually."]);
     return real(env, url, job, track);
   };
 }
