@@ -358,9 +358,8 @@ export default (async (ctx) => {
     await closeInspector();
   };
   async function deleteFromInspector() {
-    const inspector = page.getByRole("button", { name: "Close inspector" }).locator("xpath=ancestor::*[.//button[@aria-label='Link actions']][1]");
-    await inspector.getByRole("button", { name: "Link actions" }).click();
-    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const inspector = page.getByRole("region", { name: "Details" });
+    await inspector.getByRole("button", { name: "Delete link" }).click();
     await page.getByRole("alertdialog", { name: "Delete this link?" }).getByRole("button", { name: "Delete" }).click();
   }
   const sidebarMenu = async (kind: "Tag" | "Lens", name: string, item: RegExp) => {
@@ -456,7 +455,7 @@ export default (async (ctx) => {
   });
   await write("Hide a related link", async () => {
     await openInspector(withLinks.title);
-    await page.getByRole("tab", { name: /^Links/ }).click();
+    await page.getByRole("region", { name: /^Links/ }).scrollIntoViewIfNeeded();
     await page.getByRole("button", { name: "Hide Alpha" }).click();
     await Bun.sleep(300);
     await closeInspector();

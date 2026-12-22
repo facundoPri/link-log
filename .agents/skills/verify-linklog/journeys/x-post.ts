@@ -14,15 +14,14 @@ export default (async ({ page, api, d1, check, step, shot, note }) => {
     return link && !link.processing && link.content_source === "preview" && link.content_state === "partial" && link;
   }, { timeout: 60_000 });
   await page.getByText(preview.title, { exact: true }).first().click();
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   await check("The inspector offers a retry", () => page.getByRole("button", { name: "Retry getting content" }).isVisible());
   await settle(page);
   await shot("01-preview");
 
   await step("Re-extract just this link after the public widget recovers");
-  await page.getByRole("complementary").getByRole("button", { name: "Link actions" }).click();
-  await page.getByRole("menuitem", { name: "Re-extract context" }).click();
-  const dialog = page.getByRole("alertdialog", { name: "Extract context for 1 link?" });
+  await page.getByRole("button", { name: "Refetch" }).click();
+  const dialog = page.getByRole("dialog", { name: /^Refetch from/ });
   await check("Only one link is selected", () => dialog.isVisible());
   await settle(page);
   await check("Image costs are conditional and browser time is not charged", async () => {
@@ -30,7 +29,7 @@ export default (async ({ page, api, d1, check, step, shot, note }) => {
     return text.includes("images may incur charges") && !text.includes("browser time");
   });
   await widthSweep({ page, check, shot, note }, "02-confirm");
-  await dialog.getByRole("button", { name: "Extract", exact: true }).click();
+  await dialog.getByRole("button", { name: "Refresh preview & content" }).click();
   await check("The same link now has the post", async () => {
     const link = await api.link(url);
     return link?.id === preview.id && !link.processing && link.title === "Sam Altman (@sama) on X" && link.content_source === "x-post" && link.content_state === "ready";
@@ -41,7 +40,7 @@ export default (async ({ page, api, d1, check, step, shot, note }) => {
   const calls = d1("SELECT service FROM usage_events WHERE link_id=? AND service LIKE 'browser-%'", preview.id);
   await check("Neither extraction used Browser Run", () => !calls.length);
   await note("reply", { url, markdown, calls });
-  await check("The inspector shows the parent", () => page.getByRole("tabpanel", { name: "Content" }).getByText(/Replying to @sama: language interfaces/).isVisible());
+  await check("The inspector shows the parent", () => page.getByRole("region", { name: "Content" }).getByText(/Replying to @sama: language interfaces/).isVisible());
   await settle(page);
   await shot("03-reply");
 }) satisfies Journey;

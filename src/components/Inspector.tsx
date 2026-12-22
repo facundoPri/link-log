@@ -1,18 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   CircleAlert,
   ChevronDown,
   Copy,
-  Ellipsis,
   Eye,
   EyeOff,
   ExternalLink,
   FileText,
-  Globe,
   Loader2,
-  Link2,
-  Pencil,
   Plus,
   RotateCw,
   Sparkles,
@@ -35,12 +31,12 @@ import { useSavedUrls } from "../browser/saved";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ContentTools, ReaderAction, ReaderIndex, copyText } from "./ReaderTools";
+import { RefetchDialog, type RefreshChoice } from "./RefetchDialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
@@ -58,7 +54,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { TagChip, TagDot } from "./TagChip";
@@ -69,18 +64,7 @@ import { MarkdownView } from "./MarkdownView";
 import { PreservedPreview } from "./PreservedPreview";
 import { scrollBehavior } from "../lib/motion";
 
-const sourceLabel: Record<string, string> = {
-  web: "Page text",
-  youtube: "Transcript",
-  manual: "Manual text",
-  preview: "Metadata available as content",
-  "youtube-post": "YouTube post",
-  "instagram-post": "Instagram post",
-  "instagram-reel": "Instagram reel",
-  "x-post": "X post",
-  "tiktok-video": "TikTok video",
-  "tiktok-photo": "TikTok photo",
-};
+export type ReaderDraft = { version: number; text: string; saving?: boolean; error?: string };
 
 function MediaPreview({ item, original, onShowInContent }: { item: MediaItem; original: string; onShowInContent: () => void }) {
   const [failed, setFailed] = useState(false);
@@ -159,6 +143,8 @@ export function DetailsError({ onRetry }: { onRetry: () => void }) {
 
 export function Inspector({
   link: row,
+  draft,
+  setDraft,
   tags,
   lenses,
   onClose,
@@ -178,6 +164,8 @@ export function Inspector({
   jevReason,
 }: {
   link: Link;
+  draft?: ReaderDraft;
+  setDraft: (value: ReaderDraft | undefined) => void;
   tags: Tag[];
   lenses: Lens[];
   onClose: () => void;
@@ -197,11 +185,12 @@ export function Inspector({
   /** Why Auto-tag and lenses can't run (Jev not configured), or null. */
   jevReason?: string | null;
 }) {
-  const [draft, setDraft] = useState("");
-  const [editing, setEditing] = useState(false);
-  const [titleExpanded, setTitleExpanded] = useState(false);
-  const [descriptionExpanded, setDescriptionExpanded] = useState(false);
-  const [activeTab, setActiveTab] = useState("content");
+  const [expanded, setExpanded] = useState(false);
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const [refresh, setRefresh] = useState<RefreshChoice | null>(null);
+  const refetchButton = useRef<HTMLButtonElement>(null);
+  const contentSection = useRef<HTMLElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
   const [jumpToMedia, setJumpToMedia] = useState<string | null>(null);
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -210,9 +199,6 @@ export function Inspector({
       ? "markdown"
       : "preview",
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [faviconFailed, setFaviconFailed] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
   const [selectedMedia, setSelectedMedia] = useState(0);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -228,27 +214,36 @@ export function Inspector({
   const failed = !loaded && detailsQuery.isError;
   const showSkeleton = useAfter(!loaded && !failed, DETAILS_SKELETON_DELAY_MS, row.id);
   const link = { ...row, ...(detailsQuery.data ?? NO_DETAILS) };
-  const content = useLinkContent(link.id, link.content_version);
+  const version = selectedVersion ?? link.content_version;
+  const latest = version === link.content_version;
+  const content = useLinkContent(link.id, version, !!link.content_key);
   const markdown = content.data ?? "";
-  // Shown text may be a placeholder (the previous version) or still loading; editing starts from the current text only.
-  const contentCurrent = content.isSuccess && !content.isPlaceholderData;
-  const startEditing = () => {
-    setDraft(markdown);
-    setEditing(true);
-  };
+  const startEditing = () => setDraft({ version, text: markdown });
+  const editing = !!draft;
+  const blocked = link.processing || !!running || editing;
+
+  function cancelEdit() {
+    setDraft(undefined);
+    contentSection.current?.focus({ preventScroll: true });
+  }
 
   useEffect(() => {
-    setEditing(false);
-    setSelectedMedia(0);
-    setTitleExpanded(false);
-    setDescriptionExpanded(false);
-    setHiddenOpen(false);
-    setJumpToMedia(null);
-    setError("");
-  }, [link.id, link.content_version]);
+    if (editing) {
+      editor.current?.focus({ preventScroll: true });
+      editor.current?.scrollIntoView({ block: "start" });
+    }
+  }, [editing]);
+
+  function chooseVersion(next: number) {
+    setSelectedVersion(next === link.content_version ? null : next);
+    const panel = scrollArea.current;
+    const section = contentSection.current;
+    if (panel && section)
+      panel.scrollTop += section.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+  }
 
   useEffect(() => {
-    if (!jumpToMedia || activeTab !== "content" || contentMode !== "preview" || !markdown) return;
+    if (!jumpToMedia || contentMode !== "preview" || !markdown) return;
     const frame = requestAnimationFrame(() => {
       const body = contentBody.current;
       const scroller = scrollArea.current;
@@ -262,7 +257,7 @@ export function Inspector({
       setJumpToMedia(null);
     });
     return () => cancelAnimationFrame(frame);
-  }, [jumpToMedia, activeTab, contentMode, markdown]);
+  }, [jumpToMedia, contentMode, markdown]);
 
   useEffect(() => {
     if (focusTags) setPickerOpen(true);
@@ -274,7 +269,7 @@ export function Inspector({
   const selectableTracks = captionMenuTracks(details?.transcript?.tracks || []);
   const notice = details && (!link.content_key || link.content_source === "preview") ? transcriptNotice(details) : null;
   const singleTrack = notice && selectableTracks.length === 1 ? selectableTracks[0] : null;
-  const related = loaded ? relatedLinks(markdown, link.url) : [];
+  const related = useMemo(() => loaded ? relatedLinks(markdown, link.url) : [], [loaded, markdown, link.url]);
   const hidden = new Set(link.hidden_related_urls || []);
   const visibleRelated = related.filter((item) => !hidden.has(item.url));
   const hiddenRelated = related.filter((item) => hidden.has(item.url));
@@ -293,18 +288,16 @@ export function Inspector({
 
   function relatedRow(item: (typeof related)[number], isHidden: boolean) {
     const isSaved = savedUrls.has(item.url);
-    return <div key={item.url} className="flex items-center gap-2 rounded-md border p-2.5">
-      <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-medium" title={item.label}>{item.label}</p>
-        <p className="truncate text-2xs text-muted-foreground" title={item.url}>{item.url}</p>
-      </div>
-      <Button variant="ghost" size="icon-sm" disabled={hidingUrl === item.url} aria-label={`${isHidden ? "Show" : "Hide"} ${item.label}`} title={isHidden ? "Show link" : "Hide link"} onClick={() => void setRelatedHidden(item.url, !isHidden)}>
-        {isHidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-      </Button>
-      <Button variant="outline" size="icon-sm" asChild>
-        <a href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.label}`}><ExternalLink className="size-3.5" /></a>
-      </Button>
+    return <div key={item.url} className="flex items-center gap-1.5 border-b py-2.5">
+      <a href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.label}`}
+        className="min-w-0 flex-1 text-[13px] font-medium hover:underline">
+        <span className="block truncate">{item.label} <ExternalLink className="inline size-3" /></span>
+        <span className="block truncate text-xs font-normal text-muted-foreground" title={item.url}>{item.domain}</span>
+      </a>
+      <ReaderAction disabled={hidingUrl === item.url} label={`${isHidden ? "Show" : "Hide"} ${item.label}`}
+        onClick={() => void setRelatedHidden(item.url, !isHidden)}>
+        {isHidden ? <Eye /> : <EyeOff />}
+      </ReaderAction>
       {!isHidden && <Button size="sm" variant={isSaved ? "ghost" : "outline"} disabled={isSaved || savingUrl === item.url} onClick={async () => {
         setSavingUrl(item.url);
         try { await onSaveRelated(item.url); }
@@ -328,19 +321,14 @@ export function Inspector({
         : [...link.tags.map((t) => t.name), name],
     );
 
-  async function saveText() {
-    setBusy(true);
-    setError("");
+  async function saveText(value: ReaderDraft) {
+    setDraft({ ...value, saving: true });
     try {
-      onChange(
-        await api(`/links/${link.id}/content`, "PUT", { markdown: draft }),
-      );
-      setEditing(false);
+      onChange(await api(`/links/${link.id}/content`, "PUT", { markdown: value.text, version: value.version }));
+      setDraft(undefined);
       toast.success("Context saved");
     } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
+      setDraft({ ...value, error: (e as Error).message });
     }
   }
 
@@ -350,141 +338,47 @@ export function Inspector({
     .sort((a, b) => b.e.probability - a.e.probability);
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
-        {link.favicon && !faviconFailed ? (
-          <img
-            src={link.favicon}
-            alt=""
-            className="size-3.5"
-            referrerPolicy="no-referrer"
-            onError={() => setFaviconFailed(true)}
-          />
-        ) : (
-          <Globe className="size-3.5 text-muted-foreground" />
-        )}
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {link.domain}
-        </span>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-sm" asChild>
-              <a
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Open link"
-              >
-                <ExternalLink className="size-3.5" />
-              </a>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Open link</TooltipContent>
-        </Tooltip>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Link actions">
-              <Ellipsis className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem asChild>
-              <a href={link.url} target="_blank" rel="noopener noreferrer">
-                Open in new tab
-              </a>
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={() => {
-                void navigator.clipboard.writeText(link.url);
-                toast("URL copied");
-              }}
-            >
-              Copy URL
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={onExtract}>
-              {link.content_key ? "Re-extract context" : "Extract context"}
-            </DropdownMenuItem>
-            {canRetryPreview(link) && (
-              <DropdownMenuItem onClick={onRetry}>
-                {link.status === "failed" ? "Retry preview" : "Fetch preview"}
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              variant="destructive"
-              onSelect={() => setConfirmDelete(true)}
-            >
-              <Trash2 className="size-3.5" />
-              Delete
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Close inspector"
-              onClick={onClose}
-            >
-              <X className="size-4" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Close</TooltipContent>
-        </Tooltip>
+    <div className="@container flex h-full min-w-0 flex-col" aria-label="Link inspector" role="region">
+      <div className="flex h-12 shrink-0 items-center gap-0 border-b px-2.5 md:gap-1">
+        <ReaderIndex panel={scrollArea} count={related.length} />
+        <span className="flex-1" />
+        <ReaderAction label="Refetch" ref={refetchButton} disabled={blocked} onClick={() => setRefresh({ scope: "full" })}>
+          <RotateCw className={running === "extract" || running === "preview" ? "animate-spin" : ""} />
+        </ReaderAction>
+        <ReaderAction label="Copy URL" onClick={() => void copyText(link.url, "URL copied")}><Copy /></ReaderAction>
+        <ReaderAction label="Open link in new tab" asChild>
+          <a href={link.url} target="_blank" rel="noopener noreferrer"><ExternalLink /></a>
+        </ReaderAction>
+        <span className="mx-1 h-4 border-l" />
+        <ReaderAction label="Close inspector" onClick={onClose}><X /></ReaderAction>
       </div>
-      <div ref={scrollArea} className="flex-1 overflow-y-auto px-4">
-        <div className="space-y-4 pt-4">
-        {yt ? (
-          <div className="overflow-hidden rounded-lg bg-black ring-1 ring-black/10">
-            <iframe
-              className="aspect-video w-full"
-              src={`https://www.youtube-nocookie.com/embed/${yt}`}
-              allow="accelerometer; encrypted-media; picture-in-picture"
-              allowFullScreen
-              loading="lazy"
-              title={link.title}
-            />
-          </div>
-        ) : !link.media?.length && link.image && !imgFailed ? (
-          <img
-            src={link.image}
-            alt=""
-            className="aspect-video w-full rounded-lg object-cover ring-1 ring-black/10"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-          />
-        ) : null}
-        <div>
-          <h2 className="text-base font-semibold leading-snug tracking-tight text-pretty">
-            <button
-              type="button"
-              className={cn("w-full cursor-pointer break-words text-left", !titleExpanded && "line-clamp-2")}
-              aria-expanded={titleExpanded}
-              title={titleExpanded ? "Collapse title" : "Show full title"}
-              onClick={() => setTitleExpanded((value) => !value)}
-            >
-              {link.title}
-            </button>
-          </h2>
-          {link.description && (
-            <button
-              type="button"
-              className={cn("mt-1 w-full cursor-pointer break-words text-left text-[13px] text-muted-foreground text-pretty", !descriptionExpanded && "line-clamp-2", descriptionExpanded && "whitespace-pre-wrap")}
-              aria-expanded={descriptionExpanded}
-              title={descriptionExpanded ? "Collapse description" : "Show full description"}
-              onClick={() => setDescriptionExpanded((value) => !value)}
-            >
-              {link.description}
-            </button>
-          )}
-          <p className="mt-1.5 text-2xs text-muted-foreground">
-            Saved {relativeTime(link.last_saved_at ?? link.created_at)} ·{" "}
-            {sourceLabel[link.content_source ?? ""] ?? "Page"}
-            {link.content_state === "partial" && <> · <span className="text-destructive">Partial</span></>}
-          </p>
-        </div>
+      <div ref={scrollArea} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 [overflow-wrap:anywhere]">
+        <section aria-label="Source" tabIndex={-1} className="space-y-2.5 py-4 outline-none">
+          <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+            className="flex w-full items-start gap-3 rounded-md text-left">
+            {link.image && !imgFailed && !expanded &&
+              <img src={link.image} alt="" referrerPolicy="no-referrer" onError={() => setImgFailed(true)}
+                className="h-[62px] w-20 shrink-0 rounded-md object-cover ring-1 ring-black/10" />}
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-semibold leading-snug tracking-tight">{link.title}</span>
+              <span className="mt-1 block text-2xs text-muted-foreground">
+                {link.domain} · {relativeTime(link.last_saved_at ?? link.created_at)}
+                {link.content_state === "partial" && <> · <span className="text-destructive">Partial</span></>}
+              </span>
+            </span>
+            <ChevronDown className={cn("mt-1 size-3.5 text-muted-foreground", expanded && "rotate-180")} />
+          </button>
+          {expanded && <>
+            {yt ? (
+              <iframe className="aspect-video w-full rounded-lg bg-black" src={`https://www.youtube-nocookie.com/embed/${yt}`}
+                allow="accelerometer; encrypted-media; picture-in-picture" allowFullScreen loading="lazy" title={link.title} />
+            ) : link.image && !imgFailed ? (
+              <img src={link.image} alt="" referrerPolicy="no-referrer" onError={() => setImgFailed(true)}
+                className="max-h-80 w-full rounded-lg object-contain" />
+            ) : null}
+            {!link.description && (!link.image || imgFailed) && !yt && <p className="text-xs text-muted-foreground">{link.url}</p>}
+            {link.description && <p className="whitespace-pre-wrap text-[13px] text-muted-foreground">{link.description}</p>}
+          </>}
           <div className="flex flex-wrap items-center gap-1.5">
             {link.tags.map((tag) => (
               <TagChip
@@ -520,46 +414,22 @@ export function Inspector({
               }
             />
           </div>
-        </div>
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="mt-4 pb-4">
-          <TabsList className="sticky top-0 z-10 w-full bg-background">
-            <TabsTrigger value="content">Content</TabsTrigger>
-            <TabsTrigger value="links">Links{related.length ? ` ${related.length}` : ""}</TabsTrigger>
-            <TabsTrigger value="analysis">Analysis</TabsTrigger>
-            <TabsTrigger value="details">Details</TabsTrigger>
-          </TabsList>
-          <TabsContent value="links" className="mt-3">
-            {related.length ? (
-              <div className="space-y-1.5">
-                <p className="mb-3 text-xs text-muted-foreground">Links found in the saved content. Hide the ones you don't need.</p>
-                {visibleRelated.length ? visibleRelated.map((item) => relatedRow(item, false)) : <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">All found links are hidden.</p>}
-                {!!hiddenRelated.length && <Collapsible open={hiddenOpen} onOpenChange={setHiddenOpen} className="pt-3">
-                  <CollapsibleTrigger asChild>
-                    <Button variant="ghost" size="sm" className="w-full justify-between" aria-label={`${hiddenOpen ? "Collapse" : "Expand"} hidden links`}>
-                      Hidden links ({hiddenRelated.length}) <ChevronDown className={cn("size-3.5 transition-transform", hiddenOpen && "rotate-180")} />
-                    </Button>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent className="space-y-1.5 pt-2">
-                    {hiddenRelated.map((item) => relatedRow(item, true))}
-                  </CollapsibleContent>
-                </Collapsible>}
-              </div>
-            ) : <div className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">{link.content_key ? "No links found in the saved content." : "Extract the content to find links inside it."}</div>}
-          </TabsContent>
-          <TabsContent value="content" className="mt-3">
+        </section>
+        <section aria-label="Content" tabIndex={-1} ref={contentSection} className="-mx-1 px-1 pb-5 outline-none">
+          {latest && <>
             {details?.transcript && <div className="mb-3 flex flex-col gap-1.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {notice ? <span role="status">{notice}</span> : <span className="text-muted-foreground">Transcript: {details.transcript.selectedLanguage || "not selected"}{details.transcript.reason === "original" ? " · original" : details.transcript.reason === "manual" ? " · selected manually" : details.transcript.reason.startsWith("english-") ? " · English fallback" : ""}</span>}
                 {singleTrack ? (
-                  <Button variant="outline" size="sm" className="h-auto max-w-full whitespace-normal py-1.5" disabled={!!running}
-                    onClick={() => onSelectTrack(singleTrack.languageCode)}>
+                  <Button variant="outline" size="sm" className="h-auto max-w-full whitespace-normal py-1.5" disabled={blocked}
+                    onClick={() => setRefresh({ scope: "full", track: { language: singleTrack.languageCode, label: captionLabel(singleTrack) } })}>
                     Use {captionLabel(singleTrack)}
                   </Button>
                 ) : !!selectableTracks.length && <DropdownMenu>
-                  <DropdownMenuTrigger asChild><Button disabled={!!running} variant="outline" size="sm">Choose track</Button></DropdownMenuTrigger>
+                  <DropdownMenuTrigger asChild><Button disabled={blocked} variant="outline" size="sm">Choose track</Button></DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => onSelectTrack("auto")}>Choose original automatically</DropdownMenuItem>
-                    {selectableTracks.map((track) => <DropdownMenuItem key={track.languageCode} onClick={() => onSelectTrack(track.languageCode)}>
+                    <DropdownMenuItem onClick={() => setRefresh({ scope: "full", track: { language: "auto", label: "Choose original automatically" } })}>Choose original automatically</DropdownMenuItem>
+                    {selectableTracks.map((track) => <DropdownMenuItem key={track.languageCode} onClick={() => setRefresh({ scope: "full", track: { language: track.languageCode, label: captionLabel(track) } })}>
                       {captionLabel(track)}
                     </DropdownMenuItem>)}
                   </DropdownMenuContent>
@@ -572,7 +442,7 @@ export function Inspector({
               <span className="text-muted-foreground">{notice
                 ? "Only the available metadata is saved for evaluation."
                 : `The available title and description are saved for evaluation because the page content couldn't be extracted${link.content_error ? `: ${link.content_error}` : "."}`}</span>
-              <Button variant="outline" size="sm" className="mt-1 self-start" disabled={!!running} onClick={onRetryContent}>Retry getting content</Button>
+              <Button variant="outline" size="sm" className="mt-1 self-start" disabled={blocked} onClick={() => setRefresh({ scope: "content" })}>Retry getting content</Button>
             </div>}
             {details?.transcript?.selectedLanguage && details.transcript.reason.startsWith("english-") && (
               <p className="mb-3 text-xs text-muted-foreground">
@@ -585,7 +455,7 @@ export function Inspector({
             {!notice && link.content_source !== "preview" && (link.content_state === "partial" || (details?.issues.length || 0) > 0) && <div role="status" className="mb-3 flex flex-col gap-1 rounded-md bg-muted/50 p-2 text-xs">
               <span className="font-medium">Extraction incomplete</span>
               {details?.issues.map((issue, i) => <span key={i} className="text-muted-foreground">{issue}</span>)}
-              <Button variant="outline" size="sm" className="mt-1 self-start" onClick={onExtract}>Retry extraction</Button>
+              <Button variant="outline" size="sm" className="mt-1 self-start" disabled={blocked} onClick={() => setRefresh({ scope: "full" })}>Retry extraction</Button>
             </div>}
             {link.content_key && link.content_error && link.content_state !== "queued" && link.content_source !== "preview" && !details?.issues.includes(link.content_error) && <p role="alert" className="mb-3 text-xs text-destructive">Last extraction failed, showing the previous version: {link.content_error}</p>}
             {!editing && !!link.media?.length && <div className="mb-4 flex flex-col gap-2" aria-label="Post media">
@@ -599,79 +469,41 @@ export function Inspector({
               <MediaPreview key={link.media[selectedMedia]?.media_key || link.media[0]!.media_key} item={link.media[selectedMedia] || link.media[0]!} original={link.url} onShowInContent={() => {
                 const item = link.media?.[selectedMedia] || link.media?.[0];
                 if (!item) return;
-                setEditing(false);
-                setActiveTab("content");
                 setContentMode("preview");
                 setJumpToMedia(`${item.kind === "image" ? "Image" : "Video"} ${item.position + 1}`);
               }} />
             </div>}
-            {editing ? (
-              <div className="space-y-2">
-                <div className="sticky top-9 z-10 -mx-4 flex items-center gap-2 border-b bg-background px-4 py-2">
-                  <span className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
-                    Editing
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => fileInput.current?.click()}
-                  >
-                    Open file…
-                  </Button>
-                  <input
-                    ref={fileInput}
-                    type="file"
-                    accept=".txt,.md,.srt,.vtt"
-                    className="hidden"
-                    onChange={async (e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      if (file.size > 2000000) {
-                        toast.error("The file exceeds 2 MB.");
-                        return;
-                      }
-                      setDraft(await file.text());
-                    }}
-                  />
-                  <div className="ml-auto flex gap-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        setEditing(false);
-                        setDraft(markdown);
-                      }}
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={busy || !draft.trim()}
-                      onClick={() => void saveText()}
-                    >
-                      Save
-                    </Button>
-                  </div>
-                </div>
-                <Textarea
-                  className="min-h-64"
-                  value={draft}
-                  maxLength={500000}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.stopPropagation();
-                      setEditing(false);
-                      setDraft(markdown);
-                    }
-                  }}
-                />
-                {error && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {error}
-                  </p>
-                )}
+          </>}
+          {draft ? (
+            <div className="space-y-2">
+              <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 border-y bg-background py-2">
+                <span className="mr-auto text-xs font-medium">Edit v{draft.version} Markdown</span>
+                <Button variant="ghost" size="sm" disabled={draft.saving} onClick={() => fileInput.current?.click()}>Open file…</Button>
+                <input ref={fileInput} type="file" accept=".txt,.md,.srt,.vtt" className="hidden" onChange={async (event) => {
+                  const input = event.currentTarget;
+                  const file = input.files?.[0];
+                  if (!file) return;
+                  if (file.size > 2000000) return void toast.error("The file exceeds 2 MB.");
+                  const text = await file.text();
+                  if (input.isConnected && !input.disabled && editor.current?.value === draft.text) setDraft({ ...draft, text });
+                }} disabled={draft.saving} />
+                <Button variant="ghost" size="sm" disabled={draft.saving} onClick={cancelEdit}>Cancel</Button>
+                <Button size="sm" disabled={draft.saving || !draft.text.trim() || link.processing || draft.version !== link.content_version}
+                  onClick={() => void saveText(draft)}>Save</Button>
               </div>
+              {draft.version !== link.content_version && <p role="alert" className="text-xs text-destructive">
+                A newer version is available. Copy your draft before cancelling to review it.
+              </p>}
+              <Textarea ref={editor} aria-label={`Edit v${draft.version} Markdown`} className="min-h-64 scroll-mt-20" value={draft.text}
+                maxLength={500000} readOnly={draft.saving} onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                    event.stopPropagation();
+                    if (!draft.saving) cancelEdit();
+                  }
+                }} />
+              {draft.error && <p role="alert" className="text-xs text-destructive">{draft.error}</p>}
+            </div>
             ) : link.content_state === "missing" && !link.content_key ? (
               <div className="rounded-lg border border-dashed p-6 text-center">
                 <FileText className="mx-auto size-5 text-muted-foreground" />
@@ -680,13 +512,13 @@ export function Inspector({
                   Extract the page text so it can be auto-tagged and searched.
                 </p>
                 <div className="mt-3 flex justify-center gap-2">
-                  <Button size="sm" onClick={onExtract}>
+                  <Button size="sm" disabled={blocked} onClick={() => setRefresh({ scope: "full" })}>
                     Extract context
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={startEditing}
+                    disabled={blocked} onClick={startEditing}
                   >
                     Paste text
                   </Button>
@@ -702,18 +534,18 @@ export function Inspector({
                 <Skeleton className="h-3 w-5/6" />
                 <Skeleton className="h-3 w-2/3" />
               </div>
-            ) : link.content_state === "failed" ? (
+            ) : link.content_state === "failed" && !link.content_key ? (
               <div className="rounded-lg border border-dashed p-6 text-center">
                 <CircleAlert className="mx-auto size-5 text-destructive" />
                 {!notice && <p className="mt-2 text-xs text-destructive">{link.content_error}</p>}
                 <div className="mt-3 flex justify-center gap-2">
-                  <Button size="sm" variant="outline" onClick={onRetryContent}>
+                  <Button size="sm" variant="outline" disabled={blocked} onClick={() => setRefresh({ scope: "content" })}>
                     Retry
                   </Button>
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={startEditing}
+                    disabled={blocked} onClick={startEditing}
                   >
                     Paste text
                   </Button>
@@ -722,73 +554,12 @@ export function Inspector({
             ) : (
               <div>
                 {link.content_state === "queued" && <p className="mb-2 flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Updating extraction… showing saved content</p>}
-                <div className="flex items-center gap-1">
-                  <ToggleGroup
-                    type="single"
-                    variant="outline"
-                    size="sm"
-                    value={contentMode}
-                    onValueChange={(v) => {
-                      if (!v) return;
-                      setContentMode(v as "preview" | "markdown");
-                      localStorage.setItem("linklog.contentMode", v);
-                    }}
-                  >
-                    <ToggleGroupItem value="preview" aria-label="Preview">
-                      Preview
-                    </ToggleGroupItem>
-                    <ToggleGroupItem value="markdown" aria-label="Markdown">
-                      Markdown
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                  <div className="ml-auto flex items-center gap-0.5">
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Copy markdown"
-                          onClick={() => {
-                            void navigator.clipboard.writeText(markdown);
-                            toast("Markdown copied");
-                          }}
-                        >
-                          <Copy className="size-3.5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Copy markdown</TooltipContent>
-                    </Tooltip>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Edit content"
-                          disabled={!contentCurrent}
-                          onClick={startEditing}
-                        >
-                          <Pencil className="size-3.5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Edit</TooltipContent>
-                    </Tooltip>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Re-extract content"
-                          onClick={onExtract}
-                        >
-                          <RotateCw className="size-3.5" />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipContent>Re-extract</TooltipContent>
-                    </Tooltip>
-                  </div>
-                </div>
-                <div className="mt-2">
-                  {contentMode === "markdown" ? (
+                <ContentTools link={link} version={version} selectVersion={chooseVersion} mode={contentMode}
+                  setMode={setContentMode} markdown={content.data} edit={startEditing} />
+                {!latest && <p className="mt-2 text-xs text-muted-foreground">Read-only · Analysis and details refer to v{link.content_version}.</p>}
+                <div className="pt-2 [&>div]:text-sm [&>div]:leading-[1.75] [&_p]:my-3 [&_h2]:mt-6 [&_h2]:text-base!">
+                  {content.isError ? <Button variant="outline" size="sm" onClick={() => void content.refetch()}>Retry loading v{version}</Button> :
+                  content.isPending ? <Skeleton className="mt-3 h-20" /> : contentMode === "markdown" ? (
                     <pre className="whitespace-pre-wrap break-words rounded-md bg-muted/50 p-3 font-mono text-xs leading-5">
                       {markdown}
                     </pre>
@@ -801,11 +572,39 @@ export function Inspector({
                 </div>
               </div>
             )}
-          </TabsContent>
-          <TabsContent value="analysis" className="mt-3 space-y-4">
+        </section>
+        <section tabIndex={-1} aria-label="Links" className="border-t py-5 outline-none">
+          <div className="mb-3 flex items-baseline justify-between gap-4">
+            <h2 className="text-base font-semibold">Links</h2>
+            <span className="truncate text-xs text-muted-foreground">{related.length} found{related[0] && ` · ${related[0].label}`}</span>
+          </div>
+            {related.length ? (
+              <div className="space-y-1.5">
+                <p className="text-xs text-muted-foreground">Found in the selected version.</p>
+                {visibleRelated.length ? visibleRelated.map((item) => relatedRow(item, false)) : <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">All found links are hidden.</p>}
+                {!!hiddenRelated.length && <Collapsible open={hiddenOpen} onOpenChange={setHiddenOpen} className="pt-3">
+                  <CollapsibleTrigger asChild>
+                    <Button variant="ghost" size="sm" className="w-full justify-between" aria-label={`${hiddenOpen ? "Collapse" : "Expand"} hidden links`}>
+                      Hidden links ({hiddenRelated.length}) <ChevronDown className={cn("size-3.5 transition-transform", hiddenOpen && "rotate-180")} />
+                    </Button>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="space-y-1.5 pt-2">
+                    {hiddenRelated.map((item) => relatedRow(item, true))}
+                  </CollapsibleContent>
+                </Collapsible>}
+              </div>
+            ) : <div className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">{link.content_key ? "No links found in the saved content." : "Extract the content to find links inside it."}</div>}
+        </section>
+        <section tabIndex={-1} aria-label="Analysis" className="space-y-4 border-t py-5 outline-none">
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 className="text-base font-semibold">Analysis</h2>
+            {loaded && <span className="truncate text-xs text-muted-foreground">
+              {evaluated.length} tags evaluated · {link.lens_results.length} lens results
+            </span>}
+          </div>
             <section>
               <div className="flex items-center gap-2">
-                <h3 className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
+                <h3 className="text-[13px] font-semibold">
                   Auto-tag
                 </h3>
                 <div className="ml-auto flex items-center gap-2">
@@ -890,7 +689,7 @@ export function Inspector({
               )}
             </section>
             <section>
-              <h3 className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
+              <h3 className="text-[13px] font-semibold">
                 Lenses
               </h3>
               <div className="mt-1.5 space-y-1.5">
@@ -934,7 +733,7 @@ export function Inspector({
                         </Tooltip>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <span className="opacity-0 group-hover/lens:opacity-100">
+                            <span className="md:opacity-0 md:group-hover/lens:opacity-100 md:group-focus-within/lens:opacity-100">
                               <Button
                                 variant="ghost"
                                 size="icon-sm"
@@ -951,7 +750,7 @@ export function Inspector({
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          className="opacity-0 group-hover/lens:opacity-100"
+                          className="md:opacity-0 md:group-hover/lens:opacity-100 md:group-focus-within/lens:opacity-100"
                           aria-label={`Remove ${lens.name} result`}
                           onClick={async () => {
                             try {
@@ -983,18 +782,18 @@ export function Inspector({
                 )}
               </div>
             </section>
-          </TabsContent>
-          <TabsContent value="details" className="mt-3">
-            <h3 className="mb-3 text-xs font-medium">Current details</h3>
-            <dl className="grid grid-cols-[88px_1fr] gap-y-2 text-xs">
+        </section>
+        <section tabIndex={-1} aria-label="Details" className="min-h-full border-t py-5 outline-none">
+          <div className="mb-3 flex items-baseline justify-between gap-4">
+            <h2 className="text-base font-semibold">Details</h2>
+            <span className="truncate text-xs text-muted-foreground">{link.domain} · Saved {relativeTime(link.last_saved_at ?? link.created_at)}</span>
+          </div>
+            <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-y-2 text-xs">
               <dt className="text-muted-foreground">Original URL</dt>
               <dd className="min-w-0">
                 <button
-                  className="block w-full truncate text-left underline-offset-2 hover:underline"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(link.original_url);
-                    toast("URL copied");
-                  }}
+                  className="block w-full truncate text-left underline underline-offset-2" title="Copy original URL"
+                  onClick={() => void copyText(link.original_url, "Original URL copied")}
                 >
                   {link.original_url}
                 </button>
@@ -1027,34 +826,47 @@ export function Inspector({
                     {" · "}
                     <button
                       className="underline underline-offset-2"
-                      onClick={onRetry}
+                      disabled={blocked} onClick={() => setRefresh({ scope: "preview" })}
                     >
                       {link.status === "failed" ? "Retry" : "Fetch"}
                     </button>
                   </>
                 )}
               </dd>
-              <dt className="text-muted-foreground">Text</dt>
+              <dt className="text-muted-foreground">Content</dt>
               <dd>
-                {link.content_state}
-                {markdown ? ` · ${markdown.length} chars` : ""}
-                {` · v${link.content_version}`}
-                {link.content_updated_at &&
-                  ` · updated ${relativeTime(link.content_updated_at)}`}
+                {link.content_state} · v{link.content_version}
+                {latest && markdown ? ` · ${markdown.length.toLocaleString()} chars` : ""}
               </dd>
+              {link.content_updated_at && <>
+                <dt className="text-muted-foreground">Updated</dt>
+                <dd>{relativeTime(link.content_updated_at)}</dd>
+              </>}
             </dl>
             {link.metadata_error && <p className="mt-3 text-xs text-muted-foreground" role="status">{link.metadata_error}</p>}
             <PreservedPreview value={link.original_metadata} />
-          </TabsContent>
-        </Tabs>
+          <Button variant="ghost" size="sm" className="mt-5 text-destructive" onClick={() => setConfirmDelete(true)}>
+            <Trash2 /> Delete link
+          </Button>
+        </section>
       </div>
+      <RefetchDialog link={link} choice={refresh} change={setRefresh} restoreFocus={() => {
+        const button = refetchButton.current;
+        (button?.disabled ? contentSection.current : button)?.focus({ preventScroll: true });
+      }}
+        confirm={({ scope, track }) => {
+          if (track) onSelectTrack(track.language);
+          else if (scope === "preview") onRetry();
+          else if (scope === "content") onRetryContent();
+          else onExtract();
+        }} />
       <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this link?</AlertDialogTitle>
             <AlertDialogDescription>
               <span className="block truncate">{link.title}</span>
-              Anything still processing it is cancelled. This can't be undone.
+              All saved versions will be deleted. Anything still processing it is cancelled. This can't be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

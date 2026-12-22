@@ -37,7 +37,7 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await step("Open the link in the inspector");
   await row.click();
   await check("Inspector opens", () => page.getByRole("button", { name: "Close inspector" }).isVisible());
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   await check("Inspector shows the extracted content", () => page.getByText(/deterministic QA article/).first().isVisible());
   await shot("04-inspector-content");
   await page.getByRole("button", { name: "Close inspector" }).click();

@@ -26,7 +26,7 @@ export default (async ({ page, api, accounts, fixture, step, check, shot }) => {
   await step("Open a link in the inspector panel");
   await page.getByText(links[0].title, { exact: true }).first().click();
   await check("The inspector opens", () => page.getByRole("button", { name: "Close inspector" }).isVisible());
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   await check("The panel shows the extracted content", () => page.getByText(/deterministic QA article/).first().isVisible());
   await shot("02-panel");
   await page.getByRole("button", { name: "Close inspector" }).click();

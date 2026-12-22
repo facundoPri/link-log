@@ -17,7 +17,7 @@ import { SelectionSurface, type LinkEntry, type Picker, type SurfaceHandle } fro
 import { TagDot } from "./components/TagChip";
 import { plural } from "./lib/format";
 import type { BulkResult } from "./components/BulkResults";
-import { Inspector } from "./components/Inspector";
+import { Inspector, type ReaderDraft } from "./components/Inspector";
 import { TagDialog } from "./components/TagDialog";
 import { LensDialog, type LensDraft } from "./components/LensDialog";
 import { LensHeader } from "./components/LensHeader";
@@ -110,6 +110,7 @@ export function App({
   const loaded = !libraryQuery.isPending;
   const loadError = libraryQuery.isLoadingError ? libraryQuery.error.message : "";
   const patchLibrary = usePatchLibrary();
+  const [drafts, setDrafts] = useState<Record<string, ReaderDraft | undefined>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
@@ -367,6 +368,7 @@ export function App({
     const key = (e: KeyboardEvent) => {
       // Browser view has its own search, selection and Escape handling.
       if (view === "browser" && e.key !== "\\") return;
+      if (view !== "browser" && activeId && (e.defaultPrevented || overlayOpen())) return;
       if (e.key === "/" && !isInput(e.target) && !dialog) {
         e.preventDefault();
         search.current?.focus();
@@ -882,19 +884,25 @@ export function App({
 
   const libraryInspector = activeLink && (
     <Inspector
+      key={activeLink.id}
       link={activeLink}
+      draft={drafts[activeLink.id]}
+      setDraft={(draft) => setDrafts((current) => ({ ...current, [activeLink.id]: draft }))}
       tags={library.tags}
       lenses={libraryLenses}
       onClose={() => setActiveId(null)}
       onChange={patchLibrary}
-      onDeleted={() => setActiveId(null)}
+      onDeleted={() => setActiveId((id) => id === activeLink.id ? null : id)}
       onRunLens={(lens) => void runBatch("lens", [activeLink.id], lens.id)}
       onOpenLens={(id) => setView({ kind: "lens", id })}
       onToggleTag={toggleTagFilter}
       onAutoTag={() => void runBatch("autotag", [activeLink.id])}
       running={jobsByLink.get(activeLink.id)?.kind ?? null}
       jevReason={jevReason}
-      onExtract={() => requestExtract([activeLink.id])}
+      onExtract={() => {
+        extractFromSelection.current = false;
+        void doExtract([activeLink.id]);
+      }}
       onSelectTrack={async (language) => {
         try {
           const data = await api<LibraryPatch & { batchId?: string }>(`/links/${activeLink.id}/transcript`, "POST", { language });
@@ -1176,6 +1184,15 @@ export function App({
         <SheetContent
           side="right"
           showCloseButton={false}
+          onEscapeKeyDown={(event) => {
+            if (view !== "browser" && activeLink && event.target instanceof HTMLTextAreaElement) event.preventDefault();
+          }}
+          onOpenAutoFocus={(event) => {
+            if (view === "browser") return;
+            event.preventDefault();
+            const sheet = event.target as HTMLElement;
+            sheet.querySelector<HTMLElement>('textarea, [aria-label="Source"]')?.focus({ preventScroll: true });
+          }}
           className="w-full p-0 sm:max-w-[400px]"
         >
           <SheetHeader className="sr-only">

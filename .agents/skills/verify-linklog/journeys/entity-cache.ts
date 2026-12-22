@@ -22,13 +22,13 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
   const inspector = page.getByRole("button", { name: "Close inspector" });
   await page.getByText(link.title, { exact: true }).first().click();
   await check("Inspector opens", () => inspector.isVisible());
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   await check("Inspector shows the first version", () => page.getByText("first version body").first().isVisible());
 
   await step("Close and reopen with a slow content endpoint: the cached content shows at once");
   await inspector.click();
   let contentGets = 0;
-  await page.route("**/api/links/*/content", async (route) => {
+  await page.route("**/api/links/*/content?*", async (route) => {
     if (route.request().method() === "GET") {
       contentGets++;
       await new Promise((r) => setTimeout(r, 3000));
@@ -36,10 +36,10 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
     await route.continue().catch(() => {});
   });
   await page.getByText(link.title, { exact: true }).first().click();
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   await check("Reopened Inspector shows the content within 1 s, before the slow request answers", () => page.getByText("first version body").first().isVisible(), { timeout: 1000 });
   await check("The content is requested again to revalidate", () => contentGets > 0);
-  await page.unroute("**/api/links/*/content");
+  await page.unroute("**/api/links/*/content?*");
 
   await step("An edit made elsewhere shows up when the window regains focus, without reopening");
   await api.send("PUT", `/links/${link.id}/content`, { markdown: "# Cache probe\n\nsecond version body" });
@@ -47,14 +47,14 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
   await check("Inspector shows the second version", () => page.getByText("second version body").first().isVisible());
 
   await step("Save content from the Inspector");
-  await page.getByRole("button", { name: "Edit content" }).click();
+  await page.getByRole("button", { name: /^Edit v\d+ Markdown$/ }).click();
   await page.getByRole("textbox").last().fill("# Cache probe\n\nthird version body");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await check("API: the stored content is the third version", async () => (await api.get(`/links/${link.id}/content`)).markdown.includes("third version body"));
   await check("Inspector shows the third version", () => page.getByText("third version body").first().isVisible());
-  await page.getByRole("tab", { name: "Details" }).click();
+  await page.getByRole("region", { name: "Details" }).scrollIntoViewIfNeeded();
   await check("Inspector shows the new content version", async () => page.getByText(new RegExp(`· v${(await api.link(url)).content_version}\\b`)).first().isVisible());
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   await shot("01-content-saved");
 
   await step("Create a tag from the tag dialog");

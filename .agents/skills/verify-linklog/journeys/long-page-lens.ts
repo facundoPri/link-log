@@ -58,7 +58,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await page.reload();
   await page.getByText(link.title, { exact: true }).first().click();
   await check("Inspector opens", () => page.getByRole("button", { name: "Close inspector" }).isVisible());
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   await check("Inspector shows the head of the stored content", () => page.getByText(/HEAD-MARKER/).first().isVisible());
   await shot("02-inspector-content");
 }) satisfies Journey;

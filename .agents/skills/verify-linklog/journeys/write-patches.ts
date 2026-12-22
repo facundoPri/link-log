@@ -91,9 +91,8 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await shot("02-tagged");
 
   await step("Delete the ready link from the Inspector");
-  const inspector = page.getByRole("button", { name: "Close inspector" }).locator("xpath=ancestor::*[.//button[@aria-label='Link actions']][1]");
-  await inspector.getByRole("button", { name: "Link actions" }).click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const inspector = page.getByRole("region", { name: "Details" });
+  await inspector.getByRole("button", { name: "Delete link" }).click();
   await page.getByRole("alertdialog", { name: "Delete this link?" }).getByRole("button", { name: "Delete" }).click();
   await check("Row disappears", async () => (await page.getByText(ok.title, { exact: true }).count()) === 0, { timeout: 5_000 });
   await check("Sidebar: All links fell by one", async () => (await shown("All links")) === before.all - 1);

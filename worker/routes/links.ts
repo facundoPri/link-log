@@ -112,15 +112,28 @@ export const linkRoutes = new Hono<AppEnv>()
       await env.DB.prepare("DELETE FROM hidden_related_links WHERE link_id=? AND url=?").bind(link.id, url).run();
     return libraryReply(c, { links: [link.id] });
   })
+  .get("/links/:id/versions", async (c) => {
+    const { DB } = c.env;
+    const link = await getOwnedLink(DB, ownerOf(c), c.req.param("id"));
+    if (!link) throw notFound();
+    const { results } = await DB.prepare("SELECT version,source,saved_at FROM content_versions WHERE link_id=? ORDER BY version DESC")
+      .bind(link.id).all();
+    return json({ versions: results });
+  })
   .get("/links/:id/content", async (c) => {
     const env = c.env, userId = ownerOf(c);
     const link = await getOwnedLink(env.DB, userId, c.req.param("id"));
     if (!link) throw notFound();
-    // R2 has no ACLs of its own: only a key recorded on an owned row, under that row's prefix, is read.
-    const object =
-      link.content_key && contentKeyBelongs(link.content_key, userId, link.id)
-        ? await env.CONTENT.get(link.content_key)
-        : null;
+    const version = c.req.query("version");
+    let key = link.content_key;
+    if (version !== undefined) {
+      if (!/^(0|[1-9]\d*)$/.test(version) || !Number.isSafeInteger(Number(version))) throw badRequest("Invalid version.");
+      if (Number(version) !== link.content_version)
+        key = await env.DB.prepare("SELECT content_key FROM content_versions WHERE link_id=? AND version=?")
+          .bind(link.id, Number(version)).first<string>("content_key");
+    }
+    const object = key && contentKeyBelongs(key, userId, link.id) ? await env.CONTENT.get(key) : null;
+    if (version !== undefined && !object) throw notFound();
     return json({ markdown: object ? await object.text() : "" });
   })
   .put("/links/:id/content", async (c) => {
@@ -128,12 +141,18 @@ export const linkRoutes = new Hono<AppEnv>()
     const link = await getOwnedLink(env.DB, userId, c.req.param("id"));
     if (!link) throw notFound();
     await assertNoActiveJob(env.DB, link.id);
+    const conflict = new HttpError(409, "The link changed or is busy. Check the latest version before saving.");
+    if (body.version !== undefined && body.version !== link.content_version) throw conflict;
     const markdown = text(body.markdown, 500000);
     if (!markdown) throw badRequest("Paste the content.");
     const key = `${contentPrefix(userId, link.id)}${crypto.randomUUID()}.md`;
     await env.CONTENT.put(key, markdown, { httpMetadata: { contentType: "text/markdown; charset=utf-8" } });
-    await env.DB.prepare("UPDATE links SET content_key=?,content_version=content_version+1,content_source='manual',content_state=CASE WHEN content_state='partial' AND content_source IS NOT 'preview' THEN 'partial' ELSE 'ready' END,content_error=NULL,content_reason=NULL,content_updated_at=? WHERE id=? AND user_id=?")
-      .bind(key, new Date().toISOString(), link.id, userId).run();
+    const saved = await env.DB.prepare(`UPDATE links SET content_key=?,content_version=content_version+1,content_source='manual',content_state=CASE WHEN content_state='partial' AND content_source IS NOT 'preview' THEN 'partial' ELSE 'ready' END,content_error=NULL,content_reason=NULL,content_updated_at=? WHERE id=? AND user_id=? AND content_version=? AND ${linkIdle}`)
+      .bind(key, new Date().toISOString(), link.id, userId, link.content_version, link.id).run();
+    if (!saved.meta.changes) {
+      await env.CONTENT.delete(key);
+      throw conflict;
+    }
     await settleAttention(env.DB, link.id, { content: "ok" });
     return libraryReply(c, { links: [link.id] });
   })

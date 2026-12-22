@@ -11,7 +11,7 @@ export default (async ({ page, api, fixture, check, step, shot }) => {
   }, { timeout: 60_000 });
   await page.reload();
   await page.getByText(link.title, { exact: true }).first().click();
-  await page.getByRole("tab", { name: "Content" }).click();
+  await page.getByRole("region", { name: "Content" }).scrollIntoViewIfNeeded();
   await check("The inspector explains why extraction failed", () => page.getByText(/The page returned no content/).first().isVisible());
   await settle(page);
   await shot("reason");

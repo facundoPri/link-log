@@ -165,7 +165,7 @@ describe("the link panel", () => {
     renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <TooltipProvider>
-          <Inspector link={library.links[0]!} tags={library.tags} lenses={[lens]} onClose={noop} onChange={noop} onDeleted={noop} onRunLens={noop} onOpenLens={noop} onToggleTag={noop} onAutoTag={noop} onExtract={noop} onSelectTrack={noop} onRetry={noop} onRetryContent={noop} onSaveRelated={async () => {}} />
+          <Inspector setDraft={() => {}} link={library.links[0]!} tags={library.tags} lenses={[lens]} onClose={noop} onChange={noop} onDeleted={noop} onRunLens={noop} onOpenLens={noop} onToggleTag={noop} onAutoTag={noop} onExtract={noop} onSelectTrack={noop} onRetry={noop} onRetryContent={noop} onSaveRelated={async () => {}} />
         </TooltipProvider>
       </QueryClientProvider>,
     );
@@ -212,7 +212,7 @@ describe("the details loading and error states", () => {
     const html = renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
         <TooltipProvider>
-          <Inspector link={hydrateLibrary(wireLibrary({ links: [wireLink("a", { content_state: "ready" })] })).links[0]!} tags={[]} lenses={[]} onClose={() => {}} onChange={() => {}} onDeleted={() => {}} onRunLens={() => {}} onOpenLens={() => {}} onToggleTag={() => {}} onAutoTag={() => {}} onExtract={() => {}} onSelectTrack={() => {}} onRetry={() => {}} onRetryContent={() => {}} onSaveRelated={async () => {}} />
+          <Inspector setDraft={() => {}} link={hydrateLibrary(wireLibrary({ links: [wireLink("a", { content_state: "ready" })] })).links[0]!} tags={[]} lenses={[]} onClose={() => {}} onChange={() => {}} onDeleted={() => {}} onRunLens={() => {}} onOpenLens={() => {}} onToggleTag={() => {}} onAutoTag={() => {}} onExtract={() => {}} onSelectTrack={() => {}} onRetry={() => {}} onRetryContent={() => {}} onSaveRelated={async () => {}} />
         </TooltipProvider>
       </QueryClientProvider>,
     );
