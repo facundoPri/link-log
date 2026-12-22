@@ -60,6 +60,8 @@ export function browserFailure(status: number, error: { code?: number; message?:
 
 // Content adapters' own messages that are written for users. Anything else is shown as a plain reason.
 export const ADAPTER_MESSAGES = {
+  transcriptRestricted: "YouTube restricted access to this video or its captions.",
+  transcriptLimited: "YouTube is limiting requests. Try again later.",
   transcriptFailed: "YouTube captions could not be fetched. Try again.",
   youtubePostMissing: "The exact YouTube post was not present in the public page.",
   instagramLogin: "The exact Instagram post was not available without signing in.",
@@ -79,6 +81,9 @@ export function classify(error: unknown): LinkFailure {
   if (error instanceof LinkFailure) return error;
   const technical = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   const message = error instanceof Error ? error.message : String(error);
+  if (message === ADAPTER_MESSAGES.transcriptRestricted) return new LinkFailure("blocked", { technical });
+  if (message === ADAPTER_MESSAGES.transcriptLimited) return new LinkFailure("rate_limited", { technical });
+  if (message === ADAPTER_MESSAGES.transcriptFailed) return new LinkFailure("service_unavailable", { technical });
   if (message === ADAPTER_MESSAGES.tiktokUnavailable) return new LinkFailure("empty", { technical });
   const fixed = Object.entries(FAILURE_MESSAGES).find(([, text]) => text === message);
   if (fixed) return new LinkFailure(fixed[0] as FailureReason, { technical });

@@ -111,7 +111,7 @@ export type ContentDetails = {
     originalLanguage: string | null;
     selectedLanguage: string | null;
     requestedLanguage?: string;
-    reason: "original" | "english-fallback" | "english-original-unknown" | "manual" | "needs-selection" | "unavailable" | "fetch-failed";
+    reason: "original" | "english-fallback" | "english-original-unknown" | "manual" | "needs-selection" | "unavailable" | "fetch-failed" | "restricted" | "rate-limited";
   };
 };
 /** A YouTube video's transcript for Browser. `issues` says why `text` is empty, and is empty when it is not. */

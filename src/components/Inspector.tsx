@@ -23,7 +23,7 @@ import type { Lens, LibraryPatch, Link, LinkDetails, Tag, ContentDetails, MediaI
 import { canRetryPreview } from "../attention";
 import { failureMessage } from "../failures";
 import { cn } from "../lib/utils";
-import { captionLabel, captionMenuTracks, transcriptNotice, youtubeId } from "../lib/youtube";
+import { captionLabel, captionMenuTracks, formatTranscript, transcriptNotice, transcriptVideoId, youtubeId } from "../lib/youtube";
 import { relativeTime } from "../lib/time";
 import { formatPct, isStale } from "../lib/tags";
 import { relatedLinks } from "../lib/related-links";
@@ -64,7 +64,7 @@ import { MarkdownView } from "./MarkdownView";
 import { PreservedPreview } from "./PreservedPreview";
 import { scrollBehavior } from "../lib/motion";
 
-export type ReaderDraft = { version: number; text: string; saving?: boolean; error?: string };
+export type ReaderDraft = { version: number; text: string; transcript?: boolean; saving?: boolean; error?: string };
 
 function MediaPreview({ item, original, onShowInContent }: { item: MediaItem; original: string; onShowInContent: () => void }) {
   const [failed, setFailed] = useState(false);
@@ -220,6 +220,8 @@ export function Inspector({
   const markdown = content.data ?? "";
   const startEditing = () => setDraft({ version, text: markdown });
   const editing = !!draft;
+  const manualTranscript = link.content_source === "manual" && !!detailsQuery.data?.content_details;
+  const formatted = draft?.transcript ? formatTranscript(draft.text) : null;
   const blocked = link.processing || !!running || editing;
 
   function cancelEdit() {
@@ -268,6 +270,7 @@ export function Inspector({
   try { details = link.content_details ? JSON.parse(link.content_details) as ContentDetails : null; } catch { /* older record */ }
   const selectableTracks = captionMenuTracks(details?.transcript?.tracks || []);
   const notice = details && (!link.content_key || link.content_source === "preview") ? transcriptNotice(details) : null;
+  const recoveryVideo = notice ? transcriptVideoId(link.url) : null;
   const singleTrack = notice && selectableTracks.length === 1 ? selectableTracks[0] : null;
   const related = useMemo(() => loaded ? relatedLinks(markdown, link.url) : [], [loaded, markdown, link.url]);
   const hidden = new Set(link.hidden_related_urls || []);
@@ -419,7 +422,7 @@ export function Inspector({
           {latest && <>
             {details?.transcript && <div className="mb-3 flex flex-col gap-1.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                {notice ? <span role="status">{notice}</span> : <span className="text-muted-foreground">Transcript: {details.transcript.selectedLanguage || "not selected"}{details.transcript.reason === "original" ? " · original" : details.transcript.reason === "manual" ? " · selected manually" : details.transcript.reason.startsWith("english-") ? " · English fallback" : ""}</span>}
+                {manualTranscript ? <span>Saved manually</span> : notice ? <span role="status">{notice}</span> : <span className="text-muted-foreground">Transcript: {details.transcript.selectedLanguage || "not selected"}{details.transcript.reason === "original" ? " · original" : details.transcript.reason === "manual" ? " · selected manually" : details.transcript.reason.startsWith("english-") ? " · English fallback" : ""}</span>}
                 {singleTrack ? (
                   <Button variant="outline" size="sm" className="h-auto max-w-full whitespace-normal py-1.5" disabled={blocked}
                     onClick={() => setRefresh({ scope: "full", track: { language: singleTrack.languageCode, label: captionLabel(singleTrack) } })}>
@@ -436,6 +439,17 @@ export function Inspector({
                 </DropdownMenu>}
               </div>
             </div>}
+            {recoveryVideo && !editing && <div className="mb-3 space-y-2 text-xs">
+              <p>Open the video description on YouTube. If “Show transcript” is available, copy the text and paste it here.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button asChild variant="outline" size="sm">
+                  <a href={`https://www.youtube.com/watch?v=${recoveryVideo}`} target="_blank" rel="noopener noreferrer">
+                    Open YouTube <ExternalLink aria-hidden="true" />
+                  </a>
+                </Button>
+                <Button variant="outline" size="sm" disabled={blocked} onClick={() => setDraft({ version, text: "", transcript: true })}>Paste transcript</Button>
+              </div>
+            </div>}
             {!!link.metadata_evaluated && <p className="mb-3 text-xs text-muted-foreground">An existing evaluation used metadata (the saved title and description). Extracting content later does not rerun that evaluation.</p>}
             {link.content_source === "preview" && link.content_key && <div role="status" className="mb-3 flex flex-col gap-1 rounded-md bg-muted/50 p-2 text-xs">
               <span className="font-medium">Metadata available as content</span>
@@ -444,7 +458,7 @@ export function Inspector({
                 : `The available title and description are saved for evaluation because the page content couldn't be extracted${link.content_error ? `: ${link.content_error}` : "."}`}</span>
               <Button variant="outline" size="sm" className="mt-1 self-start" disabled={blocked} onClick={() => setRefresh({ scope: "content" })}>Retry getting content</Button>
             </div>}
-            {details?.transcript?.selectedLanguage && details.transcript.reason.startsWith("english-") && (
+            {!manualTranscript && details?.transcript?.selectedLanguage && details.transcript.reason.startsWith("english-") && (
               <p className="mb-3 text-xs text-muted-foreground">
                 {details.transcript.reason === "english-original-unknown"
                   ? "English transcript saved. The video's original language could not be confirmed."
@@ -452,12 +466,12 @@ export function Inspector({
                 {selectableTracks.length > 1 && " You can choose another available track above."}
               </p>
             )}
-            {!notice && link.content_source !== "preview" && (link.content_state === "partial" || (details?.issues.length || 0) > 0) && <div role="status" className="mb-3 flex flex-col gap-1 rounded-md bg-muted/50 p-2 text-xs">
+            {!notice && !(manualTranscript && details?.transcript) && link.content_source !== "preview" && (link.content_state === "partial" || (details?.issues.length || 0) > 0) && <div role="status" className="mb-3 flex flex-col gap-1 rounded-md bg-muted/50 p-2 text-xs">
               <span className="font-medium">Extraction incomplete</span>
               {details?.issues.map((issue, i) => <span key={i} className="text-muted-foreground">{issue}</span>)}
               <Button variant="outline" size="sm" className="mt-1 self-start" disabled={blocked} onClick={() => setRefresh({ scope: "full" })}>Retry extraction</Button>
             </div>}
-            {link.content_key && link.content_error && link.content_state !== "queued" && link.content_source !== "preview" && !details?.issues.includes(link.content_error) && <p role="alert" className="mb-3 text-xs text-destructive">Last extraction failed, showing the previous version: {link.content_error}</p>}
+            {link.content_key && link.content_error && link.content_state !== "queued" && link.content_source !== "preview" && (manualTranscript || !details?.issues.includes(link.content_error)) && <p role="alert" className="mb-3 text-xs text-destructive">Last extraction failed, showing the previous version: {link.content_error}</p>}
             {!editing && !!link.media?.length && <div className="mb-4 flex flex-col gap-2" aria-label="Post media">
               <p className="text-xs text-muted-foreground">{link.media.length} media · {link.media.filter((item) => item.ocr_state === "done").length} with OCR</p>
               {link.media.length > 1 && <div className="grid grid-cols-5 gap-1.5" aria-label="Media in post order">
@@ -477,7 +491,7 @@ export function Inspector({
           {draft ? (
             <div className="space-y-2">
               <div className="sticky top-0 z-10 flex flex-wrap items-center gap-1.5 border-y bg-background py-2">
-                <span className="mr-auto text-xs font-medium">Edit v{draft.version} Markdown</span>
+                <span className="mr-auto text-xs font-medium">{draft.transcript ? "Review transcript" : `Edit v${draft.version} Markdown`}</span>
                 <Button variant="ghost" size="sm" disabled={draft.saving} onClick={() => fileInput.current?.click()}>Open file…</Button>
                 <input ref={fileInput} type="file" accept=".txt,.md,.srt,.vtt" className="hidden" onChange={async (event) => {
                   const input = event.currentTarget;
@@ -494,7 +508,9 @@ export function Inspector({
               {draft.version !== link.content_version && <p role="alert" className="text-xs text-destructive">
                 A newer version is available. Copy your draft before cancelling to review it.
               </p>}
-              <Textarea ref={editor} aria-label={`Edit v${draft.version} Markdown`} className="min-h-64 scroll-mt-20" value={draft.text}
+              {draft.transcript && <p className="text-xs text-muted-foreground">Paste the transcript or open a subtitle file. Save creates a new version.</p>}
+              {formatted && <Button variant="outline" size="sm" disabled={draft.saving} onClick={() => setDraft({ ...draft, text: formatted })}>Format timestamps</Button>}
+              <Textarea ref={editor} aria-label={draft.transcript ? "Transcript text" : `Edit v${draft.version} Markdown`} className="min-h-64 scroll-mt-20" value={draft.text}
                 maxLength={500000} readOnly={draft.saving} onChange={(event) => setDraft({ ...draft, text: event.target.value })}
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && !event.nativeEvent.isComposing) {

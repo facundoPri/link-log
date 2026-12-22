@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { youtubeAdapter } from "../worker/adapters/youtube";
-import { transcriptNotice } from "../src/lib/youtube";
+import { formatTranscript, transcriptNotice } from "../src/lib/youtube";
 
 const id = "QAthrottle1";
 const url = "https://www.youtube.com/shorts/" + id;
@@ -89,4 +89,33 @@ test("a timed text failure retries only the caption request", async () => {
   const { paths } = fixture([page, ok, () => new Response(null, { status: 503 }), speech]);
   expect((await run()).text).toContain("Hello");
   expect(paths).toEqual(["/watch", "/youtubei/v1/player", "/api/timedtext", "/api/timedtext"]);
+});
+
+test("a challenge redirect must not be retried, even with status 429", async () => {
+  const { paths, logs } = fixture([() => Object.defineProperty(new Response(null, { status: 429 }), "url", {
+    value: "https://www.google.com/sorry/index?continue=secret",
+  })]);
+  expect((await run()).details.transcript?.reason).toBe("restricted");
+  expect(paths).toHaveLength(1);
+  expect(logs.join()).toContain("challenge");
+  expect(logs.join()).not.toContain("secret");
+});
+
+test("a successful HTTP response with a malformed track list is not proof of no captions", async () => {
+  const invalid = () => Response.json({ videoDetails: { videoId: id }, playabilityStatus: { status: "OK" }, captions: {} });
+  fixture([page, invalid, invalid]);
+  expect((await run()).details.transcript?.reason).toBe("fetch-failed");
+});
+
+test("one extra request covers all stages together", async () => {
+  const fail = () => new Response(null, { status: 503 });
+  const { paths } = fixture([fail, page, fail]);
+  expect((await run()).details.transcript?.reason).toBe("fetch-failed");
+  expect(paths).toHaveLength(3);
+});
+
+test("format only complete timestamp pairs from a user paste", () => {
+  expect(formatTranscript("0:00\r\nOne\r\n0:25\r\nTwo")).toBe("[0:00] One\n\n[0:25] Two");
+  expect(formatTranscript("0:00\nOne\n0:25\nTwo\nMore")).toBeNull();
+  expect(formatTranscript("0:00\nOne\nnot time\nTwo")).toBeNull();
 });

@@ -7,7 +7,7 @@ export default (async (ctx) => {
   const panel = page.getByRole("region", { name: "Content" });
   const close = page.getByRole("button", { name: "Close inspector" });
   async function capture(name: string) {
-    await widthSweep(ctx, name, { widths: [390, 320, 1280] });
+    await widthSweep(ctx, name);
     await check("The mobile drawer has closed", async () => await panel.count() === 1 && await page.getByRole("complementary").getByRole("region", { name: "Content" }).isVisible());
   }
   async function save(id: string, state: string) {
@@ -67,6 +67,29 @@ export default (async (ctx) => {
   await save("QAnoCaption", "partial");
   await check("No public captions", () => panel.getByText(/no public captions/).isVisible());
   await capture("none");
+  await close.click();
+
+  await step("Use a visible transcript when YouTube restricts the server");
+  const restricted = await save("QArestrict1", "partial");
+  await check("Restricted, not missing", () => panel.getByText(/YouTube restricted access/).isVisible());
+  await check("Watch link uses the same ID", async () =>
+    await panel.getByRole("link", { name: "Open YouTube" }).getAttribute("href") === "https://www.youtube.com/watch?v=QArestrict1");
+  await capture("restricted");
+  await panel.getByRole("button", { name: "Paste transcript" }).click();
+  const editor = panel.getByRole("textbox", { name: "Transcript text" });
+  await editor.fill("0:00\nBeginning\n0:15\nEnd");
+  await panel.getByRole("button", { name: "Format timestamps" }).click();
+  const transcript = "[0:00] Beginning\n\n[0:15] End";
+  await check("Review before saving", async () => await editor.inputValue() === transcript &&
+    (await api.get(`/links/${restricted.id}/content`)).markdown === restricted.title);
+  await panel.getByRole("button", { name: "Save", exact: true }).click();
+  await check("Manual text replaces the preview", async () =>
+    (await api.get(`/links/${restricted.id}/content`)).markdown === transcript &&
+    (await api.link(restricted.url)).content_source === "manual" &&
+    await panel.getByText("Saved manually").isVisible() && !await panel.getByText("Extraction incomplete").count());
+  await check("The previous version is still readable", async () =>
+    (await api.get(`/links/${restricted.id}/content?version=1`)).markdown === restricted.title);
+  await capture("pasted");
   await close.click();
 
   await step("Retry a failed lookup");

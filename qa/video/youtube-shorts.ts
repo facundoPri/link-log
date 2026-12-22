@@ -3,6 +3,7 @@ const titles = new Map([
   ["QAesUnknown", "A walk through the gardens"],
   ["QAesOrigina", "A tour of the observatory"],
   ["QAnoCaption", "A silent film"],
+  ["QArestrict1", "The mountain walk"],
   ["QAtryAgain1", "The night sky"],
 ]);
 
@@ -18,7 +19,8 @@ export async function shortResponse(request: Request, url: URL, hit: (key: strin
   if (url.pathname === "/youtubei/v1/player" && url.searchParams.get("key") === "qa") {
     const { videoId } = await request.json() as { videoId: string };
     if (!titles.has(videoId)) return;
-    if (videoId === "QAtryAgain1" && await hit("first player lookup") === 1) return new Response(null, { status: 503 });
+    if (videoId === "QArestrict1") return Response.json({ playabilityStatus: { status: "LOGIN_REQUIRED" } });
+    if (videoId === "QAtryAgain1" && await hit("first player lookup") <= 2) return new Response(null, { status: 503 });
     const original = videoId === "QAesOrigina";
     const languages = videoId === "QAnoCaption" ? [] : videoId === "QAtryAgain1" ? ["en"] : original ? ["en", "es"] : ["es"];
     return Response.json({
