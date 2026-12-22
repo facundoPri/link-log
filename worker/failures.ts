@@ -65,6 +65,7 @@ export const ADAPTER_MESSAGES = {
   englishTranscriptEmpty: "The English transcript was empty.",
   youtubePostMissing: "The exact YouTube post was not present in the public page.",
   instagramLogin: "The exact Instagram post was not available without signing in.",
+  tiktokUnavailable: "This TikTok post is unavailable without signing in.",
   xPostMissing: "The exact X post was not available in the public page.",
   xTextMissing: "The exact X post text was unavailable.",
 } as const;

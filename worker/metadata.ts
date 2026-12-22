@@ -1,3 +1,4 @@
+import { tiktokTarget, tiktokTags } from "./tiktok-page";
 import ipaddr from "ipaddr.js";
 import { youtubeId } from "./adapters/youtube";
 import { decodeHTML } from "entities";
@@ -114,9 +115,10 @@ export async function extractMetadata(input: string): Promise<Metadata> {
   catch (error) { const failure = classify(error); return { ...failedPreview(original, failure.message), failure: { reason: failure.reason, detail: { ...failure.detail, retryable: failure.retryable } } }; }
 }
 
-async function pageMetadata(input: string): Promise<Metadata> {
+export async function readPublicPage(input: string) {
   const signal = AbortSignal.timeout(10000);
   let url = new URL(input);
+  let target = tiktokTarget(url);
   let response: Response | undefined;
   for (let n = 0; n < 6; n++) {
     if (accessInterstitial(url)) throw new LinkFailure("login_wall", { technical: "Access interstitial redirect" });
@@ -125,7 +127,7 @@ async function pageMetadata(input: string): Promise<Metadata> {
       redirect: "manual",
       signal,
       headers: {
-        "User-Agent": "Linklog/0.1 (link preview)",
+        "User-Agent": target ? "Mozilla/5.0 (compatible; Linklog/0.1)" : "Linklog/0.1 (link preview)",
         Accept: "text/html",
       },
     });
@@ -134,6 +136,10 @@ async function pageMetadata(input: string): Promise<Metadata> {
       await response.body?.cancel();
       if (!location) throw new Error("Missing destination");
       url = new URL(normalizeUrl(new URL(location, url).href));
+      const next = tiktokTarget(url);
+      if (target && (!next || (target.kind !== "short" && (target.id !== next.id || target.kind !== next.kind))))
+        throw new LinkFailure("blocked", { technical: "Unexpected TikTok redirect" });
+      target = next;
       response = undefined;
       continue;
     }
@@ -169,7 +175,8 @@ async function pageMetadata(input: string): Promise<Metadata> {
   const meta: Record<string, string> = {};
   let title = "";
   let icon = "";
-  await new HTMLRewriter()
+  let script = "";
+  const rewriter = new HTMLRewriter()
     .on("title", {
       text(t) {
         title += t.text;
@@ -187,11 +194,24 @@ async function pageMetadata(input: string): Promise<Metadata> {
         if ((e.getAttribute("rel") || "").split(/\s+/).includes("icon"))
           icon = e.getAttribute("href") || "";
       },
-    })
-    .transform(new Response(data))
-    .text();
+    });
+  if (target) rewriter.on("script#__UNIVERSAL_DATA_FOR_REHYDRATION__", { text(t) { script += t.text; } });
+  await rewriter.transform(new Response(data)).text();
   if (accessPageTitle(decodeHTML(title)) || accessPageTitle(decodeHTML(meta["og:title"] || "")))
     throw new LinkFailure("login_wall", { technical: "Access page title" });
+  return { url, meta, title, icon, script, target };
+}
+
+async function pageMetadata(input: string): Promise<Metadata> {
+  const { url, meta, title, icon, target } = await readPublicPage(input);
+  if (target) {
+    const tags = tiktokTags(meta);
+    return {
+      status: "ready", url: url.href, domain: domainOf(url.href),
+      title: tags.author ? `${tags.author} on TikTok` : "", description: tags.caption.slice(0, 1000),
+      image: tags.image, favicon: null,
+    };
+  }
   // YouTube sometimes returns only its app shell, with no video metadata.
   if (youtubeId(input) && !meta["og:title"] && !meta["twitter:title"] && /^\s*(?:-\s*)?YouTube\s*$/i.test(title))
     return failedPreview(input);

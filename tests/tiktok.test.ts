@@ -111,3 +111,12 @@ test("TT625 refuses a short link redirect away from public TikTok posts before f
     expect(fakes.calls.browser).toBe(0);
   }
 });
+
+test("TT625 a still-restricted retry cannot restore a known empty web shell to ready", async () => {
+  const s = await save(limitedVideo, tiktokPage({ statusCode: 10204 }));
+  s.r2.set("old.md", shellMarkdown);
+  s.db.query("UPDATE links SET title='TikTok - Make Your Day',title_source='metadata',content_key='old.md',content_source='web',content_state='ready' WHERE id=?").run(s.id);
+  await s.api(`/links/${s.id}/retry`, "POST", { step: "content" });
+  await s.runQueued();
+  expect(s.link()).toMatchObject({ content_state: "partial", content_error: expect.stringContaining("TikTok") });
+});

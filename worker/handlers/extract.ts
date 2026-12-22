@@ -239,16 +239,17 @@ export const extractHandler: JobHandler = {
     if (ocrMedia.length > MAX_OCR_PREVIEWS)
       discovered.details.issues.push(`Only the first ${MAX_OCR_PREVIEWS} images and video previews were processed; the remainder are pending.`);
     const content = composeSocial(discovered, media);
+    const tiktok = discovered.details.type === "tiktok-video" || discovered.details.type === "tiktok-photo";
     await step.do("fill-display-metadata", async () => {
       await displayMetadataStatement(env.DB, job.user_id, link.id, job.id, {
         title: discovered.title,
         image: [...discovered.media].sort((a,b) => a.position - b.position).find(m => m.preview_url)?.preview_url,
-        description: discovered.details.type === "instagram-post" || discovered.details.type === "x-post" ? discovered.text : undefined,
+        description: tiktok || discovered.details.type === "instagram-post" || discovered.details.type === "x-post" ? discovered.text : undefined,
       }, metadata.url).run();
     });
     // A generic adapter heading, extraction notes, or an image alone is not page content.
     // Keep details for manual transcript recovery, then let terminal fallback use genuine metadata.
-    if (!discovered.text.trim() && !media.some(m => m.ocr_state === "done" && m.ocr_text?.trim())) {
+    if (!tiktok && !discovered.text.trim() && !media.some(m => m.ocr_state === "done" && m.ocr_text?.trim())) {
       await step.do("save-unavailable-details", async () => {
         await env.DB.prepare(`UPDATE links SET content_details=? WHERE id=? AND content_key IS NULL AND ${running}`).bind(JSON.stringify(content.details), link.id, job.id).run();
       });

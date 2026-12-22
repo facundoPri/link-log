@@ -78,6 +78,8 @@ const sourceLabel: Record<string, string> = {
   "instagram-post": "Instagram post",
   "instagram-reel": "Instagram reel",
   "x-post": "X post",
+  "tiktok-video": "TikTok video",
+  "tiktok-photo": "TikTok photo",
 };
 
 function MediaPreview({ item, original, onShowInContent }: { item: MediaItem; original: string; onShowInContent: () => void }) {

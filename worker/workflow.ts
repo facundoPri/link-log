@@ -5,6 +5,7 @@ import {
 } from "cloudflare:workers";
 import { browserHandlers, handlers, type Pool } from "./handlers";
 import { loadTarget } from "./handlers/browser";
+import { legacyTikTokShell } from "./tiktok-page";
 import { preservedContentStateSql } from "./content-state";
 import { accountStop, poolLimit, contentMissing, promoteWaiting, startNext, type Config, type JobRow } from "./jobs";
 import type { Link } from "../src/types";
@@ -150,8 +151,10 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
         // The preview axis is owned by save-preview: a preview that never ran stays neutral.
         if (job.kind === "extract" && link) {
           const set = contentFailureAttentionSql(reason, progress.preview === "ok");
+          const previousState = await legacyTikTokShell(env, link).catch(() => false)
+            ? "'partial'" : preservedContentStateSql("failed");
           statements.push(env.DB.prepare(
-            `UPDATE links SET content_state=${preservedContentStateSql("failed")},content_error=?,content_reason=?,${set.sql} WHERE id=? AND ${running}`,
+            `UPDATE links SET content_state=${previousState},content_error=?,content_reason=?,${set.sql} WHERE id=? AND ${running}`,
           ).bind(message, reason, ...set.params, link!.id, job.id));
           const preview = await readPreview(env.DB, job.user_id, link.id);
           // The fallback is optional: if its text can't be stored, the original failure still settles as usual.

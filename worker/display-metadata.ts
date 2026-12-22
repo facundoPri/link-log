@@ -1,3 +1,4 @@
+import { tiktokTarget } from "./tiktok-page";
 import { realTitle } from "../src/metadata-text";
 import { jobRunning } from "./attention";
 
@@ -6,9 +7,12 @@ export function displayMetadataStatement(db: D1Database, userId: string, linkId:
   const title = realTitle(fields.title, new URL(url).hostname, url).slice(0, 500);
   let image: string | null = null;
   try { const candidate = new URL(fields.image || ""); if (candidate.protocol === "https:" && !candidate.username && !candidate.password) image = candidate.href; } catch {}
+  const missingTitle = tiktokTarget(new URL(url))
+    ? "(title_source='placeholder' OR trim(title)='' OR title='TikTok - Make Your Day')"
+    : "(title_source='placeholder' OR trim(title)='')";
   return db.prepare(`UPDATE links SET
-    title=CASE WHEN (title_source='placeholder' OR trim(title)='') AND ?<>'' THEN ? ELSE title END,
-    title_source=CASE WHEN (title_source='placeholder' OR trim(title)='') AND ?<>'' THEN 'extraction' ELSE title_source END,
+    title=CASE WHEN ${missingTitle} AND ?<>'' THEN ? ELSE title END,
+    title_source=CASE WHEN ${missingTitle} AND ?<>'' THEN 'extraction' ELSE title_source END,
     description=CASE WHEN trim(description)='' THEN ? ELSE description END,
     image=coalesce(image,?) WHERE id=? AND user_id=? AND ${jobRunning}`)
     .bind(title, title, title, fields.description?.trim().slice(0, 1000) ?? "", image, linkId, userId, jobId);
