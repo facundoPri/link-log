@@ -18,7 +18,7 @@ export async function xFixture(url: URL, hit: (key: string) => Promise<number>):
   if (host === "cloudflare-dns.com" && ["x.com", "cdn.syndication.twimg.com", "publish.x.com"].includes(url.searchParams.get("name") ?? ""))
     return Response.json({ Status: 0, Answer: [{ type: 1, data: FIXTURE_IP }] });
   if (host === "x.com" && url.pathname === `/sama/status/${reply.id_str}`)
-    return new Response("<title>X</title>", { headers: { "content-type": "text/html" } });
+    return new Response('<title>X</title><meta property="og:description" content="soon you will be able to have helpful assistants">', { headers: { "content-type": "text/html" } });
   if (host === "cdn.syndication.twimg.com" && url.searchParams.get("id") === reply.id_str)
     return await hit("X632 reply") === 1 ? new Response(null, { status: 503 }) : Response.json(reply);
   if (host === "publish.x.com" && url.searchParams.get("url") === `https://x.com/i/status/${reply.id_str}`)

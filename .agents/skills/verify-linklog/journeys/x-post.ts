@@ -1,4 +1,4 @@
-import { settle } from "../scripts/helpers";
+import { settle, widthSweep } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 
 export default (async ({ page, api, d1, check, step, shot, note }) => {
@@ -25,11 +25,15 @@ export default (async ({ page, api, d1, check, step, shot, note }) => {
   const dialog = page.getByRole("alertdialog", { name: "Extract context for 1 link?" });
   await check("Only one link is selected", () => dialog.isVisible());
   await settle(page);
-  await shot("02-confirm");
+  await check("Image costs are conditional and browser time is not charged", async () => {
+    const text = await dialog.innerText();
+    return text.includes("images may incur charges") && !text.includes("browser time");
+  });
+  await widthSweep({ page, check, shot, note }, "02-confirm");
   await dialog.getByRole("button", { name: "Extract", exact: true }).click();
   await check("The same link now has the post", async () => {
     const link = await api.link(url);
-    return link?.id === preview.id && !link.processing && link.content_source === "x-post" && link.content_state === "ready";
+    return link?.id === preview.id && !link.processing && link.title === "Sam Altman (@sama) on X" && link.content_source === "x-post" && link.content_state === "ready";
   }, { timeout: 60_000 });
   const { markdown } = await api.get(`/links/${preview.id}/content`);
   await check("The stored reply includes the author and its parent", () =>

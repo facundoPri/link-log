@@ -1,19 +1,10 @@
+import type { tiktokTarget } from "../src/post-url";
 import { decodeHTML } from "entities";
 import { allowedMediaHost } from "./media-hosts";
 import type { Discovered } from "./adapters/types";
 
 export const TIKTOK_SHELL_TITLE = "TikTok - Make Your Day";
 export const TIKTOK_PROMO = "Visit TikTok to discover videos!";
-
-export function tiktokTarget(url: URL) {
-  if (url.protocol !== "https:" || url.port || url.username || url.password) return null;
-  if (/^(vm|vt)\.tiktok\.com$/.test(url.hostname) && /^\/[\w-]+\/?$/.test(url.pathname))
-    return { kind: "short" as const };
-  if (!/^(?:(?:www|m)\.)?tiktok\.com$/.test(url.hostname)) return null;
-  if (/^\/t\/[\w-]+\/?$/.test(url.pathname)) return { kind: "short" as const };
-  const match = /^\/@[\w.]+\/(video|photo)\/(\d+)\/?$/.exec(url.pathname);
-  return match ? { kind: match[1] === "photo" ? "photo" as const : "video" as const, id: match[2]! } : null;
-}
 
 function coverUrl(raw: unknown) {
   if (typeof raw !== "string" || raw.length > 8192 || !URL.canParse(raw)) return null;

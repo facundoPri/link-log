@@ -1,3 +1,4 @@
+import { xPostId } from "../../src/post-url";
 import { validateDestination } from "../metadata";
 import { measured } from "../usage";
 import { decodeHTML } from "entities";
@@ -233,11 +234,6 @@ export const instagramAdapter: ContentAdapter = {
     return discoverWithFallback(env, parsed.href, job, (html) => parseInstagram(html, code, parsed.pathname.startsWith("/reel/")));
   },
 };
-
-function xPostId(input: unknown): string | undefined {
-  if (typeof input !== "string") return;
-  return input.match(/^https:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com\/(?:\w{1,15}|i\/web)\/status\/(\d{1,20})(?:\/(?:(?:photo|video)\/\d+|analytics|likes|retweets|quotes))?\/?(?:[?#].*)?$/i)?.[1];
-}
 
 async function xJson(url: URL): Promise<AnyObject> {
   const signal = AbortSignal.timeout(15_000);

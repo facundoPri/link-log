@@ -66,6 +66,8 @@ export const ADAPTER_MESSAGES = {
   youtubePostMissing: "The exact YouTube post was not present in the public page.",
   instagramLogin: "The exact Instagram post was not available without signing in.",
   tiktokUnavailable: "The public TikTok page did not provide the post content.",
+  xIncomplete: "X returned less information than the saved X post.",
+  tiktokIncomplete: "TikTok returned less information than the saved post.",
   xPostMissing: "The exact X post was not available in the public page.",
   xTextMissing: "The exact X post text was unavailable.",
 } as const;

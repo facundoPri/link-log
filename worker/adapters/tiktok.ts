@@ -1,6 +1,6 @@
 import { ADAPTER_MESSAGES } from "../failures";
 import { readPublicPage } from "../metadata";
-import { tiktokTarget } from "../tiktok-page";
+import { tiktokTarget } from "../../src/post-url";
 import type { ContentAdapter } from "./types";
 
 export const tiktokAdapter: ContentAdapter = {

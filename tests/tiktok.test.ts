@@ -156,3 +156,47 @@ test("TT625 checks public DNS at the redirected destination and at the initial h
   expect(direct.requests).toEqual([]);
   expect(direct.link().content_state).toBe("failed");
 });
+
+test("TT625 a full refresh keeps a useful post when the public page falls back to Open Graph", async () => {
+  const s = await save(nasaVideo, page());
+  const previous = s.link();
+  s.response.html = limitedPage.replace("</head>", '<meta property="og:description" content="Short teaser"></head>');
+  await s.api("/batches", "POST", { kind: "extract", ids: [s.id] });
+  await s.runQueued();
+  expect(s.link()).toMatchObject({
+    title: previous.title, description: nasaCaption, image: cover, content_key: previous.content_key,
+    content_state: "ready", content_error: expect.stringContaining("TikTok"),
+  });
+  expect(s.db.query("SELECT url FROM media_items").get()).toEqual({ url: cover });
+});
+
+test("TT625 a caption without its previous cover cannot delete the media on retry", async () => {
+  const s = await save(nasaVideo, page());
+  s.response.html = page({ video: {} });
+  await s.api(`/links/${s.id}/retry`, "POST", { step: "content" });
+  await s.runQueued();
+  expect(s.db.query("SELECT url FROM media_items").get()).toEqual({ url: cover });
+  expect(await s.content()).toContain(nasaCaption);
+});
+
+test("TT625 a recovered caption can reuse a saved cover", async () => {
+  const s = await save(nasaVideo, page({ desc: "" }));
+  s.response.html = page({ video: {} });
+  await s.api(`/links/${s.id}/retry`, "POST", { step: "content" });
+  await s.runQueued();
+  expect(await s.content()).toContain(nasaCaption);
+  expect(s.db.query("SELECT url FROM media_items").get()).toEqual({ url: cover });
+});
+
+test("TT625 a failed replacement image cannot erase prior OCR or the saved cover", async () => {
+  const s = await save(nasaVideo, page());
+  const key = s.link().content_key as string;
+  s.r2.set(key, "NASA caption and earlier OCR");
+  s.db.run("UPDATE media_items SET ocr_state='done',ocr_text='earlier OCR'");
+  s.response.html = page({ video: { cover: "https://p.tiktokcdn.com/new.jpg" } });
+  await s.api("/batches", "POST", { kind: "extract", ids: [s.id] });
+  await s.runQueued();
+  expect(await s.content()).toContain("earlier OCR");
+  expect(s.link().image).toBe(cover);
+  expect(s.db.query("SELECT url,ocr_text FROM media_items").get()).toEqual({ url: cover, ocr_text: "earlier OCR" });
+});

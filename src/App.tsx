@@ -1,3 +1,4 @@
+import { isPublicPost } from "./post-url";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link2, ListChecks, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -1409,10 +1410,11 @@ export function App({
             </AlertDialogTitle>
             <AlertDialogDescription>
               {(() => {
-                const withContent = (confirmExtract ?? []).filter((id) => rowOf(id)?.content_key).length;
-                return withContent
-                  ? `${withContent} of ${confirmExtract?.length} already have context — extracting again replaces it and uses browser time.`
-                  : "This fetches each page in a headless browser.";
+                const links = (confirmExtract ?? []).map(rowOf);
+                const withContent = links.filter(link => link?.content_key).length;
+                const postsOnly = links.every(link => link && isPublicPost(link.url));
+                const cost = postsOnly ? "Reading text in images may incur charges." : "Extraction may use browser time or image recognition.";
+                return withContent ? `${withContent} of ${links.length} already have context. Extracting again can replace it. ${cost}` : cost;
               })()}
             </AlertDialogDescription>
           </AlertDialogHeader>

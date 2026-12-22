@@ -1,4 +1,5 @@
-import { tiktokTarget, tiktokPost } from "./tiktok-page";
+import { tiktokTarget, xPostId } from "../src/post-url";
+import { tiktokPost } from "./tiktok-page";
 import ipaddr from "ipaddr.js";
 import { youtubeId } from "./adapters/youtube";
 import { decodeHTML } from "entities";
@@ -135,7 +136,10 @@ export async function readPublicPage(input: string) {
       const location = response.headers.get("location");
       await response.body?.cancel();
       if (!location) throw new Error("Missing destination");
+      const xId = xPostId(url.href);
       url = new URL(normalizeUrl(new URL(location, url).href));
+      if (xId && xPostId(url.href) !== xId)
+        throw new LinkFailure("blocked", { technical: "Unexpected X post redirect" });
       const next = tiktokTarget(url);
       if (target && (!next || (target.kind !== "short" && target.id !== next.id)))
         throw new LinkFailure("blocked", { technical: "Unexpected TikTok redirect" });

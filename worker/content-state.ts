@@ -1,5 +1,6 @@
+import { tiktokTarget } from "../src/post-url";
 import type { Link } from "../src/types";
-import { TIKTOK_SHELL_TITLE, tiktokTarget } from "./tiktok-page";
+import { TIKTOK_SHELL_TITLE } from "./tiktok-page";
 
 export async function legacyTikTokShell(env: Env, link: Link) {
   if (link.content_source !== "web" || !link.content_key || !tiktokTarget(new URL(link.url))) return false;
