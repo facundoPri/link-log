@@ -312,7 +312,7 @@ test("real web adapter: frontmatter without a usable preview leaves a visible fa
 for (const [label, result] of [
   ["short text", "OK"],
   ["a notice between rules", "---\nNotice: Station closed until noon\n---"],
-  ["prose between rules", "---\nupdate: Trains delayed\n\nTake the bus.\n---"],
+  ["prose between rules", "---\ntitle: Trains delayed\n\nTake the bus.\n---"],
   ["a link between rules", "---\nhttps://example.org\n---"],
   ["a distinct headline", `${frontmatter}# Trains resume at noon`],
   ["a short paragraph after a repeated title", `${frontmatter}# ${pageTitle}\n\nGo!`],

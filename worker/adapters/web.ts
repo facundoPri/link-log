@@ -53,12 +53,17 @@ export const webAdapter: ContentAdapter = {
 
 function onlyPageMetadata(markdown: string, title?: string) {
   const text = markdown.trim();
-  const frontmatter = /^---[ \t]*\r?\n([\w-]+:[\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const frontmatter = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
   const body = frontmatter ? text.slice(frontmatter[0].length).trim() : text;
-  if (!body) return true;
   const heading = /^#[ \t]+(.+)$/.exec(body)?.[1];
-  if (!heading) return false;
-  const pageTitle = frontmatter?.[1]?.match(/^title:[ \t]*(["']?)(.+?)\1[ \t]*$/m)?.[2];
+  if (body && !heading) return false;
+  const fields = frontmatter?.[1];
+  if (fields) {
+    if (!/^(title|description|url|image|lang|author|date|meta):/m.test(fields)) return false;
+    if (!fields.split(/\r?\n/).every((line) => /^([\w-]+:(?:[ \t]|$)|[ \t]|$)/.test(line))) return false;
+  }
+  if (!body) return true;
+  const pageTitle = fields?.match(/^title:(.*)$/m)?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
   return heading === title?.trim() || heading === pageTitle;
 }
 
