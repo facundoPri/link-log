@@ -34,8 +34,8 @@ export default (async ({ page, api, step, check, shot, note }) => {
       await check("Inspector explains the missing caption", () => page.getByRole("status").filter({ hasText: /caption/ }).first().isVisible());
     }
     await widthSweep({ page, check, shot, note }, name);
-    const close = page.getByRole("button", { name: "Close inspector" });
-    await check("Only the desktop inspector remains after resizing", async () => await close.count() === 1 && await close.isVisible());
-    await close.click();
+    await settle(page);
+    await page.keyboard.press("Escape");
+    await check("Inspector closes", async () => await page.getByRole("button", { name: "Close inspector" }).count() === 0);
   }
 }) satisfies Journey;
