@@ -4,11 +4,11 @@ import type { Journey } from "../scripts/journey";
 export default (async (ctx) => {
   const { page, api, check, step } = ctx;
   await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, route => route.abort());
-  const panel = page.getByRole("region", { name: "Content" });
+  const panel = page.getByRole("complementary").getByRole("region", { name: "Content" });
   const close = page.getByRole("complementary").getByRole("button", { name: "Close inspector", exact: true });
   async function capture(name: string) {
     await widthSweep(ctx, name);
-    await check("The mobile drawer has closed", async () => await panel.count() === 1 && await page.getByRole("complementary").getByRole("region", { name: "Content" }).isVisible());
+    await check("The mobile drawer has closed", async () => await panel.isVisible() && !await page.getByRole("dialog", { includeHidden: true }).count());
   }
   async function save(id: string, state: string) {
     const url = "https://www.youtube.com/shorts/" + id;
