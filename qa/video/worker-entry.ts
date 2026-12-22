@@ -12,6 +12,7 @@ import worker, { LinkWorkflow as ProductWorkflow, SlackImportWorkflow as Product
 import { exceedsFixtureWindow, fixtureJev } from "../../worker/ai/fixture";
 import { FIXTURE_IP, fixtureFor, type BrowserSpec, type PreviewSpec } from "./fixtures";
 import { installQaYoutube } from "./youtube";
+import { xFixture } from "./x-post";
 import { fakeSlack } from "./fake-slack";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
@@ -113,6 +114,8 @@ async function fakeTypesafe(request: Request): Promise<Response> {
 globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const request = new Request(input as RequestInfo, init);
   const url = new URL(request.url);
+  const x = current?.QA_ALLOW_NET === "1" ? undefined : await xFixture(url, hit);
+  if (x) return x;
   if (url.hostname === "cloudflare-dns.com" && url.pathname === "/dns-query") {
     const name = url.searchParams.get("name") ?? "";
     const fixture = fixtureFor(name);

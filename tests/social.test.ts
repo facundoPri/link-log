@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { parseYoutubePost, parseInstagram, parseXPost } from "../worker/adapters/social";
+import { parseYoutubePost, parseInstagram } from "../worker/adapters/social";
 import { resolveCaption, selectCaptionTrack } from "../worker/adapters/youtube";
 import { composeSocial, mediaAssetIdentity, MEDIA_UPSERT_SQL } from "../worker/handlers/extract";
 import type { MediaItem } from "../src/types";
@@ -63,86 +63,6 @@ describe("social post isolation and order", () => {
     expect(result.media).toHaveLength(1);
     expect(result.media[0]?.preview_url).toContain("only.jpg");
     expect(result.details.completeness).toBe("verified");
-  });
-
-  test("X uses only the requested tweet's text and media", () => {
-    const key = btoa("Tweet:2101459900169892038");
-    const other = btoa("Tweet:2101460265544151171");
-    const html = `{__id:"${key}",media_entities2:$R[1]={__refs:$R[2]=["client:${key}:media_entities2:0"]}} {__id:"client:${other}:details",full_text:"Reply text"} {__id:"client:${key}:details",full_text:"Own text"} {__id:"client:${key}:media_entities2:0",media_url_https:"https://pbs.twimg.com/media/own.jpg",type:"photo"} {__id:"client:${other}:media_entities2:0",media_url_https:"https://pbs.twimg.com/media/reply.jpg",type:"photo"}`;
-    const result = parseXPost(html, "2101459900169892038");
-    expect(result.text).toBe("Own text");
-    expect(result.media).toHaveLength(1);
-    expect(result.media[0]?.url).toContain("own");
-    expect(result.details.completeness).toBe("verified");
-  });
-
-  test("X never borrows reply text or another attachment URL", () => {
-    const key = btoa("Tweet:2101459900169892038");
-    const other = btoa("Tweet:2101460265544151171");
-    expect(() => parseXPost(`{__id:"client:${key}:details",created_at_ms:1} {__id:"client:${other}:details",full_text:"Reply text"}`, "2101459900169892038")).toThrow("text was unavailable");
-    const html = `{__id:"${key}",media_entities2:$R[1]={__refs:$R[2]=["client:${key}:media_entities2:0","client:${key}:media_entities2:1"]}} {__id:"client:${key}:details",full_text:"Own text"} {__id:"client:${key}:media_entities2:0",type:"photo"} {__id:"client:${key}:media_entities2:1",media_url_https:"https://pbs.twimg.com/media/second.jpg",type:"photo"}`;
-    const result = parseXPost(html, "2101459900169892038");
-    expect(result.media.map((item) => item.media_key)).toEqual(["1"]);
-    expect(result.details.completeness).toBe("unverified");
-    expect(result.details.issues).toContain("Attachment 0 has no safe preview.");
-  });
-
-  test("X reads only top-level full_text even when a quoted post appears first", () => {
-    const key = btoa("Tweet:2101459900169892038");
-    const root = `{__id:"${key}",media_entities2:$R[1]={__refs:$R[2]=[]}}`;
-    const nestedFirst = `${root} {__id:"client:${key}:details",quoted:{full_text:"Quoted text"},full_text:"Own text"}`;
-    expect(parseXPost(nestedFirst, "2101459900169892038")).toMatchObject({ text: "Own text", details: { completeness: "verified" } });
-    const nestedOnly = `${root} {__id:"client:${key}:details",quoted:{full_text:"Quoted text"}}`;
-    expect(() => parseXPost(nestedOnly, "2101459900169892038")).toThrow("text was unavailable");
-  });
-
-  test("X field boundaries ignore escaped quotes, braces and fake field names in strings", () => {
-    const key = btoa("Tweet:2101459900169892038");
-    const misleading = 'brace } and ,full_text:"Fake" and \\ slash';
-    const own = 'Own { } [ ] "quote" \\ path';
-    const html = `{__id:"${key}",media_entities2:$R[1]={__refs:$R[2]=[]}} {__id:"client:${key}:details",noise:${JSON.stringify(misleading)},quoted:{full_text:"Nested"},full_text:${JSON.stringify(own)}}`;
-    expect(parseXPost(html, "2101459900169892038").text).toBe(own);
-  });
-
-  test("X reads the full Note Tweet and expands links below the short post", () => {
-    const key = btoa("Tweet:2101459900169892038");
-    const noteId = "NoteTweet:full";
-    const html = [
-      `{__id:"${key}",note_tweet:$R[1]={__ref:"client:${key}:note_tweet"},media_entities2:$R[2]={__refs:$R[3]=[]}}`,
-      `{__id:"client:${key}:details",full_text:"Short preview…"}`,
-      `{__id:"client:${key}:note_tweet",note_tweet_results:$R[4]={__ref:"NoteTweetResults:full"}}`,
-      `{__id:"NoteTweetResults:full",result:$R[5]={__ref:"${noteId}"}}`,
-      `{__id:"${noteId}",__typename:"NoteTweet",text:"First paragraph\\nLater: https://t.co/abc",id:"${noteId}"}`,
-      `{__id:"client:${noteId}:entity_set:urls:0",url:"https://t.co/abc",expanded_url:"https://project.example/app"}`,
-    ].join(" ");
-    const result = parseXPost(html, "2101459900169892038");
-    expect(result.text).toContain("First paragraph\nLater: [project.example](https://project.example/app)");
-    expect(result.details.completeness).toBe("verified");
-  });
-
-  test("X reads article body instead of its short card URL", () => {
-    const key = btoa("Tweet:2101459900169892038");
-    const html = [
-      `{__id:"${key}",article:$R[1]={__ref:"client:${key}:article"},media_entities2:$R[2]={__refs:$R[3]=[]}}`,
-      `{__id:"client:${key}:details",full_text:"https://t.co/card"}`,
-      `{__id:"client:${key}:article",article_results:$R[4]={__ref:"ArticleResults:full"}}`,
-      `{__id:"ArticleResults:full",result:$R[5]={__ref:"ArticleEntity:full"}}`,
-      `{__id:"ArticleEntity:full",__typename:"ArticleEntity",id:"ArticleEntity:full",title:"Projects to try",plain_text:"Intro\\nProject near the end"}`,
-      `{__id:"client:ArticleEntity:full:content_state:entity_map:0:value:data",__typename:"DraftJsEntityData",url:"https://project.example/repo"}`,
-    ].join(" ");
-    const result = parseXPost(html, "2101459900169892038");
-    expect(result.title).toBe("Projects to try");
-    expect(result.text).toContain("Intro\nProject near the end");
-    expect(result.text).toContain("[project.example](https://project.example/repo)");
-    expect(result.details.completeness).toBe("verified");
-  });
-
-  test("X marks a missing long-form body as incomplete", () => {
-    const key = btoa("Tweet:2101459900169892038");
-    const html = `{__id:"${key}",note_tweet:$R[1]={__ref:"client:${key}:note_tweet"},media_entities2:$R[2]={__refs:$R[3]=[]}} {__id:"client:${key}:details",full_text:"Short preview…"}`;
-    expect(parseXPost(html, "2101459900169892038").details).toMatchObject({
-      completeness: "unverified", issues: ["The long-form post text was unavailable."],
-    });
   });
 });
 
