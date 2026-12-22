@@ -120,6 +120,11 @@ export const FIXTURES = {
     preview: { kind: "html", title: "Eventually rendered {path}" },
     browser: { kind: "flaky", failures: 1, error: { kind: "error", status: 502, message: "Bad gateway" }, then: { kind: "markdown", markdown: article("Eventually rendered {path}") } },
   },
+  "metadata-only": {
+    about: "Browser Markdown contains only the preview title in frontmatter",
+    preview: { kind: "html", title: "Observatory {path}" },
+    browser: { kind: "markdown", markdown: '---\ntitle: "Observatory {path}"\n---\n' },
+  },
   "browser-empty": {
     about: "HTML preview OK; Browser Markdown returns an empty result (empty)",
     preview: { kind: "html", title: "Blank article {path}" },

@@ -1,4 +1,5 @@
 import { validateDestination } from "../metadata";
+import { onlyPageMetadata } from "../content-state";
 import { measured } from "../usage";
 import { browserFailure, LinkFailure, statusReason } from "../failures";
 import type { ContentAdapter } from "./types";
@@ -43,6 +44,7 @@ export const webAdapter: ContentAdapter = {
           throw new LinkFailure("login_wall", { technical: `Matched "${wall.pattern}" in ${data.result.length} characters` });
         }
         if (data.meta?.status && data.meta.status >= 400) throw new LinkFailure(statusReason(data.meta.status), { http_status: data.meta.status });
+        if (onlyPageMetadata(data.result, data.meta?.title)) throw new LinkFailure("empty");
         return { markdown: data.result, source: "web", display: { title: data.meta?.title || data.result.match(/^#\s+(.+)$/m)?.[1], image: data.result.match(/!\[[^\]]*\]\((https:\/\/[^\s)]+)\)/)?.[1] } };
       },
       signal,

@@ -65,6 +65,9 @@ export const ADAPTER_MESSAGES = {
   englishTranscriptEmpty: "The English transcript was empty.",
   youtubePostMissing: "The exact YouTube post was not present in the public page.",
   instagramLogin: "The exact Instagram post was not available without signing in.",
+  tiktokUnavailable: "The public TikTok page did not provide the post content.",
+  xIncomplete: "X returned less information than the saved X post.",
+  tiktokIncomplete: "TikTok returned less information than the saved post.",
   xPostMissing: "The exact X post was not available in the public page.",
   xTextMissing: "The exact X post text was unavailable.",
 } as const;
@@ -78,6 +81,7 @@ export function classify(error: unknown): LinkFailure {
   if (error instanceof LinkFailure) return error;
   const technical = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
   const message = error instanceof Error ? error.message : String(error);
+  if (message === ADAPTER_MESSAGES.tiktokUnavailable) return new LinkFailure("empty", { technical });
   const fixed = Object.entries(FAILURE_MESSAGES).find(([, text]) => text === message);
   if (fixed) return new LinkFailure(fixed[0] as FailureReason, { technical });
   if ((error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) || /timed? ?out|timeout|ERR_TIMED_OUT/i.test(message))

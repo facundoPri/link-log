@@ -1,6 +1,8 @@
+import { xPostId } from "../../src/post-url";
 import { validateDestination } from "../metadata";
 import { measured } from "../usage";
-import { ADAPTER_MESSAGES } from "../failures";
+import { decodeHTML } from "entities";
+import { ADAPTER_MESSAGES, LinkFailure, statusReason } from "../failures";
 import { allowedMediaHost, type MediaSource } from "../media-hosts";
 import type { ContentAdapter, Discovered, ExtractionJob } from "./types";
 import { requireBrowserRun } from "./browser-run";
@@ -200,176 +202,15 @@ export function parseInstagram(html: string, code: string, reel: boolean): Disco
   };
 }
 
-function jsString(source: string): string | null {
-  const match = source.match(/^"(?:\\.|[^"\\])*"/s);
-  if (!match) return null;
-  try { return JSON.parse(match[0]); } catch { return null; }
-}
-function jsRecord(source: string, marker: string): string | null {
-  const at = source.indexOf(marker);
-  if (at < 1 || source[at - 1] !== "{") return null;
-  let depth = 0;
-  let quoted = false;
-  let escaped = false;
-  for (let i = at - 1; i < source.length && i < at + 1_000_000; i++) {
-    const ch = source[i];
-    if (quoted) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') quoted = false;
-    } else if (ch === '"') quoted = true;
-    else if (ch === "{") depth++;
-    else if (ch === "}" && --depth === 0) return source.slice(at, i);
-  }
-  return null;
-}
-function topLevelStringField(record: string, field: string): string | null {
-  const source = `,${record}`;
-  let objects = 0;
-  let arrays = 0;
-  let quoted = false;
-  let escaped = false;
-  for (let i = 0; i < source.length; i++) {
-    const ch = source[i];
-    if (quoted) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') quoted = false;
-      continue;
-    }
-    if (ch === '"') { quoted = true; continue; }
-    if (ch === "{") { objects++; continue; }
-    if (ch === "}") { objects--; continue; }
-    if (ch === "[") { arrays++; continue; }
-    if (ch === "]") { arrays--; continue; }
-    if (ch !== "," || objects !== 0 || arrays !== 0) continue;
-    let at = i + 1;
-    while (/\s/.test(source[at] || "")) at++;
-    if (source.slice(at, at + field.length) !== field) continue;
-    at += field.length;
-    while (/\s/.test(source[at] || "")) at++;
-    if (source[at] !== ":") continue;
-    return jsString(source.slice(at + 1).trimStart());
-  }
-  return null;
-}
-function referencedRecord(html: string, start: string, fields: string[]): string | null {
-  let id = start;
-  for (const field of fields) {
-    const record = jsRecord(html, `__id:"${id}"`);
-    if (!record) return null;
-    const ref = record.match(new RegExp(`${field}:\\$R\\[\\d+\\]=\\{__ref:"([^"]+)"`));
-    if (!ref) return null;
-    id = ref[1]!;
-  }
-  return jsRecord(html, `__id:"${id}"`);
-}
-
-function expandXUrls(html: string, prefixes: string[], text: string): string {
-  for (const prefix of prefixes) {
-    const marker = `__id:"${prefix}`;
-    let at = 0;
-    while ((at = html.indexOf(marker, at)) !== -1) {
-      const record = jsRecord(html.slice(at - 1), marker);
-      at += marker.length;
-      if (!record) continue;
-      const short = topLevelStringField(record, "url");
-      const expanded = topLevelStringField(record, "expanded_url");
-      if (!short || !expanded || !text.includes(short)) continue;
-      try {
-        const destination = new URL(expanded);
-        if (!["https:", "http:"].includes(destination.protocol) || destination.username || destination.password) continue;
-        text = text.replaceAll(short, `[${destination.hostname.replace(/^www\./, "")}](${destination.href})`);
-      } catch { /* malformed URL entity */ }
-    }
-  }
-  return text;
-}
-function articleLinks(html: string, articleId: string): string[] {
-  const prefix = `__id:"client:${articleId}:content_state:entity_map:`;
-  const urls = new Set<string>();
-  let at = 0;
-  while ((at = html.indexOf(prefix, at)) !== -1) {
-    const record = jsRecord(html.slice(at - 1), prefix);
-    at += prefix.length;
-    if (!record?.startsWith(prefix) || !/^\d+:value:data"/.test(record.slice(prefix.length))) continue;
-    const raw = topLevelStringField(record, "url");
-    if (!raw) continue;
+async function discoverWithFallback(env: Env, url: string, job: ExtractionJob, parse: (html: string) => Discovered): Promise<Discovered> {
+  try {
+    return parse(await publicHtml(url));
+  } catch (firstError) {
     try {
-      const url = new URL(raw);
-      if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) urls.add(url.href);
-    } catch { /* malformed article link */ }
-  }
-  return [...urls];
-}
-export function parseXPost(html: string, id: string): Discovered {
-  const key = btoa(`Tweet:${id}`);
-  const root = jsRecord(html, `__id:"${key}"`);
-  const details = jsRecord(html, `__id:"client:${key}:details"`);
-  if (!details) throw new Error(ADAPTER_MESSAGES.xPostMissing);
-  let text = topLevelStringField(details, "full_text");
-  if (text === null) throw new Error(ADAPTER_MESSAGES.xTextMissing);
-  let title = "X post";
-  const issues: string[] = [];
-  const note = referencedRecord(html, `client:${key}:note_tweet`, ["note_tweet_results", "result"]);
-  if (!note && root?.includes("note_tweet:$R")) issues.push("The long-form post text was unavailable.");
-  if (note?.includes('__typename:"NoteTweet"')) {
-    const full = topLevelStringField(note, "text");
-    if (full) text = full;
-    else issues.push("The long-form post text was unavailable.");
-  }
-  const article = referencedRecord(html, `client:${key}:article`, ["article_results", "result"]);
-  if (!article && root?.includes("article:$R")) issues.push("The article body was unavailable.");
-  if (article?.includes('__typename:"ArticleEntity"')) {
-    const full = topLevelStringField(article, "plain_text");
-    if (full) {
-      text = full;
-      title = topLevelStringField(article, "title") || title;
-      const articleId = topLevelStringField(article, "id");
-      const links = articleId ? articleLinks(html, articleId) : [];
-      if (links.length) text += `\n\n## Links in article\n\n${links.map((url) => `- [${new URL(url).hostname}](${url})`).join("\n")}`;
-    } else issues.push("The article body was unavailable.");
-  }
-  const noteId = note ? topLevelStringField(note, "id") : null;
-  text = expandXUrls(html, [`client:${key}:url_entities:`, ...(noteId ? [`client:${noteId}:entity_set:urls:`] : [])], text);
-  const list = root?.match(/media_entities2:\$R\[\d+\]=\{__refs:\$R\[\d+\]=\[([^\]]*)\]/);
-  const expected = new Set<string>();
-  for (const match of (list?.[1] || "").matchAll(new RegExp(`"client:${key.replace(/[+/=]/g, "\\$&")}:media_entities2:(\\d+)"`, "g"))) expected.add(match[1]!);
-  const media: RawMedia[] = [];
-  const seen = new Set<string>();
-  if (!list) issues.push("The post's attachment list could not be verified.");
-  const pattern = new RegExp(`__id:"client:${key.replace(/[+/=]/g, "\\$&")}:media_entities2:(\\d+)"`, "g");
-  for (const match of html.matchAll(pattern)) {
-    const mediaKey = match[1]!;
-    if (seen.has(mediaKey)) continue;
-    seen.add(mediaKey);
-    if (list && !expected.has(mediaKey)) { issues.push(`Unlisted attachment ${mediaKey} was ignored.`); continue; }
-    const block = jsRecord(html.slice(match.index! - 1), match[0]);
-    if (!block) { issues.push(`Attachment ${mediaKey} could not be read.`); continue; }
-    const urlAt = block.indexOf("media_url_https:");
-    const raw = urlAt < 0 ? null : jsString(block.slice(urlAt + 16));
-    const url = imageUrl(raw, "x");
-    if (!url) { issues.push(`Attachment ${mediaKey} has no safe preview.`); continue; }
-    const isVideo = /type:"(?:video|animated_gif)"/.test(block);
-    media.push({ media_key: mediaKey, position: Number(mediaKey), kind: isVideo ? "video" : "image", url: isVideo ? url : url.replace(/\.(?:jpg|jpeg|png|webp)$/i, "?format=jpg&name=large"), preview_url: url });
-  }
-  for (const mediaKey of expected) if (!seen.has(mediaKey)) issues.push(`Attachment ${mediaKey} was listed but unavailable.`);
-  return { source: "x-post", title, text, media: media.sort((a,b) => a.position-b.position), details: { type: "x-post", completeness: issues.length ? "unverified" : "verified", issues } };
-}
-
-async function discoverWithFallback(env: Env, url: string, job: ExtractionJob, parse: (html: string) => Discovered, retryWhen: (found: Discovered) => boolean = () => false): Promise<Discovered> {
-  let first: Discovered | undefined;
-  let firstError: unknown;
-  try {
-    first = parse(await publicHtml(url));
-    if (!retryWhen(first)) return first;
-  } catch (error) { firstError = error; }
-  try {
-    const rendered = parse(await renderedHtml(env, url, job));
-    return first && rendered.text.length <= first.text.length && rendered.details.issues.length >= first.details.issues.length ? first : rendered;
-  } catch (error) {
-    if (first) return first;
-    throw new Error(`${firstError instanceof Error ? firstError.message : "Public post unavailable"} Rendered retry: ${error instanceof Error ? error.message : "failed"}`);
+      return parse(await renderedHtml(env, url, job));
+    } catch (error) {
+      throw new Error(`${firstError instanceof Error ? firstError.message : "Public post unavailable"} Rendered retry: ${error instanceof Error ? error.message : "failed"}`);
+    }
   }
 }
 
@@ -393,13 +234,128 @@ export const instagramAdapter: ContentAdapter = {
     return discoverWithFallback(env, parsed.href, job, (html) => parseInstagram(html, code, parsed.pathname.startsWith("/reel/")));
   },
 };
+
+async function xJson(url: URL): Promise<AnyObject> {
+  const signal = AbortSignal.timeout(15_000);
+  await validateDestination(url, signal);
+  const response = await fetch(url.href, { signal, redirect: "manual", headers: { Accept: "application/json" } });
+  if (response.status !== 200 || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) {
+    await response.body?.cancel();
+    throw new LinkFailure(statusReason(response.status), { http_status: response.status });
+  }
+  const body: unknown = JSON.parse(await boundedText(response, 1_000_000));
+  if (!isObject(body)) throw new Error(ADAPTER_MESSAGES.xPostMissing);
+  return body;
+}
+
+function xHandle(value: unknown): value is string {
+  return typeof value === "string" && /^\w{1,15}$/.test(value);
+}
+
+function xText(post: AnyObject, issues: string[]): string {
+  const note = isObject(post.note_tweet) ? post.note_tweet : null;
+  const full = typeof note?.text === "string" && note.text.trim();
+  const text = full || (typeof post.text === "string" && post.text.trim());
+  if (!text) throw new Error(ADAPTER_MESSAGES.xTextMissing);
+  if (!full && (post.truncated || post.note_tweet || /…(?:\s+https:\/\/t\.co\/\w+)*$/.test(text)))
+    issues.push("Only the first part of the post text may be available.");
+  if (post.article) issues.push("The linked X article was not extracted.");
+  const entities = full ? note?.entity_set : post.entities;
+  const links = new Map<string, string>();
+  if (isObject(entities) && Array.isArray(entities.media)) {
+    for (const item of entities.media)
+      if (isObject(item) && typeof item.url === "string") links.set(item.url, "");
+  }
+  if (isObject(entities) && Array.isArray(entities.urls)) {
+    for (const entry of entities.urls) {
+      if (!isObject(entry) || typeof entry.url !== "string" || typeof entry.expanded_url !== "string") continue;
+      const url = URL.parse(entry.expanded_url);
+      if (url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password)
+        links.set(entry.url, `[${url.hostname.replace(/^www\./, "")}](${url.href})`);
+    }
+  }
+  const expanded = decodeHTML(text).replace(/https:\/\/t\.co\/\w+/g, (url) => links.get(url) ?? url).trim();
+  return expanded || text;
+}
+
+function xPost(name: unknown, handle: unknown, text: string, media: RawMedia[], issues: string[], replyTo?: string): Discovered {
+  if (typeof name !== "string" || !name.trim() || !xHandle(handle))
+    throw new Error(ADAPTER_MESSAGES.xPostMissing);
+  return {
+    source: "x-post", title: `${name.trim()} (@${handle}) on X`, text: replyTo ? `${text}\n\n${replyTo}` : text, media,
+    details: { type: "x-post", post: { textLength: text.length, hasParent: !!replyTo }, completeness: issues.length ? "unverified" : "verified", issues },
+  };
+}
+
+function syndicationPost(post: AnyObject, id: string): Discovered {
+  if (post.id_str !== id || !isObject(post.user)) throw new Error(ADAPTER_MESSAGES.xPostMissing);
+  const issues: string[] = [];
+  const text = xText(post, issues);
+  let replyTo: string | undefined;
+  if (post.in_reply_to_status_id_str || post.parent) {
+    const parent = post.parent;
+    if (isObject(parent) && typeof parent.id_str === "string" && /^\d{1,20}$/.test(parent.id_str) && parent.id_str === post.in_reply_to_status_id_str &&
+        isObject(parent.user) && xHandle(parent.user.screen_name) &&
+        typeof parent.text === "string" && parent.text.trim()) {
+      replyTo = `Replying to @${parent.user.screen_name}: ${xText(parent, issues)}`;
+    } else issues.push("The post this replies to was unavailable.");
+  }
+  const attachments = Array.isArray(post.mediaDetails) ? post.mediaDetails : [];
+  const media: RawMedia[] = [];
+  for (const [position, item] of attachments.slice(0, 20).entries()) {
+    if (!isObject(item) || (item.type !== "video" && item.type !== "animated_gif" && item.type !== "photo")) continue;
+    const preview = imageUrl(item.media_url_https, "x");
+    if (!preview || new URL(preview).port) continue;
+    const kind = item.type === "photo" ? "image" : "video";
+    const url = kind === "image" ? preview.replace(/\.(?:jpg|jpeg|png|webp)$/i, "?format=jpg&name=large") : preview;
+    media.push({ media_key: String(position), position, kind, url, preview_url: preview });
+  }
+  const photos = Array.isArray(post.photos) ? post.photos.length : 0;
+  const listed = isObject(post.entities) && Array.isArray(post.entities.media) ? post.entities.media.length : 0;
+  if (media.length < Math.max(attachments.length, listed) || photos > media.filter(m => m.kind === "image").length ||
+      (post.video && !media.some(m => m.kind === "video")) || (post.mediaDetails !== undefined && !Array.isArray(post.mediaDetails)))
+    issues.push("Some images or video previews were unavailable.");
+  return xPost(post.user.name, post.user.screen_name, text, media, issues, replyTo);
+}
+
+async function oEmbedPost(id: string): Promise<Discovered> {
+  const endpoint = new URL("https://publish.x.com/oembed");
+  endpoint.searchParams.set("url", `https://x.com/i/status/${id}`);
+  endpoint.searchParams.set("omit_script", "1");
+  endpoint.searchParams.set("dnt", "true");
+  const body = await xJson(endpoint);
+  if (typeof body.url !== "string" || xPostId(body.url) !== id || typeof body.html !== "string") throw new Error(ADAPTER_MESSAGES.xPostMissing);
+  let text = "";
+  let permalink: string | null = null;
+  let count = 0;
+  await new HTMLRewriter()
+    .on("blockquote.twitter-tweet", { element() { count++; } })
+    .on("blockquote.twitter-tweet > p", { text(chunk) { text += chunk.text; } })
+    .on("blockquote.twitter-tweet > p br", { element() { text += "\n"; } })
+    .on("blockquote.twitter-tweet > a", { element(a) { permalink = a.getAttribute("href"); } })
+    .transform(new Response(body.html)).text();
+  if (count !== 1 || xPostId(permalink) !== id) throw new Error(ADAPTER_MESSAGES.xPostMissing);
+  text = decodeHTML(text).trim();
+  if (!text) throw new Error(ADAPTER_MESSAGES.xTextMissing);
+  const handle = typeof body.author_url === "string" && body.author_url.match(/^https:\/\/(?:x|twitter)\.com\/(\w{1,15})\/?$/i)?.[1];
+  if (!handle || new URL(body.url).pathname.split("/")[1]?.toLowerCase() !== handle.toLowerCase())
+    throw new Error(ADAPTER_MESSAGES.xPostMissing);
+  return xPost(body.author_name, handle, text, [], ["Only oEmbed text was available. The text may be truncated. Images, video previews and reply context could not be verified."]);
+}
+
 export const xAdapter: ContentAdapter = {
   name: "x",
-  matches: (url) => /^https:\/\/(?:x|twitter)\.com\/[^/]+\/status\/\d+/.test(url),
-  async discover(env, url, job) {
-    const id = new URL(url).pathname.match(/\/status\/(\d+)/)?.[1];
-    if (!id) throw new Error("Missing X post ID.");
-    return discoverWithFallback(env, url, job, (html) => parseXPost(html, id),
-      (found) => found.details.issues.some((issue) => issue.includes("long-form post text") || issue.includes("article body")));
+  matches: (url) => !!xPostId(url),
+  async discover(_env, url) {
+    const id = xPostId(url);
+    if (!id) throw new Error(ADAPTER_MESSAGES.xPostMissing);
+    // Only the public widget parameter uses floating point. Post identity always uses the original string.
+    const token = ((Number(id) / 1e15) * Math.PI).toString(36).replace(/0+|\./g, "");
+    const endpoint = new URL(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&lang=en&token=${token}`);
+    try {
+      return syndicationPost(await xJson(endpoint), id);
+    } catch {
+      return oEmbedPost(id);
+    }
   },
 };

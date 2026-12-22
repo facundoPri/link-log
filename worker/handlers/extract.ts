@@ -1,10 +1,12 @@
+import { isPublicPost, tiktokTarget } from "../../src/post-url";
 import { extractMetadata, metadataStatement } from "../metadata";
+import { legacyPostShell } from "../content-state";
 import { adapterFor } from "../adapters";
 import type { Discovered } from "../adapters/types";
 import { transcribeImage, OCR_MODEL } from "../ocr";
 import type { MediaItem, ContentDetails } from "../../src/types";
 import type { WorkflowStepContext } from "cloudflare:workers";
-import { classify, logFailure, logResidualFailure, LinkFailure } from "../failures";
+import { ADAPTER_MESSAGES, classify, logFailure, logResidualFailure, LinkFailure } from "../failures";
 import type { FailureReason } from "../../src/failures";
 import type { JobContext, JobHandler } from "./index";
 import { displayMetadataStatement } from "../display-metadata";
@@ -161,8 +163,9 @@ export const extractHandler: JobHandler = {
     const previewFailed = preview && "failed" in preview ? preview.failed : null;
     const metadata = { url: preview && !("failed" in preview) ? preview.url : link.url };
     const adapter = adapterFor(metadata.url);
+    const refreshPost = link.content_key && link.content_source !== "preview" && isPublicPost(metadata.url);
     await step.do("save-preview", async () => {
-      if (preview) await savePreview(env, link.id, job.id, preview, job.user_id).run();
+      if (preview && !refreshPost) await savePreview(env, link.id, job.id, preview, job.user_id).run();
       await env.DB.prepare("UPDATE jobs SET step='Extracting content',attempt=NULL,max_attempts=NULL,reason=NULL,attempt_started_at=NULL,attempt_budget_ms=NULL,adapter=?,preview_reason=? WHERE id=? AND status='running'")
         .bind(adapter.name, previewFailed, job.id).run();
     });
@@ -196,26 +199,77 @@ export const extractHandler: JobHandler = {
       await settle();
       return;
     }
-    let previousManual: string | undefined;
+    let previousDetails: ContentDetails | null = null;
     try {
-      const details = link.content_details ? JSON.parse(link.content_details) as ContentDetails : null;
-      if (details?.transcript?.reason === "manual") previousManual = details.transcript.selectedLanguage || undefined;
+      previousDetails = link.content_details ? JSON.parse(link.content_details) as ContentDetails : null;
     } catch { /* old content has no details */ }
+    const previousManual = previousDetails?.transcript?.reason === "manual" ? previousDetails.transcript.selectedLanguage ?? undefined : undefined;
     const chosenTrack = config.track === "auto" ? undefined : config.track || previousManual;
     const discovered = await step.do("discover-content", { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" },
       () => adapter.discover!(env, metadata.url, linkJob, chosenTrack));
+    const tiktok = discovered.details.type === "tiktok-video" || discovered.details.type === "tiktok-photo";
+    const previous = await step.do("previous-media", async () => (await env.DB.prepare(
+      "SELECT media_key,url,position,kind,preview_url,ocr_state FROM media_items WHERE link_id=?"
+    ).bind(link.id).all<Pick<MediaItem, "media_key" | "url" | "position" | "kind" | "preview_url" | "ocr_state">>()).results);
+    const retained = new Map(previous.map(item => [item.media_key, item]));
+    const incomplete = tiktok ? ADAPTER_MESSAGES.tiktokIncomplete : ADAPTER_MESSAGES.xIncomplete;
+    if (refreshPost) {
+      const saved = previousDetails?.post;
+      const next = discovered.details.post;
+      if (saved?.hasParent && !next?.hasParent) throw new Error(incomplete);
+      if (discovered.details.completeness === "unverified") {
+        const wasPartial = previousDetails?.completeness === "unverified";
+        let previousLength = saved?.textLength;
+        if (wasPartial && previousLength === undefined && link.content_source === "x-post") {
+          previousLength = await step.do("read-legacy-post", async () => {
+            const post = await env.CONTENT.get(link.content_key!);
+            if (!post) return 0;
+            // Earlier X captures stored only composeSocial Markdown, without a separate text length.
+            const body = (await post.text()).replace(/^# [^\n]*\n\n/, "");
+            return body.split(/\n\n## (?:Extraction notes|(?:Image|Video) \d+)\n/, 1)[0]!.trim().length;
+          });
+        }
+        const weaker = !wasPartial || previousLength === undefined || !next || next.textLength < previousLength;
+        if (weaker && !await step.do("check-previous-post", () => legacyPostShell(env, link))) throw new Error(incomplete);
+      }
+      const cover = previous[0];
+      if (tiktok && cover && !discovered.media.length && cover.media_key === tiktokTarget(new URL(metadata.url))?.id)
+        discovered.media.push(cover);
+      if (discovered.media.length < previous.length) throw new Error(incomplete);
+    }
+    const readImage = (item: Discovered["media"][number]) =>
+      step.do(`ocr-image-${item.position}`, { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" }, async () => {
+        try { return await transcribeImage(env, linkJob, item.media_key, item.url, item.preview_url || undefined); }
+        catch (error) { return { state: "failed" as const, text: "", error: error instanceof Error ? error.message : "OCR failed" }; }
+      });
+    const saveImage = (key: string, result: Awaited<ReturnType<typeof readImage>>) =>
+      env.DB.prepare(`UPDATE media_items SET ocr_state=?,ocr_text=?,ocr_error=?,ocr_model=?,updated_at=? WHERE link_id=? AND media_key=? AND ${running}`)
+        .bind(result.state, result.state === "done" ? result.text : null, "error" in result ? result.error : null, OCR_MODEL, new Date().toISOString(), link.id, key, job.id);
+    const changed = (item: Discovered["media"][number]) => {
+      const prior = retained.get(item.media_key);
+      return !!prior && mediaAssetIdentity(prior.url) !== mediaAssetIdentity(item.url);
+    };
+    const replacements = new Map<string, Awaited<ReturnType<typeof readImage>>>();
+    if (refreshPost) {
+      for (const item of discovered.media) {
+        const prior = retained.get(item.media_key);
+        if (!prior || !changed(item) || (prior.ocr_state !== "done" && prior.ocr_state !== "no_text")) continue;
+        const result = await readImage(item);
+        if (result.state === "failed") throw new Error(incomplete);
+        replacements.set(item.media_key, result);
+      }
+    }
     await step.do("save-discovered-media", async () => {
       const now = new Date().toISOString();
-      const oldRows = await env.DB.prepare("SELECT media_key,url FROM media_items WHERE link_id=?").bind(link.id).all<{media_key:string;url:string}>();
-      const oldUrl = new Map(oldRows.results.map((row) => [row.media_key, row.url]));
       const statements = discovered.media.map((item) => {
-        const prior = oldUrl.get(item.media_key);
-        const changedAsset = prior ? mediaAssetIdentity(prior) !== mediaAssetIdentity(item.url) : false;
+        const changedAsset = changed(item);
         return env.DB.prepare(MEDIA_UPSERT_SQL).bind(link.id, item.media_key, item.position, item.kind, item.url, item.preview_url, "pending", now, job.id, Number(changedAsset), Number(changedAsset), Number(changedAsset), Number(changedAsset));
       });
       // One transaction: the discovered media replace the old ones only while the job runs.
       await env.DB.batch([
+        ...(refreshPost && preview ? [savePreview(env, link.id, job.id, preview, job.user_id)] : []),
         ...statements,
+        ...Array.from(replacements, ([key, result]) => saveImage(key, result)),
         env.DB.prepare(`DELETE FROM media_items WHERE link_id=?${discovered.media.length ? ` AND media_key NOT IN (${discovered.media.map(() => "?").join(",")})` : ""} AND ${running}`)
           .bind(link.id, ...discovered.media.map((item) => item.media_key), job.id),
         env.DB.prepare("UPDATE jobs SET step='Reading images' WHERE id=? AND status='running'").bind(job.id),
@@ -226,14 +280,8 @@ export const extractHandler: JobHandler = {
       const existing = await step.do(`plan-ocr-${item.position}`, () => env.DB.prepare("SELECT ocr_state FROM media_items WHERE link_id=? AND media_key=?")
         .bind(link.id, item.media_key).first<{ ocr_state: string }>());
       if (existing?.ocr_state === "done" || existing?.ocr_state === "no_text") continue;
-      const result = await step.do(`ocr-image-${item.position}`, { retries: { limit: 0, delay: "1 second" }, timeout: "2 minutes" }, async () => {
-        try { return await transcribeImage(env, linkJob, item.media_key, item.url, item.preview_url || undefined); }
-        catch (error) { return { state: "failed" as const, text: "", error: error instanceof Error ? error.message : "OCR failed" }; }
-      });
-      await step.do(`save-ocr-image-${item.position}`, async () => {
-        await env.DB.prepare(`UPDATE media_items SET ocr_state=?,ocr_text=?,ocr_error=?,ocr_model=?,updated_at=? WHERE link_id=? AND media_key=? AND ${running}`)
-          .bind(result.state, result.state === "done" ? result.text : null, "error" in result ? result.error : null, OCR_MODEL, new Date().toISOString(), link.id, item.media_key, job.id).run();
-      });
+      const result = await readImage(item);
+      await step.do(`save-ocr-image-${item.position}`, async () => { await saveImage(item.media_key, result).run(); });
     }
     const media = await step.do("load-composed-media", () => storedMedia(env, link.id));
     if (ocrMedia.length > MAX_OCR_PREVIEWS)
@@ -243,12 +291,12 @@ export const extractHandler: JobHandler = {
       await displayMetadataStatement(env.DB, job.user_id, link.id, job.id, {
         title: discovered.title,
         image: [...discovered.media].sort((a,b) => a.position - b.position).find(m => m.preview_url)?.preview_url,
-        description: discovered.details.type === "instagram-post" || discovered.details.type === "x-post" ? discovered.text : undefined,
+        description: tiktok || discovered.details.type === "instagram-post" || discovered.details.type === "x-post" ? discovered.text : undefined,
       }, metadata.url).run();
     });
     // A generic adapter heading, extraction notes, or an image alone is not page content.
     // Keep details for manual transcript recovery, then let terminal fallback use genuine metadata.
-    if (!discovered.text.trim() && !media.some(m => m.ocr_state === "done" && m.ocr_text?.trim())) {
+    if (!tiktok && !discovered.text.trim() && !media.some(m => m.ocr_state === "done" && m.ocr_text?.trim())) {
       await step.do("save-unavailable-details", async () => {
         await env.DB.prepare(`UPDATE links SET content_details=? WHERE id=? AND content_key IS NULL AND ${running}`).bind(JSON.stringify(content.details), link.id, job.id).run();
       });
