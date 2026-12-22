@@ -49,11 +49,11 @@ test("TT625 short link saves the exact public post, author, caption and still pr
   expect(fakes.calls.browser).toBe(0);
 });
 
-test("TT625 retry from an old web shell replaces its title and stored Markdown without resolving the short URL again", async () => {
+test.each(["extraction", "metadata"])("TT625 retry replaces the old %s shell title and Markdown without resolving the short URL again", async (source) => {
   const s = await save(short, page(), nasaVideo);
   const key = s.link().content_key as string;
   s.r2.set(key, shellMarkdown);
-  s.db.query("UPDATE links SET title='TikTok - Make Your Day',title_source='metadata',description='Visit TikTok to discover videos!',image='https://p.tiktokcdn.com/old',content_details=NULL,content_source='web',content_state='ready' WHERE id=?").run(s.id);
+  s.db.query("UPDATE links SET title='TikTok - Make Your Day',title_source=?,description='Visit TikTok to discover videos!',image='https://p.tiktokcdn.com/old',content_details=NULL,content_source='web',content_state='ready' WHERE id=?").run(source, s.id);
   s.requests.length = 0;
   expect((await s.api(`/links/${s.id}/retry`, "POST", { step: "content" })).status).toBe(200);
   await s.runQueued();

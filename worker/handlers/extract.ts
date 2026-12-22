@@ -217,10 +217,21 @@ export const extractHandler: JobHandler = {
       const saved = previousDetails?.post;
       const next = discovered.details.post;
       if (saved?.hasParent && !next?.hasParent) throw new Error(incomplete);
-      const weakerText = discovered.details.completeness === "unverified" &&
-        (previousDetails?.completeness !== "unverified" || !saved || !next || next.textLength < saved.textLength);
-      if (weakerText && !await step.do("check-previous-post", () => legacyPostShell(env, link)))
-        throw new Error(incomplete);
+      if (discovered.details.completeness === "unverified") {
+        const wasPartial = previousDetails?.completeness === "unverified";
+        let previousLength = saved?.textLength;
+        if (wasPartial && previousLength === undefined && link.content_source === "x-post") {
+          previousLength = await step.do("read-legacy-post", async () => {
+            const post = await env.CONTENT.get(link.content_key!);
+            if (!post) return 0;
+            // Earlier X captures stored only composeSocial Markdown, without a separate text length.
+            const body = (await post.text()).replace(/^# [^\n]*\n\n/, "");
+            return body.split(/\n\n## (?:Extraction notes|(?:Image|Video) \d+)\n/, 1)[0]!.trim().length;
+          });
+        }
+        const weaker = !wasPartial || previousLength === undefined || !next || next.textLength < previousLength;
+        if (weaker && !await step.do("check-previous-post", () => legacyPostShell(env, link))) throw new Error(incomplete);
+      }
       const cover = previous[0];
       if (tiktok && cover && !discovered.media.length && cover.media_key === tiktokTarget(new URL(metadata.url))?.id)
         discovered.media.push(cover);

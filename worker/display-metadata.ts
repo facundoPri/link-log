@@ -10,7 +10,7 @@ export function displayMetadataStatement(db: D1Database, userId: string, linkId:
   try { const candidate = new URL(fields.image || ""); if (candidate.protocol === "https:" && !candidate.username && !candidate.password) image = candidate.href; } catch {}
   const tiktok = tiktokTarget(new URL(url));
   const generic = tiktok ? [TIKTOK_SHELL_TITLE, TIKTOK_PROMO] : xPostId(url) ? ["X", "Twitter"] : [];
-  const missingTitle = `(title_source='placeholder' OR trim(title)='' ${generic.length ? "OR (title_source IN ('metadata','legacy') AND title IN (?,?))" : ""})`;
+  const missingTitle = `(title_source='placeholder' OR trim(title)='' ${generic.length ? "OR title IN (?,?)" : ""})`;
   return db.prepare(`UPDATE links SET
     title=CASE WHEN ${missingTitle} AND ?<>'' THEN ? ELSE title END,
     title_source=CASE WHEN ${missingTitle} AND ?<>'' THEN 'extraction' ELSE title_source END,

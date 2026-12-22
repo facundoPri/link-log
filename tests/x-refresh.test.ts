@@ -88,3 +88,13 @@ test("X632 a metadata-only web shell can recover through oEmbed", async () => {
   await s.runQueued();
   expect(s.link()).toMatchObject({ title: "Sam Altman (@sama) on X", content_source: "x-post", content_state: "partial" });
 });
+
+test("X632 a partial post saved before text lengths were recorded can gain more context", async () => {
+  const s = await saveX(undefined, false, true);
+  s.db.run("UPDATE links SET content_details=json_remove(content_details,'$.post')");
+  s.source.available = true;
+  await s.api(`/links/${s.linkId}/retry`, "POST", { step: "content" });
+  await s.runQueued();
+  expect(s.link().content_state).toBe("partial");
+  expect((await s.api(`/links/${s.linkId}/content`)).data.markdown).toContain("Original post");
+});
