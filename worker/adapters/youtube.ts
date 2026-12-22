@@ -60,12 +60,14 @@ function parsePlayer(body: string, videoId: string) {
   try { data = JSON.parse(body); } catch { throw new CaptionError("invalid-player"); }
   const status = data?.playabilityStatus?.status;
   if (status === "LOGIN_REQUIRED") throw new CaptionError("login");
-  if (status === "UNPLAYABLE" || status === "AGE_CHECK_REQUIRED" || status === "CONTENT_CHECK_REQUIRED") throw new CaptionError("unplayable");
+  if (status === "UNPLAYABLE" || status === "AGE_CHECK_REQUIRED" || status === "CONTENT_CHECK_REQUIRED" || status === "LIVE_STREAM_OFFLINE") throw new CaptionError("unplayable");
   if (data?.videoDetails?.videoId && data.videoDetails.videoId !== videoId) throw new CaptionError("wrong-video");
   if (status !== "OK" || data.videoDetails?.videoId !== videoId) throw new CaptionError("invalid-player");
   const tracks = data.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-  if (data.captions && (!Array.isArray(tracks) || tracks.some(t =>
-    typeof t?.languageCode !== "string" || !t.languageCode || typeof (t.baseUrl ?? t.url) !== "string"))) {
+  if (data.captions !== undefined && (!Array.isArray(tracks) || tracks.some(t => {
+    const url = t?.baseUrl ?? t?.url;
+    return typeof t?.languageCode !== "string" || !t.languageCode.trim() || typeof url !== "string" || URL.parse(url)?.protocol !== "https:";
+  }))) {
     throw new CaptionError("invalid-player");
   }
   return data;
@@ -145,7 +147,7 @@ function session(videoId: string) {
     },
     transcriptFetch: async (params: FetchParams) => new Response(await request("captions", params, text => {
       if (!text.trim()) throw new CaptionError("empty-captions");
-      if (!/<text start="[\d.]+" dur="[\d.]+">\s*[^\s<]/.test(text)) throw new CaptionError("invalid-captions");
+      if (!/<text start="[\d.]+" dur="[\d.]+">\s*[^\s<][^<]*<\/text>/.test(text)) throw new CaptionError("invalid-captions");
       return text;
     })),
   };

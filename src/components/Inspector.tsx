@@ -220,7 +220,6 @@ export function Inspector({
   const markdown = content.data ?? "";
   const startEditing = () => setDraft({ version, text: markdown });
   const editing = !!draft;
-  const manualTranscript = link.content_source === "manual" && !!detailsQuery.data?.content_details;
   const formatted = draft?.transcript ? formatTranscript(draft.text) : null;
   const blocked = link.processing || !!running || editing;
 
@@ -268,6 +267,7 @@ export function Inspector({
   const yt = youtubeId(link.url);
   let details: ContentDetails | null = null;
   try { details = link.content_details ? JSON.parse(link.content_details) as ContentDetails : null; } catch { /* older record */ }
+  const manualTranscript = link.content_source === "manual" && !!details?.transcript;
   const selectableTracks = captionMenuTracks(details?.transcript?.tracks || []);
   const notice = details && (!link.content_key || link.content_source === "preview") ? transcriptNotice(details) : null;
   const recoveryVideo = notice ? transcriptVideoId(link.url) : null;
@@ -466,7 +466,7 @@ export function Inspector({
                 {selectableTracks.length > 1 && " You can choose another available track above."}
               </p>
             )}
-            {!notice && !(manualTranscript && details?.transcript) && link.content_source !== "preview" && (link.content_state === "partial" || (details?.issues.length || 0) > 0) && <div role="status" className="mb-3 flex flex-col gap-1 rounded-md bg-muted/50 p-2 text-xs">
+            {!notice && !manualTranscript && link.content_source !== "preview" && (link.content_state === "partial" || (details?.issues.length || 0) > 0) && <div role="status" className="mb-3 flex flex-col gap-1 rounded-md bg-muted/50 p-2 text-xs">
               <span className="font-medium">Extraction incomplete</span>
               {details?.issues.map((issue, i) => <span key={i} className="text-muted-foreground">{issue}</span>)}
               <Button variant="outline" size="sm" className="mt-1 self-start" disabled={blocked} onClick={() => setRefresh({ scope: "full" })}>Retry extraction</Button>

@@ -119,3 +119,21 @@ test("format only complete timestamp pairs from a user paste", () => {
   expect(formatTranscript("0:00\nOne\n0:25\nTwo\nMore")).toBeNull();
   expect(formatTranscript("0:00\nOne\nnot time\nTwo")).toBeNull();
 });
+
+test("an incomplete caption response must be retried before saving", async () => {
+  const { paths, logs } = fixture([page, ok, () => new Response('<text start="0" dur="1">truncated'), speech]);
+  expect((await run()).text).toContain("Hello");
+  expect(paths).toHaveLength(4);
+  expect(logs.join()).toContain("invalid-captions");
+});
+
+test("a player response with an empty caption URL is invalid", async () => {
+  const invalid = () => Response.json({
+    playabilityStatus: { status: "OK" }, videoDetails: { videoId: id },
+    captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ languageCode: "en", baseUrl: "" }] } },
+  });
+  const { paths, logs } = fixture([page, invalid, ok, speech]);
+  expect((await run()).text).toContain("Hello");
+  expect(paths).toHaveLength(4);
+  expect(logs.join()).toContain("invalid-player");
+});
