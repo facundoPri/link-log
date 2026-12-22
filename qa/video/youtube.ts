@@ -5,7 +5,12 @@ import type { Discovered } from "../../worker/adapters/types";
 
 export const QA_VIDEO_WITH_TRANSCRIPT = "QAwithTrans";
 export const QA_VIDEO_WITHOUT_TRANSCRIPT = "QAnoTransc1";
-export const QA_TRANSCRIPT_LINES = ["[0:00] Welcome to the QA fixture video.", "[0:07] This transcript comes from the QA Worker, not from YouTube."];
+export const QA_TRANSCRIPT_LINES = [
+  "[0:00] Welcome to the QA fixture video.",
+  "[0:07] This transcript comes from the QA Worker, not from YouTube.",
+  ...Array.from({ length: 40 }, (_, i) => `[0:${i + 10}] Follow the river to the next bridge.`),
+  "[0:50] Thanks for watching.",
+];
 
 const answer = (title: string, text: string, issues: string[]): Discovered => ({
   source: "youtube", title, text, media: [],

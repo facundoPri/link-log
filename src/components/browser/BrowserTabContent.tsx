@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Copy, ExternalLink, FileWarning, Link2, Loader2, Lock, Moon, RotateCw } from "lucide-react";
 import type { BrowserTab, Capture } from "@linklog/browser-protocol";
-import { cn } from "../../lib/utils";
 import { relativeTime } from "../../lib/time";
 import { MarkdownView } from "../MarkdownView";
 import { accessOf } from "./BrowserLensStatus";
@@ -94,7 +93,6 @@ export function ContentPanel({
   onLoad: () => void;
 }) {
   const [mode, setMode] = useState(readMode);
-  const [expanded, setExpanded] = useState(false);
   const captured = tab.content === "sleeping" && !!tab.capturedAt;
   // The transcript is the server's: asked for once the capture has landed, so the page is not read again for it.
   const videoId = transcriptVideoId(tab.url);
@@ -184,21 +182,13 @@ export function ContentPanel({
           )}
         </div>
       </div>
-      <div className={cn("relative mt-2", !expanded && "max-h-96 overflow-hidden")} data-capture-markdown>
+      <div className="mt-2" data-capture-markdown>
         {mode === "markdown" ? (
           <pre className="whitespace-pre-wrap break-words rounded-md bg-muted/50 p-3 font-mono text-xs leading-5">{markdown}</pre>
         ) : (
           <MarkdownView markdown={markdown} />
         )}
-        {!expanded && markdown.length > 1200 && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-background to-transparent" />
-        )}
       </div>
-      {!expanded && markdown.length > 1200 && (
-        <Button variant="ghost" size="sm" className="mt-1" onClick={() => setExpanded(true)}>
-          Show more
-        </Button>
-      )}
       <TranscriptBlock loading={transcriptLoading} text={transcript.data?.text ?? ""} />
     </div>
   );
@@ -231,7 +221,6 @@ export function ReadNotice({ capture, issues }: { capture: Pick<Capture, "comple
 
 /** A YouTube video's transcript below the page's own content. Without one, the reasons box says why. */
 export function TranscriptBlock({ loading, text }: { loading: boolean; text: string }) {
-  const [expanded, setExpanded] = useState(false);
   if (loading)
     return (
       <div className="mt-4 space-y-2" aria-label="Reading transcript">
@@ -244,17 +233,9 @@ export function TranscriptBlock({ loading, text }: { loading: boolean; text: str
   return (
     <section className="mt-4 border-t pt-3" aria-label="Transcript" data-transcript>
       <h3 className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">Transcript</h3>
-      <div className={cn("relative mt-1", !expanded && "max-h-96 overflow-hidden")}>
+      <div className="mt-1">
         <MarkdownView markdown={text} />
-        {!expanded && text.length > 1200 && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-background to-transparent" />
-        )}
       </div>
-      {!expanded && text.length > 1200 && (
-        <Button variant="ghost" size="sm" className="mt-1" onClick={() => setExpanded(true)}>
-          Show more
-        </Button>
-      )}
     </section>
   );
 }

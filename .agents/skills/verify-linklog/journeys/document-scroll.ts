@@ -216,7 +216,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
     const e = [...document.querySelectorAll<HTMLElement>("*")].find((x) => x.textContent === "Editing" && getComputedStyle(x.parentElement!).position === "sticky");
     return { position: getComputedStyle(list).position, scrolled: sc!.scrollTop, gap: Math.round(list.getBoundingClientRect().top - sc!.getBoundingClientRect().top), editing: e ? Math.round(e.parentElement!.getBoundingClientRect().top - sc!.getBoundingClientRect().top) : null };
   });
-  await page.getByRole("button", { name: "Show more" }).click();
+  await page.getByText("TAIL-MARKER", { exact: true }).waitFor({ state: "attached" });
   await page.mouse.move(1100, 400);
   for (let i = 0; i < 6; i++) await page.mouse.wheel(0, 700);
   await page.waitForTimeout(300);
