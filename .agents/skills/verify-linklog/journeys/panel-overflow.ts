@@ -62,7 +62,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
         else if ((await handle.count()) > 0) await handle.dblclick();
         await settle(page);
         for (const tab of ["Content", "Links", "Analysis", "Details"]) {
-          await page.getByRole("tab", { name: new RegExp(`^${tab}`) }).click();
+          await page.getByRole("region", { name: tab, exact: true }).scrollIntoViewIfNeeded();
           await settle(page);
           const m = await page.evaluate(measure);
           const name = `${mode}-${width}-${size}-${tab}`;

@@ -368,7 +368,7 @@ export function App({
     const key = (e: KeyboardEvent) => {
       // Browser view has its own search, selection and Escape handling.
       if (view === "browser" && e.key !== "\\") return;
-      if (activeId && (e.defaultPrevented || (e.target instanceof Element && e.target.closest('[role="menu"],[role="alertdialog"],[role="dialog"] [role="radiogroup"],[data-slot="dialog-content"]')))) return;
+      if (view !== "browser" && activeId && (e.defaultPrevented || overlayOpen())) return;
       if (e.key === "/" && !isInput(e.target) && !dialog) {
         e.preventDefault();
         search.current?.focus();
@@ -1185,12 +1185,13 @@ export function App({
           side="right"
           showCloseButton={false}
           onEscapeKeyDown={(event) => {
-            if (activeLink && event.target instanceof HTMLTextAreaElement) event.preventDefault();
+            if (view !== "browser" && activeLink && event.target instanceof HTMLTextAreaElement) event.preventDefault();
           }}
           onOpenAutoFocus={(event) => {
             if (view === "browser") return;
             event.preventDefault();
-            document.querySelector<HTMLElement>('[aria-label="Source"]')?.focus({ preventScroll: true });
+            const sheet = event.target as HTMLElement;
+            sheet.querySelector<HTMLElement>('textarea, [aria-label="Source"]')?.focus({ preventScroll: true });
           }}
           className="w-full p-0 sm:max-w-[400px]"
         >

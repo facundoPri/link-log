@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   CircleAlert,
@@ -9,7 +9,6 @@ import {
   ExternalLink,
   FileText,
   Loader2,
-  Link2,
   Plus,
   RotateCw,
   Sparkles,
@@ -223,8 +222,16 @@ export function Inspector({
   const editing = !!draft;
   const blocked = link.processing || !!running || editing;
 
+  function cancelEdit() {
+    setDraft(undefined);
+    contentSection.current?.focus({ preventScroll: true });
+  }
+
   useEffect(() => {
-    if (editing) editor.current?.focus();
+    if (editing) {
+      editor.current?.focus({ preventScroll: true });
+      editor.current?.scrollIntoView({ block: "start" });
+    }
   }, [editing]);
 
   function chooseVersion(next: number) {
@@ -262,7 +269,7 @@ export function Inspector({
   const selectableTracks = captionMenuTracks(details?.transcript?.tracks || []);
   const notice = details && (!link.content_key || link.content_source === "preview") ? transcriptNotice(details) : null;
   const singleTrack = notice && selectableTracks.length === 1 ? selectableTracks[0] : null;
-  const related = loaded ? relatedLinks(markdown, link.url) : [];
+  const related = useMemo(() => loaded ? relatedLinks(markdown, link.url) : [], [loaded, markdown, link.url]);
   const hidden = new Set(link.hidden_related_urls || []);
   const visibleRelated = related.filter((item) => !hidden.has(item.url));
   const hiddenRelated = related.filter((item) => hidden.has(item.url));
@@ -281,18 +288,16 @@ export function Inspector({
 
   function relatedRow(item: (typeof related)[number], isHidden: boolean) {
     const isSaved = savedUrls.has(item.url);
-    return <div key={item.url} className="flex items-center gap-2 rounded-md border p-2.5">
-      <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-medium" title={item.label}>{item.label}</p>
-        <p className="truncate text-2xs text-muted-foreground" title={item.url}>{item.url}</p>
-      </div>
-      <Button variant="ghost" size="icon-sm" disabled={hidingUrl === item.url} aria-label={`${isHidden ? "Show" : "Hide"} ${item.label}`} title={isHidden ? "Show link" : "Hide link"} onClick={() => void setRelatedHidden(item.url, !isHidden)}>
-        {isHidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-      </Button>
-      <Button variant="outline" size="icon-sm" asChild>
-        <a href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.label}`}><ExternalLink className="size-3.5" /></a>
-      </Button>
+    return <div key={item.url} className="flex items-center gap-1.5 border-b py-2.5">
+      <a href={item.url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${item.label}`}
+        className="min-w-0 flex-1 text-[13px] font-medium hover:underline">
+        <span className="block truncate">{item.label} <ExternalLink className="inline size-3" /></span>
+        <span className="block truncate text-xs font-normal text-muted-foreground" title={item.url}>{item.domain}</span>
+      </a>
+      <ReaderAction disabled={hidingUrl === item.url} label={`${isHidden ? "Show" : "Hide"} ${item.label}`}
+        onClick={() => void setRelatedHidden(item.url, !isHidden)}>
+        {isHidden ? <Eye /> : <EyeOff />}
+      </ReaderAction>
       {!isHidden && <Button size="sm" variant={isSaved ? "ghost" : "outline"} disabled={isSaved || savingUrl === item.url} onClick={async () => {
         setSavingUrl(item.url);
         try { await onSaveRelated(item.url); }
@@ -371,6 +376,7 @@ export function Inspector({
               <img src={link.image} alt="" referrerPolicy="no-referrer" onError={() => setImgFailed(true)}
                 className="max-h-80 w-full rounded-lg object-contain" />
             ) : null}
+            {!link.description && (!link.image || imgFailed) && !yt && <p className="text-xs text-muted-foreground">{link.url}</p>}
             {link.description && <p className="whitespace-pre-wrap text-[13px] text-muted-foreground">{link.description}</p>}
           </>}
           <div className="flex flex-wrap items-center gap-1.5">
@@ -409,7 +415,7 @@ export function Inspector({
             />
           </div>
         </section>
-        <section aria-label="Content" tabIndex={-1} ref={contentSection} className="pb-5 outline-none">
+        <section aria-label="Content" tabIndex={-1} ref={contentSection} className="-mx-1 px-1 pb-5 outline-none">
           {latest && <>
             {details?.transcript && <div className="mb-3 flex flex-col gap-1.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -481,19 +487,19 @@ export function Inspector({
                   const text = await file.text();
                   if (input.isConnected && !input.disabled && editor.current?.value === draft.text) setDraft({ ...draft, text });
                 }} disabled={draft.saving} />
-                <Button variant="ghost" size="sm" disabled={draft.saving} onClick={() => setDraft(undefined)}>Cancel</Button>
+                <Button variant="ghost" size="sm" disabled={draft.saving} onClick={cancelEdit}>Cancel</Button>
                 <Button size="sm" disabled={draft.saving || !draft.text.trim() || link.processing || draft.version !== link.content_version}
                   onClick={() => void saveText(draft)}>Save</Button>
               </div>
               {draft.version !== link.content_version && <p role="alert" className="text-xs text-destructive">
                 A newer version is available. Copy your draft before cancelling to review it.
               </p>}
-              <Textarea ref={editor} aria-label={`Edit v${draft.version} Markdown`} className="min-h-64" value={draft.text}
+              <Textarea ref={editor} aria-label={`Edit v${draft.version} Markdown`} className="min-h-64 scroll-mt-20" value={draft.text}
                 maxLength={500000} readOnly={draft.saving} onChange={(event) => setDraft({ ...draft, text: event.target.value })}
                 onKeyDown={(event) => {
                   if (event.key === "Escape" && !event.nativeEvent.isComposing) {
                     event.stopPropagation();
-                    if (!draft.saving) setDraft(undefined);
+                    if (!draft.saving) cancelEdit();
                   }
                 }} />
               {draft.error && <p role="alert" className="text-xs text-destructive">{draft.error}</p>}
@@ -551,7 +557,7 @@ export function Inspector({
                 <ContentTools link={link} version={version} selectVersion={chooseVersion} mode={contentMode}
                   setMode={setContentMode} markdown={content.data} edit={startEditing} />
                 {!latest && <p className="mt-2 text-xs text-muted-foreground">Read-only · Analysis and details refer to v{link.content_version}.</p>}
-                <div className="pt-2 [&>div]:text-sm [&>div]:leading-[1.75] [&_p]:my-3 [&_h2]:mt-6 [&_h2]:text-base">
+                <div className="pt-2 [&>div]:text-sm [&>div]:leading-[1.75] [&_p]:my-3 [&_h2]:mt-6 [&_h2]:text-base!">
                   {content.isError ? <Button variant="outline" size="sm" onClick={() => void content.refetch()}>Retry loading v{version}</Button> :
                   content.isPending ? <Skeleton className="mt-3 h-20" /> : contentMode === "markdown" ? (
                     <pre className="whitespace-pre-wrap break-words rounded-md bg-muted/50 p-3 font-mono text-xs leading-5">
@@ -568,10 +574,13 @@ export function Inspector({
             )}
         </section>
         <section tabIndex={-1} aria-label="Links" className="border-t py-5 outline-none">
-          <h2 className="mb-3 text-sm font-semibold">Links · {related.length}</h2>
+          <div className="mb-3 flex items-baseline justify-between gap-4">
+            <h2 className="text-base font-semibold">Links</h2>
+            <span className="truncate text-xs text-muted-foreground">{related.length} found{related[0] && ` · ${related[0].label}`}</span>
+          </div>
             {related.length ? (
               <div className="space-y-1.5">
-                <p className="mb-3 text-xs text-muted-foreground">Links found in the saved content. Hide the ones you don't need.</p>
+                <p className="text-xs text-muted-foreground">Found in the selected version.</p>
                 {visibleRelated.length ? visibleRelated.map((item) => relatedRow(item, false)) : <p className="rounded-md border border-dashed p-3 text-xs text-muted-foreground">All found links are hidden.</p>}
                 {!!hiddenRelated.length && <Collapsible open={hiddenOpen} onOpenChange={setHiddenOpen} className="pt-3">
                   <CollapsibleTrigger asChild>
@@ -587,10 +596,15 @@ export function Inspector({
             ) : <div className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">{link.content_key ? "No links found in the saved content." : "Extract the content to find links inside it."}</div>}
         </section>
         <section tabIndex={-1} aria-label="Analysis" className="space-y-4 border-t py-5 outline-none">
-          <h2 className="text-sm font-semibold">Analysis</h2>
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 className="text-base font-semibold">Analysis</h2>
+            {loaded && <span className="truncate text-xs text-muted-foreground">
+              {evaluated.length} tags evaluated · {link.lens_results.length} lens results
+            </span>}
+          </div>
             <section>
               <div className="flex items-center gap-2">
-                <h3 className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
+                <h3 className="text-[13px] font-semibold">
                   Auto-tag
                 </h3>
                 <div className="ml-auto flex items-center gap-2">
@@ -675,7 +689,7 @@ export function Inspector({
               )}
             </section>
             <section>
-              <h3 className="text-2xs font-medium uppercase tracking-wide text-muted-foreground">
+              <h3 className="text-[13px] font-semibold">
                 Lenses
               </h3>
               <div className="mt-1.5 space-y-1.5">
@@ -719,7 +733,7 @@ export function Inspector({
                         </Tooltip>
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <span className="opacity-0 group-hover/lens:opacity-100">
+                            <span className="md:opacity-0 md:group-hover/lens:opacity-100 md:group-focus-within/lens:opacity-100">
                               <Button
                                 variant="ghost"
                                 size="icon-sm"
@@ -736,7 +750,7 @@ export function Inspector({
                         <Button
                           variant="ghost"
                           size="icon-sm"
-                          className="opacity-0 group-hover/lens:opacity-100"
+                          className="md:opacity-0 md:group-hover/lens:opacity-100 md:group-focus-within/lens:opacity-100"
                           aria-label={`Remove ${lens.name} result`}
                           onClick={async () => {
                             try {
@@ -770,12 +784,15 @@ export function Inspector({
             </section>
         </section>
         <section tabIndex={-1} aria-label="Details" className="min-h-full border-t py-5 outline-none">
-          <h2 className="mb-3 text-sm font-semibold">Details</h2>
+          <div className="mb-3 flex items-baseline justify-between gap-4">
+            <h2 className="text-base font-semibold">Details</h2>
+            <span className="truncate text-xs text-muted-foreground">{link.domain} · Saved {relativeTime(link.last_saved_at ?? link.created_at)}</span>
+          </div>
             <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-y-2 text-xs">
               <dt className="text-muted-foreground">Original URL</dt>
               <dd className="min-w-0">
                 <button
-                  className="block w-full truncate text-left underline-offset-2 hover:underline"
+                  className="block w-full truncate text-left underline underline-offset-2" title="Copy original URL"
                   onClick={() => void copyText(link.original_url, "Original URL copied")}
                 >
                   {link.original_url}
@@ -816,14 +833,15 @@ export function Inspector({
                   </>
                 )}
               </dd>
-              <dt className="text-muted-foreground">Text</dt>
+              <dt className="text-muted-foreground">Content</dt>
               <dd>
-                {link.content_state}
-                {latest && markdown ? ` · ${markdown.length} chars` : ""}
-                {` · v${link.content_version}`}
-                {link.content_updated_at &&
-                  ` · updated ${relativeTime(link.content_updated_at)}`}
+                {link.content_state} · v{link.content_version}
+                {latest && markdown ? ` · ${markdown.length.toLocaleString()} chars` : ""}
               </dd>
+              {link.content_updated_at && <>
+                <dt className="text-muted-foreground">Updated</dt>
+                <dd>{relativeTime(link.content_updated_at)}</dd>
+              </>}
             </dl>
             {link.metadata_error && <p className="mt-3 text-xs text-muted-foreground" role="status">{link.metadata_error}</p>}
             <PreservedPreview value={link.original_metadata} />
@@ -832,7 +850,10 @@ export function Inspector({
           </Button>
         </section>
       </div>
-      <RefetchDialog link={link} choice={refresh} change={setRefresh} restoreFocus={() => refetchButton.current?.focus()}
+      <RefetchDialog link={link} choice={refresh} change={setRefresh} restoreFocus={() => {
+        const button = refetchButton.current;
+        (button?.disabled ? contentSection.current : button)?.focus({ preventScroll: true });
+      }}
         confirm={({ scope, track }) => {
           if (track) onSelectTrack(track.language);
           else if (scope === "preview") onRetry();

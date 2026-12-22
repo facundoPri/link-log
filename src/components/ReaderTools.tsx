@@ -87,8 +87,8 @@ export function ContentTools({ link, version, selectVersion, mode, setMode, mark
   const source = (value: string | null) => sources[value ?? ""] ?? "Saved text";
   const label = <span className="truncate">v{version}<span className="hidden @[350px]:inline"> {source(selected?.source ?? null)}</span></span>;
   return (
-    <div className="sticky top-0 z-10 -mx-1 flex items-center gap-2 border-y bg-background py-1 text-xs font-medium md:py-1.5">
-      {history.isError ? <Button variant="ghost" size="xs" onClick={() => void history.refetch()}>Retry v{version}</Button> :
+    <div className="sticky top-0 z-10 -mx-1 flex items-center gap-1 @[350px]:gap-2 border-y bg-background py-1 text-xs font-medium md:py-1.5">
+      {history.isError && !history.data ? <Button variant="ghost" size="xs" className="px-1" aria-label="Retry loading version history" onClick={() => void history.refetch()}>v{version} ↻</Button> :
         versions.length === 1 ? <span className="min-w-0 truncate pl-1">{label}</span> : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -114,8 +114,8 @@ export function ContentTools({ link, version, selectVersion, mode, setMode, mark
           setMode(value);
           localStorage.setItem("linklog.contentMode", value);
         }}>
-        <ToggleGroupItem value="preview" aria-label="Preview" className="h-11 px-1.5 text-xs md:h-8">Preview</ToggleGroupItem>
-        <ToggleGroupItem value="markdown" aria-label="Markdown" className="h-11 px-1.5 text-xs md:h-8">Markdown</ToggleGroupItem>
+        <ToggleGroupItem value="preview" aria-label="Preview" className="h-11 px-1.5 text-xs text-muted-foreground data-[state=on]:text-foreground md:h-8">Preview</ToggleGroupItem>
+        <ToggleGroupItem value="markdown" aria-label="Markdown" className="h-11 px-1.5 text-xs text-muted-foreground data-[state=on]:text-foreground md:h-8">Markdown</ToggleGroupItem>
       </ToggleGroup>
       <div className="ml-auto flex md:gap-1">
         <ReaderAction label={`Copy v${version} Markdown`} disabled={!markdown}

@@ -5,7 +5,6 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, d1 }) => 
   const url = fixture("article", "night-buses");
   const second = fixture("article", "platforms");
   await page.route(/^https?:\/\/(?!127\.0\.0\.1:)/, (route) => route.abort());
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await api.send("POST", "/links", { url: second });
   await api.send("POST", "/links", { url, tags: ["Transit", "Design"] });
   const link = await check("Both extractions settled", async () => {
@@ -45,6 +44,8 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, d1 }) => 
     await settle(page);
     await check("Reader fits at " + width, () => reader.evaluate((el) => [...el.querySelectorAll("section")].every((node) => node.scrollWidth <= node.clientWidth + 1)));
     await shot("reader-" + width);
+    await button("Copy URL").focus();
+    await check("Keyboard focus shows Copy URL", () => page.getByRole("tooltip", { name: "Copy URL" }).isVisible());
     await button("Copy URL").click();
     await check("URL copied", async () => await page.evaluate(() => navigator.clipboard.readText()) === url);
     await check("The original opens in a new tab", async () => {
@@ -76,6 +77,8 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, d1 }) => 
     }
     await editor.press("Escape");
     await check("Escape cancels without closing", async () => await reader.isVisible() && !await editor.count());
+    await jump("Links");
+    await shot("links-" + width);
     await jump("Analysis");
     await jump("Details");
     await shot("details-" + width);
@@ -88,6 +91,20 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, d1 }) => 
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await check("Focus returns to Refetch", () => button("Refetch").evaluate((node) => document.activeElement === node));
   }
+  await step("Retry only the failed preview");
+  d1("UPDATE links SET status='failed' WHERE id=?", link.id);
+  await page.reload();
+  await row(link.id).click();
+  await button("Refetch").click();
+  await page.getByRole("radio", { name: /Fetch preview only/ }).click();
+  await shot("retry-preview");
+  await page.getByRole("button", { name: "Fetch preview only" }).click();
+  await check("Preview changes independently", async () => {
+    const updated = await api.link(url);
+    return updated.status === "ready" && !updated.processing && updated.content_version === 3;
+  });
+  await page.reload();
+  await row(link.id).click();
   await step("Confirm full refresh and read the previous manual text");
   await button("Refetch").click();
   await page.getByRole("button", { name: "Refresh preview & content" }).click();

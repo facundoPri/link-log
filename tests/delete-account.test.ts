@@ -57,6 +57,7 @@ async function seed(who: User, tag: string) {
   };
   const link = await send("/api/links", { url: `https://example.com/${tag}`, tags: [tag] });
   db.sqlite.query("UPDATE jobs SET status='done' WHERE link_id=?").run(link.id);
+  await send(`/api/links/${link.id}/content`, { markdown: "First draft" }, "PUT");
   await send(`/api/links/${link.id}/content`, { markdown: `# ${tag}` }, "PUT");
   await send("/api/lenses", { name: `Lens ${tag}`, type: "noul", question: "Relevant?", scope: "browser" });
   const library = (await (await call("/api/library", { cookie: who.cookie })).json()) as any;

@@ -181,9 +181,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await soft(`The bar says ${total0} selected`, () => selected(total0).isVisible(), 10_000);
   const loadingBeforeWrite = await loadingN();
   await openRow(victim.id);
-  const inspector = page.getByRole("button", { name: "Close inspector" }).locator("xpath=ancestor::*[.//button[@aria-label='Link actions']][1]");
-  await inspector.getByRole("button", { name: "Link actions" }).click();
-  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("region", { name: "Details" }).getByRole("button", { name: "Delete link" }).click();
   await page.getByRole("alertdialog", { name: "Delete this link?" }).getByRole("button", { name: "Delete" }).click();
   await soft("Still loading when the delete went through (the race window was open)", () => loadingBeforeWrite !== null, 100, () => ({ loadingBeforeWrite }));
   const left = total0 - 1;
