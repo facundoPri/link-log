@@ -11,6 +11,11 @@ import type { JourneyContext } from "./journey";
 /** Desktop, phone and the narrowest phone still in use. */
 export const WIDTHS = [1280, 390, 320] as const;
 
+export function endInView(el: Element) {
+  const { left, bottom, right } = el.getBoundingClientRect();
+  return el.scrollWidth <= el.clientWidth && right <= innerWidth && el.contains(document.elementFromPoint(left + 2, bottom - 2));
+}
+
 type Overflow = { viewport: number; scrollWidth: number; offenders: string[] };
 
 /** In the page: how wide the document is against the viewport, and which elements reach past the right edge. */

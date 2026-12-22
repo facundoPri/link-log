@@ -2,6 +2,7 @@
 // Three sleeping tabs that already have a capture: a video with a transcript, a video without one, and a plain article.
 // The transcript comes from the server (the QA Worker's YouTube fake, qa/video/youtube.ts), so the page is never read again for it.
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
+import { endInView } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 
 const WITH = "https://www.youtube.com/watch?v=QAwithTrans";
@@ -22,7 +23,8 @@ function fakeBridge() {
     content: "sleeping", sleep: "unloaded", capturedAt, load: null, firstSeenAt: Date.now(),
   });
   const tabs = [tab(1, "Video with a transcript", "https://www.youtube.com/watch?v=QAwithTrans"), tab(2, "Video without a transcript", "https://www.youtube.com/watch?v=QAnoTransc1"), tab(3, "A plain article", "https://article.qa.example/plain")];
-  const markdown = (title: string) => `# ${title}\n\nWhat the tab showed when it was captured.`;
+  const markdown = (title: string) => `# ${title}\n\nWhat the tab showed when it was captured.` +
+    (title === "A plain article" ? "\n\nThe river runs beside the trail.".repeat(55) + "\n\nEnd of the trail." : "");
   const w = window as unknown as { __captureCalls: number };
   w.__captureCalls = 0;
   window.addEventListener("message", (event) => {
@@ -85,6 +87,10 @@ export default (async ({ page, api, step, check, shot, aria, note }) => {
   await check("Exactly one transcript request was made, for this video id", () => transcriptRequests.length === 1 && transcriptRequests[0] === "/api/browser/youtube/QAwithTrans/transcript");
   await shot("01-with-transcript");
   await aria("01-with-transcript");
+  const panel = page.getByRole("tabpanel", { name: "Content" });
+  await panel.press("End");
+  await check("The last transcript line is readable without expanding", () => transcript.getByText("Thanks for watching.").evaluate(endInView), { timeout: 2000 });
+  await shot("transcript-end");
 
   await step("A YouTube tab whose video has no transcript: the reason is in the reasons box, not a silent gap");
   await open("Video without a transcript");
@@ -101,6 +107,8 @@ export default (async ({ page, api, step, check, shot, aria, note }) => {
   await check("No Transcript section, no reasons box", async () => !(await transcript.isVisible()) && !(await page.getByText("Transcript unavailable").isVisible()));
   await check("No transcript request was made", () => transcriptRequests.length === 0, { timeout: 1500 });
   await check("No page errors", () => errors.length === 0, { timeout: 1000 });
+  await panel.press("End");
+  await check("The last captured paragraph is readable without expanding", () => panel.getByText("End of the trail.").evaluate(endInView), { timeout: 2000 });
   await shot("03-plain-article");
   await note("requests", { transcriptRequests, captureCalls: await captureCalls(), urls: [WITH, WITHOUT, ARTICLE] });
 }) satisfies Journey;
