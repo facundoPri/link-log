@@ -11,6 +11,7 @@
 import worker, { LinkWorkflow as ProductWorkflow, SlackImportWorkflow as ProductSlackImport } from "../../worker/index";
 import { exceedsFixtureWindow, fixtureJev } from "../../worker/ai/fixture";
 import { FIXTURE_IP, fixtureFor, type BrowserSpec, type PreviewSpec } from "./fixtures";
+import { shellMarkdown, tiktokFixture } from "./tiktok";
 import { installQaYoutube } from "./youtube";
 import { fakeSlack } from "./fake-slack";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
@@ -115,11 +116,16 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   const url = new URL(request.url);
   if (url.hostname === "cloudflare-dns.com" && url.pathname === "/dns-query") {
     const name = url.searchParams.get("name") ?? "";
+    if (name === "www.tiktok.com") return Response.json({ Answer: [{ type: 1, data: FIXTURE_IP }] });
     const fixture = fixtureFor(name);
     if (!fixture && current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
     // Non-fixture hosts resolve to nothing: they read as "could not be reached", never as a real site.
     const answer = fixture && fixture.dns !== "nxdomain" && url.searchParams.get("type") === "A" ? [{ name, type: 1, TTL: 60, data: FIXTURE_IP }] : [];
     return Response.json({ Status: !fixture || fixture.dns === "nxdomain" ? 3 : 0, Answer: answer }, { headers: { "content-type": "application/dns-json" } });
+  }
+  if (url.hostname === "www.tiktok.com") {
+    const html = tiktokFixture(url);
+    return new Response(html, { status: html ? 200 : 404, headers: { "content-type": "text/html" } });
   }
   const fixture = fixtureFor(url.hostname);
   if (fixture) return previewResponse(fixture.preview, url, init?.signal ?? request.signal);
@@ -138,6 +144,7 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
 const fakeBrowser = {
   async quickAction(action: string, options: { url: string }) {
     const url = new URL(options.url);
+    if (url.hostname === "www.tiktok.com" && tiktokFixture(url)) return browserResponse({ kind: "markdown", markdown: shellMarkdown }, url);
     const fixture = fixtureFor(url.hostname);
     console.log(JSON.stringify({ event: "qa_browser_quick_action", action, host: url.hostname }));
     if (!fixture) return Response.json({ success: false, errors: [{ code: 404, message: "QA harness: not a fixture host" }] }, { status: 404 });
