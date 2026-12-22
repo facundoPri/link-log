@@ -199,7 +199,6 @@ export function Inspector({
 }) {
   const [draft, setDraft] = useState("");
   const [editing, setEditing] = useState(false);
-  const [expanded, setExpanded] = useState(false);
   const [titleExpanded, setTitleExpanded] = useState(false);
   const [descriptionExpanded, setDescriptionExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState("content");
@@ -241,7 +240,6 @@ export function Inspector({
   useEffect(() => {
     setEditing(false);
     setSelectedMedia(0);
-    setExpanded(false);
     setTitleExpanded(false);
     setDescriptionExpanded(false);
     setHiddenOpen(false);
@@ -250,7 +248,7 @@ export function Inspector({
   }, [link.id, link.content_version]);
 
   useEffect(() => {
-    if (!jumpToMedia || activeTab !== "content" || !expanded || contentMode !== "preview" || !markdown) return;
+    if (!jumpToMedia || activeTab !== "content" || contentMode !== "preview" || !markdown) return;
     const frame = requestAnimationFrame(() => {
       const body = contentBody.current;
       const scroller = scrollArea.current;
@@ -264,7 +262,7 @@ export function Inspector({
       setJumpToMedia(null);
     });
     return () => cancelAnimationFrame(frame);
-  }, [jumpToMedia, activeTab, expanded, contentMode, markdown]);
+  }, [jumpToMedia, activeTab, contentMode, markdown]);
 
   useEffect(() => {
     if (focusTags) setPickerOpen(true);
@@ -596,7 +594,6 @@ export function Inspector({
                 setEditing(false);
                 setActiveTab("content");
                 setContentMode("preview");
-                setExpanded(true);
                 setJumpToMedia(`${item.kind === "image" ? "Image" : "Video"} ${item.position + 1}`);
               }} />
             </div>}
@@ -784,12 +781,7 @@ export function Inspector({
                     </Tooltip>
                   </div>
                 </div>
-                <div
-                  className={cn(
-                    "relative mt-2",
-                    !expanded && "max-h-96 overflow-hidden",
-                  )}
-                >
+                <div className="mt-2">
                   {contentMode === "markdown" ? (
                     <pre className="whitespace-pre-wrap break-words rounded-md bg-muted/50 p-3 font-mono text-xs leading-5">
                       {markdown}
@@ -800,20 +792,7 @@ export function Inspector({
                       markdown={markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")}
                     />
                   )}
-                  {!expanded && (
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-background to-transparent" />
-                  )}
                 </div>
-                {!expanded && markdown.length > 1200 && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="mt-1"
-                    onClick={() => setExpanded(true)}
-                  >
-                    Show more
-                  </Button>
-                )}
               </div>
             )}
           </TabsContent>
