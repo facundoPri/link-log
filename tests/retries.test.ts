@@ -279,6 +279,54 @@ test("real web adapter: a successful envelope is saved; an empty one fails fast"
   expect(lastJob(s, id)).toMatchObject({ status: "failed", reason: "empty" });
 });
 
+const pageTitle = "TikTok - Make Your Day";
+const frontmatter = `---\ntitle: "${pageTitle}"\n---\n`;
+
+for (const [label, result, title, reason] of [
+  ["frontmatter only", frontmatter, pageTitle, "empty"],
+  ["nested page metadata", '---\ntitle: "News"\nmeta:\n  "og:title": "News"\n---', undefined, "empty"],
+  ["a repeated frontmatter title", `${frontmatter}\n# ${pageTitle}\n`, undefined, "empty"],
+  ["a repeated Browser title", `# ${pageTitle}`, pageTitle, "empty"],
+  ["a login wall repeating its title", "# Log in to continue", "Log in to continue", "login_wall"],
+] as const)
+  test(`real web adapter: ${label} falls back to the preview with reason ${reason}`, async () => {
+    const s = await setup();
+    fakes.meta = { status: "ready", title: pageTitle };
+    fakes.browser = envelope(200, { success: true, result, meta: { title } });
+    const id = await save(s, PUBLIC_URL);
+    await s.runQueued();
+    expect(await s.view(id)).toMatchObject({ content: "partial", content_reason: reason, err: FAILURE_MESSAGES[reason] });
+    expect([...s.r2.values()]).toEqual([pageTitle]);
+    expect(fakes.calls.browser).toBe(1);
+  });
+
+test("real web adapter: frontmatter without a usable preview leaves a visible failure", async () => {
+  const s = await setup({ placeholder: true });
+  fakes.browser = envelope(200, { success: true, result: "---\r\nlang: en\r\n---" });
+  const id = await save(s, PUBLIC_URL);
+  await s.runQueued();
+  expect(await s.view(id)).toMatchObject({ content: "failed", content_reason: "empty", err: FAILURE_MESSAGES.empty });
+  expect(s.r2.size).toBe(0);
+});
+
+for (const [label, result] of [
+  ["short text", "OK"],
+  ["a notice between rules", "---\nNotice: Station closed until noon\n---"],
+  ["prose between rules", "---\ntitle: Trains delayed\n\nTake the bus.\n---"],
+  ["a link between rules", "---\nhttps://example.org\n---"],
+  ["a distinct headline", `${frontmatter}# Trains resume at noon`],
+  ["a short paragraph after a repeated title", `${frontmatter}# ${pageTitle}\n\nGo!`],
+  ["an image", `${frontmatter}![Map](https://example.org/map.png)`],
+] as const)
+  test(`real web adapter: keeps ${label} intact`, async () => {
+    const s = await setup();
+    fakes.browser = envelope(200, { success: true, result, meta: { title: pageTitle } });
+    const id = await save(s, PUBLIC_URL);
+    await s.runQueued();
+    expect(await s.view(id)).toMatchObject({ content: "ready", content_reason: null });
+    expect([...s.r2.values()]).toEqual([result]);
+  });
+
 test("a failed preview stays out of Needs attention while Markdown is retrying, including after a reload", async () => {
   const s = await setup({ placeholder: true });
   fakes.meta = { http: 403 };
