@@ -302,7 +302,10 @@ export const extractHandler: JobHandler = {
         await env.DB.prepare(`UPDATE links SET content_details=? WHERE id=? AND (content_key IS NULL OR (content_source='preview' AND ?='youtube-video')) AND ${running}`)
           .bind(JSON.stringify(content.details), link.id, discovered.details.type, job.id).run();
       });
-      if (discovered.details.transcript?.reason === "fetch-failed") throw new Error(ADAPTER_MESSAGES.transcriptFailed);
+      const reason = discovered.details.transcript?.reason;
+      if (reason === "fetch-failed") throw new Error(ADAPTER_MESSAGES.transcriptFailed);
+      if (reason === "restricted") throw new Error(ADAPTER_MESSAGES.transcriptRestricted);
+      if (reason === "rate-limited") throw new Error(ADAPTER_MESSAGES.transcriptLimited);
       throw new LinkFailure("empty");
     }
     const key = `${contentPrefix(job.user_id, link.id)}${job.id}.md`;

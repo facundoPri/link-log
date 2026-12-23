@@ -23,7 +23,7 @@ const found = (text: string): Discovered => ({
   source: "youtube", title: "Fake video", text, media: [],
   details: { type: "youtube-video", completeness: "verified", issues: [], transcript: { tracks: [], originalLanguage: "en", selectedLanguage: "en", reason: "original" } },
 });
-const notFound = (reason: "unavailable" | "needs-selection", issues: string[]): Discovered => ({
+const notFound = (reason: "unavailable" | "needs-selection" | "rate-limited" | "restricted", issues: string[]): Discovered => ({
   source: "youtube", title: "YouTube video", text: "", media: [],
   details: { type: "youtube-video", completeness: "unverified", issues, transcript: { tracks: [], originalLanguage: null, selectedLanguage: null, reason } },
 });
@@ -119,6 +119,8 @@ test("an evaluation with a cold cache fetches the transcript itself", async () =
 });
 
 for (const [name, source, reason] of [
+  ["requires sign-in", notFound("restricted", []), "YouTube restricted access to this video or its captions."],
+  ["is rate limited", notFound("rate-limited", []), "YouTube is limiting requests. Try again later."],
   ["has no transcript", notFound("unavailable", ["No public transcript is available; paste subtitles manually."]), NO_TRANSCRIPT],
   ["has captions disabled", notFound("unavailable", ['Transcripts are disabled for the video with ID "dQw4w9WgXcQ".', "No public transcript is available; paste subtitles manually."]), NO_TRANSCRIPT],
   ["only has other languages", notFound("needs-selection", ["Choose an available subtitle track to extract a transcript."]), OTHER_LANGUAGES],

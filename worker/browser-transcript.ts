@@ -1,3 +1,4 @@
+import { ADAPTER_MESSAGES } from "./failures";
 import { CHOOSE_TRACK, NO_PUBLIC_TRANSCRIPT, youtubeAdapter, youtubeId } from "./adapters/youtube";
 import { MAX_JEV_TEXT_CHARS } from "./ai/jev";
 import { chargeOrThrow, LIMITS } from "./limits";
@@ -30,6 +31,8 @@ export const videoOf = (url: string) => {
 /** Library's issues are written for Library ("paste subtitles manually"); Browser has no such actions. */
 function reasonsFor(found: Discovered): string[] {
   if (found.text) return [];
+  if (found.details.transcript?.reason === "restricted") return [ADAPTER_MESSAGES.transcriptRestricted];
+  if (found.details.transcript?.reason === "rate-limited") return [ADAPTER_MESSAGES.transcriptLimited];
   if (found.details.transcript?.reason === "needs-selection" || found.details.issues.includes(CHOOSE_TRACK)) return [OTHER_LANGUAGES];
   const couldNotAsk = found.details.issues.some((issue) => issue !== NO_PUBLIC_TRANSCRIPT && !NOTHING_TO_READ.test(issue));
   return [couldNotAsk ? FETCH_FAILED : NO_TRANSCRIPT];

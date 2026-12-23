@@ -1,5 +1,5 @@
 // browser-youtube-transcript: Browser's Content tab shows a YouTube tab's transcript (FAC-258) against a faked extension bridge.
-// Three sleeping tabs that already have a capture: a video with a transcript, a video without one, and a plain article.
+// Sleeping tabs with a capture cover a readable transcript, absent captions, restricted access and a plain article.
 // The transcript comes from the server (the QA Worker's YouTube fake, qa/video/youtube.ts), so the page is never read again for it.
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import { endInView } from "../scripts/helpers";
@@ -22,7 +22,7 @@ function fakeBridge() {
     status: "unloaded", active: false, pinned: false, audible: false, discarded: true, frozen: false,
     content: "sleeping", sleep: "unloaded", capturedAt, load: null, firstSeenAt: Date.now(),
   });
-  const tabs = [tab(1, "Video with a transcript", "https://www.youtube.com/watch?v=QAwithTrans"), tab(2, "Video without a transcript", "https://www.youtube.com/watch?v=QAnoTransc1"), tab(3, "A plain article", "https://article.qa.example/plain")];
+  const tabs = [tab(1, "Video with a transcript", "https://www.youtube.com/watch?v=QAwithTrans"), tab(2, "Video without a transcript", "https://www.youtube.com/watch?v=QAnoTransc1"), tab(3, "A plain article", "https://article.qa.example/plain"), tab(4, "Restricted Short", "https://www.youtube.com/shorts/QArestrict1")];
   const markdown = (title: string) => `# ${title}\n\nWhat the tab showed when it was captured.` +
     (title === "A plain article" ? "\n\nThe river runs beside the trail.".repeat(55) + "\n\nEnd of the trail." : "");
   const w = window as unknown as { __captureCalls: number };
@@ -99,6 +99,12 @@ export default (async ({ page, api, step, check, shot, aria, note }) => {
   await check("No Transcript section is shown", async () => !(await transcript.isVisible()));
   await shot("02-without-transcript");
   await aria("02-without-transcript");
+
+  await step("Restricted access is distinct from missing captions");
+  await open("Restricted Short");
+  await check("Browser explains the restriction", () => page.getByText("YouTube restricted access to this video or its captions.").isVisible());
+  await check("Browser does not claim the video has no transcript", async () => !(await page.getByText("No public transcript is available for this video.").isVisible()));
+  await shot("restricted-short");
 
   await step("A tab that is not YouTube looks as before and never asks for a transcript");
   transcriptRequests.length = 0;

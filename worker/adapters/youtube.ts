@@ -1,3 +1,4 @@
+import { CaptionError, captionRequests } from "./youtube-request";
 import { fetchTranscript, listLanguages, YoutubeTranscriptDisabledError, type CaptionTrackInfo, type FetchParams } from "youtube-transcript-plus";
 import { decodeHTML } from "entities";
 import type { ContentAdapter } from "./types";
@@ -48,20 +49,28 @@ export function selectCaptionTrack(tracks: CaptionTrackInfo[], original: string 
 type AudioFormat = { mimeType?: string; url?: string; audioTrack?: { isAutoDubbed?: boolean } };
 
 type Player = {
+  playabilityStatus?: { status?: string };
   videoDetails?: { videoId?: string };
   streamingData?: { adaptiveFormats?: AudioFormat[] };
-  captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: { languageCode: string; kind?: string }[] } };
+  captions?: { playerCaptionsTracklistRenderer?: { captionTracks?: { languageCode: string; kind?: string; baseUrl?: string; url?: string }[] } };
 };
 
-function playerFetch(videoId: string, inspect: (player: Player) => void) {
-  return async ({ url, method, body, headers, signal }: FetchParams) => {
-    const response = await fetch(url, { method, body, headers, signal });
-    if (!response.ok) return response;
-    const data = await response.json() as Player;
-    if (data.videoDetails?.videoId && data.videoDetails.videoId !== videoId) throw new Error(ADAPTER_MESSAGES.transcriptFailed);
-    inspect(data);
-    return Response.json(data);
-  };
+function parsePlayer(body: string, videoId: string) {
+  let data: Player;
+  try { data = JSON.parse(body); } catch { throw new CaptionError("invalid-player"); }
+  const status = data?.playabilityStatus?.status;
+  if (status === "LOGIN_REQUIRED") throw new CaptionError("login");
+  if (status === "UNPLAYABLE" || status === "AGE_CHECK_REQUIRED" || status === "CONTENT_CHECK_REQUIRED" || status === "LIVE_STREAM_OFFLINE") throw new CaptionError("unplayable");
+  if (data?.videoDetails?.videoId && data.videoDetails.videoId !== videoId) throw new CaptionError("wrong-video");
+  if (status !== "OK" || data.videoDetails?.videoId !== videoId) throw new CaptionError("invalid-player");
+  const tracks = data.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+  if (data.captions !== undefined && (!Array.isArray(tracks) || tracks.some(t => {
+    const url = t?.baseUrl ?? t?.url;
+    return typeof t?.languageCode !== "string" || !t.languageCode.trim() || typeof url !== "string" || URL.parse(url)?.protocol !== "https:";
+  }))) {
+    throw new CaptionError("invalid-player");
+  }
+  return data;
 }
 
 // The default track can be a dub. Only read the original stream tag, never fetch its signed URL.
@@ -77,18 +86,13 @@ function originalStreams(formats: AudioFormat[]): Set<string> {
   return languages;
 }
 
-async function originalAudioLanguage(videoId: string): Promise<string | null> {
-  try {
-    const response = await fetch(`https://www.youtube.com/watch?v=${videoId}`, { signal: AbortSignal.timeout(15_000), headers: { "User-Agent": "Mozilla/5.0" } });
-    if (!response.ok || Number(response.headers.get("content-length")) > 2_000_000) return null;
-    const html = await response.text();
-    if (html.length > 2_000_000) return null;
-    const tracks = [...html.matchAll(/"audioTrack":(\{[^{}]{1,500}\})/g)]
-      .map((match) => { try { return JSON.parse(match[1]!) as { id?: string; isAutoDubbed?: boolean }; } catch { return null; } })
-      .filter((track) => track && track.isAutoDubbed !== true && typeof track.id === "string") as { id: string }[];
-    const languages = [...new Set(tracks.map((track) => track.id.split(".")[0]!).filter((lang) => /^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(lang)))];
-    return languages.length === 1 ? languages[0]! : null;
-  } catch { return null; }
+function originalAudioLanguage(html: string): string | null {
+  if (html.length > 2_000_000) return null;
+  const tracks = [...html.matchAll(/"audioTrack":(\{[^{}]{1,500}\})/g)]
+    .map((match) => { try { return JSON.parse(match[1]!) as { id?: string; isAutoDubbed?: boolean }; } catch { return null; } })
+    .filter((track) => track && track.isAutoDubbed !== true && typeof track.id === "string") as { id: string }[];
+  const languages = [...new Set(tracks.map((track) => track.id.split(".")[0]!).filter((lang) => /^[a-z]{2,3}(?:-[A-Z]{2})?$/.test(lang)))];
+  return languages.length === 1 ? languages[0]! : null;
 }
 
 type CaptionChoice = ReturnType<typeof selectCaptionTrack>;
@@ -105,7 +109,10 @@ export async function resolveCaption(
   }
   const read = async (choice: CaptionChoice) => {
     if (!choice.track) return null;
-    const loaded = await load(choice.track).catch(() => null);
+    const loaded = await load(choice.track).catch(error => {
+      if (error instanceof CaptionError && (error.reason !== "fetch-failed" || error.cooldown)) throw error;
+      return null;
+    });
     return loaded?.text.trim()
       ? { selected: choice, text: loaded.text, title: loaded.title || empty.title, issues: [] }
       : null;
@@ -120,21 +127,51 @@ export async function resolveCaption(
   return { ...empty, issues: [ADAPTER_MESSAGES.transcriptFailed] };
 }
 
-async function fetchChosenTranscript(videoId: string, chosen: CaptionTrackInfo): Promise<LoadedCaption> {
-  const transcript = await fetchTranscript(videoId, {
-    lang: chosen.languageCode, videoDetails: true, retries: 0, signal: AbortSignal.timeout(45_000),
-    playerFetch: playerFetch(videoId, data => {
-      const list = data.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+// The library looks up the player again for each download. Replay only this call's verified responses.
+function session(videoId: string) {
+  const request = captionRequests();
+  let html = "";
+  let player: Player | undefined;
+  const hooks = {
+    retries: 0,
+    videoFetch: async (params: FetchParams) => {
+      html ||= await request("watch", params, text => {
+        if (!/"INNERTUBE_API_KEY":"[^"]+"|INNERTUBE_API_KEY\\":\\"[^"]+\\"/.test(text)) throw new CaptionError("invalid-watch");
+        return text;
+      });
+      return new Response(html);
+    },
+    playerFetch: async (params: FetchParams) => {
+      player ??= await request("player", params, body => parsePlayer(body, videoId));
+      return Response.json(player);
+    },
+    transcriptFetch: async (params: FetchParams) => new Response(await request("captions", params, text => {
+      if (!text.trim()) throw new CaptionError("empty-captions");
+      if (!/<text start="[\d.]+" dur="[\d.]+">\s*[^\s<][^<]*<\/text>/.test(text)) throw new CaptionError("invalid-captions");
+      return text;
+    })),
+  };
+  return {
+    list: () => listLanguages(videoId, { ...hooks, signal: AbortSignal.timeout(30000) }),
+    original: () => {
+      const originals = originalStreams(player?.streamingData?.adaptiveFormats ?? []);
+      return originals.size === 1 ? [...originals][0]! : originals.size ? null : originalAudioLanguage(html);
+    },
+    load: async (chosen: CaptionTrackInfo): Promise<LoadedCaption> => {
+      const list = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
       const score = (track: { languageCode: string; kind?: string }) =>
         Number(track.languageCode !== chosen.languageCode) * 2 + Number((track.kind === "asr") !== chosen.isAutoGenerated);
       if (list) list.sort((a,b) => score(a) - score(b));
-    }),
-  });
-  const lines = transcript.segments.flatMap(({ text, offset }) => {
-    const speech = decodeHTML(text).trim();
-    return speech ? [`[${Math.floor(offset / 60)}:${String(Math.floor(offset % 60)).padStart(2, "0")}] ${speech}`] : [];
-  });
-  return { title: transcript.videoDetails.title, text: lines.join("\n\n") };
+      const transcript = await fetchTranscript(videoId, {
+        ...hooks, lang: chosen.languageCode, videoDetails: true, signal: AbortSignal.timeout(35000),
+      });
+      const lines = transcript.segments.flatMap(({ text, offset }) => {
+        const speech = decodeHTML(text).trim();
+        return speech ? [`[${Math.floor(offset / 60)}:${String(Math.floor(offset % 60)).padStart(2, "0")}] ${speech}`] : [];
+      });
+      return { title: transcript.videoDetails.title, text: lines.join("\n\n") };
+    },
+  };
 }
 
 export const youtubeAdapter: ContentAdapter = {
@@ -143,29 +180,30 @@ export const youtubeAdapter: ContentAdapter = {
   async discover(_env, url, _job, manual) {
     const videoId = youtubeId(url)!;
     let tracks: CaptionTrackInfo[] = [];
-    let originals = new Set<string>();
-    let lookupFailed = false;
+    const lookup = session(videoId);
+    let original: string | null = null;
     try {
-      tracks = await listLanguages(videoId, {
-        retries: 0, signal: AbortSignal.timeout(30_000),
-        playerFetch: playerFetch(videoId, data => {
-          originals = originalStreams(data.streamingData?.adaptiveFormats ?? []);
-        }),
-      });
+      tracks = await lookup.list();
+      original = lookup.original();
+      const result = await resolveCaption(tracks, original, manual, lookup.load);
+      const { text, title, selected, issues } = result;
+      const reason = selected.track && !text ? "fetch-failed" : selected.reason;
+      return {
+        source: "youtube", title, text, media: [],
+        details: { type: "youtube-video", completeness: text ? "verified" : "unverified", issues,
+          transcript: { tracks, originalLanguage: original, selectedLanguage: text ? selected.track?.languageCode || null : null,
+            reason, requestedLanguage: manual } },
+      };
     } catch (error) {
-      lookupFailed = !(error instanceof YoutubeTranscriptDisabledError);
+      const reason = error instanceof YoutubeTranscriptDisabledError ? "unavailable"
+        : error instanceof CaptionError ? error.reason : "fetch-failed";
+      const issue = reason === "unavailable" ? NO_PUBLIC_TRANSCRIPT : reason === "restricted" ? ADAPTER_MESSAGES.transcriptRestricted
+        : reason === "rate-limited" ? ADAPTER_MESSAGES.transcriptLimited : ADAPTER_MESSAGES.transcriptFailed;
+      return {
+        source: "youtube", title: "YouTube video", text: "", media: [],
+        details: { type: "youtube-video", completeness: "unverified", issues: [issue],
+          transcript: { tracks, originalLanguage: original, selectedLanguage: null, reason, requestedLanguage: manual } },
+      };
     }
-    let original = originals.size === 1 ? [...originals][0]! : null;
-    if (!originals.size && tracks.length) original = await originalAudioLanguage(videoId);
-    const { text, title, selected, issues } = await resolveCaption(tracks, original, manual, (chosen) => fetchChosenTranscript(videoId, chosen));
-    const reason = lookupFailed || (selected.track && !text) ? "fetch-failed" : selected.reason;
-
-    return {
-      source: "youtube", title, text, media: [],
-      details: { type: "youtube-video", completeness: text ? "verified" : "unverified",
-        issues: lookupFailed ? [ADAPTER_MESSAGES.transcriptFailed] : issues,
-        transcript: { tracks, originalLanguage: original, selectedLanguage: text ? selected.track?.languageCode || null : null,
-          reason, requestedLanguage: manual } },
-    };
   },
 };

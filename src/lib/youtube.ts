@@ -24,6 +24,8 @@ export function captionLabel(track: CaptionTrack) {
 export function transcriptNotice(details: ContentDetails): string | null {
   const transcript = details.transcript;
   if (!transcript || transcript.selectedLanguage) return null;
+  if (transcript.reason === "restricted") return "YouTube restricted access to this video or its captions.";
+  if (transcript.reason === "rate-limited") return "YouTube is limiting requests. Try again later.";
   if (transcript.reason === "needs-selection") {
     if (transcript.requestedLanguage) return "The selected captions are no longer available. Choose another track.";
     return transcript.originalLanguage
@@ -61,4 +63,17 @@ export function youtubeId(url: string): string | null {
 export function transcriptVideoId(url: string): string | null {
   const id = youtubeId(url);
   return id && /^[\w-]{11}$/.test(id) ? id : null;
+}
+
+/** The visible YouTube transcript alternates timestamp and speech lines. Keep all other input intact. */
+export function formatTranscript(text: string) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines.length < 4 || lines.length % 2) return null;
+  const paragraphs: string[] = [];
+  for (let i = 0; i < lines.length; i += 2) {
+    if (!/^(?:\d+:)?\d+:[0-5]\d$/.test(lines[i]!)) return null;
+    paragraphs.push(`[${lines[i]}] ${lines[i + 1]}`);
+  }
+  const formatted = paragraphs.join("\n\n");
+  return formatted.length <= 500000 ? formatted : null;
 }
