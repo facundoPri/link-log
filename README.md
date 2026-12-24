@@ -120,7 +120,7 @@ bunx wrangler deploy --env production --tag "$(git rev-parse --short HEAD)" --me
 
 A queue must exist before the first deploy that consumes it: `bunx wrangler queues create linklog-jev-production`.
 
-Secrets (`bunx wrangler secret put <NAME> --env production`): `BETTER_AUTH_SECRET`, `TYPESAFE_API_KEY`. Configuration fails closed: the API answers 503 if any of `BETTER_AUTH_URL`, the secret, `EMAIL_FROM` or the `EMAIL` binding is invalid, and requests for any other host get 403. Remote exposure still calls for hardening egress/DNS against rebinding and paginating the library.
+Secrets (`bunx wrangler secret put <NAME> --env production`): `BETTER_AUTH_SECRET`, `TYPESAFE_API_KEY`, and optionally `ADMIN_EMAILS` (comma-separated: the accounts that may open `/admin`; without it nobody can). Configuration fails closed: the API answers 503 if any of `BETTER_AUTH_URL`, the secret, `EMAIL_FROM` or the `EMAIL` binding is invalid, and requests for any other host get 403. Remote exposure still calls for hardening egress/DNS against rebinding and paginating the library.
 
 Documentation consulted: [Bun React](https://bun.sh/guides/ecosystem/react), [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/), [D1 prepared statements](https://developers.cloudflare.com/d1/worker-api/prepared-statements/).
 
