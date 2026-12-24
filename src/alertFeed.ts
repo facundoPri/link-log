@@ -18,12 +18,22 @@ export function mergeFeed(held: AlertFeed | undefined, news: AlertFeed): AlertFe
     cursor: Math.max(held?.cursor ?? 0, news.cursor),
   };
 }
-const merge = (client: QueryClient, news: AlertFeed) => mergeFeed(client.getQueryData<AlertFeed>(alertsKey), news);
-/** An answer of 401 or 404: this user may not read the alerts any more. */
-const isRefusal = (error: unknown) => [401, 404].includes((error as { status?: number } | null)?.status ?? 0);
-/** Adds news to the feed. News that was still on its way when the feed was refused is dropped: writing it would clear the refusal. */
-const write = (client: QueryClient, news: AlertFeed) =>
-  isRefusal(client.getQueryState(alertsKey)?.error) ? undefined : client.setQueryData<AlertFeed>(alertsKey, merge(client, news));
+/** Adds news to the feed on the page. Without one (never read, or refused since) there is nothing to add to. */
+const write = (client: QueryClient, news: AlertFeed) => client.setQueryData<AlertFeed>(alertsKey, (held) => held && mergeFeed(held, news));
+
+/** Reads the feed. An answer of 401 or 404 means this user may not read it any more, so the page forgets what it holds. */
+export const alertsQuery = (client: QueryClient) => ({
+  queryKey: alertsKey,
+  queryFn: async ({ signal }: { signal: AbortSignal }) => {
+    try {
+      const news = await apiRead<AlertFeed>("/admin/alerts", signal);
+      return mergeFeed(client.getQueryData<AlertFeed>(alertsKey), news);
+    } catch (error) {
+      if ([401, 404].includes((error as { status?: number }).status ?? 0)) client.getQueryCache().find({ queryKey: alertsKey })?.setState({ data: undefined });
+      throw error;
+    }
+  },
+});
 
 /** The gap between two streams is about half a second: only a longer one is worth showing. */
 const GRACE_MS = 3_000;
@@ -71,19 +81,8 @@ export function followAlerts({ Source, cursor, onAlert, onLive, onLost }: {
   };
 }
 
-/**
- * The alerts, read when a page opens and from then on kept up to date by `useAlertWatch`. Once they are refused,
- * the ones already here are not shown either.
- */
-export function useAlerts() {
-  const client = useQueryClient();
-  const { data, error, refetch, isFetching } = useQuery({
-    queryKey: alertsKey,
-    queryFn: async ({ signal }) => merge(client, await apiRead<AlertFeed>("/admin/alerts", signal)),
-    refetchOnWindowFocus: false,
-  });
-  return { data: isRefusal(error) ? undefined : data, error, refetch, isFetching };
-}
+/** The alerts, read when a page opens and from then on kept up to date by `useAlertWatch`. */
+export const useAlerts = () => useQuery({ ...alertsQuery(useQueryClient()), refetchOnWindowFocus: false });
 
 export const useAlertsLive = () => useQuery<boolean>({ queryKey: alertsLiveKey, queryFn: skipToken }).data ?? false;
 

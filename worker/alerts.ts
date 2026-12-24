@@ -21,7 +21,7 @@ const ON_REPEAT = `ON CONFLICT(id) DO UPDATE SET
   episode=episode+(status='resolved'),
   count=CASE status WHEN 'open' THEN count+1 ELSE 1 END,
   opened_at=CASE status WHEN 'open' THEN opened_at ELSE excluded.opened_at END,
-  status='open',resolution=NULL,resolved_at=NULL,job_id=excluded.job_id,last_seen_at=excluded.last_seen_at,seq=${NEXT_SEQ}`;
+  status='open',resolution=NULL,resolved_at=NULL,job_id=excluded.job_id,last_seen_at=max(last_seen_at,excluded.last_seen_at),seq=${NEXT_SEQ}`;
 
 /**
  * Records a fault. It never throws: a fault that can't be recorded (D1 itself is down) must not change the answer

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { alertsKey, alertsLiveKey, followAlerts, mergeFeed } from "../src/alertFeed";
+import { alertsKey, alertsLiveKey, alertsQuery, followAlerts, mergeFeed } from "../src/alertFeed";
 import { AdminPage } from "../src/components/admin/AdminPage";
 import { settingsKey } from "../src/entities";
 import type { Alert, AlertFeed } from "../src/types";
@@ -32,6 +32,24 @@ describe("one copy of each alert", () => {
     const closed = alert({ id: "z", status: "resolved", lastSeenAt: "2026-12-24T12:00:00.000Z", seq: 9 });
     const late = alert({ id: "y", lastSeenAt: "2026-12-24T11:00:00.000Z", seq: 4 });
     expect(mergeFeed(undefined, { alerts: [closed, alert(), late], cursor: 9 }).alerts.map((a) => a.id)).toEqual(["y", alert().id, "z"]);
+  });
+});
+
+describe("a user who may not read the alerts any more", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => void (globalThis.fetch = realFetch));
+  test.each([401, 404])("a %s makes the page forget them, and a later failure does not bring them back", async (status) => {
+    const client = new QueryClient();
+    client.setQueryData(alertsKey, { alerts: [alert()], cursor: 1 });
+    const answer = async (code: number, body: unknown = { error: "No" }) => {
+      globalThis.fetch = (async () => Response.json(body, { status: code })) as unknown as typeof fetch;
+      await client.fetchQuery({ ...alertsQuery(client), retry: false }).catch(() => {});
+      return client.getQueryData<AlertFeed>(alertsKey);
+    };
+    expect((await answer(503))?.alerts).toHaveLength(1);
+    expect(await answer(status)).toBeUndefined();
+    expect(await answer(503)).toBeUndefined();
+    expect(await answer(200, { alerts: [other], cursor: 2 })).toEqual({ alerts: [other], cursor: 2 });
   });
 });
 

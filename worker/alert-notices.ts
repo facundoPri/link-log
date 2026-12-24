@@ -26,8 +26,8 @@ const lines = (alert: Notice, url: string) => [
 async function destinations(env: Env): Promise<Destination[]> {
   const found: Destination[] = [];
   const panel = () => `${readConfig(env).baseURL}/admin/alerts`;
-  const admins = env.ALERT_EMAIL !== "1" ? [] : (await env.DB.prepare('SELECT email FROM user WHERE "emailVerified"=1 AND lower(email) IN (SELECT value FROM json_each(?))')
-    .bind(JSON.stringify(adminEmails(env))).all<{ email: string }>()).results;
+  const admins = env.ALERT_EMAIL !== "1" ? [] : await env.DB.prepare('SELECT email FROM user WHERE "emailVerified"=1 AND lower(email) IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(adminEmails(env))).all<{ email: string }>().then((r) => r.results, failed("email"));
   // With nobody to write to there is no destination yet, so an admin who verifies later still hears of what is open.
   if (admins.length)
     found.push({
@@ -79,7 +79,7 @@ const CLAIM_MS = 4 * 60_000;
  * destination that is down is not asked again by every fault, and no notice is lost. It never throws.
  */
 export async function sendNotices(env: Env) {
-  for (const { name, send } of await destinations(env).catch(failed("all"))) {
+  for (const { name, send } of await destinations(env)) {
     const [episode, claimed] = [`${name}_episode`, `${name}_claimed_at`];
     try {
       for (;;) {

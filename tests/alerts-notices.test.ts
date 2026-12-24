@@ -84,6 +84,16 @@ test("email goes only to admins with a verified account", async () => {
   expect(s.outbox.flatMap((m) => m.to)).toEqual([ADMIN]);
 });
 
+test("email that can't find its recipients does not keep Slack from hearing", async () => {
+  const quiet = on({});
+  await quiet.fail();
+  const s = on({ ALERT_EMAIL: "1", ALERT_SLACK_WEBHOOK_URL: HOOK });
+  db.sqlite.exec("ALTER TABLE user RENAME TO user_gone");
+  await s.cron();
+  db.sqlite.exec("ALTER TABLE user_gone RENAME TO user");
+  expect([s.outbox.length, slack.length]).toEqual([0, 1]);
+});
+
 test("an admin who verifies their email later still hears of what is open", async () => {
   const s = on({ ALERT_EMAIL: "1" });
   db.sqlite.query('UPDATE user SET "emailVerified"=0 WHERE email=?').run(ADMIN);
