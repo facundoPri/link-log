@@ -44,11 +44,11 @@ async function checkWidths(page: Page, motion: "live" | "still") {
     const { scrollWidth, offenders } = await page.evaluate(measureOverflow);
     assert(scrollWidth <= width, `${width}px overflow at ${offenders.join(", ")}`);
     const main = page.getByRole("main");
-    for (const name of ["Start your library", "Get the Chrome extension"]) {
+    for (const name of ["Start your library", "Sorts your open Chrome tabs too"]) {
       const box = await main.getByRole("link", { name }).first().boundingBox();
       assert(box && box.y >= 0 && box.y + box.height <= height && box.height >= 44, `${name} at ${width}px`);
     }
-    assert.equal(await page.getByRole("button", { name: /Pause/ }).count(), motion === "live" && width >= 640 ? 2 : 0);
+    assert.equal(await page.getByRole("button", { name: /Pause/ }).count(), motion === "live" ? 4 : 0);
     await page.screenshot({ path: `${evidence}/${motion}-${width}.png` });
   }
 }
@@ -75,17 +75,31 @@ async function keyboard(page: Page) {
   await page.keyboard.press("Enter");
   assert.equal(new URL(page.url()).hash, "#features");
   assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-  const first = page.getByRole("radio", { name: /Lisbon/ });
-  await first.focus();
-  await page.keyboard.press("ArrowDown");
-  assert(await page.getByRole("radio", { name: /Algarve/ }).isChecked());
-  assert(await page.getByRole("region", { name: /Algarve/ }).getByText(/trailhead/).isVisible());
-  assert(!(await page.getByRole("region", { name: /Lisbon/ }).isVisible()));
+  const badge = page.getByRole("link", { name: "Sorts your open Chrome tabs too" });
+  await badge.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(new URL(page.url()).hash, "#browser");
+  assert.equal(await page.locator("#browser [data-row]:visible").count(), 12);
+  assert.equal(await page.locator("#browser [data-glabel]:visible").count(), 4);
+  const questions = page.locator("summary");
+  assert.equal(await questions.count(), 6);
+  for (const question of await questions.all()) {
+    await question.focus();
+    await page.keyboard.press("Enter");
+    const answer = question.locator("..").locator("p");
+    assert(await answer.isVisible());
+    await page.keyboard.press("Space");
+    assert(!(await answer.isVisible()));
+  }
   await page.screenshot({ path: `${evidence}/keyboard.png` });
 }
 
+function demoFor(control: Locator) {
+  return control.locator("xpath=ancestor::*[@data-demo][1]");
+}
+
 function loopStates(control: Locator) {
-  return control.locator("..").evaluate(el => el.getAnimations({ subtree: true })
+  return demoFor(control).evaluate(el => el.getAnimations({ subtree: true })
     .filter(a => a.effect?.getTiming().iterations === Infinity).map(a => a.playState));
 }
 
@@ -98,13 +112,15 @@ try {
   assert.equal(await page.getByRole("button", { name: /Pause/ }).count(), 0);
   assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
   await page.close();
-  console.log("PASS · responsive layout, keyboard navigation, lens answers and reduced motion");
+  console.log("PASS · responsive layout, keyboard navigation, Browser groups, FAQ disclosures and reduced motion");
 
   const passive = await browser.newPage({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
   await visit(passive, { scripts: false });
   assert(await passive.getByRole("heading", { level: 1 }).isVisible());
   assert(await passive.getByRole("main").getByRole("link", { name: "Start your library" }).isVisible());
-  assert(await passive.getByText(/Only after you choose/).isVisible());
+  await passive.getByText("What is a lens?").click();
+  assert(await passive.getByText(/It never changes your tags/).isVisible());
+  assert(await passive.getByText(/Manifest V3 service workers/).isVisible());
   assert.equal(await passive.getByRole("button").count(), 0);
   await passive.close();
   const missing = await browser.newPage({ viewport: { width: 320, height: 640 } });
@@ -118,23 +134,53 @@ try {
   await visit(live);
   await checkWidths(live, "live");
   await live.setViewportSize({ width: 1440, height: 900 });
-  for (const subject of ["tag animation", "sources"]) {
+  for (const subject of ["library demo", "sources", "feature demos", "browser demo"]) {
     const pause = live.getByRole("button", { name: `Pause ${subject}` });
     await pause.focus();
     // Focusing a control can scroll its demo back into view.
     await settle(live);
-    assert((await loopStates(pause)).includes("running"), `${subject} should run in the viewport`);
+    if (subject === "library demo") {
+      await live.locator("[data-typed]").filter({ hasText: /https/ }).waitFor({ timeout: 12000 });
+    }
+    if (subject === "browser demo") await live.getByText(/Autogroup picks/).waitFor({ timeout: 10000 });
     await live.keyboard.press("Space");
     const play = live.getByRole("button", { name: `Play ${subject}` });
     await play.waitFor();
     const frozen = await loopStates(play);
-    assert(frozen.length && frozen.every(state => state === "paused"));
+    const demo = demoFor(play);
+    assert(frozen.every(state => state === "paused"));
+    if (subject === "sources" || subject === "feature demos") assert(frozen.length);
+    const before = await demo.textContent();
+    await live.waitForTimeout(850);
+    assert.equal(await demo.textContent(), before, subject);
     await live.keyboard.press("Enter");
-    assert((await loopStates(pause)).includes("running"), `${subject} should resume`);
+    if (subject === "browser demo") {
+      await live.getByText(/You check the suggestions/).waitFor();
+      assert.equal(await live.locator("#browser [data-dest] .chip").count(), 12);
+      assert.equal(await live.locator("#browser [data-glabel]:visible").count(), 0);
+      await live.getByText(/Four tab groups/).waitFor();
+      assert.equal(await live.locator("#browser [data-glabel]:visible").count(), 4);
+      await live.getByText(/Closed 4 saved tabs/).waitFor();
+      assert.equal(await live.locator("#browser [data-row]:visible").count(), 8);
+    } else {
+      assert((await loopStates(pause)).includes("running"), `${subject} should resume`);
+    }
+    if (subject === "library demo") {
+      await live.getByText("3 selected", { exact: true }).waitFor({ timeout: 12000 });
+      const firstTag = live.locator("[data-incoming] .chip").first();
+      assert.equal(await firstTag.evaluate(el => getComputedStyle(el).opacity), "0");
+      await live.getByText("Auto tagging", { exact: true }).first().waitFor();
+      await live.waitForFunction(() => {
+        const chips = Array.from(document.querySelectorAll("[data-incoming] .chip"));
+        return chips.length === 4 && chips.every(el => getComputedStyle(el).opacity === "1");
+      });
+    }
   }
   await live.emulateMedia({ reducedMotion: "reduce" });
   await settle(live);
   assert.equal(await live.evaluate(() => document.getAnimations().length), 0);
+  assert.equal(await live.locator("[data-row]:visible").count(), 12);
+  assert.equal(await live.locator("[data-incoming]:visible").count(), 3);
   assert.deepEqual(errors, []);
   console.log("PASS · pause, resume, live motion preference and offline assets");
 } finally {

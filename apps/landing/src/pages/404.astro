@@ -1,14 +1,28 @@
 ---
 import Base from "../layouts/Base.astro";
 import Icon from "../components/Icon.astro";
+import TagChip from "../components/TagChip.astro";
 ---
-<Base title="Page not found · Linklog" description="This Linklog page does not exist." noindex>
-  <section class="wrap flex min-h-[75svh] flex-col items-center justify-center gap-6 py-28 text-center">
-    <span class="text-brand-strong">404</span>
-    <h1>Page not found</h1>
-    <p>Check the address or go back to the Linklog home page.</p>
-    <a href="/" class="btn btn-primary">
-      <Icon name="arrow-left" weight="bold" /> Back to the home page
+
+<Base title="Page not found · Linklog" description="This page does not exist." noindex>
+  <section class="wrap flex min-h-[80vh] flex-col items-center justify-center px-4 pb-24 pt-32 text-center">
+    <div class="window w-full max-w-md text-left">
+      <div class="flex items-center gap-3 p-4">
+        <span class="favicon t0">?</span>
+        <div class="min-w-0 flex-1">
+          <p class="body-5 truncate text-ink">This page could not be found</p>
+          <p class="caption-5 text-muted">404 · nothing at this address</p>
+        </div>
+        <TagChip name="to read" />
+      </div>
+      <div class="caption-4 flex items-center gap-2 bg-warning-soft px-4 py-2 text-warning">
+        <Icon name="warning-circle" class="size-4" /> Needs attention: the link points nowhere.
+      </div>
+    </div>
+    <h1 class="mt-12 max-w-[680px]">Not every link leads somewhere</h1>
+    <p class="lead mt-4 max-w-[480px]">The address may have a typo, or the page moved. The home page is one click away.</p>
+    <a href="/" class="btn btn-primary mt-8">
+      <Icon name="arrow-right" weight="bold" class="size-4 rotate-180" /> Back to the home page
     </a>
   </section>
 </Base>

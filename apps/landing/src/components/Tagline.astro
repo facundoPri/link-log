@@ -1,0 +1,38 @@
+---
+// Large statement whose words light up one by one as it scrolls into view.
+const lines = ["Describe it once.", "Linklog keeps it in order."];
+let index = 0;
+---
+
+<div class="text-center">
+  <p data-tagline>
+    {
+      lines.map((line, li) => (
+        <>
+          {line.split(" ").map((w) => (
+            <>
+              <span class="tag-word" style={`--w:${index++}`}>{w}</span>{" "}
+            </>
+          ))}
+          {li < lines.length - 1 && <br />}
+        </>
+      ))
+    }
+  </p>
+</div>
+
+<style>
+  div { padding-top: var(--padt); }
+  p { font: 550 clamp(32px, 5.2vw, 76px)/1.04 var(--font-display); letter-spacing: -.04em; text-wrap: balance; }
+  .tag-word { color: var(--color-ink); }
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      .tag-word {
+        animation: illuminate linear both;
+        animation-timeline: view();
+        animation-range: entry calc(var(--w) * 10%) cover 48%;
+      }
+      @keyframes illuminate { from { color: var(--color-muted); } }
+    }
+  }
+</style>

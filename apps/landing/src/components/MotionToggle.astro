@@ -23,22 +23,25 @@ const { subject } = Astro.props;
   button:hover span { background: var(--color-brand-soft); }
   span + span, :global([data-paused]) span:first-child { display: none; }
   :global([data-paused]) span + span { display: grid; }
-  @media (min-width: 640px) and (prefers-reduced-motion: no-preference) {
+  @media (prefers-reduced-motion: no-preference) {
     :global([data-loop]) button { display: grid; }
   }
 </style>
 
 <script>
+  const preference = matchMedia("(prefers-reduced-motion: reduce)");
   const observer = new IntersectionObserver(entries => {
     for (const entry of entries) entry.target.toggleAttribute("data-offscreen", !entry.isIntersecting);
   });
   for (const toggle of document.querySelectorAll<HTMLButtonElement>(".loop-pause")) {
-    const demo = toggle.parentElement!;
+    const demo = toggle.closest<HTMLElement>("[data-demo]")!;
+    const sync = () => demo.toggleAttribute("data-loop", !preference.matches);
+    preference.addEventListener("change", sync);
+    sync();
     toggle.addEventListener("click", () => {
       const paused = demo.toggleAttribute("data-paused");
       toggle.setAttribute("aria-label", `${paused ? "Play" : "Pause"} ${toggle.dataset.subject}`);
     });
-    demo.setAttribute("data-loop", "");
     observer.observe(demo);
   }
 </script>

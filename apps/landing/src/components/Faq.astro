@@ -1,38 +1,51 @@
 ---
 import Icon from "./Icon.astro";
 import { FAQ } from "../data/faq";
-import { APP_URL } from "../data/site";
+import { REPO_URL } from "../data/site";
+const icons = ["link-simple", "tag", "aperture", "browsers", "lock-simple", "github-logo"];
 ---
 <section id="faq" class="section" aria-labelledby="faq-title">
   <div class="wrap split">
     <div>
-      <h2 id="faq-title">Questions about Linklog</h2>
-      <a href={`${APP_URL}/privacy`} class="link mt-4">Read the privacy policy <Icon name="arrow-up-right" /></a>
+      <p class="eyebrow">FAQ</p>
+      <h2 id="faq-title">Questions, answered</h2>
+      <a href={`${REPO_URL}/issues`} class="link mt-4">Anything else? Ask on GitHub. <Icon name="arrow-up-right" /></a>
     </div>
-    <div class="faq">
-      {FAQ.map(item => (
-        <div class="faq__item">
-          <h3><Icon name={item.icon} class="size-6 text-brand" />{item.q}</h3>
+    <div>
+      {FAQ.map((item, i) => (
+        <details>
+          <summary>
+            <Icon name={icons[i]!} class="size-6 text-brand" />
+            {item.q}
+            <Icon name="plus" class="ml-auto size-5" />
+          </summary>
           <p>{item.a}</p>
-        </div>
+        </details>
       ))}
     </div>
   </div>
 </section>
 
 <style>
-  .faq { display: flex; flex-direction: column; justify-content: space-between; flex: 1; }
-  .faq__item { border-bottom: 1px solid var(--color-line); padding-bottom: 20px; }
-  .faq__item + .faq__item { padding-top: 20px; }
-  h3 { display: flex; align-items: center; gap: 10px; font-size: 20px; letter-spacing: -0.02em; font-weight: 500; }
-  h3 :global(svg) { flex-shrink: 0; }
-  p { margin-top: 6px; line-height: 1.5; color: var(--color-ink-2); }
-  @media (min-width: 768px) {
-    p { padding-left: 34px; }
+  section { min-height: 100svh; display: grid; background: var(--color-surface); }
+  .wrap > div + div { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+  details { border-bottom: 1px solid var(--color-line); }
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-block: 20px;
+    cursor: pointer;
+    list-style: none;
+    font-size: clamp(17px, 1.4vw, 20px);
+    font-weight: 500;
+    letter-spacing: -.02em;
   }
-  @media (max-width: 639px), (min-width: 1024px) and (max-width: 1199px) {
-    .faq__item { padding-bottom: 11px; }
-    .faq__item + .faq__item { padding-top: 11px; }
-    h3 { font-size: 18px; }
-  }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover { color: var(--color-brand-strong); }
+  summary :global(svg) { flex-shrink: 0; transition: transform 220ms var(--ease-base); }
+  details[open] :global(svg:last-child) { transform: rotate(45deg); }
+  details[open] p { animation: rise 280ms var(--ease-base); }
+  details p { margin: 0 24px 20px 36px; color: var(--color-ink-2); }
+  @media (max-width: 639px) { details p { margin-inline: 0; } }
 </style>

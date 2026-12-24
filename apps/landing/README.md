@@ -1,7 +1,7 @@
 # Linklog landing page
 
 Static marketing site for Linklog, built with Astro 7 and Tailwind v4. It ships plain HTML,
-local styles, fonts, images and small scripts for the menu and motion controls.
+local styles, fonts, images and small scripts for the menu and product demonstrations.
 
 ```sh
 bun run landing:dev       # http://localhost:4321
@@ -46,18 +46,18 @@ The Bun tests compile the home page and 404 in a temporary directory. They check
 Store destination, app links, public copy, metadata and FAQ schema against the resulting HTML.
 The browser check needs Playwright Chromium or `CHROME_PATH` pointing to Chrome. It serves only
 the static build on a temporary loopback port and blocks third-party requests. It checks narrow
-and wide viewports, keyboard controls, the sample lens, JavaScript disabled, motion preferences,
-pause and resume, and the 404 link. Look for screenshots in `.cache/landing-qa/`.
+and wide viewports, keyboard controls, all six FAQ disclosures, JavaScript disabled, motion preferences,
+pause and resume, the save and Auto-tag sequence, grouping tabs, closing saved tabs and the 404 link. Look for screenshots in `.cache/landing-qa/`.
 
 ## Content
 
 - Edit destinations in `src/data/site.ts`. Keep the store listing in sync with the app.
 - Edit the FAQ in `src/data/faq.ts`. The visible answers and FAQPage schema share that data.
-- The Library, Lens and Autogroup examples use the same fictional pages in `src/data/demo.ts`.
-  The lens uses native radio buttons so visitors can compare answers with JavaScript disabled.
+- The library uses sample pages in `src/data/demo.ts`. The Browser example defines its twelve tabs
+  and four groups in `src/components/BrowserDemo.astro`. Both have static reduced-motion states.
   The demos never request access to a visitor’s tabs or account.
 - Check claims against the product README and Browser documentation. Running Auto-tag is an
   explicit action. The logo, green palette and tag colors follow the library.
 - Local assets include Urbanist (see `public/fonts/OFL.txt`), Geist, Phosphor icons, Chrome
-  and GitHub marks (see `public/icons/icons-credits.json`) and small WebP thumbnails
-  (see `public/previews/photographs.txt`). Keep the 1200 × 630 social card in sync with the hero.
+  and GitHub marks (see `public/icons/icons-credits.json`). Keep the 1200 × 630 social card in sync
+  with the hero. Review images in `qa/evidence` are outside the deployed site.

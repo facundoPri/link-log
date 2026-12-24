@@ -1,30 +1,38 @@
 ---
+import Tagline from "./Tagline.astro";
 import BrowserDemo from "./BrowserDemo.astro";
-import Icon from "./Icon.astro";
-import { STORE_URL, INSTALL_GUIDE_URL } from "../data/site";
+import MotionToggle from "./MotionToggle.astro";
 ---
 <section id="browser" class="section bg-band" aria-labelledby="browser-title">
-  <div class="wrap split">
-    <div>
-      <h2 id="browser-title">Sort your tabs <br />with Linklog.</h2>
-      <p class="lead">Save tabs from your current window in desktop Chrome. Run Autogroup to suggest groups you can review and change.</p>
-      <div class="actions">
-        <a class="btn btn-primary" href={STORE_URL}>
-          <img src="/icons/chrome.svg" data-icon="chrome" alt="" width="20" height="20" loading="lazy" />
-          Add Linklog to Chrome
-        </a>
-        <a class="link" href={INSTALL_GUIDE_URL}>Read the install guide <Icon name="arrow-up-right" /></a>
+  <div class="wrap">
+    <div class="intro">
+      <div>
+        <p class="eyebrow">Chrome extension</p>
+        <h2 id="browser-title">Your open tabs, sorted too</h2>
       </div>
+      <p class="lead">Autogroup suggests a group you described for each tab. The ones you already saved can close.</p>
     </div>
-    <BrowserDemo />
+    <div class="stage" data-demo>
+      <MotionToggle subject="browser demo" />
+      <BrowserDemo />
+    </div>
+    <Tagline />
   </div>
 </section>
 
 <style>
-  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 32px; }
-  .link { font-size: 16px; }
-  @media (max-width: 639px) {
-    h2 br { display: none; }
-    .actions { margin-top: 20px; gap: 4px; justify-content: center; }
+  @media (min-width: 1024px) {
+    section { min-height: 200svh; display: grid; }
+    .wrap { display: flex; flex-direction: column; min-width: 0; }
+    .stage { flex: 1; display: flex; flex-direction: column; justify-content: center; }
   }
+  .stage {
+    background: radial-gradient(ellipse at 66% 20%, #e6f2f4, #cbdfea 90%);
+    padding: clamp(24px, 5vw, 80px) clamp(32px, 6vw, 96px) 24px;
+    border-radius: 24px;
+    position: relative;
+  }
+  .stage :global(button) { position: absolute; top: 8px; right: 12px; }
+  @media (max-width: 1023px) { .stage { padding: 56px 16px 16px; } }
+  @media (max-width: 639px) { .stage { padding-inline: 8px; } }
 </style>

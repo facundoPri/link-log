@@ -4,7 +4,10 @@ import { APP_URL, STORE_URL } from "../data/site";
 ---
 <div class="closing__cta close--word">
   <div>
-    <h2>Save the tabs you’ll want back.</h2>
+    <div>
+      <h2>Log it once. <br />Find it whenever you need it.</h2>
+      <p class="lead">Start a private library and run Auto-tag on your next link.</p>
+    </div>
     <div class="actions">
       <a href={APP_URL} class="btn btn-primary">
         Start your library <Icon name="arrow-right" weight="bold" />
@@ -20,14 +23,15 @@ import { APP_URL, STORE_URL } from "../data/site";
 </div>
 
 <style>
-  .closing__cta > div:first-child, .actions { display: flex; align-items: center; justify-content: space-between; gap: 24px; }
-  .actions { flex-wrap: wrap; }
+  .closing__cta > div:first-child, .actions { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
+  .actions { align-items: center; flex-wrap: wrap; justify-content: center; }
+  h2 { max-width: 24ch; }
   .wordmark {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: .2em;
-    padding-block: 28px 32px;
+    padding-block: 12px;
     font: 600 min(20vw, 32svh, 300px)/1.1 var(--font-display);
     letter-spacing: -.065em;
   }
@@ -40,11 +44,16 @@ import { APP_URL, STORE_URL } from "../data/site";
     color: white;
     border-radius: .18em;
   }
+  @media (min-width: 1024px) {
+    .closing__cta > div:first-child { display: grid; grid-template-columns: 7fr 5fr; }
+    .actions { justify-content: flex-end; }
+  }
   @media (max-width: 1023px) {
     .closing__cta > div:first-child { align-items: flex-start; flex-direction: column; }
     .wordmark { padding-block: 64px; }
   }
   @media (max-width: 639px) {
+    h2 { font-size: clamp(28px, 7.6vw, 36px); }
     .actions { justify-content: center; gap: 4px; width: 100%; }
     .wordmark { padding-block: 32px; }
   }

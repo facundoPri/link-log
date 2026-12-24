@@ -1,4 +1,5 @@
 ---
+import Logo from "./Logo.astro";
 import FinalCta from "./FinalCta.astro";
 import { APP_URL, REPO_URL, STORE_URL, INSTALL_GUIDE_URL, NAV } from "../data/site";
 const isHome = Astro.url.pathname === "/";
@@ -8,40 +9,53 @@ const year = new Date().getFullYear();
   <div class="wrap">
     {isHome && <FinalCta />}
     <div class="directory">
+      <div class="description">
+        <a href="/" aria-label="Linklog home"><Logo /></a>
+        <p>A personal library for links and open tabs, organized by rules you write.</p>
+      </div>
       <nav aria-label="Footer">
-        <ul>
+        <ul aria-label="Product">
+          <li class="label">Product</li>
           {NAV.map(n => <li><a href={isHome ? n.href : `/${n.href}`}>{n.label}</a></li>)}
         </ul>
-        <ul>
+        <ul aria-label="Get started">
+          <li class="label">Get started</li>
           <li><a href={APP_URL}>Open the app</a></li>
           <li><a href={STORE_URL}>Chrome extension</a></li>
           <li><a href={INSTALL_GUIDE_URL}>Install guide</a></li>
         </ul>
-        <ul>
-          <li><a href={REPO_URL}>View on GitHub</a></li>
+        <ul aria-label="Project">
+          <li class="label">Project</li>
+          <li><a href={REPO_URL}>Source on GitHub</a></li>
           <li><a href={`${REPO_URL}/issues`}>Report an issue</a></li>
           <li><a href={`${APP_URL}/privacy`}>Privacy policy</a></li>
         </ul>
       </nav>
       <div class="legal">
         <span>© {year} Linklog</span>
-        <span>Product names and logos are trademarks of their owners.</span>
-        <a href="/previews/photographs.txt">Photographs via Unsplash</a>
+        <span>Made with Astro. Runs on Cloudflare.</span>
       </div>
     </div>
   </div>
 </footer>
 
 <style>
-  footer { background: #e6eff4; padding-block: 64px var(--padb); }
-  .closing .wrap { display: flex; flex-direction: column; justify-content: space-between; gap: 32px; }
+  footer { background: #e6eff4; padding-block: 48px var(--padb); }
+  .description p { margin-top: 8px; }
+  .closing .wrap { display: flex; flex-direction: column; justify-content: space-between; gap: 24px; }
   nav, .legal { display: flex; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
-  nav { font-size: 16px; }
+  .description { max-width: 33ch; color: var(--color-muted); margin-bottom: 24px; }
+  .label { font-size: 14px; color: var(--color-muted); margin-bottom: 8px; }
+  @media (min-width: 1024px) {
+    .directory { display: grid; grid-template-columns: 1fr 2fr; gap: 16px; align-items: start; }
+    .legal { grid-column: 1 / -1; }
+  }
   a { display: inline-flex; align-items: center; min-height: 44px; }
   .legal { margin-top: 24px; align-items: center; font-size: 13px; color: #485563; }
+  @media (max-width: 1023px) { .closing { min-height: auto; } }
   @media (max-width: 639px) {
-    nav { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
-    nav ul:first-child { grid-column: 1/-1; display: grid; grid-template-columns: 1fr auto auto; gap: 16px; }
+    nav { display: grid; grid-template-columns: 1fr 1fr; gap: 20px 12px; }
+    nav ul:last-child { grid-column: 1 / -1; }
     .legal { gap: 4px; }
   }
 </style>

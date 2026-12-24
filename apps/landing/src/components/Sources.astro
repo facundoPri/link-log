@@ -1,49 +1,51 @@
 ---
 import MotionToggle from "./MotionToggle.astro";
-const formats = [
-  ["Web pages", "YouTube captions", "Text in images"],
-  ["Posts on X", "Public Instagram posts", "Pasted transcripts"],
+import Icon from "./Icon.astro";
+
+// Everything Linklog can read, as listed in the repository README.
+const sources = [
+  { icon: "globe-simple", label: "Web pages" },
+  { icon: "youtube-logo", label: "YouTube captions" },
+  { icon: "x-logo", label: "Posts on X" },
+  { icon: "instagram-logo", label: "Public Instagram posts" },
+  { icon: "image-square", label: "Text in images" },
+  { icon: "google-chrome-logo", label: "Open Chrome tabs" },
+  { icon: "markdown-logo", label: "Pasted transcripts" },
 ];
 ---
-<div class="sources" data-moment="marquee-row" role="group" aria-labelledby="sources-title">
-  <h3 id="sources-title">What Linklog can read</h3>
-  <MotionToggle subject="sources" />
-  <div class="strip">
-    <div class="track">
-      {formats.map(row => (
-        <ul>
-          {row.map(format => <li>{format}</li>)}
-        </ul>
-      ))}
-    </div>
+
+<div class="sources" role="group" data-demo data-moment="marquee-row" aria-label="What Linklog reads">
+  <div class="flex items-center justify-between gap-2">
+    <p class="text-xl font-medium">Reads the page, not just the link</p>
+    <MotionToggle subject="sources" />
   </div>
+  <ul>
+    {
+      sources.map((s, i) => (
+        <li
+          class="title-4 flex items-center gap-2 rounded-full bg-white px-4 py-2 text-ink-2 shadow-[inset_0_0_0_1px_var(--color-line)]"
+          style={`--delay:${i * 1.2}s`}
+        >
+          <Icon name={s.icon} class="size-4 text-muted" />
+          {s.label}
+        </li>
+      ))
+    }
+  </ul>
 </div>
 
 <style>
-  .sources { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
-  h3 { font-size: 20px; font-weight: 500; letter-spacing: -.02em; }
-  .strip { grid-column: 1 / -1; overflow: clip; }
-  .track { display: grid; gap: 8px; color: var(--color-muted); }
-  ul { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
-  li { display: flex; align-items: center; gap: 10px; }
-  li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--color-brand); flex-shrink: 0; }
-  @keyframes sources {
-    0%, 43% { transform: none; opacity: 1; visibility: visible; }
-    49%, 50% { transform: translateX(-28px); opacity: 0; visibility: hidden; }
-    51%, 94% { transform: translateX(28px); opacity: 0; visibility: hidden; }
-    100% { transform: none; opacity: 1; visibility: visible; }
+  .sources { padding-bottom: var(--padt); }
+  ul { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; margin-top: 24px; }
+  /* Advance a highlight across every format. A paused row always shows the full list. */
+  [data-loop] li { animation: highlight-source 8.4s var(--delay) ease-in-out infinite; }
+  @keyframes highlight-source {
+    0%, 18%, 100% { transform: none; }
+    9% { transform: translateY(-4px); background: var(--color-brand-soft); color: var(--color-brand-strong); }
   }
-  @media (min-width: 640px) and (prefers-reduced-motion: no-preference) {
-    [data-loop] ul { grid-area: 1 / 1; animation: sources 12s var(--ease-base) infinite; }
-    [data-loop] ul + ul { animation-delay: -6s; }
-    [data-loop] li { font-size: clamp(16px, 1.65vw, 24px); letter-spacing: -.02em; }
-  }
-  @media (hover: hover) { .strip:hover ul { animation-play-state: paused; } }
+  @media (max-width: 1439px) { ul { justify-content: flex-start; } }
   @media (max-width: 639px) {
-    .sources { font-size: 14px; }
-    h3 { font-size: 18px; }
-    .track { grid-template-columns: 1fr 1fr; column-gap: 24px; }
-    ul { grid-template-columns: 1fr; gap: 8px; align-content: start; }
-    li { gap: 6px; }
+    ul { gap: 8px; }
+    li { padding-inline: 10px; font-size: 13px; gap: 6px; }
   }
 </style>
