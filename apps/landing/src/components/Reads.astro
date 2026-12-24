@@ -1,0 +1,36 @@
+---
+import Icon from "./Icon.astro";
+
+// What Linklog keeps from each kind of link, as described in the repository README.
+const reads = [
+  { icon: "globe-simple", from: "Web pages", keeps: "The full text, as clean Markdown." },
+  { icon: "youtube-logo", from: "YouTube", keeps: "The public captions. You can also paste a transcript." },
+  { icon: "x-logo", from: "Posts on X", keeps: "The author's text and the text inside the images." },
+  { icon: "instagram-logo", from: "Instagram", keeps: "Public posts and reels, with the text in their images." },
+];
+---
+
+<section id="features" class="bg-surface px-4 py-20 md:py-28">
+  <div class="mx-auto grid max-w-6xl gap-10 lg:grid-cols-[1fr_1.4fr] lg:gap-16">
+    <div>
+      <h2 class="heading-4 md:heading-3 text-ink">Reads the page,<br /> not just the link</h2>
+      <p class="body-3 mt-4 max-w-[400px] text-muted">
+        A title rarely says why you saved something. Linklog stores what the page says and works from that.
+      </p>
+    </div>
+    <dl class="reads">
+      {reads.map((r) => (
+        <div class="grid grid-cols-[24px_1fr] gap-x-4 gap-y-1 py-5 sm:grid-cols-[24px_140px_1fr] sm:items-baseline">
+          <Icon name={r.icon} class="size-6 self-center text-brand" />
+          <dt class="title-3 text-ink">{r.from}</dt>
+          <dd class="body-3 col-start-2 text-muted sm:col-start-3">{r.keeps}</dd>
+        </div>
+      ))}
+    </dl>
+  </div>
+</section>
+
+<style>
+  .reads > * + * { box-shadow: inset 0 1px 0 var(--color-line); }
+  .reads > :first-child { padding-top: 0; }
+</style>

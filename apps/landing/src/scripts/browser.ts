@@ -2,12 +2,12 @@ import { flip, reducedMotion, wait, watchVisibility } from "./motion";
 
 type Group = { id: string; name: string; tone: number };
 type Tab = { id: number; title: string; group: string; saved: boolean };
-type Stage = "start" | "suggested" | "grouped" | "closed";
 
 /**
- * Browser animation: Autogroup suggests a group per tab, Apply moves the tabs
- * into Chrome tab groups, Close saved removes tabs that already live in the
- * library. Loops while on screen; nothing to click.
+ * Browser animation: Save adds the selected tabs that are not in the library yet,
+ * Autogroup suggests a group for each and Apply moves them into Chrome tab groups,
+ * which ends the selection, as in the app.
+ * Loops while on screen, until the visitor pauses it.
  */
 export function initBrowserDemo() {
   const root = document.querySelector<HTMLElement>("[data-browser]");
@@ -16,10 +16,10 @@ export function initBrowserDemo() {
   const q = <T extends Element = HTMLElement>(s: string) => root.querySelector<T>(s)!;
   const qa = <T extends Element = HTMLElement>(s: string) => [...root.querySelectorAll<T>(s)];
 
+  const frame = q(".window");
   const strip = q("[data-strip]");
   const list = q("[data-tab-rows]");
   const status = q("[data-browser-status]");
-  const selected = q("[data-selected]");
   const tabEls = new Map(qa("[data-tab]").map((el) => [Number(el.dataset.tab), el]));
   const rowEls = new Map(qa("[data-row]").map((el) => [Number(el.dataset.row), el]));
   const labels = new Map(qa("[data-glabel]").map((el) => [el.dataset.glabel!, el]));
@@ -27,10 +27,18 @@ export function initBrowserDemo() {
   const buttons = {
     suggest: q('[data-step="suggest"]'),
     apply: q('[data-step="apply"]'),
-    close: q('[data-step="close"]'),
+    save: q('[data-step="save"]'),
   };
 
-  let stage: Stage = "start";
+  let grouped = false;
+  let visible = false;
+  let paused = false;
+  /** Waits, then holds for as long as the demo is paused or off screen. */
+  const step = async (ms: number) => {
+    await wait(ms);
+    while (!visible || paused) await wait(100);
+  };
+  const savedMark = (t: Tab) => rowEls.get(t.id)!.querySelector<HTMLElement>("[data-saved]")!;
   const groupOf = (id: string) => groups.find((g) => g.id === id)!;
 
   /** Shows which bar action is running, like a pressed button. */
@@ -39,16 +47,10 @@ export function initBrowserDemo() {
   };
 
   const setCounts = () => {
-    const open = tabs.filter((t) => !tabEls.get(t.id)!.hidden);
-    q("[data-tab-count]").textContent = String(open.length);
-    const grouped = stage === "grouped" || stage === "closed";
-    q("[data-ungrouped-count]").textContent = String(grouped ? 0 : open.length);
+    q("[data-ungrouped-count]").textContent = String(grouped ? 0 : tabs.length);
     for (const g of groups) {
-      q(`[data-group-count="${g.id}"]`).textContent = String(
-        grouped ? open.filter((t) => t.group === g.id).length : 0,
-      );
+      q(`[data-group-count="${g.id}"]`).textContent = String(grouped ? tabs.filter((t) => t.group === g.id).length : 0);
     }
-    selected.textContent = `${open.length} selected`;
   };
 
   const destChip = (t: Tab) => {
@@ -62,23 +64,22 @@ export function initBrowserDemo() {
   };
 
   const suggest = async () => {
-    status.textContent = "Autogroup picks one of your groups for each tab.";
+    status.textContent = "Autogroup suggests one of your groups, or none if nothing fits.";
     for (const t of tabs) {
       const cell = rowEls.get(t.id)!.querySelector<HTMLElement>("[data-dest]")!;
       const sk = document.createElement("span");
       sk.className = "skeleton h-5 w-20 rounded-md";
       cell.replaceChildren(sk);
     }
-    await wait(reducedMotion() ? 0 : 500);
+    if (!reducedMotion()) await step(500);
     for (const t of tabs) {
       const cell = rowEls.get(t.id)!.querySelector<HTMLElement>("[data-dest]")!;
       const chip = destChip(t);
       if (!reducedMotion()) chip.classList.add("is-new");
       cell.replaceChildren(chip);
       requestAnimationFrame(() => requestAnimationFrame(() => chip.classList.remove("is-new")));
-      if (!reducedMotion()) await wait(110);
+      if (!reducedMotion()) await step(110);
     }
-    stage = "suggested";
     status.textContent = "You check the suggestions, then apply.";
   };
 
@@ -101,28 +102,20 @@ export function initBrowserDemo() {
       }
       for (const { t } of order()) list.append(rowEls.get(t.id)!);
     }, 700);
-    stage = "grouped";
+    grouped = true;
+    frame.classList.remove("is-picked");
     setCounts();
-    await wait(reducedMotion() ? 0 : 700);
+    if (!reducedMotion()) await step(700);
     status.textContent = "Four tab groups, built from your descriptions.";
   };
 
-  const close = async () => {
-    const saved = tabs.filter((t) => t.saved);
-    for (const t of saved) {
-      tabEls.get(t.id)!.classList.add("is-closing");
-      rowEls.get(t.id)!.classList.add("is-closing");
+  const save = async () => {
+    const fresh = tabs.filter((t) => !t.saved);
+    for (const t of fresh) {
+      savedMark(t).hidden = false;
+      await step(90);
     }
-    await wait(reducedMotion() ? 0 : 320);
-    flip([...tabEls.values(), ...rowEls.values(), ...labels.values()], () => {
-      for (const t of saved) {
-        tabEls.get(t.id)!.hidden = true;
-        rowEls.get(t.id)!.hidden = true;
-      }
-    });
-    stage = "closed";
-    setCounts();
-    status.textContent = `Closed ${saved.length} saved tabs. They stay in your library.`;
+    status.textContent = `${fresh.length} new links in your library. The other ${tabs.length - fresh.length} were already there.`;
   };
 
   const reset = () => {
@@ -130,12 +123,10 @@ export function initBrowserDemo() {
     flip(movers, () => {
       for (const t of tabs) {
         const tabEl = tabEls.get(t.id)!;
-        tabEl.hidden = false;
-        tabEl.classList.remove("is-grouped", "is-closing");
+        tabEl.classList.remove("is-grouped");
         strip.insertBefore(tabEl, activeTab);
         const row = rowEls.get(t.id)!;
-        row.hidden = false;
-        row.classList.remove("is-closing");
+        savedMark(t).hidden = !t.saved;
         row.querySelector("[data-dest]")!.replaceChildren();
         list.append(row);
       }
@@ -144,9 +135,10 @@ export function initBrowserDemo() {
         l.classList.remove("pop-in");
       }
     });
-    stage = "start";
+    grouped = false;
+    frame.classList.add("is-picked");
     setCounts();
-    status.textContent = "Twelve tabs, no groups.";
+    status.textContent = "Eight tabs, no groups.";
   };
 
   setCounts();
@@ -157,16 +149,21 @@ export function initBrowserDemo() {
       await suggest();
       await apply();
     })();
-    status.textContent = "Twelve tabs in four groups.";
     return;
   }
 
-  let visible = false;
   let started = false;
-  const step = async (ms: number) => {
-    await wait(ms);
-    while (!visible) await wait(250);
-  };
+  const pause = q<HTMLButtonElement>("[data-pause]");
+  pause.hidden = false;
+  pause.addEventListener("click", () => {
+    paused = !paused;
+    for (const a of frame.getAnimations({ subtree: true })) {
+      if (paused) a.pause();
+      else if (a.playState === "paused") a.play();
+    }
+    pause.setAttribute("aria-label", paused ? "Play animation" : "Pause animation");
+    for (const icon of qa("[data-pause-icon]")) icon.hidden = (icon.dataset.pauseIcon === "play") !== paused;
+  });
   const run = async (key: keyof typeof buttons, fn: () => Promise<void>) => {
     press(key);
     await fn();
@@ -180,11 +177,11 @@ export function initBrowserDemo() {
     (async () => {
       for (;;) {
         await step(1000);
+        await run("save", save);
+        await step(1800);
         await run("suggest", suggest);
         await step(1400);
         await run("apply", apply);
-        await step(1800);
-        await run("close", close);
         await step(3200);
         reset();
       }

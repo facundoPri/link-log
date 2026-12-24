@@ -3,19 +3,6 @@ export const reducedMotion = () =>
 
 export const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-/** Calls `onEnter` once, the first time `el` is at least `threshold` visible. */
-export function onceInView(el: Element, onEnter: () => void, threshold = 0.35) {
-  const io = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting && e.intersectionRatio >= threshold)) {
-        io.disconnect();
-        onEnter();
-      }
-    },
-    { threshold },
-  );
-  io.observe(el);
-}
 
 /** Reports visibility changes, so looping demos can pause off screen. */
 export function watchVisibility(el: Element, onChange: (visible: boolean) => void) {

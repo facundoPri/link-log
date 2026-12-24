@@ -1,0 +1,45 @@
+---
+import TagChip from "./TagChip.astro";
+import { RULES } from "../data/demo";
+---
+
+<section class="px-4 py-20 md:py-28">
+  <div class="mx-auto max-w-6xl">
+    <h2 class="heading-4 md:heading-2 text-ink">Describe it once.<br /> Linklog keeps it in order.</h2>
+    <div class="mt-8 grid gap-8 lg:mt-12 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
+      <table class="rules w-full text-left">
+        <caption class="sr-only">Sample tags with the rule written for each one</caption>
+        <thead class="caption-4 text-muted">
+          <tr><th scope="col">Tag</th><th scope="col">What you write</th><th scope="col" class="text-right">Applies from</th></tr>
+        </thead>
+        <tbody>
+          {RULES.map((r) => (
+            <tr>
+              <th scope="row"><TagChip name={r.name} /></th>
+              <td class="body-3 text-ink-2">{r.rule}</td>
+              <td class="title-4 tabular text-right text-ink"><span class="font-normal text-muted sm:hidden">from </span>{r.threshold}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div class="body-3 flex max-w-[440px] flex-col gap-4 text-muted">
+        <p><strong class="font-medium text-ink">A tag is a sentence.</strong> Auto-tag scores the links you pick against all of them in one pass, and only the confident matches stick.</p>
+        <p><strong class="font-medium text-ink">You set the bar.</strong> Tags start at 80%. Raise it for the ones that must be right, lower it for the ones you like to browse.</p>
+        <p><strong class="font-medium text-ink">You can see why.</strong> Open any link to read its score for every tag, including the ones that fell short.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .rules th, .rules td { padding: 14px 16px 14px 0; font-weight: inherit; vertical-align: middle; }
+  .rules thead th { padding-top: 0; }
+  .rules tr > :last-child { padding-right: 0; white-space: nowrap; }
+  .rules tbody tr { box-shadow: inset 0 1px 0 var(--color-line); }
+  @media (max-width: 639px) {
+    .rules thead { display: none; }
+    .rules tbody tr { display: grid; grid-template-columns: 1fr auto; padding: 14px 0; row-gap: 6px; }
+    .rules tbody th, .rules tbody td { padding: 0; }
+    .rules tbody td:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+  }
+</style>

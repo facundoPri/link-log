@@ -17,6 +17,7 @@
     "landing:dev": "bun run --cwd apps/landing dev",
     "landing:build": "bun run --cwd apps/landing build",
     "landing:preview": "bun run --cwd apps/landing preview",
+    "landing:check": "bun run --cwd apps/landing check",
     "typecheck": "tsc --noEmit && tsc --noEmit -p packages/browser-protocol && tsc --noEmit -p apps/extension",
     "test": "bun test",
     "test:browser": "bun scripts/slots.ts exec --kind test-browser -- bun tests/browser/run.ts",

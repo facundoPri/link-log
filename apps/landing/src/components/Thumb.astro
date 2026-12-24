@@ -1,0 +1,50 @@
+---
+// Small drawn previews for the sample links, in the palette of the page.
+import type { Sample } from "../data/demo";
+interface Props { art: Sample["art"] }
+const { art } = Astro.props;
+---
+
+<svg class="thumb" viewBox="0 0 72 48" aria-hidden="true" focusable="false">
+  {art === "essay" && (
+    <>
+      <rect width="72" height="48" fill="var(--tag-5-bg)" />
+      <g fill="none" stroke="var(--tag-5-dot)" stroke-width="2">
+        <circle cx="27" cy="24" r="11" /><circle cx="45" cy="24" r="11" />
+      </g>
+      <circle cx="27" cy="24" r="3" fill="var(--tag-5-fg)" /><circle cx="45" cy="24" r="3" fill="var(--tag-5-fg)" />
+    </>
+  )}
+  {art === "dish" && (
+    <>
+      <rect width="72" height="48" fill="var(--tag-1-bg)" />
+      <circle cx="36" cy="25" r="17" fill="#fff" stroke="var(--tag-1-dot)" stroke-width="2" />
+      <circle cx="36" cy="25" r="11" fill="var(--tag-2-dot)" />
+      <path d="M30 22c4-3 6 1 9-1M31 29c3-2 7 1 10-1" stroke="#fff" stroke-width="2" stroke-linecap="round" fill="none" />
+      <path d="M34 25c1-3 5-3 6 0-1 3-5 3-6 0Z" fill="var(--tag-3-dot)" />
+    </>
+  )}
+  {art === "video" && (
+    <>
+      <rect width="72" height="48" fill="var(--color-ink)" />
+      {Array.from({ length: 40 }, (_, i) => (
+        <rect x={6 + (i % 10) * 6} y={9 + Math.floor(i / 10) * 8} width="4" height="5" fill="var(--tag-0-dot)" opacity={((i * 37) % 10) / 14 + 0.15} />
+      ))}
+      <path d="m31 16 14 8-14 8Z" fill="#fff" />
+    </>
+  )}
+  {art === "docs" && (
+    <>
+      <rect width="72" height="48" fill="var(--color-subtle)" />
+      <rect x="8" y="9" width="18" height="6" rx="3" fill="var(--tag-4-dot)" /><rect x="29" y="9" width="24" height="6" rx="3" fill="var(--tag-3-dot)" />
+      <g fill="var(--color-line-strong)"><rect x="8" y="21" width="56" height="4" rx="2" /><rect x="8" y="29" width="44" height="4" rx="2" /><rect x="8" y="37" width="50" height="4" rx="2" /></g>
+    </>
+  )}
+  {art === "photo" && (
+    <>
+      <rect width="72" height="48" fill="var(--tag-6-bg)" />
+      <rect x="21" y="6" width="30" height="38" fill="#fff" transform="rotate(-5 36 25)" />
+      <g stroke="var(--tag-6-fg)" stroke-width="2" stroke-linecap="round" transform="rotate(-5 36 25)"><path d="M26 15h16M26 22h20M26 29h13M26 36h18" /></g>
+    </>
+  )}
+</svg>
