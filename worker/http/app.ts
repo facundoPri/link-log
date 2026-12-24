@@ -6,6 +6,7 @@ import { json } from "../store";
 import { activityRoutes } from "../routes/activity";
 import { adminRoutes } from "../routes/admin";
 import { browserRoutes } from "../routes/browser";
+import { feedbackRoutes } from "../routes/feedback";
 import { linkRoutes } from "../routes/links";
 import { publicApiRoutes } from "../routes/public-api";
 import { slackConnectRoutes, slackEventRoutes } from "../routes/slack";
@@ -73,6 +74,7 @@ export function createApp() {
   privateApi.route("/", browserRoutes);
   privateApi.route("/", usageSummaryRoutes);
   privateApi.route("/", settingsRoutes);
+  privateApi.route("/", feedbackRoutes);
   privateApi.route("/", slackConnectRoutes);
   privateApi.notFound(() => json({ error: "Not found." }, 404));
   app.route("/api", privateApi);

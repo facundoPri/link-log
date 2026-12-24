@@ -3,7 +3,7 @@
 export type Limit = { window: number; max: number };
 
 /** Which quota ran out; clients back off per quota. */
-export type QuotaCode = "links" | "writes" | "transcripts" | "lookups";
+export type QuotaCode = "links" | "writes" | "transcripts" | "lookups" | "feedback";
 
 /** Seconds until the fixed window containing `now` resets (at least 1, for a Retry-After header). */
 const retryAfter = (limit: Limit, now = Date.now()) =>
@@ -22,6 +22,8 @@ export const LIMITS = {
   youtubeTranscriptsPerUser: { window: 3600, max: 60 },
   /** Times a user may start adding Linklog to Slack per hour. */
   slackInstallsPerUser: { window: 3600, max: 20 },
+  /** Feedback reports a user may send per hour. */
+  feedbackPerUser: { window: 3600, max: 5 },
 } satisfies Record<string, Limit>;
 
 export async function consume(db: D1Database, key: string, limit: Limit, cost = 1, now = Date.now()) {
