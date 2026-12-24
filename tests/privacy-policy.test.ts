@@ -23,3 +23,11 @@ test("a tab you evaluated is kept for 7 days, then Activity shows 'Deleted tab' 
   expect(row?.[1]).toBe("7 days. After that, Activity shows \"Deleted tab\", and our usage records keep the provider, model and token counts.");
   expect(html).not.toContain("Until your account is deleted</td></tr>\n<tr><td>Sessions");
 });
+
+test("it says what feedback keeps, who reads it and what can become public (FAC-639)", () => {
+  const paragraph = [...html.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m) => text(m[1]!)).find((p) => p.startsWith("Feedback."))!;
+  for (const claim of ["only if you say they can email you", "after you review the exact text", "never published", "sensitive"]) expect(paragraph).toContain(claim);
+  const rows = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => text(m[1]!));
+  expect(rows.some((r) => r.startsWith("GitHub"))).toBe(true);
+  expect(rows.some((r) => r.startsWith("Feedback you send"))).toBe(true);
+});

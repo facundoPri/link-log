@@ -13,7 +13,7 @@ const settings = (admin: boolean) => {
   client.setQueryData(settingsKey, { admin });
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <SettingsPage account={{ email: "ana@example.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} />
+      <SettingsPage account={{ email: "ana@example.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} onFeedback={() => {}} />
     </QueryClientProvider>,
   );
 };

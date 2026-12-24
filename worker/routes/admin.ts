@@ -3,6 +3,7 @@ import { adminUsage } from "../admin-usage";
 import { json } from "../store";
 import { alertRoutes } from "./alerts";
 import { badRequest, type AppEnv } from "../http/context";
+import { adminFeedbackRoutes } from "./feedback";
 
 const MAX_DAYS = 92;
 const DAY_MS = 86_400_000;
@@ -23,3 +24,4 @@ export const adminRoutes = new Hono<AppEnv>().route("/alerts", alertRoutes).get(
     throw badRequest(`Send \`from\` and \`to\` as days (2026-12-01), at most ${MAX_DAYS} days in all.`);
   return json(await adminUsage(c.env.DB, from!, to!));
 });
+adminRoutes.route("/", adminFeedbackRoutes);

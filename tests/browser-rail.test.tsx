@@ -96,7 +96,7 @@ describe("SidebarRail in Browser mode", () => {
           onOpenLens={noop}
           onActivity={noop}
           onSignOut={noop}
-          onSettings={noop}
+          onSettings={noop} onFeedback={noop}
           browserPanel={<BrowserRail ws={ws()} onEditDestination={noop} />}
         />
       </TooltipProvider></QueryClientProvider>,

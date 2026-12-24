@@ -33,6 +33,8 @@ Only Jev kinds log them (`autotag`, `lens`, `query`, `browser-lens`, `browser-au
 
 Jev queue failures log `job_id` and `detail`: `jev_settle_failed` means the job's settlement did not commit (it stays running until a later delivery settles it); `jev_start_next_failed` means it settled but the link's next queued job was not sent (the cron's `recover()` resends it). `recover_unknown_kind` (`job_id`, `kind`) is a queued or running job that recovery skipped because this deploy does not know its batch kind.
 
+`feedback_issue_not_published` (`state`, `reason`) is a feedback report whose GitHub issue was not made, or not confirmed. The report is in `/admin/feedback` with the same reason; the line never carries its text.
+
 `invocation_logs` stay off on purpose: auth links carry tokens in the URL. Traces still record each request's `url.full` and `url.path`, and Cloudflare's docs don't say whether `redact_query_string` applies to them, so verify, magic-link and reset tokens may appear in traces of `/api/auth/*` requests for up to 7 days. Only account members can read them; lower `head_sampling_rate` or turn traces off if that is not acceptable.
 
 Issues, traces and source maps are set in `wrangler.jsonc` (top level and `env.production`) and in `scripts/preview/model.ts` for PR previews. Keep `observability.issues.enabled` there: a Wrangler deploy without it turns Issues off. From 2026-12-01 traces count toward Workers Observability ingestion.

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { useSettings } from "../../entities";
 import { cn } from "../../lib/utils";
+import { AdminFeedbackSection } from "./AdminFeedback";
 import { AdminUsageSection } from "./AdminUsage";
 import { AlertsSection, AlertWatch, OpenAlerts } from "./Alerts";
 
@@ -13,6 +14,7 @@ import { AlertsSection, AlertWatch, OpenAlerts } from "./Alerts";
  */
 export const ADMIN_SECTIONS: { path: string; label: string; Section: ComponentType; Count?: ComponentType }[] = [
   { path: "/admin", label: "Usage and costs", Section: AdminUsageSection },
+  { path: "/admin/feedback", label: "Feedback", Section: AdminFeedbackSection },
   { path: "/admin/alerts", label: "Alerts", Section: AlertsSection, Count: OpenAlerts },
 ];
 

@@ -7,6 +7,9 @@
 //   bun scripts/perf/baseline.ts --profile mobile --runs 3
 //   bun scripts/perf/baseline.ts --profile mobile --traces           # also one traced run per flow
 //   --flows load,scroll,search,filters,sidebar,inspector,refetch,mutation   (default: all)
+//   --wait-idle <pct>  before each flow, wait (up to 10 s) until the machine's CPU has been at least this idle for 2 s, for a
+//                      shared machine. `host` in the result records, for each measured flow, whether it finished, the CPU idle %
+//                      and the wait. Traced runs do neither.
 //   --returning-user   the browser has the signed-in hint a returning user's has (`linklog.signed-in` in localStorage),
 //                      so the page reads its first page and library alongside the session check (FAC-599). Without it,
 //                      each context carries only the session cookie, as a browser that never showed the library.
@@ -17,6 +20,7 @@
 // Images are answered by the harness (the seed's `img.perf.example` is never resolved), so they cost CPU and decode
 // but not network. All metrics come from the page itself (Event Timing, Long Tasks, rAF, CDP Network), never from video.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpus, loadavg } from "node:os";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from "playwright-core";
@@ -33,6 +37,7 @@ const RUNS = Number(arg("--runs", "3"));
 const FLOWS = (arg("--flows") ?? "load,scroll,search,filters,sidebar,inspector,refetch,mutation").split(",");
 const TRACES = flag("--traces");
 const RETURNING_USER = flag("--returning-user");
+const WAIT_IDLE = Number(arg("--wait-idle", "0"));
 const runDir = resolve(ROOT, arg("--run") ?? readFileSync(join(ROOT, ".cache/verify-linklog/current"), "utf8").trim());
 const session = JSON.parse(readFileSync(join(runDir, "session.json"), "utf8")) as { ui: string; accounts: { email: string; cookie: string }[] };
 const manifest = JSON.parse(readFileSync(join(runDir, "seed-manifest.json"), "utf8")) as { contentLinkIds: string[]; links: number; topTag: string };
@@ -111,6 +116,18 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 const consoleLog = new Map<string, { type: string; text: string; location: string; flow: string; count: number }>();
 const failedRequests = new Map<string, number>();
 
+const cpuTimes = () => cpus().reduce((a, { times: t }) => ({ idle: a.idle + t.idle, all: a.all + t.user + t.nice + t.sys + t.idle + t.irq }), { idle: 0, all: 0 });
+const idleSince = (from: ReturnType<typeof cpuTimes>) => { const to = cpuTimes(); return (100 * (to.idle - from.idle)) / Math.max(1, to.all - from.all); };
+async function waitIdle() {
+  const start = Date.now();
+  for (let calm = 0; WAIT_IDLE && calm < 4 && Date.now() - start < 10_000; ) {
+    const from = cpuTimes();
+    await Bun.sleep(500);
+    calm = idleSince(from) >= WAIT_IDLE ? calm + 1 : 0;
+  }
+  return Date.now() - start;
+}
+
 type Env = { browser: Browser; origin: string; counts: Awaited<ReturnType<typeof expectedCounts>> };
 class Run {
   context!: BrowserContext;
@@ -120,6 +137,7 @@ class Run {
   net = { requests: 0, encoded: 0, decoded: 0, libraryEncoded: 0, libraryDecoded: 0, libraryMs: 0, libraryRequests: 0, byType: {} as Record<string, number> };
   private libStart = new Map<string, number>();
   private libIds = new Set<string>();
+  private libOpen = new Set<string>();
   constructor(private env: Env) {}
 
   async open() {
@@ -152,14 +170,16 @@ class Run {
     this.cdp.on("Network.requestWillBeSent", (e) => {
       if (e.request.url.includes("img.perf.example")) return;
       this.net.requests++;
-      if (LIBRARY_PART.test(e.request.url)) { this.libIds.add(e.requestId); this.libStart.set(e.requestId, e.timestamp); }
+      if (LIBRARY_PART.test(e.request.url)) { this.libIds.add(e.requestId); this.libOpen.add(e.requestId); this.libStart.set(e.requestId, e.timestamp); }
     });
     if (flag("--debug-net")) this.cdp.on("Network.responseReceived", (e) => { if (!e.response.url.includes("img.perf")) console.log(`  [net ${this.flow}] ${e.response.status} cache=${e.response.fromDiskCache || false} ${e.response.url.replace(this.env.origin, "")}`); });
     this.cdp.on("Network.dataReceived", (e) => {
       this.net.decoded += e.dataLength;
       if (this.libIds.has(e.requestId)) this.net.libraryDecoded += e.dataLength;
     });
+    this.cdp.on("Network.loadingFailed", (e) => void this.libOpen.delete(e.requestId));
     this.cdp.on("Network.loadingFinished", (e) => {
+      this.libOpen.delete(e.requestId);
       this.net.encoded += e.encodedDataLength;
       if (this.libIds.has(e.requestId)) {
         this.net.libraryEncoded += e.encodedDataLength;
@@ -232,7 +252,7 @@ class Run {
     this.resetNet();
     const wantCounts = this.env.counts;
     const ready = `document.querySelector('[data-pick-id]')`;
-    const countsOk = `(() => { const n = document.querySelector('nav[aria-label=Library]')?.textContent ?? ''; return n.includes('All links${wantCounts.all}Untagged${wantCounts.untagged}Needs attention${wantCounts.attention}'); })()`;
+    const countsOk = `(() => { const n = document.querySelector('nav[aria-label=Library]')?.textContent ?? ''; return n.includes('All links${wantCounts.all}Untagged${wantCounts.untagged}${wantCounts.attention ? `Needs attention${wantCounts.attention}` : ""}'); })()`;
     if (kind === "cold") {
       // Install the observers before the first paint, and read the app-level marks when they fire.
       await this.page.addInitScript(`(() => { const mark = (name, pred) => { const check = () => { try { if (!pred()) return false; } catch { return false; } requestAnimationFrame(() => requestAnimationFrame(() => { window.__p[name] = performance.now(); })); return true; }; const start = () => { if (check()) return; const mo = new MutationObserver(() => { if (check()) mo.disconnect(); }); mo.observe(document, { subtree: true, childList: true }); }; if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start(); }; mark('firstRow', () => ${ready}); mark('allRows', () => window.__p.rows() >= ${manifest.links}); ${PROFILES.mobile ? '' : `mark('counts', () => ${countsOk});`} })()`);
@@ -240,9 +260,11 @@ class Run {
     } else await this.page.reload({ waitUntil: "commit" });
     // On a phone the sidebar (and its counts) lives in a closed sheet: its numbers are measured by the sidebar flow.
     await this.page.waitForFunction(() => (window as any).__p?.allRows !== null, undefined, { timeout: 60_000, polling: 100 });
-    // The page "responds": click the search box as soon as rows are visible, and read the delay of that input.
-    const marks = await this.page.evaluate(() => ({ ...(window as any).__p }) as { firstRow: number; allRows: number; counts: number });
+    // The counts come from their own request, which can land after the rows. A mark that never came stays null in `runsData`.
+    if (!PROFILES.mobile) await this.page.waitForFunction(() => (window as any).__p.counts !== null, undefined, { timeout: 30_000, polling: 100 }).catch(() => {});
     const quietTasks = await this.quiet(0, 2000);
+    // The page "responds": click the search box once the load settles, and read the delay of that input.
+    const marks = await this.page.evaluate(() => ({ ...(window as any).__p }) as { firstRow: number; allRows: number; counts: number });
     const fcp = await this.page.evaluate(() => performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0);
     const nav = await this.page.evaluate(() => { const n = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming; return { ttfb: n.responseStart, dcl: n.domContentLoadedEventEnd, load: n.loadEventEnd }; });
     const heap = await this.cdp.send("Runtime.getHeapUsage");
@@ -323,6 +345,8 @@ class Run {
     const word = "async cache";
     // A search that narrows the list as the user types; the last rows count is what the text should match.
     await this.page.keyboard.type(word, { delay: 120 });
+    // The search waits for a pause in typing and then for the server: measure until its result is on screen, and clear only then.
+    await this.page.waitForFunction((n) => (window as any).__p.rows() < n, manifest.links, { timeout: 10_000, polling: 50 });
     await this.quiet(from, 600);
     const typed = await this.interactions(from);
     const bt = await this.blocking(from);
@@ -489,6 +513,13 @@ class Run {
     await this.page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); });
     await this.page.waitForFunction(() => true);
     for (let i = 0; i < 100 && this.net.libraryRequests === 0; i++) await Bun.sleep(100);
+    if (!this.net.libraryRequests) throw new Error("no refetch finished in 10 s");
+    // A scrolled list refetches its pages one after another: wait until none has been open for half a second.
+    for (let i = 0, calm = 0; calm < 5; i++) {
+      if (i > 300) throw new Error("the refetch did not end in 30 s");
+      await Bun.sleep(100);
+      calm = this.libOpen.size ? 0 : calm + 1;
+    }
     const tasks = await this.quiet(from, 1000);
     const bt = await this.blocking(from);
     return { library_requests: this.net.libraryRequests, library_transfer_kb: this.net.libraryEncoded / 1024, library_decoded_kb: this.net.libraryDecoded / 1024, library_ms: this.net.libraryMs, long_tasks: tasks.length, tbt_ms: bt.tbt, busy_ms: bt.busy, longest_task_ms: bt.longest } as Metrics;
@@ -558,22 +589,35 @@ async function main() {
   const chunk = (await (await fetch(session.ui)).text()).match(/src="[./]*(\/?chunk-[^"]+\.js)"/)?.[1];
   if (chunk) writeFileSync(join(outDir, "app.js.map"), await (await fetch(`${session.ui}/${chunk.replace(/^\//, "")}.map`)).text());
   const browser = await chromium.launch({ args: ["--disable-features=Translate", "--enable-precise-memory-info"] });
+  const browserVersion = browser.version();
   const env: Env = { browser, origin: proxy.origin, counts };
   const results: Record<string, Metrics[]> = {};
-  const record = (flow: string, m: Metrics) => (results[flow] ??= []).push(m);
+  const host: { run: number; flow: string; ok: boolean; at: string; idle_pct: number; waited_ms: number; load1: number }[] = [];
+  let run = 1;
+  /** Runs one flow on a calm machine and records its metrics with how idle the CPU was meanwhile. */
+  const record = async (flow: string, measure: () => Promise<Metrics>) => {
+    const waited_ms = await waitIdle();
+    const from = cpuTimes(), at = new Date().toISOString();
+    let ok = false;
+    try {
+      const m = await measure();
+      (results[flow] ??= []).push(m);
+      ok = true;
+    } finally { host.push({ run, flow, ok, at, idle_pct: r1(idleSince(from)), waited_ms, load1: r1(loadavg()[0]!) }); }
+  };
   console.log(`profile=${PROFILE} runs=${RUNS} flows=${FLOWS.join(",")} out=${outDir}`);
   try {
-    for (let run = 1; run <= RUNS; run++) {
+    for (; run <= RUNS; run++) {
       const r = new Run({ ...env, counts: await expectedCounts() });
       await r.open();
-      if (FLOWS.includes("load")) record("load-cold", await r.load("cold"));
+      if (FLOWS.includes("load")) await record("load-cold", () => r.load("cold"));
       else { await r.page.goto(proxy.origin); await r.page.waitForSelector("[data-pick-id]"); await Bun.sleep(3000); }
-      if (FLOWS.includes("load")) record("load-warm", await r.load("warm"));
+      if (FLOWS.includes("load")) await record("load-warm", () => r.load("warm"));
       for (const flow of ["scroll", "search", "filters", "sidebar", "inspector", "refetch", "mutation"] as const) {
         if (!FLOWS.includes(flow)) continue;
         await r.page.keyboard.press("Escape");
         await r.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-        try { record(flow, await r[flow]()); } catch (e) { console.error(`run ${run} ${flow} failed: ${(e as Error).message.split("\n")[0]}`); await r.page.screenshot({ path: join(outDir, `failed-${PROFILE}-${flow}-${run}.png`) }).catch(() => {}); }
+        try { await record(flow, () => r[flow]()); } catch (e) { console.error(`run ${run} ${flow} failed: ${(e as Error).message.split("\n")[0]}`); await r.page.screenshot({ path: join(outDir, `failed-${PROFILE}-${flow}-${run}.png`) }).catch(() => {}); }
         await Bun.sleep(500);
       }
       if (run === 1) await r.other().catch((e) => console.error("other screens:", e.message));
@@ -601,8 +645,8 @@ async function main() {
     await browser.close();
     proxy.stop();
   }
-  const summary = Object.fromEntries(Object.entries(results).map(([flow, runs]) => [flow, Object.fromEntries(Object.keys(runs[0]!).map((k) => [k, r1(median(runs.map((m) => m[k] ?? 0)))]))]));
-  writeFileSync(join(outDir, `${PROFILE}.json`), JSON.stringify({ profile: PROFILE, settings: PROFILES, returningUser: RETURNING_USER, runs: RUNS, expected: counts, runsData: results, median: summary, console: [...consoleLog.values()], failedRequests: [...failedRequests.keys()] }, null, 2));
+  const summary = Object.fromEntries(Object.entries(results).map(([flow, runs]) => [flow, Object.fromEntries(Object.keys(runs[0]!).map((k) => [k, r1(median(runs.flatMap((m) => m[k] ?? [])))]))]));
+  writeFileSync(join(outDir, `${PROFILE}.json`), JSON.stringify({ profile: PROFILE, settings: PROFILES, returningUser: RETURNING_USER, runs: RUNS, waitIdle: WAIT_IDLE, browser: `Chromium ${browserVersion}, headless`, host, expected: counts, runsData: results, median: summary, console: [...consoleLog.values()], failedRequests: [...failedRequests.keys()] }, null, 2));
   console.log(JSON.stringify(summary, null, 1));
   console.log(`console entries: ${consoleLog.size}; failed requests: ${failedRequests.size}\nwrote ${join(outDir, `${PROFILE}.json`)}`);
 }

@@ -4,6 +4,7 @@
 //    the fake TypeSafe Jev endpoint is answered locally, and every other outbound fetch is refused
 //    (QA_ALLOW_NET=1 lifts that), so a run can never reach a real site or a paid API by accident; slack.com is
 //    answered by the fake in fake-slack.ts while SLACK_CLIENT_ID is a qa-fake one;
+//    api.github.com is answered by the one in fake-github.ts while FEEDBACK_GITHUB_TOKEN is a qa-fake one;
 //  - env.BROWSER: a fake Browser Rendering binding whose quickAction answers from the same catalog;
 //  - the YouTube transcript source: two fixture videos (qa/video/youtube.ts) have a transcript and none; other ids fail like an unreachable YouTube;
 //  - the Workflow step: with QA_FAST_RETRIES=1 every retry backoff is 1 s (product timing otherwise). The Slack
@@ -15,6 +16,7 @@ import { shellMarkdown, tiktokFixture } from "./tiktok";
 import { installQaYoutube } from "./youtube";
 import { shortResponse } from "./youtube-shorts";
 import { xFixture } from "./x-post";
+import { createFakeGithub } from "./fake-github";
 import { fakeSlack } from "./fake-slack";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
@@ -24,6 +26,7 @@ installQaYoutube();
 const realFetch = globalThis.fetch.bind(globalThis);
 /** The latest env seen, for the retry counters (R2). Bindings are the same for every request. */
 let current: QaEnv | null = null;
+const github = createFakeGithub();
 const memoryCounters = new Map<string, number>();
 
 function sleep(ms: number, signal?: AbortSignal | null) {
@@ -149,6 +152,7 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
     await hit("slack call incoming-webhook");
     return new Response("ok");
   }
+  if (url.hostname === "api.github.com" && current?.FEEDBACK_GITHUB_TOKEN?.startsWith("qa-fake")) return github.handle(request);
   if (current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
   console.log(JSON.stringify({ event: "qa_blocked_fetch", host: url.hostname }));
   throw new TypeError(`QA harness blocked network access to ${url.hostname}`);
@@ -215,6 +219,8 @@ export default {
     // Every metered provider call. The product answers with calls only to an admin, added up (ADR 0006).
     if (url.pathname === "/api/__qa/calls")
       return env.DB.prepare("SELECT batch_id,job_id,link_id,provider,service,operation,status FROM usage_events ORDER BY created_at DESC").all().then(({ results }) => Response.json({ events: results }));
+    // The issues feedback made on the fake GitHub, as anyone on the internet would read them.
+    if (url.pathname === "/api/__qa/github-issues") return Response.json({ issues: github.issues });
     return worker.fetch!(request, qaEnv(env), ctx);
   },
 } satisfies ExportedHandler<QaEnv, { id: string }>;

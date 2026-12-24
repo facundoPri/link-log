@@ -122,6 +122,15 @@ A queue must exist before the first deploy that consumes it: `bunx wrangler queu
 
 Secrets (`bunx wrangler secret put <NAME> --env production`): `BETTER_AUTH_SECRET`, `TYPESAFE_API_KEY`, and optionally `ADMIN_EMAILS` (comma-separated: the accounts that may open `/admin`; without it nobody can). New error alerts show live in `/admin/alerts`; to also send them out, set `ALERT_EMAIL=1` (emails the verified admins) or the secret `ALERT_SLACK_WEBHOOK_URL` (a Slack incoming webhook). Both are off by default. Configuration fails closed: the API answers 503 if any of `BETTER_AUTH_URL`, the secret, `EMAIL_FROM` or the `EMAIL` binding is invalid, and requests for any other host get 403. Remote exposure still calls for hardening egress/DNS against rebinding and paginating the library.
 
+### Feedback (optional)
+
+With an admin in `ADMIN_EMAILS`, **Send feedback** (account menu and Settings) takes bugs and ideas into a private inbox at `/admin/feedback`. Without one, the page and its routes don't exist. To also allow public GitHub issues ([ADR 0007](docs/adr/0007-feedback-is-private-first.md)), set both:
+
+- `FEEDBACK_GITHUB_REPO`: the repository, as `owner/name` (a variable in `wrangler.jsonc`, or a secret).
+- `FEEDBACK_GITHUB_TOKEN` (secret): a fine-grained personal access token limited to that repository, with **Issues: read and write** and nothing else. Issues are opened as its owner.
+
+Whoever publishes, the author or an admin, reviews and agrees to the exact text first. Only that text, the kind of report and a random reference go to GitHub.
+
 Documentation consulted: [Bun React](https://bun.sh/guides/ecosystem/react), [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/), [D1 prepared statements](https://developers.cloudflare.com/d1/worker-api/prepared-statements/).
 
 ## Verify

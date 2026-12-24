@@ -24,6 +24,11 @@ interface Env {
   ALERT_EMAIL?: string;
   /** Secret: a Slack incoming webhook that gets new alerts. Unset: nothing goes to Slack. */
   ALERT_SLACK_WEBHOOK_URL?: string;
+  // Public issues from feedback (worker/github-issues.ts). Optional: without both, every report stays in the private inbox.
+  /** The repository they go to, as `owner/name`. */
+  FEEDBACK_GITHUB_REPO?: string;
+  /** Secret: a fine-grained token with only Issues: write on that repository. */
+  FEEDBACK_GITHUB_TOKEN?: string;
   // The Slack app (worker/slack.ts). Optional and outside readConfig: without all three the Slack routes answer 404.
   SLACK_CLIENT_ID?: string;
   SLACK_CLIENT_SECRET?: string;

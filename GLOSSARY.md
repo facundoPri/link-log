@@ -59,6 +59,23 @@ _Avoid_: Revoked key
 One Slack identity (a workspace and a Slack user in it) linked to one Linklog user by adding the Linklog Slack app, with the channels whose messages count. A message lands only in the library of its author's Slack connection.
 _Avoid_: Slack integration, Slack account, installation
 
+## Feedback
+
+**Report**:
+A bug, an idea or a comment a user sends to the server's admins. It is private, and stays private when a public issue is made about it.
+_Avoid_: Ticket, feedback item
+
+**Inbox**:
+Every report on the server, read and triaged only by admins.
+_Avoid_: Queue, backlog
+
+**Public issue**:
+The one GitHub issue a report can have, made only of text its author or an admin agreed to publish.
+_Avoid_: Ticket, public report
+
+**Sensitive report**:
+A report that can never have a public issue. Its author's mark is final; an admin can undo only their own.
+
 ## Browser
 
 **Sleeping tab**:

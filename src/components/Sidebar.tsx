@@ -10,11 +10,13 @@ import {
   Link2,
   ListChecks,
   LogOut,
+  MessageSquare,
   Plus,
   Settings,
   Tag,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useTakesFeedback } from "../feedbackData";
 import { useCounts } from "../library";
 import type { Counts, Lens, Library, Tag as TagType } from "../types";
 import { Button } from "@/components/ui/button";
@@ -67,13 +69,20 @@ export function shownCounts(counts: Counts | undefined) {
 }
 
 /** The account menu, opened from the sidebar's footer and from the rail's avatar. */
-export function AccountMenuContent({ onSettings, onSignOut }: { onSettings: () => void; onSignOut: () => void }) {
+export function AccountMenuContent({ onSettings, onFeedback, onSignOut }: { onSettings: () => void; onFeedback: () => void; onSignOut: () => void }) {
+  const takesFeedback = useTakesFeedback();
   return (
     <DropdownMenuContent side="top" align="start" className="w-56">
       <DropdownMenuItem onClick={onSettings}>
         <Settings className="size-4" />
         Settings
       </DropdownMenuItem>
+      {takesFeedback && (
+        <DropdownMenuItem onClick={onFeedback}>
+          <MessageSquare className="size-4" />
+          Send feedback
+        </DropdownMenuItem>
+      )}
       <DropdownMenuItem onClick={onSignOut}>
         <LogOut className="size-4" />
         Sign out
@@ -100,6 +109,7 @@ export function Sidebar({
   account,
   onSignOut,
   onSettings,
+  onFeedback,
   browserCount,
   browserPanel,
 }: {
@@ -124,6 +134,7 @@ export function Sidebar({
   account: { email: string };
   onSignOut: () => void;
   onSettings: () => void;
+  onFeedback: () => void;
 }) {
   const { all: allCount, untagged: untaggedCount, attention: attentionCount, tag: tagCount, lens: lensCount } = shownCounts(useCounts().data);
   const item =
@@ -355,7 +366,7 @@ export function Sidebar({
               </Button>
             </DropdownMenuTrigger>
           </LabelTip>
-          <AccountMenuContent onSettings={onSettings} onSignOut={onSignOut} />
+          <AccountMenuContent onSettings={onSettings} onFeedback={onFeedback} onSignOut={onSignOut} />
         </DropdownMenu>
       </div>
     </div>
