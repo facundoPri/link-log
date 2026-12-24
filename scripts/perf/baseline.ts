@@ -513,6 +513,7 @@ class Run {
     await this.page.evaluate(() => { Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true }); document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true }); document.dispatchEvent(new Event("visibilitychange", { bubbles: true })); });
     await this.page.waitForFunction(() => true);
     for (let i = 0; i < 100 && this.net.libraryRequests === 0; i++) await Bun.sleep(100);
+    if (!this.net.libraryRequests) throw new Error("no refetch finished in 10 s");
     // A scrolled list refetches its pages one after another: wait until none has been open for half a second.
     for (let i = 0, calm = 0; calm < 5; i++) {
       if (i > 300) throw new Error("the refetch did not end in 30 s");
