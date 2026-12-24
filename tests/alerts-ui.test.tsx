@@ -36,9 +36,11 @@ describe("one copy of each alert", () => {
 });
 
 describe("a user who may not read the alerts any more", () => {
-  const realFetch = globalThis.fetch;
-  afterEach(() => void (globalThis.fetch = realFetch));
-  test.each([401, 404])("a %s makes the page forget them, and a later failure does not bring them back", async (status) => {
+  const real = { fetch: globalThis.fetch, window: globalThis.window };
+  // A 401 also announces the end of the session on the window.
+  beforeEach(() => void Object.assign(globalThis, { window: new EventTarget() }));
+  afterEach(() => void Object.assign(globalThis, real));
+  test.each([[401], [404]])("a %d makes the page forget them, and a later failure does not bring them back", async (status) => {
     const client = new QueryClient();
     client.setQueryData(alertsKey, { alerts: [alert()], cursor: 1 });
     const answer = async (code: number, body: unknown = { error: "No" }) => {
