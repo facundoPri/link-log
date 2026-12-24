@@ -280,3 +280,31 @@ export type SlackChannel = { id: string; name: string; isPrivate: boolean };
  * says, for a failed one, why in words for the user; `linksFound` counts the Links it added.
  */
 export type SlackImport = { channelId: string; status: "running" | "cancelled" | "done" | "failed"; reason: string | null; messagesRead: number; linksFound: number };
+
+/**
+ * A group of the same fault, for admins (`/api/admin/alerts`). Every label comes from the code, never from a user's
+ * data. `episode` grows each time a resolved alert comes back, and `count` is the occurrences of the current one.
+ */
+export type Alert = {
+  id: string;
+  kind: "request" | "job" | "background" | "stalled";
+  /** What failed: a route (`GET /api/library`), a kind of job (`extract/youtube`) or a background task. */
+  subject: string;
+  /** Why: an error's type or a job's failure reason. */
+  cause: string;
+  status: "open" | "resolved";
+  /** Who closed it: an admin, or the service working again. */
+  resolution: "admin" | "recovered" | null;
+  episode: number;
+  count: number;
+  /** The last job that failed this way, to look it up. */
+  jobId: string | null;
+  firstSeenAt: string;
+  openedAt: string;
+  lastSeenAt: string;
+  resolvedAt: string | null;
+  /** Grows with every change to any alert: of two copies of one alert, the higher is the newer. */
+  seq: number;
+};
+/** The alerts as they are now, and the cursor to follow their changes from (`/api/admin/alerts/stream?after=`). */
+export type AlertFeed = { alerts: Alert[]; cursor: number };

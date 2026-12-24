@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { reportError } from "../alerts";
 import { AUTH_BASE_PATH } from "../auth";
 import { NothingToRun } from "../jobs";
 import { LimitError } from "../limits";
@@ -90,6 +91,7 @@ export function createApp() {
       if (error.retryAfter) res.headers.set("Retry-After", String(error.retryAfter));
       return res;
     }
+    c.executionCtx.waitUntil(reportError(c.env, { kind: "request", subject: `${c.req.method} ${c.req.routePath}`, error }));
     const message = error instanceof Error ? error.message : "";
     if (/D1_|SQLITE|constraint|owner|cross-owner/i.test(message)) {
       console.error("Database operation failed");

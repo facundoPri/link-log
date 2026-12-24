@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { adminUsage } from "../admin-usage";
 import { json } from "../store";
+import { alertRoutes } from "./alerts";
 import { badRequest, type AppEnv } from "../http/context";
 
 const MAX_DAYS = 92;
@@ -15,7 +16,7 @@ const dayStart = (day = "") => {
  * Everything under `/api/admin`, already behind `requireAdmin` (worker/http/app.ts). An answer never carries what is
  * in a user's library: titles, URLs, content, tags or lenses.
  */
-export const adminRoutes = new Hono<AppEnv>().get("/usage", async (c) => {
+export const adminRoutes = new Hono<AppEnv>().route("/alerts", alertRoutes).get("/usage", async (c) => {
   const { from, to } = c.req.query();
   const days = (dayStart(to) - dayStart(from)) / DAY_MS + 1;
   if (!(days >= 1 && days <= MAX_DAYS))
