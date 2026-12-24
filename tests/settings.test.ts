@@ -24,21 +24,21 @@ const write = (who: { cookie: string }, body: unknown) => call("/api/settings", 
 
 describe("Show costs", () => {
   test("is off for a new user", async () => {
-    expect(await read(A)).toEqual({ showCosts: false });
+    expect(await read(A)).toMatchObject({ showCosts: false });
   });
 
   test("is off for a user who only has a library_id row", async () => {
     db.sqlite.query("INSERT INTO user_settings(user_id,key,value,updated_at) VALUES(?,'library_id','lib-1','now')").run(A.userId);
-    expect(await read(A)).toEqual({ showCosts: false });
+    expect(await read(A)).toMatchObject({ showCosts: false });
   });
 
   test("a PUT is read back by a fresh GET, and turning it off again sticks", async () => {
     const on = await write(A, { showCosts: true });
     expect(on.status).toBe(200);
-    expect((await on.json()) as { showCosts: boolean }).toEqual({ showCosts: true });
-    expect(await read(A)).toEqual({ showCosts: true });
+    expect((await on.json()) as { showCosts: boolean }).toMatchObject({ showCosts: true });
+    expect(await read(A)).toMatchObject({ showCosts: true });
     expect((await write(A, { showCosts: false })).status).toBe(200);
-    expect(await read(A)).toEqual({ showCosts: false });
+    expect(await read(A)).toMatchObject({ showCosts: false });
   });
 
   test("a PUT leaves the user's other settings alone", async () => {
@@ -49,13 +49,13 @@ describe("Show costs", () => {
 
   test("users are isolated", async () => {
     await write(A, { showCosts: true });
-    expect(await read(B)).toEqual({ showCosts: false });
+    expect(await read(B)).toMatchObject({ showCosts: false });
   });
 
   test.each([[{}], [{ showCosts: "yes" }], [{ showCosts: 1 }], [{ showCosts: null }], [[]]])("rejects %j with a 400 and stores nothing", async (body) => {
     const res = await write(A, body);
     expect(res.status).toBe(400);
-    expect(await read(A)).toEqual({ showCosts: false });
+    expect(await read(A)).toMatchObject({ showCosts: false });
   });
 
   test("needs a signed-in user", async () => {

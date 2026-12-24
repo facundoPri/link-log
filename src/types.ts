@@ -260,6 +260,8 @@ export type UsageEvent = {
 export type Settings = {
   /** Show AI cost in dollars. Off until the user turns it on. Rendering and OCR cost never show. */
   showCosts: boolean;
+  /** Shows the link to `/admin`. The server checks the permission again on every admin request. */
+  admin?: boolean;
 };
 export type UsageTotals = {
   usd: number | null;
@@ -304,6 +306,27 @@ export type Usage = {
     /** The AI cost only: rendering and OCR are not in it. */
     total: { usd: number; unknownCostCalls: number };
   };
+};
+/** What one service was used for on one UTC day, over every user. `usd` is an estimate at list price (ADR 0001). */
+export type AdminUsageRow = {
+  day: string;
+  service: string;
+  feature: string;
+  calls: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  browserMs: number;
+  usd: number;
+  /** Finished calls without an estimate: a pricing gap to fix, never a free call. */
+  unpricedCalls: number;
+};
+/** `GET /api/admin/usage`: finished provider calls from `from` to `to` (UTC days, both included), and the 20 users who spent the most. */
+export type AdminUsage = {
+  from: string;
+  to: string;
+  rows: AdminUsageRow[];
+  users: { id: string; email: string; calls: number; usd: number; unpricedCalls: number }[];
 };
 /** An API key as Settings shows it, mapped from the API key plugin's list. The secret is only in the create response. */
 export type ApiKey = {

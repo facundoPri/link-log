@@ -44,13 +44,13 @@ export const USAGE_FEATURES: readonly FeatureDefinition[] = [
 ];
 
 /** Metered services that cost nothing and belong to no feature (images are fetched from public CDNs). */
-const FREE_SERVICES = ["image-fetch"];
+export const FREE_SERVICES = ["image-fetch"];
 
 const OTHER = { key: "other", label: "Other" } as const;
 
 export type MonthUsage = { features: FeatureUsage[]; total: { usd: number; unknownCostCalls: number } };
 
-const featureOf = (kind: string | null, service: string) =>
+export const featureOf = (kind: string | null, service: string) =>
   USAGE_FEATURES.find((f) => f.services.includes(service) && (!f.kinds.length || (kind !== null && f.kinds.includes(kind))));
 
 type EventRow = { kind: string | null; service: string; calls: number; input: number | null; output: number | null; browser_ms: number | null; usd: number | null; unknown: number };
