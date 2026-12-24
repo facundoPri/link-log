@@ -1,12 +1,12 @@
 // usage-settings (FAC-157, FAC-44): seeds this month's Links through the real paths (two API keys with
 // their Bearer secrets, the Web import, a Duplicate, a Revoked API key, and Demo B's own key), lets
 // the extractions run and runs Auto-tag and a lens on one Link, then checks Settings > Usage (the
-// links hour, month total, Web and per key, and the per-feature table of runs, units and cost) and
+// links hour, month total, Web and per key, and the runs per feature, with no tokens or cost: FAC-638) and
 // the monthly count on each API key row. Rerunnable: keys and URLs are unique per run and the checks use deltas for
 // the account totals, so earlier journeys on the same instance do not matter.
 import type { Journey } from "../scripts/journey";
 
-type Feature = { key: string; runs: number; inputTokens: number; outputTokens: number; browserMs: number; usd: number | null; unknownCostCalls: number };
+type Feature = { key: string; label: string; runs: number };
 type Usage = {
   quotas: { links: { used: number; max: number; windowSeconds: number; resetsAt: string } };
   month: {
@@ -15,7 +15,6 @@ type Usage = {
     web: number;
     apiKeys: { id: string; name: string; links: number; status: "active" | "revoked" | "deleted" }[];
     features: Feature[];
-    total: { usd: number; unknownCostCalls: number };
   };
 };
 const feature = (u: Usage, key: string) => u.month.features.find((f) => f.key === key)!;
@@ -57,21 +56,18 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
   await check("Links quota: only Links count (+7), there is no jobs quota", () => usage.quotas.links.used - before.quotas.links.used === 7 && !("jobs" in usage.quotas));
   await api.send("POST", "/tags", { name: `qa-topic ${stamp}`, description: "Anything about transit." });
   const lens = (await api.send("POST", "/lenses", { name: `Useful ${stamp}`, type: "noul", question: "Is it useful?", threshold: 0.8 })).lenses.find((l: { name: string }) => l.name === `Useful ${stamp}`);
-  await check("API: the seven extractions finish and bill Browser time", async () => {
+  await check("API: the seven extractions finish, each with a page render", async () => {
     const u = (await api.get("/usage/summary")) as Usage;
     return feature(u, "extract").runs - feature(before, "extract").runs >= 7 && feature(u, "content").runs - feature(before, "content").runs >= 7 && u;
   }, { timeout: 90_000 });
   const target = await api.link(urlsA[0]!);
   await api.send("POST", "/batches", { kind: "autotag", ids: [target.id] });
   await api.send("POST", "/batches", { kind: "lens", ids: [target.id], lensId: lens.id });
-  const after = await check("API: Autotag +1 run, Lenses +1 run, with tokens, and Content bills Browser time", async () => {
+  const after = await check("API: Autotag +1 run, Lenses +1 run", async () => {
     const u = (await api.get("/usage/summary")) as Usage;
     return feature(u, "autotag").runs - feature(before, "autotag").runs === 1 && feature(u, "lens").runs - feature(before, "lens").runs === 1 && u;
   }, { timeout: 60_000 });
-  await check("Tokens for Autotag and Lenses; Browser time and no dollar amount for Content; the fixture Jev has no price", () =>
-    feature(after, "autotag").inputTokens > feature(before, "autotag").inputTokens && feature(after, "lens").inputTokens > feature(before, "lens").inputTokens &&
-    feature(after, "content").browserMs > feature(before, "content").browserMs && feature(after, "content").usd === null &&
-    feature(after, "autotag").unknownCostCalls > feature(before, "autotag").unknownCostCalls && after.month.total.unknownCostCalls > 0);
+  await check("API: a feature is its name and its runs, nothing else", () => after.month.features.every((f) => Object.keys(f).sort().join() === "key,label,runs") && !("total" in after.month));
   await note("01b-usage-by-feature", after.month);
 
   await step("Settings shows the Usage section and the per-key counts");
@@ -81,13 +77,13 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
     const text = (await section.textContent()) ?? "";
     return new RegExp(`Links saved this hour\\s*${after.quotas.links.used} / 500\\s*· resets in \\d+ min`).test(text) && !/\bJobs\b/.test(text);
   });
-  await check("Usage lists each feature with its runs, and no Total while Show costs is off", async () => {
+  await check("Usage lists each feature with its runs, and no units, cost or total", async () => {
     const table = section.getByRole("table", { name: "Usage by feature" });
     const row = (name: string) => table.getByRole("row").filter({ hasText: name });
     return (
       (await row("Autotag").textContent())?.includes(String(feature(after, "autotag").runs)) &&
       (await row("Lenses").textContent())?.includes(String(feature(after, "lens").runs)) &&
-      (await row("Content").textContent())?.includes(" s") &&
+      (await table.getByRole("columnheader").allTextContents()).join() === "Feature,Runs" &&
       (await row("Total").count()) === 0
     );
   });

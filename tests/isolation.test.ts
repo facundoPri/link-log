@@ -177,14 +177,9 @@ describe("background processing resolves the persisted owner", () => {
     await measured(env, job, "jev", "typesafe", "classify", async (meter) => {
       meter.input_tokens = 1000;
     });
-    const usageA = (await (await as(A).get("/api/usage")).json()) as { events: { link_id: string }[]; totals: { calls: number } };
-    const usageB = (await (await as(B).get("/api/usage")).json()) as { events: unknown[]; totals: { calls: number } };
-    expect(usageA.events.map((e) => e.link_id)).toEqual([a.linkId]);
-    expect(usageA.totals.calls).toBe(1);
-    expect(usageB.events).toEqual([]);
-    expect(usageB.totals.calls).toBe(0);
-    expect((await json(await as(A).get("/api/library"))).batches[0]!.usage?.input_tokens).toBe(1000);
-    expect((await json(await as(B).get("/api/library"))).batches.every((x) => x.usage === null)).toBe(true);
+    expect(db.sqlite.query("SELECT user_id,batch_id,link_id,input_tokens FROM usage_events").all()).toEqual([
+      { user_id: A.userId, batch_id: a.batchId, link_id: a.linkId, input_tokens: 1000 },
+    ]);
   });
 });
 

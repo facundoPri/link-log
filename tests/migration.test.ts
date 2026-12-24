@@ -5,7 +5,7 @@ import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
 import { assign, conflicts, inventory } from "../scripts/adjudicate-legacy";
-import type { FullLibrary as Library } from "../src/types";
+import type { FullLibrary as Library, Usage } from "../src/types";
 
 const TABLES = ["links", "tags", "link_tags", "batches", "jobs", "tag_evaluations", "usage_events", "lenses", "lens_results", "media_items", "hidden_related_links", "provider_leases", "browser_requests", "browser_targets", "browser_groups", "settings"];
 
@@ -79,8 +79,8 @@ describe("0012 + 0013 on existing data", () => {
     expect((await call("/api/links/l1/content", { cookie: first.cookie })).status).toBe(404);
     expect((await call("/api/batches/b1", { cookie: first.cookie })).status).toBe(404);
     expect((await call("/api/tags/t1", { cookie: first.cookie, body: {}, method: "DELETE" })).status).toBe(404);
-    const usage = (await (await call("/api/usage", { cookie: first.cookie })).json()) as { events: unknown[] };
-    expect(usage.events).toEqual([]);
+    const { month } = (await (await call("/api/usage/summary", { cookie: first.cookie })).json()) as Usage;
+    expect(month.features.every((f) => f.runs === 0)).toBe(true);
     // Saving the same URL creates the user's own row; the legacy one is untouched.
     const created = (await (await call("/api/links", { cookie: first.cookie, body: { url: "https://a.example/" } })).json()) as { id: string };
     expect(created.id).not.toBe("l1");

@@ -1,16 +1,18 @@
 // Usage by feature, from real runs: a Link saved over HTTP, run through the Worker's workflow or Jev queue with the
-// Browser Rendering call faked (it answers with the browser time it used), then read back from
-// GET /api/usage/summary. No feature is capped; every run is counted, retries included.
+// Browser Rendering call faked (it answers with the browser time it used), then read back: the runs from the user's
+// GET /api/usage/summary, the units and cost from the admin's GET /api/admin/usage. No feature is capped; every run
+// is counted, retries included.
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { fakes, resetClock, setup } from "./worker-harness";
 import { recover } from "../worker/jobs";
+import type { AdminUsage, AdminUsageRow, Usage } from "../src/types";
 
 let spy: ReturnType<typeof spyOn>;
 beforeEach(() => void (spy = spyOn(console, "log").mockImplementation(() => {})));
 afterEach(() => { spy.mockRestore(); resetClock(); });
 
 type S = Awaited<ReturnType<typeof setup>>;
-type Row = { key: string; runs: number; inputTokens: number; outputTokens: number; browserMs: number; usd: number | null; unknownCostCalls: number };
+type Row = { runs: number; inputTokens: number; outputTokens: number; browserMs: number; usd: number; unpricedCalls: number };
 // A public IP literal skips DNS in validateDestination, so the real web adapter runs offline.
 const URL_1 = "https://93.184.216.34/page";
 const ARTICLE = `# Transit plan approved\n\n${"The city council approved the new transit plan after a long public hearing. ".repeat(40)}`;
@@ -19,9 +21,18 @@ const renders = (ms: number) => () => new Response(JSON.stringify({ success: tru
 
 const save = async (s: S, url: string) => (await s.api("/links", "POST", { url })).data.id as string;
 const runAll = async (s: S) => { while (s.sent.length || s.jevSent.length) await s.runQueued(); };
+const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/** Each feature's runs, with the units and cost the admin report gives it, and the report's totals. */
 const features = async (s: S) => {
-  const { data } = await s.api("/usage/summary");
-  return { rows: Object.fromEntries((data.month.features as Row[]).map((f) => [f.key, f])) as Record<string, Row>, total: data.month.total as { usd: number; unknownCostCalls: number } };
+  const summary = await s.api("/usage/summary");
+  Object.assign(s.env as object, { ADMIN_EMAILS: "lifecycle@example.test" }); // the harness's account
+  const report = await s.api(`/admin/usage?from=${day(Date.now() - 86_400_000)}&to=${day(Date.now())}`);
+  expect([summary.status, report.status]).toEqual([200, 200]);
+  const all = (report.data as AdminUsage).rows;
+  const sum = (rows: AdminUsageRow[], key: "inputTokens" | "outputTokens" | "browserMs" | "usd" | "unpricedCalls") => rows.reduce((n, r) => n + r[key], 0);
+  const unitsOf = (rows: AdminUsageRow[]) => ({ inputTokens: sum(rows, "inputTokens"), outputTokens: sum(rows, "outputTokens"), browserMs: sum(rows, "browserMs"), usd: sum(rows, "usd"), unpricedCalls: sum(rows, "unpricedCalls") });
+  const rows = (summary.data as Usage).month.features.map((f) => [f.key, { runs: f.runs, ...unitsOf(all.filter((r) => r.feature === f.label)) }]);
+  return { rows: Object.fromEntries(rows) as Record<string, Row>, total: unitsOf(all) };
 };
 
 test("an extraction is one extract run and one browser call, priced by browser time", async () => {
@@ -31,10 +42,9 @@ test("an extraction is one extract run and one browser call, priced by browser t
   await runAll(s);
   const { rows, total } = await features(s);
   expect(rows.extract).toMatchObject({ runs: 1, usd: 0 });
-  expect(rows.content).toMatchObject({ runs: 1, browserMs: 36_000, unknownCostCalls: 0 });
-  expect(storedBrowserUsd(s)).toBeCloseTo(0.0009, 10); // 0.01 h at $0.09 per browser hour, kept in the usage row
-  expect(rows.content!.usd).toBeNull(); // and never shown: Browser Rendering is not priced to the user
-  expect(total.usd).toBe(0);
+  expect(rows.content).toMatchObject({ runs: 1, browserMs: 36_000, unpricedCalls: 0 });
+  expect(rows.content!.usd).toBeCloseTo(0.0009, 10); // 0.01 h at $0.09 per browser hour
+  expect(total.usd).toBeCloseTo(0.0009, 10);
 });
 
 test("a re-extraction is another extract run and another browser call", async () => {
@@ -61,18 +71,14 @@ test("lens and autotag runs on a Link are counted with their tokens; an unpriced
   expect((await s.api("/batches", "POST", { kind: "autotag", ids: [id] })).status).toBe(200);
   await runAll(s);
   const { rows, total } = await features(s);
-  expect(rows.lens).toMatchObject({ runs: 1, unknownCostCalls: 1 });
-  expect(rows.autotag).toMatchObject({ runs: 1, unknownCostCalls: 1 });
+  expect(rows.lens).toMatchObject({ runs: 1, unpricedCalls: 1 });
+  expect(rows.autotag).toMatchObject({ runs: 1, unpricedCalls: 1 });
   expect(rows.lens!.inputTokens).toBeGreaterThan(0);
   expect(rows.autotag!.inputTokens).toBeGreaterThan(0);
-  expect(total.unknownCostCalls).toBe(2); // the fixture provider has no price
+  expect(total.unpricedCalls).toBe(2); // the fixture provider has no price
 });
 
-/** What metering stored for the browser calls. Priced for the record, but never returned as dollars (FAC-563). */
-const storedBrowserUsd = (s: S) => (s.db.query("SELECT sum(estimated_usd) u FROM usage_events WHERE service LIKE 'browser-%'").get() as { u: number }).u;
-const activityUsage = async (s: S) => (await s.api("/usage")).data.totals as { usd: number | null; unknown_cost_calls: number };
-
-test("a Jev call refused for its token window costs nothing, in Settings and in Activity", async () => {
+test("a Jev call refused for its token window costs nothing", async () => {
   const s = await setup();
   Object.assign(s.env as any, { JEV_PROVIDER: "typesafe", TYPESAFE_API_KEY: "test-only" });
   const jev = spyOn(globalThis, "fetch").mockImplementation((async () =>
@@ -88,12 +94,11 @@ test("a Jev call refused for its token window costs nothing, in Settings and in 
     jev.mockRestore();
   }
   const { rows, total } = await features(s);
-  expect(rows.autotag).toMatchObject({ runs: 1, usd: 0, unknownCostCalls: 0 });
-  expect(total.unknownCostCalls).toBe(0);
-  expect(await activityUsage(s)).toMatchObject({ unknown_cost_calls: 0 });
+  expect(rows.autotag).toMatchObject({ runs: 1, usd: 0, unpricedCalls: 0 });
+  expect(total.unpricedCalls).toBe(0);
 });
 
-test("a browser call stored before its rate existed is priced by the backfill, in Settings and in Activity", async () => {
+test("a browser call stored before its rate existed is priced by the backfill", async () => {
   const s = await setup();
   fakes.browser = renders(36_000);
   await save(s, URL_1);
@@ -101,13 +106,9 @@ test("a browser call stored before its rate existed is priced by the backfill, i
   s.db.exec("UPDATE usage_events SET estimated_usd=NULL");
   s.db.exec(await Bun.file("migrations/0027_usage_backfill.sql").text());
   const { rows, total } = await features(s);
-  expect(rows.content).toMatchObject({ runs: 1, unknownCostCalls: 0 });
-  expect(storedBrowserUsd(s)).toBeCloseTo(0.0009, 10);
-  expect(rows.content!.usd).toBeNull();
-  expect(total.unknownCostCalls).toBe(0);
-  const activity = await activityUsage(s);
-  expect(activity.unknown_cost_calls).toBe(0);
-  expect(activity.usd).toBeNull(); // no AI call in this batch
+  expect(rows.content).toMatchObject({ runs: 1, unpricedCalls: 0 });
+  expect(rows.content!.usd).toBeCloseTo(0.0009, 10);
+  expect(total.unpricedCalls).toBe(0);
 });
 
 test("an interrupted browser call stored without browser time is priced by the backfill at the service's average", async () => {
@@ -120,10 +121,8 @@ test("an interrupted browser call stored without browser time is priced by the b
   s.db.exec("UPDATE usage_events SET status='failed',error='Provider call interrupted before completion',browser_ms=NULL,estimated_usd=NULL WHERE rowid=(SELECT max(rowid) FROM usage_events WHERE service='browser-markdown')");
   s.db.exec(await Bun.file("migrations/0027_usage_backfill.sql").text());
   const { rows } = await features(s);
-  expect(rows.content).toMatchObject({ runs: 2, unknownCostCalls: 0 });
-  expect(storedBrowserUsd(s)).toBeCloseTo(0.0018, 10);
-  expect(rows.content!.usd).toBeNull();
-  expect((await activityUsage(s)).unknown_cost_calls).toBe(0);
+  expect(rows.content).toMatchObject({ runs: 2, unpricedCalls: 0 });
+  expect(rows.content!.usd).toBeCloseTo(0.0018, 10);
 });
 
 test("a browser call cut short by a cancel is priced at the service's average, not left unpriced", async () => {
@@ -139,12 +138,8 @@ test("a browser call cut short by a cancel is priced at the service's average, n
   while (!reached) await Bun.sleep(1);
   expect((await s.api(`/jobs/${job}`, "DELETE")).status).toBe(200);
   const { rows } = await features(s);
-  expect(rows.content).toMatchObject({ unknownCostCalls: 0 });
-  expect(storedBrowserUsd(s)).toBeCloseTo(0.0018, 10);
-  expect(rows.content!.usd).toBeNull();
-  const activity = await activityUsage(s);
-  expect(activity.unknown_cost_calls).toBe(0);
-  expect(activity.usd).toBeNull(); // no AI call in this batch
+  expect(rows.content).toMatchObject({ unpricedCalls: 0 });
+  expect(rows.content!.usd).toBeCloseTo(0.0018, 10);
 });
 
 test("a browser call left started when its job settled is priced by recovery at the owner's recent average", async () => {
@@ -161,13 +156,9 @@ test("a browser call left started when its job settled is priced by recovery at 
   s.db.exec("UPDATE usage_events SET status='started',browser_ms=NULL,estimated_usd=NULL WHERE rowid=(SELECT max(rowid) FROM usage_events WHERE service='browser-markdown')");
   await recover(s.env);
   const { rows } = await features(s);
-  expect(rows.content).toMatchObject({ runs: 3, unknownCostCalls: 0 });
+  expect(rows.content).toMatchObject({ runs: 3, unpricedCalls: 0 });
   // 0.0009 + 0.0018 for the two finished calls, plus their average for the interrupted one.
-  expect(storedBrowserUsd(s)).toBeCloseTo(0.0027 + 0.00135, 10);
-  expect(rows.content!.usd).toBeNull();
-  const activity = await activityUsage(s);
-  expect(activity.unknown_cost_calls).toBe(0);
-  expect(activity.usd).toBeNull(); // no AI call in this batch
+  expect(rows.content!.usd).toBeCloseTo(0.0027 + 0.00135, 10);
 });
 
 test("a call that finishes without a price is logged as an error", async () => {

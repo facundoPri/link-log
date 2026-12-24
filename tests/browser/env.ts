@@ -3,6 +3,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { Database } from "bun:sqlite";
 import { chromium, type BrowserContext, type Worker } from "playwright-core";
 import { headed } from "../../scripts/headed";
 
@@ -135,6 +136,7 @@ export async function startApi() {
   throw new Error("API did not start");
 }
 
+const RUN_EMAIL = "browser-test@linklog.test";
 /**
  * Signs the run's account in (creating and verifying it the first time) and keeps its session for `api()` and
  * `sessionCookie()`. Call it again after a check signs that account out: the old session is revoked.
@@ -143,7 +145,7 @@ export async function signInRunAccount() {
   const { ensureFixture } = await import("../../scripts/seed-dev-users");
   const { cookie } = await ensureFixture(`http://127.0.0.1:${API_PORT}`, UI, {
     label: "Browser test",
-    email: "browser-test@linklog.test",
+    email: RUN_EMAIL,
     password: "browser-test-password",
   });
   const pair = cookie.split("; ").find((c) => c.startsWith("linklog.session_token="))!;
@@ -190,6 +192,22 @@ export async function launch(name: string, extension = true, consent = true): Pr
   }
   const version = context.browser()?.version() ?? (await run([EXE, "--version"])).trim();
   return { context, sw, version };
+}
+
+/** The run account's fixture Jev calls, optionally of one batch, read from D1: no API answers with single calls (ADR 0006). */
+export function jevCalls(batchId?: string) {
+  const [path] = [...new Bun.Glob("**/d1/miniflare-D1DatabaseObject/*.sqlite").scanSync({ cwd: resolve(OUT, "state"), absolute: true })].filter((f) => !f.endsWith("/metadata.sqlite"));
+  if (!path) throw new Error(`no D1 database under ${OUT}/state`);
+  const db = new Database(path);
+  try {
+    db.exec("PRAGMA busy_timeout=5000");
+    const row = db
+      .query(`SELECT count(*) n FROM usage_events u JOIN "user" o ON o.id=u.user_id WHERE o.email=?1 AND u.provider='fixture' AND u.service='jev' AND (?2 IS NULL OR u.batch_id=?2)`)
+      .get(RUN_EMAIL, batchId ?? null) as { n: number };
+    return row.n;
+  } finally {
+    db.close();
+  }
 }
 
 export async function api<T = any>(path: string, method = "GET", body?: unknown): Promise<T> {

@@ -4,6 +4,7 @@ import { NothingToRun } from "../jobs";
 import { LimitError } from "../limits";
 import { json } from "../store";
 import { activityRoutes } from "../routes/activity";
+import { adminRoutes } from "../routes/admin";
 import { browserRoutes } from "../routes/browser";
 import { linkRoutes } from "../routes/links";
 import { publicApiRoutes } from "../routes/public-api";
@@ -12,7 +13,7 @@ import { taxonomyRoutes } from "../routes/taxonomy";
 import { usageSummaryRoutes } from "../routes/usage-summary";
 import { settingsRoutes } from "../routes/settings";
 import { HttpError, type AppEnv } from "./context";
-import { requireApiKey, requireSession, sameOriginWrites, withConfig, writeQuotaAndBody } from "./middleware";
+import { requireAdmin, requireApiKey, requireSession, sameOriginWrites, withConfig, writeQuotaAndBody } from "./middleware";
 
 const PUBLIC_API_BASE_PATH = "/api/v1";
 
@@ -27,7 +28,8 @@ const PUBLIC_API_BASE_PATH = "/api/v1";
  *  4. POST /api/slack/events is Slack's: a valid Slack signature over the raw body, no session or API key.
  *  5. Everything else under /api is private by default: same-origin JSON writes, a valid session,
  *     the per-user write quota and a bounded JSON body, then the route modules. Ownership is
- *     enforced again in every query (see worker/store.ts and the routes).
+ *     enforced again in every query (see worker/store.ts and the routes). /admin/* also needs an
+ *     admin (`requireAdmin`); to anyone else it answers like a route that does not exist.
  *  6. Non-API paths are static assets (the public SPA shell; no library data).
  */
 export function createApp() {
@@ -63,6 +65,8 @@ export function createApp() {
 
   const privateApi = new Hono<AppEnv>();
   privateApi.use("*", sameOriginWrites, requireSession, writeQuotaAndBody);
+  privateApi.use("/admin/*", requireAdmin);
+  privateApi.route("/admin", adminRoutes);
   privateApi.route("/", linkRoutes);
   privateApi.route("/", taxonomyRoutes);
   privateApi.route("/", activityRoutes);

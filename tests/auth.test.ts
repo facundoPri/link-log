@@ -233,7 +233,7 @@ describe("CSRF, origins and policies", () => {
     expect((await call("/api/auth/sign-in/email", { method: "PUT", body: {} })).status).toBe(405);
     expect((await call("/api/auth/update-user", { body: { name: "x" } })).status).toBe(404);
     expect((await call("/api/auth/sign-in/social", { body: { provider: "github" } })).status).toBe(404);
-    expect((await call("/api/usage", { cookie: "linklog.session_token=forged.value" })).status).toBe(401);
+    expect((await call("/api/usage/summary", { cookie: "linklog.session_token=forged.value" })).status).toBe(401);
     // The SPA shell is public and carries no library data.
     const shell = await call("/");
     expect(shell.status).toBe(200);

@@ -411,8 +411,8 @@ describe("an API key reaches no private route", () => {
       ["GET", `/api/batches/${batchId}`],
       ["DELETE", `/api/batches/${batchId}`, {}],
       ["DELETE", `/api/jobs/${batchId}`, {}],
-      ["GET", "/api/usage"],
       ["GET", "/api/usage/summary"],
+      ["GET", "/api/admin/usage?from=2026-12-01&to=2026-12-01"],
     ];
     for (const [method, path, body] of attempts) {
       const res = await call(path, { method, body, headers: bearer });

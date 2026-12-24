@@ -1,4 +1,3 @@
-import { isPublicPost } from "./post-url";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link2, ListChecks, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -1429,9 +1428,9 @@ export function App({
               {(() => {
                 const links = (confirmExtract ?? []).map(rowOf);
                 const withContent = links.filter(link => link?.content_key).length;
-                const postsOnly = links.every(link => link && isPublicPost(link.url));
-                const cost = postsOnly ? "Reading text in images may incur charges." : "Extraction may use browser time or image recognition.";
-                return withContent ? `${withContent} of ${links.length} already have context. Extracting again can replace it. ${cost}` : cost;
+                return withContent
+                  ? `${withContent} of ${links.length} already have context. Extracting again can replace it.`
+                  : "Linklog reads each page and saves its text as context.";
               })()}
             </AlertDialogDescription>
           </AlertDialogHeader>

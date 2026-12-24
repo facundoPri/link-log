@@ -26,7 +26,7 @@
 <body>
 <main>
 <h1>Linklog Privacy Policy</h1>
-<p class="muted">Last updated: 2026-12-01</p>
+<p class="muted">Last updated: 2026-12-24</p>
 
 <p>This policy covers the Linklog web app at linklog.facundopri.com, its upload API, and the Linklog extension for Chrome. It says what data Linklog handles, where it goes, how long it is kept, and how you can see, fix or delete it.</p>
 
@@ -42,7 +42,7 @@
 <p><strong>Your library.</strong> The links you save or send through the upload API, their titles, descriptions, preview images and favicons, the extracted content (page text, YouTube transcripts, text read from images in social media posts), your tags and lenses with their questions, and the AI answers about your links.</p>
 <p><strong>API keys.</strong> If you create one, we keep a hashed copy, its first nine characters (so you can recognise it), its name and when it was used.</p>
 <p><strong>Slack.</strong> If you add the Linklog app to a Slack workspace, Slack sends Linklog the messages posted in the channels the app has been invited to, including messages by members who have not connected Linklog. Linklog only saves links from messages you wrote in the channels you chose. Every other message is discarded as soon as it is received and is never stored. Linklog keeps the workspace's app token, encrypted, to list your channels and, if you ask for it, import your past messages. Disconnecting the last Linklog account in a workspace removes the app from it.</p>
-<p><strong>Activity and usage records.</strong> For each job (fetching a link, extracting content, an AI evaluation) we keep its status, errors, the provider and model used, token counts and an estimated cost, to show you Activity and Usage and to run and fix the service.</p>
+<p><strong>Activity and usage records.</strong> For each job (fetching a link, extracting content, an AI evaluation) we keep its status, errors, the provider and model used, token counts and an estimated cost, to show you Activity and Usage and to run and fix the service. Token counts and costs are seen only by the people who run Linklog.</p>
 <p><strong>Data from the extension.</strong> The extension reads no tab data until you accept this in Connect. After you accept, the extension reads, in every Chrome window and only while a Linklog page is open in Chrome:</p>
 <ul>
 <li>the URL, title, favicon and group of each tab, through Chrome's <code>tabs</code> and <code>tabGroups</code> permissions;</li>
@@ -84,10 +84,10 @@
 <thead><tr><th>Data</th><th>Kept</th></tr></thead>
 <tbody>
 <tr><td>Account, library, tags, lenses, API keys</td><td>Until you delete them or your account is deleted</td></tr>
-<tr><td>A link you delete</td><td>Its database rows and stored content are deleted promptly. Its title can stay in Activity and Usage until the next 5-minute cleanup after its batch finishes; then they show "Deleted link". Usage keeps provider, model and token counts without the link.</td></tr>
+<tr><td>A link you delete</td><td>Its database rows and stored content are deleted promptly. Its title can stay in Activity until the next 5-minute cleanup after its batch finishes; then it shows "Deleted link". Our usage records keep provider, model and token counts without the link.</td></tr>
 <tr><td>Page text sent for a tab evaluation</td><td>Deleted as soon as the evaluation finishes; a cleanup every 5 minutes removes any left behind, and unconfirmed ones after 7 days</td></tr>
 <tr><td>Tab results the extension never confirmed</td><td>7 days</td></tr>
-<tr><td>URL, title, description, site name and up to 20 short page facts of each tab you evaluated, and the lens answer</td><td>7 days. After that, Activity shows "Deleted tab", and Usage keeps the provider, model and token counts.</td></tr>
+<tr><td>URL, title, description, site name and up to 20 short page facts of each tab you evaluated, and the lens answer</td><td>7 days. After that, Activity shows "Deleted tab", and our usage records keep the provider, model and token counts.</td></tr>
 <tr><td>Sessions</td><td>7 days after last use</td></tr>
 <tr><td>Abuse-limit counters</td><td>Up to 24 hours (per IP) and 2 days (per account)</td></tr>
 <tr><td>Server logs and traces (without query strings)</td><td>Up to 7 days</td></tr>

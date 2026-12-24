@@ -125,7 +125,7 @@ test("missing saved content is not a border case: one attempt, no call, no usage
   expect(calls.n + usage(s).length).toBe(0);
 });
 
-test("a provider 5xx is not retried; Activity says it may have been billed and a manual retry works", async () => {
+test("a provider 5xx is not retried; Activity says Jev returned an error and a manual retry works", async () => {
   const { s, ids } = await start();
   const calls = provider(() => new Response("upstream", { status: 503 }), answer);
   const batch = await autotag(s, ids);
@@ -133,10 +133,10 @@ test("a provider 5xx is not retried; Activity says it may have been billed and a
   const [job] = jobs(s, batch);
   expect(deliveries(s, job!.id)).toEqual(["ack"]);
   expect(calls.n).toBe(1);
-  expect(job).toMatchObject({ status: "failed", step: "Failed", error: "Jev returned an error (may have been billed).", reason: "provider_error" });
+  expect(job).toMatchObject({ status: "failed", step: "Failed", error: "Jev returned an error.", reason: "provider_error" });
   expect(usage(s)).toEqual([{ job_id: job!.id, status: "failed" }]);
   // Activity lists the job with that copy; the link never enters Needs attention.
-  expect((await s.api(`/batches/${batch}`)).data.jobs[0]).toMatchObject({ status: "failed", error: "Jev returned an error (may have been billed)." });
+  expect((await s.api(`/batches/${batch}`)).data.jobs[0]).toMatchObject({ status: "failed", error: "Jev returned an error." });
   expect(await s.view(ids[0]!)).toMatchObject({ attention: false, processing: false });
 
   const retry = await s.api(`/batches/${batch}/retry`, "POST", { ids: [ids[0]] });
@@ -417,7 +417,7 @@ test("permanent or unknown R2 errors are final: one attempt, no call, no usage",
     await s.runQueued();
     expect(deliveries(s, jobs(s, batch)[0]!.id)).toEqual(["ack"]);
     expect(calls.n + usage(s).length).toBe(0);
-    expect(jobs(s, batch)[0]).toMatchObject({ status: "failed", reason: "before_call", error: "Failed before calling Jev (no cost): the saved content could not be read." });
+    expect(jobs(s, batch)[0]).toMatchObject({ status: "failed", reason: "before_call", error: "Failed before calling Jev: the saved content could not be read." });
   }
 });
 

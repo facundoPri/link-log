@@ -9,8 +9,9 @@ async function request<T>(path: string, method: string, body: unknown, signal?: 
     method,
     signal,
     // A write asks for the rows it touched (without `x-linklog-patch` the server answers with the whole library), and
-    // every request asks for compact rows (without `x-linklog-rows` they carry the link panel's details too).
-    headers: { "Content-Type": "application/json", "x-linklog-rows": "compact", ...(method === "GET" ? {} : { "x-linklog-patch": "1" }) },
+    // every request asks for compact rows (without `x-linklog-rows` they carry the link panel's details too)
+    // and says it reads usage as runs only (without `x-linklog-usage` it is a tab from before FAC-638, told to reload).
+    headers: { "Content-Type": "application/json", "x-linklog-rows": "compact", "x-linklog-usage": "runs", ...(method === "GET" ? {} : { "x-linklog-patch": "1" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = (await response.json()) as LibraryPatch & {

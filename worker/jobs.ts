@@ -126,7 +126,7 @@ export async function cancelJob(env: Env, userId: string, id: string) {
         `UPDATE jobs SET status='failed',step='Cancelled',error=CASE WHEN jev_call IS NOT NULL THEN ? ELSE 'Cancelled' END,reason=NULL,attempt_started_at=NULL,completed_at=? WHERE id=? AND status IN (${job.status === "running" ? "'running'" : "'queued','waiting'"})`,
       ).bind(JEV_FAILURE_MESSAGES.cancelled_sent, now, id),
       ...(extract ? [cancelDependents(env.DB, "e.id=? AND e.completed_at=?", [id, now], now)] : []),
-      // A provider call cut short may still be billed; Usage records it like recover() does.
+      // A provider call cut short may still be billed; its usage row is priced like recover() does.
       env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE job_id=? AND status='started' AND ${won}`).bind(id, id, now),
       env.DB.prepare(`DELETE FROM provider_leases WHERE job_id=? AND ${won}`).bind(id, id, now),
       ...(extract

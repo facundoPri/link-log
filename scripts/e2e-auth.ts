@@ -171,7 +171,7 @@ try {
   assert.equal((await B.get(`/api/links/${linkA}/content`)).status, 404);
   const [owners] = await d1(
     `SELECT (SELECT count(*) FROM jobs j JOIN links l ON l.id=j.link_id JOIN batches b ON b.id=j.batch_id WHERE l.user_id IS NOT b.user_id) cross_jobs,
-            (SELECT count(*) FROM usage_events u JOIN batches b ON b.id=u.batch_id WHERE u.user_id IS NOT b.user_id) cross_usage,
+            (SELECT count(*) FROM usage_events u LEFT JOIN batches b ON b.id=u.batch_id LEFT JOIN links l ON l.id=u.link_id WHERE u.user_id IS NOT b.user_id OR (l.id IS NOT NULL AND u.user_id IS NOT l.user_id)) cross_usage,
             (SELECT count(*) FROM link_tags lt JOIN links l ON l.id=lt.link_id JOIN tags t ON t.id=lt.tag_id WHERE l.user_id IS NOT t.user_id) cross_tags,
             (SELECT count(*) FROM jobs WHERE status IN ('done','failed')) settled,
             (SELECT content_key FROM links WHERE id='${linkA}') key`,
@@ -180,10 +180,8 @@ try {
   assert.equal(owners!.cross_usage, 0);
   assert.equal(owners!.cross_tags, 0);
   assert.ok(String(owners!.key).startsWith("users/"), "R2 key is owner-prefixed");
-  const usageA = (await (await A.get("/api/usage")).json()) as { events: { link_id: string | null }[] };
-  const usageB = (await (await B.get("/api/usage")).json()) as typeof usageA;
-  assert.ok(usageA.events.every((e) => e.link_id === null || e.link_id === linkA));
-  assert.ok(usageB.events.every((e) => e.link_id === null || e.link_id === linkB));
+  // Nobody has ADMIN_EMAILS here: the calls stay in D1 and no route answers with them.
+  for (const path of ["/api/usage", "/api/admin/usage?from=2026-01-01&to=2026-01-01"]) assert.equal((await A.get(path)).status, 404);
   pass(`workflow jobs settled (${owners!.settled}) without cross-owner rows; R2 owner prefix; usage per owner`);
 
   // 6b. Browser view: per-account library id, a capture evaluated by Queue -> Workflow with the
@@ -233,8 +231,6 @@ try {
   assert.equal(browserRows!.foreign_usage, 0);
   assert.equal(browserRows!.browser_usage, 1);
   assert.equal(browserRows!.snapshots, 0, "acked snapshot removed from R2");
-  const usageBrowserB = (await (await B.get("/api/usage")).json()) as { events: { provider: string }[] };
-  assert.ok(usageBrowserB.events.every((e) => e.provider !== "fixture"));
   pass("Browser: per-account library id; A's capture evaluated via Queue/Workflow; B gets 404/409 on A's request, lens and group; usage per owner");
 
   // 6c. R9 on real local D1: links + batch + jobs are one transaction. A statement failing mid-import

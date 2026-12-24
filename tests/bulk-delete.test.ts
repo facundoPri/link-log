@@ -191,7 +191,7 @@ for (const kind of ["autotag", "lens"] as const) {
     expect(calls).toBe(1);
 
     expect((await bulkDelete(s, [id])).data.deleted).toEqual([id]);
-    expect(jobRow(s, jobId)).toMatchObject({ status: "failed", step: "Cancelled", error: `${DELETED}. Jev was already called (may have been billed).` });
+    expect(jobRow(s, jobId)).toMatchObject({ status: "failed", step: "Cancelled", error: `${DELETED}. Jev was already called.` });
     // Usage keeps the call (it may be billed) as soon as the delete lands.
     expect(s.db.query("SELECT status FROM usage_events WHERE service='jev'").all()).toEqual([{ status: "failed" }]);
     reply();
@@ -334,16 +334,14 @@ test("Activity names a forgotten browser tab's job 'Deleted tab' and usage stays
   `);
   const titles = async () => Object.fromEntries((await s.api("/batches/bb")).data.jobs.map((j: any) => [j.id, j]));
   expect((await titles()).jo.title).toBe("Secret title");
-  const totals = (await s.api("/usage")).data.totals;
+  const metered = s.db.query("SELECT * FROM usage_events").all();
+  expect(metered).toHaveLength(1);
 
   await cleanupBrowser(s.env);
 
   const jobs = await titles();
   expect(jobs.jo).toMatchObject({ title: "Deleted tab", result: null, status: "done" });
-  expect(jobs.jo.usage).toMatchObject({ input_tokens: 10, output_tokens: 5 });
   expect(jobs.jn).toMatchObject({ title: "Fresh title" });
-  const usage = (await s.api("/usage")).data;
-  expect(usage.totals).toEqual(totals);
-  expect(usage.events.find((e: any) => e.id === "ue").title).toBe("Deleted tab");
-  expect(JSON.stringify(usage) + JSON.stringify(jobs)).not.toContain("secret.example");
+  expect(s.db.query("SELECT * FROM usage_events").all()).toEqual(metered);
+  expect(JSON.stringify(jobs)).not.toContain("secret.example");
 });

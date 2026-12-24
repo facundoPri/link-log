@@ -1,35 +1,16 @@
 import { Hono } from "hono";
-import type { Job, JobUsage, UsageEvent } from "../../src/types";
+import type { Job } from "../../src/types";
 import { activeBatches, batchesTouching, json, libraryReply, revalidated } from "../store";
 import { enqueue, NothingToRun, cancelJob, JobFinished, cancelDependents, promoteWaiting, startNext } from "../jobs";
 import { restoredContentStateSql } from "../content-state";
-import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "../usage";
 import { badRequest, ownerOf, type AppEnv } from "../http/context";
 import { ownedBatch } from "./shared";
 import { DELETED_LINK, DELETED_TAB } from "../delete-links";
+import { withoutBilling } from "../../src/failures";
 
-type JobUsageRow = {
-  job_id: string;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  browser_ms: number | null;
-  duration_ms: number | null;
-  model: string | null;
-  usd: number | null;
-  unknown_cost_calls: number;
-  ocr_images: number;
-  ocr_input_tokens: number | null;
-  ocr_output_tokens: number | null;
-  ocr_model: string | null;
-};
-type UsageTotalsRow = {
-  input_tokens: number | null;
-  output_tokens: number | null;
-  browser_ms: number | null;
-  calls: number;
-  usd: number | null;
-  unknown_cost_calls: number;
-};
+/** What the owner reads of a job. Its provider call (`jev_call`, `jev_outcome`) and its metering stay on the server (ADR 0006). */
+const JOB_COLUMNS = ["id", "batch_id", "link_id", "link_title", "status", "step", "error", "result", "created_at", "completed_at", "attempt", "max_attempts", "attempt_started_at", "attempt_budget_ms", "adapter", "reason", "preview_reason"]
+  .map((column) => `j.${column}`).join(",");
 /**
  * A job's title: its link's, the deleted link's kept while its batch runs, its browser capture's (each falling back to
  * its URL when the title is empty), DELETED_LINK once that was forgotten (a job with neither a link nor a browser
@@ -41,7 +22,7 @@ const JOB_TITLE = `coalesce(nullif(l.title,''),nullif(j.link_title,''),nullif(bt
 const OWNED_TITLE_JOINS =
   "LEFT JOIN links l ON l.id=j.link_id AND l.user_id=?1 LEFT JOIN browser_targets bt ON bt.id=j.target_id AND bt.request_id IN (SELECT request_id FROM browser_requests WHERE user_id=?1)";
 
-/** Batches, jobs and usage of the signed-in owner. */
+/** Batches and jobs of the signed-in owner. */
 export const activityRoutes = new Hono<AppEnv>()
   .post("/batches", async (c) => {
     const env = c.env, userId = ownerOf(c), body = c.get("body");
@@ -104,60 +85,7 @@ export const activityRoutes = new Hono<AppEnv>()
   .get("/batches/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);
     const batch = await ownedBatch(env.DB, userId, c.req.param("id"));
-    const [jobs, usage] = await Promise.all([
-      env.DB.prepare(`SELECT j.*,${JOB_TITLE},CASE WHEN j.status='waiting' THEN (SELECT b.kind FROM jobs a JOIN batches b ON b.id=a.batch_id WHERE a.link_id=j.link_id AND a.status IN ('queued','running','waiting') AND a.id<>j.id ORDER BY a.status='waiting',a.created_at LIMIT 1) END waiting_for FROM jobs j ${OWNED_TITLE_JOINS} WHERE j.batch_id=?2 ORDER BY j.created_at`)
-        .bind(userId, batch.id).all<Job>(),
-      env.DB.prepare(
-        `SELECT job_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,sum(duration_ms) duration_ms,max(model) model,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=? AND batch_id=? AND status IN ('done','failed') GROUP BY job_id`,
-      ).bind(userId, batch.id).all<JobUsageRow>(),
-    ]);
-    const byJob = new Map<string, JobUsage>();
-    for (const row of usage.results) {
-      let u = byJob.get(row.job_id);
-      if (!u)
-        byJob.set(row.job_id, (u = { input_tokens: 0, output_tokens: 0, browser_ms: 0, duration_ms: 0, model: row.model, usd: null, unknown_cost_calls: 0, ocr: null }));
-      u.input_tokens += row.input_tokens ?? 0;
-      u.output_tokens += row.output_tokens ?? 0;
-      u.browser_ms += row.browser_ms ?? 0;
-      u.duration_ms += row.duration_ms ?? 0;
-      u.model ??= row.model;
-      if (row.usd !== null) u.usd = (u.usd ?? 0) + row.usd;
-      u.unknown_cost_calls += row.unknown_cost_calls;
-      if (row.ocr_images)
-        u.ocr = {
-          images: row.ocr_images,
-          input_tokens: row.ocr_input_tokens ?? 0,
-          output_tokens: row.ocr_output_tokens ?? 0,
-          model: row.ocr_model,
-        };
-    }
-    return revalidated(c, { jobs: jobs.results.map((j) => ({ ...j, usage: byJob.get(j.id) ?? null })) });
-  })
-  .get("/usage", async (c) => {
-    const env = c.env, userId = ownerOf(c);
-    const [events, grouped] = await Promise.all([
-      env.DB.prepare(
-        `SELECT u.id,u.batch_id,u.job_id,u.link_id,u.provider,u.service,u.model,u.operation,u.status,u.input_tokens,u.output_tokens,u.browser_ms,u.estimated_usd,u.rate_snapshot,u.created_at,u.duration_ms,u.error,${JOB_TITLE} FROM usage_events u LEFT JOIN jobs j ON j.id=u.job_id ${OWNED_TITLE_JOINS.replace("l.id=j.link_id", "l.id=u.link_id")} WHERE u.user_id=?1 ORDER BY u.created_at DESC LIMIT 1000`,
-      ).bind(userId).all<UsageEvent>(),
-      env.DB.prepare(
-        `SELECT sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,count(*) calls,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls FROM usage_events WHERE user_id=? AND status IN ('done','failed')`,
-      ).bind(userId).all<UsageTotalsRow>(),
-    ]);
-    const totals = { usd: null as number | null, input_tokens: 0, output_tokens: 0, browser_ms: 0, calls: 0, unknown_cost_calls: 0 };
-    for (const row of grouped.results) {
-      totals.input_tokens += row.input_tokens ?? 0;
-      totals.output_tokens += row.output_tokens ?? 0;
-      totals.browser_ms += row.browser_ms ?? 0;
-      totals.calls += row.calls;
-      totals.unknown_cost_calls += row.unknown_cost_calls ?? 0;
-      if (row.usd !== null) totals.usd = (totals.usd ?? 0) + row.usd;
-    }
-    return json({
-      // Only an AI call shows its dollars; a rendering, OCR or fetch call keeps its units and no amount.
-      events: events.results.map((e) => {
-        const amount = e.service === "jev" ? e.estimated_usd : null;
-        return { ...e, estimated_usd: amount, usd: e.status === "done" || e.status === "failed" ? amount : null };
-      }),
-      totals,
-    });
+    const jobs = await env.DB.prepare(`SELECT ${JOB_COLUMNS},${JOB_TITLE},CASE WHEN j.status='waiting' THEN (SELECT b.kind FROM jobs a JOIN batches b ON b.id=a.batch_id WHERE a.link_id=j.link_id AND a.status IN ('queued','running','waiting') AND a.id<>j.id ORDER BY a.status='waiting',a.created_at LIMIT 1) END waiting_for FROM jobs j ${OWNED_TITLE_JOINS} WHERE j.batch_id=?2 ORDER BY j.created_at`)
+      .bind(userId, batch.id).all<Job>();
+    return revalidated(c, { jobs: jobs.results.map((j) => ({ ...j, error: j.error && withoutBilling(j.error) })) });
   });

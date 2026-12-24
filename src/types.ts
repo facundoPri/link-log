@@ -139,32 +139,8 @@ export type Job = {
   /** A preview that failed while the job still extracted the content. */
   preview_reason: string | null;
   result: string | null;
-  usage?: JobUsage | null;
-};
-export type JobUsage = {
-  input_tokens: number;
-  output_tokens: number;
-  browser_ms: number;
-  duration_ms: number;
-  model: string | null;
-  usd: number | null;
-  unknown_cost_calls: number;
-  ocr: OcrUsage | null;
-};
-export type OcrUsage = {
-  images: number;
-  input_tokens: number;
-  output_tokens: number;
-  model: string | null;
-};
-export type BatchUsage = {
-  input_tokens: number;
-  output_tokens: number;
-  browser_ms: number;
-  model: string | null;
-  usd: number | null;
-  unknown_cost_calls: number;
-  ocr: OcrUsage | null;
+  created_at: string;
+  completed_at: string | null;
 };
 export type Batch = {
   id: string;
@@ -181,7 +157,6 @@ export type Batch = {
   /** Queued, running or waiting jobs; `waiting` counts the last ones. */
   active: number;
   waiting: number;
-  usage?: BatchUsage | null;
 };
 export type Capabilities = {
   markdown: boolean;
@@ -238,55 +213,16 @@ export type LensVerdict = { link_id: string; answer: Answer };
 export type DomainCount = { name: string; count: number; favicon: string | null };
 /** `POST /api/links/lookup`: a saved link whose url or original_url was asked for. */
 export type SavedUrl = { id: string; url: string; original_url: string };
-export type UsageEvent = {
-  id: string;
-  batch_id: string | null;
-  link_id: string | null;
-  title: string | null;
-  provider: string;
-  service: string;
-  model: string | null;
-  operation: string;
-  status: string;
-  input_tokens: number | null;
-  output_tokens: number | null;
-  browser_ms: number | null;
-  estimated_usd: number | null;
-  usd?: number | null;
-  created_at: string;
-  error: string | null;
-};
-/** The signed-in user's display settings (`GET`/`PUT /api/settings`). */
+/** `GET /api/settings`. */
 export type Settings = {
-  /** Show AI cost in dollars. Off until the user turns it on. Rendering and OCR cost never show. */
-  showCosts: boolean;
-};
-export type UsageTotals = {
-  usd: number | null;
-  input_tokens: number;
-  output_tokens: number;
-  browser_ms: number;
-  calls: number;
-  unknown_cost_calls: number;
+  /** Shows the link to `/admin`. The server checks the permission again on every admin request. */
+  admin: boolean;
 };
 /** One quota in its current fixed window. */
 export type QuotaUsage = { used: number; max: number; windowSeconds: number; resetsAt: string };
-/** What one feature cost this month: runs, tokens, browser time and estimated cost. */
-export type FeatureUsage = {
-  key: string;
-  label: string;
-  runs: number;
-  inputTokens: number;
-  outputTokens: number;
-  browserMs: number;
-  /**
-   * Estimated cost of the priced calls; null for a feature that is never priced to the user (page rendering and OCR).
-   * `unknownCostCalls` counts calls without a price: a pricing gap, logged and never shown.
-   */
-  usd: number | null;
-  unknownCostCalls: number;
-};
-/** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's cost per feature. */
+/** How many times one feature ran this month. */
+export type FeatureUsage = { key: string; label: string; runs: number };
+/** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */
 export type Usage = {
   quotas: { links: QuotaUsage };
   /**
@@ -301,9 +237,28 @@ export type Usage = {
     /** Links saved from Slack messages, per workspace, under the name stored with those Links. */
     slack: { teamId: string; name: string; links: number }[];
     features: FeatureUsage[];
-    /** The AI cost only: rendering and OCR are not in it. */
-    total: { usd: number; unknownCostCalls: number };
   };
+};
+/** What one service was used for on one UTC day, over every user. `usd` is an estimate at list price (ADR 0001). */
+export type AdminUsageRow = {
+  day: string;
+  service: string;
+  feature: string;
+  calls: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  browserMs: number;
+  usd: number;
+  /** Finished calls without an estimate: a pricing gap to fix, never a free call. */
+  unpricedCalls: number;
+};
+/** `GET /api/admin/usage`: finished provider calls from `from` to `to` (UTC days, both included), and the 20 users who spent the most. */
+export type AdminUsage = {
+  from: string;
+  to: string;
+  rows: AdminUsageRow[];
+  users: { id: string; email: string; calls: number; usd: number; unpricedCalls: number }[];
 };
 /** An API key as Settings shows it, mapped from the API key plugin's list. The secret is only in the create response. */
 export type ApiKey = {

@@ -7,7 +7,7 @@ import type { AppConfig } from "../config";
  * private API, a verified API key (its owner, id and name) on the public API.
  */
 export type Principal =
-  | { kind: "session"; userId: string; sessionId: string }
+  | { kind: "session"; userId: string; sessionId: string; admin: boolean }
   | { kind: "apiKey"; userId: string; keyId: string; keyName: string };
 
 /** Hono typing shared by every module: Worker bindings plus per-request variables. */

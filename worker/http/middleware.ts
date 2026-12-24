@@ -1,6 +1,7 @@
 import { isAPIError } from "better-auth/api";
 import { createMiddleware } from "hono/factory";
 import { findBySecret } from "../api-key-table";
+import { isAdmin } from "../admin";
 import { createAuth } from "../auth";
 import { ConfigError, hostAllowed, readConfig } from "../config";
 import { LIMITS, chargeOrThrow, type Limit, type QuotaCode } from "../limits";
@@ -58,7 +59,14 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
     }
   }
   if (!session) return json({ error: "Sign in to continue." }, 401);
-  c.set("principal", { kind: "session", userId: session.user.id, sessionId: session.session.id });
+  c.set("principal", { kind: "session", userId: session.user.id, sessionId: session.session.id, admin: isAdmin(c.env, session.user) });
+  await next();
+});
+
+/** Admin routes, behind `requireSession`: a user who is not an admin gets the 404 of a route that does not exist. */
+export const requireAdmin = createMiddleware<AppEnv>(async (c, next) => {
+  const principal = c.get("principal");
+  if (principal.kind !== "session" || !principal.admin) return json({ error: "Not found." }, 404);
   await next();
 });
 

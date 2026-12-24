@@ -1,7 +1,7 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Usage } from "../../src/types";
 import { LIMITS, windowUsage } from "../limits";
-import { json } from "../store";
+import { json, ROWS_HEADER } from "../store";
 import { monthUsage } from "../usage-features";
 import { ownerOf, type AppEnv } from "../http/context";
 
@@ -13,8 +13,16 @@ const NAME_OF = (b: string) =>
   `CASE json_extract(${b}.config,'$.source') WHEN 'slack' THEN json_extract(${b}.config,'$.teamName') ELSE json_extract(${b}.config,'$.apiKeyName') END`;
 
 /**
- * The links window, this calendar month's (UTC) new Links and what the month's work cost per feature,
- * of the signed-in owner, read live. Only links are capped; the per-feature totals are not.
+ * The web app says with this header that it reads runs only. A web app request (they all send `x-linklog-rows`) without
+ * it comes from a tab opened before FAC-638: its Settings page needs the costs this answer no longer has and would go
+ * blank, but it does show an error. Remove once no such tab can still be open.
+ */
+const USAGE_HEADER = "x-linklog-usage";
+const fromOldTab = (c: Context<AppEnv>) => !!c.req.header(ROWS_HEADER) && !c.req.header(USAGE_HEADER);
+
+/**
+ * The links window, this calendar month's (UTC) new Links and the month's runs per
+ * feature, of the signed-in owner, read live. Only links are capped; the runs are not.
  * Duplicates create no Link and no job, so they never count. Links are hard-deleted, so a deleted
  * Link drops out of its month's count.
  * Each of the month's Links counts once, under what created it: addLinks writes a Link and its
@@ -28,6 +36,7 @@ const NAME_OF = (b: string) =>
  * groups, so they always add up.
  */
 export const usageSummaryRoutes = new Hono<AppEnv>().get("/usage/summary", async (c) => {
+  if (fromOldTab(c)) return json({ error: "Linklog was updated. Reload this page to see your usage." }, 409);
   const db = c.env.DB, userId = ownerOf(c), now = new Date();
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
@@ -59,7 +68,7 @@ export const usageSummaryRoutes = new Hono<AppEnv>().get("/usage/summary", async
   const web = groups.results.find((r) => r.key_id === null)?.n ?? 0;
   const body: Usage = {
     quotas: { links },
-    month: { start, links: groups.results.reduce((sum, r) => sum + r.n, 0), web, apiKeys, slack, ...features },
+    month: { start, links: groups.results.reduce((sum, r) => sum + r.n, 0), web, apiKeys, slack, features },
   };
   return json(body);
 });

@@ -15,7 +15,7 @@ export async function readSaved(env: Env, key: string | null, missing: string) {
     if (object) return await object.text();
   } catch (e) {
     // Only R2's known transient answers are retried; a permanent or unknown error is final.
-    throw beforeCall(e, "Failed before calling Jev (no cost): the saved content could not be read.", R2_TRANSIENT);
+    throw beforeCall(e, "Failed before calling Jev: the saved content could not be read.", R2_TRANSIENT);
   }
   throw new JevFailure("before_call", "before_call", missing);
 }
@@ -80,7 +80,7 @@ export async function evaluateWithJev(
     } catch (e) {
       failure = beforeCall(e);
     }
-    // On a later attempt, "no cost" holds only if no earlier callback has claimed the call meanwhile.
+    // On a later attempt, "before calling Jev" holds only if no earlier callback has claimed the call meanwhile.
     if (failure.phase === "before_call" && ctx.attempt > 1) {
       const claimed = await env.DB.prepare("SELECT jev_call FROM jobs WHERE id=?").bind(job.id).first<{ jev_call: string | null }>()
         .then((row) => !!row?.jev_call, () => true);

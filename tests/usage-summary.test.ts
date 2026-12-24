@@ -1,6 +1,7 @@
 // FAC-157: GET /api/usage/summary answers the signed-in user's current links window and this
 // calendar month's new Links split by API key and Web. Counts are read live from existing tables.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { apiRead } from "../src/api";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testApiKey, testSession } from "./support/auth.test-instance";
@@ -53,6 +54,25 @@ const makeLastMonth = (userId: string) => {
   db.sqlite.query("UPDATE batches SET created_at=? WHERE user_id=?").run(last, userId);
   db.sqlite.query("UPDATE jobs SET created_at=? WHERE batch_id IN (SELECT id FROM batches WHERE user_id=?)").run(last, userId);
 };
+
+describe("a tab opened before costs were removed (FAC-638)", () => {
+  // Its Settings page reads `month.total.usd` and each feature's units with no fallback, so this answer blanks the whole
+  // app. It does show the `error` of a refused read. It sends `x-linklog-rows`, as every web app read does.
+  test("is told to reload instead of getting an answer it can't draw", async () => {
+    const res = await call("/api/usage/summary", { cookie: A.cookie, headers: { "x-linklog-rows": "compact" } });
+    expect(res.status).toBe(409);
+    expect((await res.json()) as unknown).toEqual({ error: "Linklog was updated. Reload this page to see your usage." });
+  });
+
+  test("today's web app gets its usage", async () => {
+    let sent: HeadersInit | undefined;
+    const fetched = spyOn(globalThis, "fetch").mockImplementation((async (_url: string, init: RequestInit) => ((sent = init.headers), Response.json({}))) as never);
+    await apiRead("/usage/summary", new AbortController().signal).finally(() => fetched.mockRestore());
+    const res = await call("/api/usage/summary", { cookie: A.cookie, headers: sent as Record<string, string> });
+    expect(res.status).toBe(200);
+    expect((await res.json()) as Usage).toEqual(await usageOf(A));
+  });
+});
 
 describe("quota windows", () => {
   test("a user with no activity has nothing used; maximums and reset times describe the current window", async () => {
@@ -228,12 +248,11 @@ describe("Links saved from Slack", () => {
   });
 });
 
-type FeatureRow = { key: string; label: string; runs: number; inputTokens: number; outputTokens: number; browserMs: number; usd: number | null; unknownCostCalls: number };
-type FeatureMonth = { features: FeatureRow[]; total: { usd: number; unknownCostCalls: number } };
-const featuresOf = async (who: { cookie: string }) => (await usageOf(who)).month as unknown as Month & FeatureMonth;
-const feature = (m: FeatureMonth, key: string) => m.features.find((f) => f.key === key)!;
+type FeatureRow = { key: string; label: string; runs: number };
+const featuresOf = async (who: { cookie: string }) => ((await usageOf(who)).month as Month & { features: FeatureRow[] }).features;
+const runs = (features: FeatureRow[]) => Object.fromEntries(features.map((f) => [f.key, f.runs]));
 
-// Setup helpers for work that costs money. The summary is what is asserted, through the HTTP handler.
+// Setup helpers for metered work. The summary is what is asserted, through the HTTP handler.
 let seeded = 0;
 /** A batch of `kind` with one job on a new Link of `userId`. */
 function seedRun(userId: string, kind: string, { at = new Date().toISOString(), status = "done", step = "Done" } = {}) {
@@ -244,20 +263,18 @@ function seedRun(userId: string, kind: string, { at = new Date().toISOString(), 
   return ids;
 }
 /** A finished (or `status`) call of `service` made for a seeded run. */
-function seedCall(run: ReturnType<typeof seedRun>, service: string, { provider = "typesafe", status = "done", input = null, output = null, browserMs = null, usd = null, at = new Date().toISOString() }: { provider?: string; status?: string; input?: number | null; output?: number | null; browserMs?: number | null; usd?: number | null; at?: string } = {}) {
+function seedCall(run: ReturnType<typeof seedRun>, service: string, { status = "done", at = new Date().toISOString() } = {}) {
   db.sqlite
-    .query("INSERT INTO usage_events(id,user_id,batch_id,job_id,link_id,provider,service,operation,status,input_tokens,output_tokens,browser_ms,estimated_usd,created_at) VALUES(?,?,?,?,?,?,?,'op',?,?,?,?,?,?)")
-    .run(crypto.randomUUID(), run.userId, run.batchId, run.jobId, run.linkId, provider, service, status, input, output, browserMs, usd, at);
+    .query("INSERT INTO usage_events(id,user_id,batch_id,job_id,link_id,provider,service,operation,status,input_tokens,browser_ms,estimated_usd,created_at) VALUES(?,?,?,?,?,'typesafe',?,'op',?,1200,3000,0.5,?)")
+    .run(crypto.randomUUID(), run.userId, run.batchId, run.jobId, run.linkId, service, status, at);
 }
 
-describe("this month's usage by feature", () => {
+// What the calls cost is on the admin report: tests/admin-usage.test.ts.
+describe("this month's runs by feature", () => {
   test("a user with no activity has every feature at zero, in a fixed order", async () => {
-    const m = await featuresOf(A);
-    expect(m.features.map((f) => f.key)).toEqual(["extract", "content", "lens", "autotag", "ocr", "autogroup"]);
-    expect(m.features.every((f) => f.label && f.runs === 0 && f.inputTokens === 0 && f.outputTokens === 0 && f.browserMs === 0 && f.unknownCostCalls === 0)).toBe(true);
-    // Page rendering and OCR are never priced in dollars (FAC-563): they have no amount, not a zero one.
-    expect(Object.fromEntries(m.features.map((f) => [f.key, f.usd]))).toEqual({ extract: 0, content: null, lens: 0, autotag: 0, ocr: null, autogroup: 0 });
-    expect(m.total).toEqual({ usd: 0, unknownCostCalls: 0 });
+    const features = await featuresOf(A);
+    expect(features.map((f) => f.key)).toEqual(["extract", "content", "lens", "autotag", "ocr", "autogroup"]);
+    expect(features.every((f) => f.label && f.runs === 0)).toBe(true);
   });
 
   test("runs are counted per feature from the jobs that ran: queued and cancelled ones are not runs, retries are", async () => {
@@ -268,57 +285,33 @@ describe("this month's usage by feature", () => {
     seedRun(A.userId, "lens"); seedRun(A.userId, "browser-lens");
     for (let i = 0; i < 3; i++) seedRun(A.userId, "autotag");
     seedRun(A.userId, "browser-autogroup");
-    const m = await featuresOf(A);
-    expect(Object.fromEntries(m.features.map((f) => [f.key, f.runs]))).toEqual({ extract: 4, content: 0, lens: 2, autotag: 3, ocr: 0, autogroup: 1 });
+    expect(runs(await featuresOf(A))).toEqual({ extract: 4, content: 0, lens: 2, autotag: 3, ocr: 0, autogroup: 1 });
   });
 
-  test("tokens, browser time and cost are summed per feature; a call with no price is counted as unknown, never as free", async () => {
+  test("page renders and image reads are runs of their own; an image download and a call under way are not", async () => {
     const extract = seedRun(A.userId, "extract");
-    seedCall(extract, "browser-markdown", { provider: "cloudflare", browserMs: 12000, usd: 0.0003 });
-    seedCall(extract, "browser-content", { provider: "cloudflare", browserMs: 3000, usd: 0.000075 });
-    seedCall(extract, "browser-markdown", { provider: "cloudflare", status: "failed" }); // no browser time reported: unknown cost
-    seedCall(extract, "image-ocr", { provider: "cloudflare", input: 1200, output: 200, usd: 0.00018 });
-    seedCall(extract, "image-fetch", { provider: "public-cdn" }); // a free fetch: part of no feature
-    const lens = seedRun(A.userId, "lens");
-    seedCall(lens, "jev", { input: 1_000_000, output: 40, usd: 0.042 });
+    seedCall(extract, "browser-markdown");
+    seedCall(extract, "browser-content");
+    seedCall(extract, "browser-markdown", { status: "failed" });
+    seedCall(extract, "browser-markdown", { status: "started" });
+    seedCall(extract, "image-ocr");
+    seedCall(extract, "image-fetch");
     const tag = seedRun(A.userId, "autotag");
-    seedCall(tag, "jev", { provider: "fixture", input: 500, output: 8 });
-    seedCall(tag, "jev", { input: 100, output: 8, status: "started" }); // not finished: not counted yet
-
-    const m = await featuresOf(A);
-    expect(feature(m, "content")).toMatchObject({ runs: 3, browserMs: 15000, inputTokens: 0, unknownCostCalls: 0 }); // a rendering call with no estimate is not an AI gap
-    // Browser Rendering and OCR keep their runs, units and unpriced-call counts, but never a dollar amount.
-    expect(feature(m, "content").usd).toBeNull();
-    expect(feature(m, "ocr")).toMatchObject({ runs: 1, inputTokens: 1200, outputTokens: 200, usd: null, unknownCostCalls: 0 });
-    expect(feature(m, "lens")).toMatchObject({ runs: 1, inputTokens: 1_000_000, outputTokens: 40, usd: 0.042, unknownCostCalls: 0 });
-    expect(feature(m, "autotag")).toMatchObject({ runs: 1, inputTokens: 500, outputTokens: 8, usd: 0, unknownCostCalls: 1 });
-    expect(feature(m, "extract")).toMatchObject({ runs: 1, usd: 0, unknownCostCalls: 0 });
-    expect(m.total.usd).toBe(0.042); // the AI calls only: no rendering and no OCR in the total
-    expect(m.total.unknownCostCalls).toBe(1); // the unpriced Jev call only
+    seedCall(tag, "jev"); seedCall(tag, "jev"); // one Link autotagged, however many calls it took
+    expect(runs(await featuresOf(A))).toEqual({ extract: 1, content: 3, lens: 0, autotag: 1, ocr: 1, autogroup: 0 });
   });
 
-  test("a call of a service no feature knows is shown as Other with its units and no dollars: it is never AI", async () => {
-    seedCall(seedRun(A.userId, "extract"), "video-asr", { provider: "cloudflare", input: 10, usd: 0.5 });
-    seedCall(seedRun(A.userId, "extract"), "video-asr", { provider: "cloudflare", input: 5, status: "failed" }); // no estimate
-    const m = await featuresOf(A);
-    expect(m.features.at(-1)).toMatchObject({ key: "other", label: "Other", runs: 2, inputTokens: 15, usd: null, unknownCostCalls: 0 });
-    expect(m.total).toEqual({ usd: 0, unknownCostCalls: 0 });
+  test("a call of a service no feature knows is counted as Other", async () => {
+    seedCall(seedRun(A.userId, "extract"), "video-asr");
+    seedCall(seedRun(A.userId, "extract"), "video-asr", { status: "failed" });
+    expect((await featuresOf(A)).at(-1)).toEqual({ key: "other", label: "Other", runs: 2 });
   });
 
   test("a previous month and another user's work are excluded", async () => {
     const old = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 0, 12)).toISOString();
-    const last = seedRun(A.userId, "lens", { at: old });
-    seedCall(last, "jev", { input: 7, usd: 1, at: old });
-    const theirs = seedRun(B.userId, "lens");
-    seedCall(theirs, "jev", { input: 9, usd: 2 });
-    const a = await featuresOf(A);
-    expect(feature(a, "lens")).toMatchObject({ runs: 0, inputTokens: 0, usd: 0 });
-    expect(a.total.usd).toBe(0);
-    expect(feature(await featuresOf(B), "lens")).toMatchObject({ runs: 1, inputTokens: 9, usd: 2 });
+    seedCall(seedRun(A.userId, "extract", { at: old }), "image-ocr", { at: old });
+    seedCall(seedRun(B.userId, "extract"), "image-ocr");
+    expect(runs(await featuresOf(A))).toMatchObject({ extract: 0, ocr: 0 });
+    expect(runs(await featuresOf(B))).toMatchObject({ extract: 1, ocr: 1 });
   });
-});
-
-test("usage needs a session", async () => {
-  expect((await call("/api/usage/summary")).status).toBe(401);
-  expect((await call("/api/usage/summary", { headers: { authorization: `Bearer ${keyA.key}` } })).status).toBe(401);
 });

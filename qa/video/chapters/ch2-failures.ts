@@ -72,7 +72,7 @@ async function whileRunning(expect: Expect, name: string, done: () => Promise<bo
 const latestJob = async (api: Api, url: string) => (await api.jobs(url))[0];
 
 /** Usage rows recorded for one link. */
-const usageRows = async (api: Api, linkId: string) => ((await api.get<{ events: any[] }>("/usage")).events ?? []).filter((e) => e.link_id === linkId).length;
+const usageRows = async (api: Api, linkId: string) => ((await api.get<{ events: any[] }>("/__qa/calls")).events ?? []).filter((e) => e.link_id === linkId).length;
 
 /** The fields that decide Needs attention and what the row shows. */
 const snapshot = (links: Awaited<ReturnType<Api["library"]>>["links"]) =>

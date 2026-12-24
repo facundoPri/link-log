@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from "react";
-import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, apiRead } from "./api";
 import { batchJobsKey, heldLinks, isLive, POLL_MS, reloadLinks, usePatchLibrary } from "./library";
-import type { Batch, Job, LibraryPatch, Settings, Usage, UsageTotals } from "./types";
+import type { AdminUsage, Batch, Job, LibraryPatch, Settings, Usage } from "./types";
 
 export { batchJobsKey };
 
@@ -135,35 +135,24 @@ export function useContentVersions(linkId: string, latest: number) {
   });
 }
 
-export const usageTotalsKey = ["usage"] as const;
 export const usageSummaryKey = ["usage-summary"] as const;
 
-/** What all work has cost, for Activity. It revalidates each time `enabled` turns on (the sheet opens). */
-export function useUsageTotals(enabled: boolean) {
-  return useQuery({
-    queryKey: usageTotalsKey,
-    queryFn: async ({ signal }) => (await apiRead<{ totals: UsageTotals }>("/usage", signal)).totals,
-    enabled,
-  });
-}
-
-/** Settings' usage summary: this hour's quota and this month's links and cost. */
+/** Settings' usage summary: this hour's quota and this month's links and runs. */
 export function useUsageSummary() {
   return useQuery({ queryKey: usageSummaryKey, queryFn: ({ signal }) => apiRead<Usage>("/usage/summary", signal) });
 }
 
-/** Cost totals and the usage summary follow the work: call this once a batch has settled. */
+/** The usage summary follows the work: call this once a batch has settled. */
 export function useInvalidateUsage() {
   const client = useQueryClient();
   return useCallback(() => {
-    void client.invalidateQueries({ queryKey: usageTotalsKey });
     void client.invalidateQueries({ queryKey: usageSummaryKey });
   }, [client]);
 }
 
 export const settingsKey = ["settings"] as const;
 
-/** The user's settings. One cache entry serves Settings, Activity and the run toast, so a change shows everywhere at once. */
+/** What the page knows about the signed-in user: whether to show the way to /admin. */
 export function useSettings() {
   return useQuery({
     queryKey: settingsKey,
@@ -173,36 +162,11 @@ export function useSettings() {
   });
 }
 
-/** Whether to show the AI cost in dollars. Off until the setting has loaded: money never flashes up and then goes away. */
-export const useShowCosts = () => useSettings().data?.showCosts ?? false;
-
-/**
- * Saves settings. The cache takes the new value first, so what depends on it changes at once; a refused save
- * puts the old value back, unless a newer choice has replaced it meanwhile, and throws for the caller to report.
- */
-export async function saveSettings(client: QueryClient, next: Settings, put: (next: Settings) => Promise<Settings> = (body) => api<Settings>("/settings", "PUT", body)) {
-  await client.cancelQueries({ queryKey: settingsKey });
-  const before = client.getQueryData<Settings>(settingsKey);
-  client.setQueryData(settingsKey, next);
-  try {
-    await put(next);
-  } catch (error) {
-    if (client.getQueryData<Settings>(settingsKey)?.showCosts === next.showCosts && before) client.setQueryData(settingsKey, before);
-    throw error;
-  }
-}
-
-/** The one client helper for the settings write. */
-export function useWriteSettings() {
-  const client = useQueryClient();
-  return useCallback(
-    async (next: Settings) => {
-      try {
-        await saveSettings(client, next);
-      } catch (e) {
-        toast.error((e as Error).message);
-      }
-    },
-    [client],
-  );
+/** The admin report for these UTC days. The last period stays on screen while another one loads. */
+export function useAdminUsage(days: { from: string; to: string }) {
+  return useQuery({
+    queryKey: ["admin", "usage", days.from, days.to],
+    queryFn: ({ signal }) => apiRead<AdminUsage>(`/admin/usage?from=${days.from}&to=${days.to}`, signal),
+    placeholderData: keepPreviousData,
+  });
 }

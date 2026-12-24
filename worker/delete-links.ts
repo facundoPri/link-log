@@ -8,7 +8,7 @@ export const LINK_DELETED = "Cancelled: link deleted";
 export const DELETED_LINK = "Deleted link";
 /** What Activity names a job whose evaluated tab's receipt the cron blanked after 7 days (FAC-359). */
 export const DELETED_TAB = "Deleted tab";
-const LINK_DELETED_AFTER_JEV = `${LINK_DELETED}. Jev was already called (may have been billed).`;
+const LINK_DELETED_AFTER_JEV = `${LINK_DELETED}. Jev was already called.`;
 
 /**
  * Deletes an owner's links and everything they own (ADR 0003). Their unfinished jobs, running ones included, are
@@ -36,7 +36,7 @@ export async function deleteLinks(env: Env, userId: string, ids: string[]) {
     env.DB.prepare(
       `UPDATE jobs SET status='failed',step='Cancelled',error=CASE WHEN jev_call IS NOT NULL THEN ? ELSE ? END,reason=NULL,attempt_started_at=NULL,completed_at=? WHERE ${owned} AND status IN ('queued','running','waiting') RETURNING batch_id`,
     ).bind(LINK_DELETED_AFTER_JEV, LINK_DELETED, now, userId, wanted),
-    // A provider call cut short may still be billed; Usage records it like a cancel does.
+    // A provider call cut short may still be billed; its usage row is priced like a cancel does.
     env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE status='started' AND ${cancelled}`).bind(userId, wanted, now),
     env.DB.prepare(`DELETE FROM provider_leases WHERE ${cancelled}`).bind(userId, wanted, now),
     env.DB.prepare(`UPDATE jobs SET link_title=(SELECT coalesce(title,url) FROM links WHERE links.id=jobs.link_id) WHERE ${owned}`).bind(userId, wanted),
