@@ -79,7 +79,9 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
   const [note, setNote] = useState(item.note);
   const [busy, setBusy] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  // The controls stay focusable while a change is saved, so the keyboard doesn't lose its place.
   const save = async (change: Parameters<typeof update>[1], done: string) => {
+    if (busy) return;
     setBusy(true);
     try {
       await update(item.id, change);
@@ -111,7 +113,6 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
               id={`status-${item.id}`}
               className={field}
               value={item.status}
-              disabled={busy}
               onChange={(e) => void save({ status: e.target.value as FeedbackStatus }, `Marked as ${STATUSES[e.target.value as FeedbackStatus].toLowerCase()}`)}
             >
               {FEEDBACK_STATUSES.map((s) => <option key={s} value={s}>{STATUSES[s]}</option>)}
@@ -127,14 +128,14 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
           className="flex flex-col gap-2 sm:flex-row sm:items-end"
           onSubmit={(e) => {
             e.preventDefault();
-            void save({ note }, "Note saved");
+            if (note.trim() !== item.note) void save({ note }, "Note saved");
           }}
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <Label htmlFor={`note-${item.id}`}>Private note</Label>
             <Textarea id={`note-${item.id}`} className="min-h-9" rows={1} maxLength={MAX_NOTE} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
-          <Button type="submit" variant="outline" className="self-start sm:self-auto" disabled={busy || note.trim() === item.note}>Save note</Button>
+          <Button type="submit" variant="outline" className="self-start aria-disabled:opacity-50 sm:self-auto" aria-disabled={busy || note.trim() === item.note}>Save note</Button>
         </form>
         {issue?.state === "published" && issue.url ? (
           <p className="text-sm">
@@ -173,6 +174,7 @@ function PublishDialog({ item, repo, onClose, onClosed }: { item: FeedbackItem; 
   const problem = publicTextProblem({ title, body });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -211,7 +213,7 @@ function PublishDialog({ item, repo, onClose, onClosed }: { item: FeedbackItem; 
           {(problem || error) && <p role="alert" className="text-sm text-destructive">{problem ?? error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
-            <Button type="submit" disabled={busy || !reviewed || !!problem || !title.trim() || !body.trim()}>
+            <Button type="submit" className="aria-disabled:opacity-50" aria-disabled={busy} disabled={!reviewed || !!problem || !title.trim() || !body.trim()}>
               {busy && <Loader2 className="animate-spin" />}
               {busy ? "Publishing…" : "Publish on GitHub"}
             </Button>

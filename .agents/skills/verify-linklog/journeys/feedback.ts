@@ -142,8 +142,8 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await check("The five reports are there", async () => (await page.getByRole("article").count()) === 5);
   await check("Text is shown as typed, and only who agreed can be contacted", async () =>
     (await card("Keyboard report").getByText("<b>not bold</b> @someone").isVisible()) &&
-    (await card("Keyboard report").getByText("No contact").isVisible()) && (await card("Sensitive:").getByText("demo-b@linklog.test").isVisible()));
-  await check("The sensitive one can't be published", async () => (await card("Sensitive:").getByRole("button", { name: /public issue|Try again/ }).count()) === 0);
+    (await card("Keyboard report").getByText("No contact").isVisible()) && (await card("a made-up security problem").getByText("demo-b@linklog.test").isVisible()));
+  await check("The sensitive one can't be published", async () => (await card("a made-up security problem").getByRole("button", { name: /public issue|Try again/ }).count()) === 0);
   await widthSweep({ page, check, note, shot }, "11-inbox");
   await aria("11-inbox");
 
@@ -183,6 +183,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await page.setViewportSize({ width: 1280, height: 820 });
   await card("The list jumps").getByLabel("Private note").fill("Same cause as the scroll bug.");
   await card("The list jumps").getByRole("button", { name: "Save note" }).click();
+  await check("Saving keeps the focus on its button", async () => (await focused(page)).trim() === "Save note");
   await check("API: the note is saved", async () => (await byMessage("The list jumps"))?.note === "Same cause as the scroll bug.");
   await card("The list jumps").getByLabel("Status").selectOption("planned");
   await check("API: the status is saved", async () => (await byMessage("The list jumps"))?.status === "planned");

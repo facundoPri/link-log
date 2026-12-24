@@ -197,7 +197,8 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
       )}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={sending || !!problem}>
+        {/* Not `disabled` while it sends: that drops the keyboard's focus, and a failure is answered with a second try. */}
+        <Button type="submit" className="aria-disabled:opacity-50" aria-disabled={sending} disabled={!!problem}>
           {sending && <Loader2 className="animate-spin" />}
           {sending ? "Sending…" : step === "review" ? "Send and publish" : isPublic ? "Review public issue" : "Send feedback"}
         </Button>
