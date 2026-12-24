@@ -63,30 +63,51 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await panel.getByRole("button", { name: "Show 1 done" }).click();
   await panel.getByRole("button", { name: ok.title, exact: true }).click();
   const sheet = page.getByRole("dialog", { name: ok.title });
-  await check("At 1280 px it opens over the list", () => sheet.isVisible());
+  const column = (title: string) => page.locator("main + aside").filter({ hasText: title });
+  await check("At 1280 px it opens over the list, with Activity free beside it", async () => (await column(ok.title).isVisible()) && (await page.getByRole("dialog").count()) === 0 && !(await inspector.isVisible()));
   await settle(page);
   await shot("03-link-1280");
   await panel.getByRole("button", { name: broken.title, exact: true }).click();
-  await check("Another link opens from Activity while the first is open", async () => (await page.getByRole("dialog", { name: broken.title }).isVisible()) && (await page.getByRole("dialog").count()) === 1);
-  await panel.getByRole("button", { name: ok.title, exact: true }).click();
-  await check("and back to the first", () => sheet.isVisible());
+  await check("Another link opens from Activity while the first is open", () => column(broken.title).isVisible());
+  await panel.getByRole("button", { name: ok.title, exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await check("and back to the first, with the keyboard, which stays in Activity", async () => (await column(ok.title).isVisible()) && (await focused()) === ok.title);
+  // A title cut off shows its tooltip on focus, and the first Escape is the tooltip's.
+  const tip = page.locator('[data-slot="tooltip-content"]').first();
+  if (await tip.isVisible()) { await page.keyboard.press("Escape"); await tip.waitFor({ state: "hidden" }); }
   await page.keyboard.press("Escape");
-  await check("Escape closes the link, not Activity", async () => !(await sheet.isVisible()) && (await panel.isVisible()));
-  await check("The focus is back in Activity", async () => (await focused()) === ok.title);
+  await check("Escape closes the link, not Activity", async () => (await page.locator("main + aside").count()) === 0 && (await panel.isVisible()));
 
   await step("The last link asked for is the one that opens, however slow the read of the first is");
-  await page.route(`**/api/links?ids=${broken.id}*`, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.fallback().catch(() => {}); });
-  await page.getByPlaceholder(/Search/).first().fill(ok.title);
+  // The page starts without one of them, as if it was past the rows the list has loaded.
+  let asked = 0;
+  await page.route(/\/api\/links\?/, async (route) => {
+    if (route.request().url().includes(`ids=${broken.id}`)) {
+      asked++;
+      await new Promise((r) => setTimeout(r, 1500));
+      return route.fallback().catch(() => {});
+    }
+    const response = await route.fetch(), body = await response.json();
+    await route.fulfill({ response, json: { ...body, links: (body.links as { id: string }[]).filter((l) => l.id !== broken.id) } });
+  });
   await page.reload();
   await openActivity(page);
   await openRun(page, /^Auto-tag/);
   await panel.getByRole("button", { name: "Show 1 done" }).click();
   await panel.getByRole("button", { name: broken.title, exact: true }).click();
+  await check("The first is being read", () => asked === 1);
   await panel.getByRole("button", { name: ok.title, exact: true }).click();
   await page.waitForTimeout(2500);
-  await check("The second one stays open", async () => (await sheet.isVisible()) && (await page.getByRole("dialog").count()) === 1);
-  await page.unroute(`**/api/links?ids=${broken.id}*`);
+  await check("The second one stays open", async () => (await column(ok.title).isVisible()) && !(await column(broken.title).isVisible()));
   await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: broken.title, exact: true }).click();
+  await check("Asked for on its own, the first opens when it is read", () => column(broken.title).isVisible());
+  await page.keyboard.press("Escape");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.reload();
+  await openActivity(page);
+  await openRun(page, /^Auto-tag/);
+  await panel.getByRole("button", { name: "Show 1 done" }).click();
   await page.setViewportSize({ width: 1600, height: 900 });
   // Filtered out of the list: Activity still opens it.
   await page.getByPlaceholder(/Search/).first().fill("nothing like this");
@@ -97,7 +118,7 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await shot("04-link-1600");
   await page.getByPlaceholder(/Search/).first().fill("");
   await page.setViewportSize({ width: 1280, height: 820 });
-  await check("Back at 1280 px the same link is over the list again", () => sheet.isVisible());
+  await check("Back at 1280 px the same link is over the list again", async () => (await column(ok.title).isVisible()) && !(await inspector.isVisible()));
   await page.keyboard.press("Escape");
 
   await step("Cancel one queued link, then what is left");

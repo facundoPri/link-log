@@ -110,15 +110,21 @@ test("an active batch that only the open failures hold is followed until it ends
   const held = () => client.getQueryData<OpenFailures>(openFailuresKey)!;
   client.setQueryData<OpenFailures>(openFailuresKey, { batches: [old({ active: 9 })], failures: [{ id: "j", batch_id: "old", error: null, reason: null }] });
   expect(busy(cached(), [], held())).toBe(true);
-  // Its last job ends well: only its counters move.
-  answers["/api/batches"] = () => ({ batches: [old({ active: 0, done: 9 })] });
+  const reread = () => client.getQueryState(openFailuresKey)!.isInvalidated;
+  answers["/api/batches"] = () => ({ batches: [old({ active: 9 })] });
   await poll();
   expect(calls).toEqual(["/api/batches?active&ids=old"]);
-  expect(held().batches[0]).toMatchObject({ active: 0, done: 9 });
-  expect(busy(cached(), [], held())).toBe(false);
-  expect(client.getQueryState(openFailuresKey)!.isInvalidated).toBe(false);
-  // Another failure in it is read.
-  answers["/api/batches"] = () => ({ batches: [old({ active: 0, done: 8, failed: 2 })] });
+  expect(reread()).toBe(false);
+  // Its last job ends well: the open failures are read again, and with them the batch.
+  answers["/api/batches"] = () => ({ batches: [old({ active: 0, done: 9 })] });
+  await poll();
+  expect(reread()).toBe(true);
+});
+
+test("an older batch the answer leaves out has ended too", async () => {
+  await primed({ links: [], batches: Array.from({ length: 30 }, (_, i) => batch(`n${i}`, { active: 0, done: 10 })) });
+  client.setQueryData<OpenFailures>(openFailuresKey, { batches: [batch("old", { created_at: "2025-01-01", failed: 1, active: 1 })], failures: [] });
+  answers["/api/batches"] = () => ({ batches: [] });
   await poll();
   expect(client.getQueryState(openFailuresKey)!.isInvalidated).toBe(true);
 });

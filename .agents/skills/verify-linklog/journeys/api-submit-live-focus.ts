@@ -26,6 +26,7 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   }, { timeout: 60_000 });
   const panel = await openActivity(page);
   await check("Activity opens", () => panel.isVisible());
+  await page.waitForLoadState("networkidle"); // What opening it reads must not bring the batch sent below.
 
   await step("The user switches to another tab");
   await setVisibility(page, "hidden");
@@ -44,8 +45,8 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
 
   await step("The user comes back to the Linklog tab");
   await setVisibility(page, "visible");
+  await openRun(page, /^Extract context · 1 link|^Extract context.*of 1/);
   await check(`Activity shows "${label}" without a reload`, () => panel.getByText(label).first().isVisible(), { timeout: 10_000 });
-  await openRun(page, /^Extract context/);
   await page.waitForTimeout(600);
   await shot("02-activity-after-focus");
   await aria("02-activity-after-focus");

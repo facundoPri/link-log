@@ -8,5 +8,5 @@ Activity lists what failed and is still worth looking at, across batches. A fail
 
 - **Show each batch's own `failed` count.** It never goes down: a run whose links were all retried and tagged would ask for attention forever.
 - **A `resolved` flag on the job.** Every path that repairs a link (retry, a new batch, the link panel, use the preview, dismiss, delete) would have to set it, and one that forgot would leave a failure open or hide a real one.
-- **Tell two tabs with the same page apart.** A tab's identity ends with the browser session and its evaluation changes with every reload, so a failure would stay open for days after the page was evaluated again. The Browser view still shows each tab's own result.
+- **Tell two tabs with the same page apart.** A tab's identity ends with the browser session, so a failure would stay open for days after the page was evaluated again in the next one. The Browser view still shows each tab's own result.
 - **A button to dismiss a failure in Activity.** It adds state for something that running the work again, or dismissing the link, already says.

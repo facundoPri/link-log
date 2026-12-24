@@ -148,6 +148,8 @@ export function ActivityButton({ rail, open, running, failed, onClick }: Activit
 const EARLIER_SHOWN = 8;
 type PanelProps = {
   onClose: () => void;
+  /** Escape inside the panel. */
+  onEscape: () => void;
   /** Shows the library's Needs attention, where a failed extraction is fixed. */
   onShowAttention: () => void;
   onOpenLink: (id: string) => void;
@@ -155,7 +157,7 @@ type PanelProps = {
 };
 
 /** Activity: what runs, what failed and is still open, and what ran before. Each batch opens in place. */
-export function ActivityPanel({ onClose, onShowAttention, onOpenLink, className }: PanelProps) {
+export function ActivityPanel({ onClose, onEscape, onShowAttention, onOpenLink, className }: PanelProps) {
   const library = useLibrary();
   const failures = useOpenFailures();
   const { refetch } = library;
@@ -195,7 +197,7 @@ export function ActivityPanel({ onClose, onShowAttention, onOpenLink, className 
       onKeyDown={(e) => {
         if (e.key !== "Escape" || e.defaultPrevented) return;
         e.stopPropagation();
-        onClose();
+        onEscape();
       }}
     >
       <header className="flex h-12 shrink-0 items-center justify-between border-b pl-4 pr-2">
@@ -324,6 +326,7 @@ function BatchDetail({ batch: b, failures, runnable, onShowAttention, onOpenLink
     );
   const open = new Set(failures?.map((f) => f.id));
   const failed = jobs.filter(isFailed);
+  const toRetry = runnable && !b.active ? failed.flatMap((j) => (open.has(j.id) && j.link_id ? [j.link_id] : [])) : [];
   const live = jobs.filter(isLive).sort((x, y) => Number(y.status === "running") - Number(x.status === "running"));
   const ended = jobs.filter((j) => j.status === "done" || isCancelled(j));
   const done = ended.filter((j) => j.status === "done").length;
@@ -344,7 +347,7 @@ function BatchDetail({ batch: b, failures, runnable, onShowAttention, onOpenLink
       </p>
       <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
         {cancel}
-        {b.active === 0 && open.size > 0 && runnable && <Button variant="outline" size="xs" onClick={() => act(retryFailed(b.id, failed.flatMap((j) => (open.has(j.id) && j.link_id ? [j.link_id] : []))))}><RotateCw />Retry {open.size} failed</Button>}
+        {toRetry.length > 0 && <Button variant="outline" size="xs" onClick={() => act(retryFailed(b.id, toRetry))}><RotateCw />Retry {toRetry.length} failed</Button>}
         {open.size > 0 && (b.kind === "extract" || b.kind === "preview") && <Button variant="outline" size="xs" onClick={onShowAttention}><Library />Show in library</Button>}
       </div>
       {open.size > 0 && b.kind.startsWith("browser") && <p className="mt-2 text-xs text-muted-foreground">{b.kind === "browser-lens" ? "Run this lens again from the Browser view." : "Run Autogroup again from the Browser view."}</p>}

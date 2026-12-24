@@ -13,7 +13,7 @@ export function navigate(to: string, { replace = false }: { replace?: boolean } 
 }
 /** Goes to an address the user came from or, when it is not the entry before this one, puts it in place of this one. */
 export function goBackTo(to: string) {
-  if (window.history.state?.from === to) window.history.back();
+  if (window.history.state?.from?.replace(/\/$/, "") === to) window.history.back();
   else {
     window.history.replaceState(null, "", to);
     window.dispatchEvent(new PopStateEvent("popstate"));

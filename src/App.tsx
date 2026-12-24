@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { Link2, ListChecks, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, apiRead, type WriteMethod } from "./api";
@@ -59,7 +59,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { useActivityMark } from "./activity";
 import { batchJobsOptions, useRunningJobs } from "./entities";
-import { emptyLibrary, hydrateLinks, useActiveBatches, useCounts, useDomains, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
+import { emptyLibrary, heldBatches, hydrateLinks, useActiveBatches, useCounts, useDomains, useInvalidateLibrary, useLibrary, useOpenFailures, usePatchLibrary } from "./library";
 import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -121,7 +121,13 @@ export function App({
   const loadError = libraryQuery.isLoadingError ? libraryQuery.error.message : "";
   const patchLibrary = usePatchLibrary();
   const [drafts, setDrafts] = useState<Record<string, ReaderDraft | undefined>>({});
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setOpenLink] = useState<string | null>(null);
+  // The read of a link Activity opens. Whatever is opened or closed meanwhile leaves it behind.
+  const linkRead = useRef<AbortController | null>(null);
+  const setActiveId = useCallback((next: SetStateAction<string | null>) => {
+    linkRead.current?.abort();
+    setOpenLink(next);
+  }, []);
   const [picked, setPicked] = useState<string[]>([]);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const [view, setView] = useState<View>("all");
@@ -196,10 +202,10 @@ export function App({
   });
   const narrow = useMedia("(max-width: 1099px)");
   const mobile = useMedia("(max-width: 767px)");
-  // Beside Activity the link panel needs a wider window; under that it opens over the list.
+  // Beside Activity the link panel needs a wider window; under that it lies over the list, still beside Activity.
   const tight = useMedia("(max-width: 1375px)");
   const activityDocked = activityOpen && !narrow;
-  const inspectorSheet = narrow || (activityDocked && tight);
+  const inspectorOver = activityDocked && tight;
   // What the sidebar and Activity take beside the list.
   const besideList = shownWidth(sidebarState) + (activityDocked ? ACTIVITY_WIDTH : 0);
   const ws = useBrowserWorkspace(library, view === "browser", loaded && !loadError, startRun);
@@ -236,7 +242,7 @@ export function App({
     wasCovered.current = covered;
   }, [covered, invalidateLibrary]);
 
-  const jobsByLink = useRunningJobs(library.batches);
+  const jobsByLink = useRunningJobs(heldBatches(library.batches, useOpenFailures().data));
   const queryClient = useQueryClient();
 
   // The same jobs Activity lists, narrowed to the failed ones, so the selection surface can say why and re-select them.
@@ -386,10 +392,7 @@ export function App({
     [patchLibrary, trackBatch],
   );
 
-  const sheetOpener = useRef<Element | null>(null);
-  // The read of a link Activity opens. Opening or closing another one meanwhile leaves it behind.
-  const linkRead = useRef<AbortController | null>(null);
-  useEffect(() => () => linkRead.current?.abort(), [activeId, view, ws.activeTabId]);
+  useEffect(() => () => linkRead.current?.abort(), [view, covered, ws.activeTabId]);
 
   // Keyboard: / search, ⌘\ sidebar, ⌘A select all, Esc close inspector, ↑/↓ navigate while inspector open.
   // ⌘K and the action keys belong to each view's SelectionSurface.
@@ -975,6 +978,8 @@ export function App({
   const activityPanel = (
     <ActivityPanel
       onClose={closeActivity}
+      // What lies over the list goes first.
+      onEscape={() => (inspectorOver && showInspector ? closeInspector() : closeActivity())}
       onShowAttention={() => {
         clearFilters();
         setActiveId(null);
@@ -1224,17 +1229,17 @@ export function App({
         </>
         )}
       </main>
-      {showInspector && !inspectorSheet && (
+      {showInspector && !narrow && (
         <aside
           ref={inspectorAside}
-          className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-1 duration-150 ease-out-strong group-has-[[data-dragging]]/app:transition-none"
-          style={{
+          className={cn(inspectorOver ? "absolute inset-y-0 right-0 z-30 bg-background shadow-lg" : "relative shrink-0", "border-l animate-in fade-in slide-in-from-right-1 duration-150 ease-out-strong group-has-[[data-dragging]]/app:transition-none")}
+          style={inspectorOver ? { width: 400 } : {
             width: inspectorWidth,
             // The same cap as maxInspectorWidth, kept live when the window, the sidebar or Activity changes (FAC-568).
             maxWidth: `max(320px, min(60vw, calc(100vw - ${besideList}px - ${LIST_MIN}px)))`,
           }}
         >
-          <div
+          {!inspectorOver && <div
             role="separator"
             aria-orientation="vertical"
             aria-label="Resize inspector"
@@ -1254,31 +1259,21 @@ export function App({
                 },
               )
             }
-          />
+          />}
           {inspector}
         </aside>
       )}
-      {/* Beside a docked Activity it covers the list only, so another link can be opened from there. */}
       <Sheet
-        modal={!activityDocked}
-        open={showInspector && inspectorSheet}
+        open={showInspector && narrow}
         onOpenChange={(o) => !o && closeInspector()}
       >
         <SheetContent
           side="right"
           showCloseButton={false}
-          onInteractOutside={(event) => activityDocked && event.preventDefault()}
           onEscapeKeyDown={(event) => {
             if (view !== "browser" && activeLink && event.target instanceof HTMLTextAreaElement) event.preventDefault();
           }}
-          onCloseAutoFocus={(event) => {
-            // Back to what opened it, unless the user is already somewhere else.
-            event.preventDefault();
-            const from = sheetOpener.current;
-            if (from instanceof HTMLElement && from.isConnected && document.activeElement === document.body) from.focus();
-          }}
           onOpenAutoFocus={(event) => {
-            sheetOpener.current = document.activeElement;
             if (view === "browser") return;
             event.preventDefault();
             const sheet = event.target as HTMLElement;
