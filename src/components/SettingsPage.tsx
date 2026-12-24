@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut } from "lucide-react";
+import { ArrowLeft, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { apiKeysRead, apiRead, cancelSlackImport, disconnectSlack, saveSlackChannels, startSlackImport } from "../api";
 import { announceUnauthorized, authClient } from "../auth-client";
 import { useInvalidateUsage, useSettings, useUsageSummary } from "../entities";
+import { useTakesFeedback } from "../feedbackData";
 import { importRowState, importsPollInterval, nextSelection, runDisconnect, showSlackOutcome } from "../lib/slack-settings";
 import { relativeTime } from "../lib/time";
 import { minutesUntil } from "../lib/usage-format";
@@ -74,8 +75,9 @@ function Section({ title, description, children }: { title: string; description?
 }
 
 /** Settings: the account basics, this browser's extension settings, usage and the owner's API keys. */
-export function SettingsPage({ account, onSignOut, onBack, onAdmin }: { account: { email: string }; onSignOut: () => void; onBack: () => void; onAdmin: () => void }) {
+export function SettingsPage({ account, onSignOut, onBack, onAdmin, onFeedback }: { account: { email: string }; onSignOut: () => void; onBack: () => void; onAdmin: () => void; onFeedback: () => void }) {
   const settings = useSettings();
+  const takesFeedback = useTakesFeedback();
   const usage = useUsageSummary();
   // Shared: the key list manages the keys and Usage names the same keys, so its rows can tell them apart.
   const keys = useApiKeys();
@@ -114,6 +116,17 @@ export function SettingsPage({ account, onSignOut, onBack, onAdmin }: { account:
         <UsageSection usage={usage.data ?? null} error={usage.data ? "" : (usage.error?.message ?? "")} keys={keys.data ?? null} />
         <ApiKeys keys={keys.data ?? null} loadError={keys.data ? "" : (keys.error?.message ?? "")} monthly={usage.data ? Object.fromEntries(usage.data.month.apiKeys.map((k) => [k.id, k.links])) : null} />
         <SlackSection />
+        {takesFeedback && (
+          <Section title="Feedback">
+            <div className="flex items-center justify-between gap-3 p-4">
+              <p className="text-sm">Report a problem or suggest something. It goes to this server’s admins.</p>
+              <Button variant="outline" onClick={onFeedback}>
+                <MessageSquare />
+                Send feedback
+              </Button>
+            </div>
+          </Section>
+        )}
       </div>
       <Toaster position="bottom-right" />
     </div>
