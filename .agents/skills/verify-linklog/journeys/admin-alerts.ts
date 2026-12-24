@@ -76,9 +76,10 @@ export default (async (ctx) => {
   await aria("03-batch-grouped");
 
   await step("Lose the network while more faults happen, then come back");
+  // Going offline leaves the open stream alive until it ends (40 s): the faults wait for that, so the page can't get them.
   await page.context().setOffline(true);
-  await fail(3);
   await check("the page says it is not live", () => page.getByText("Connecting…").isVisible(), { timeout: 60_000 });
+  await fail(3);
   await check("the faults happened meanwhile", async () => (await api.get("/admin/alerts")).alerts[0].count === SAMPLES + 24, { timeout: 40_000 });
   await check("the page still shows the old count", () => open.getByText(`${SAMPLES + 21} times`).isVisible());
   await shot("04-offline");
@@ -91,6 +92,7 @@ export default (async (ctx) => {
   await step("Resolve it; the next fault brings it back as a new one");
   await open.getByRole("button", { name: `Resolve: ${TITLE}` }).click();
   await check("it moves to Resolved", () => resolved.getByText(/Resolved by an admin/).isVisible());
+  await check("the keyboard focus stays on the page's section", () => page.evaluate(() => document.activeElement?.id === "alerts-title"));
   await check("the API agrees", async () => (await api.get("/admin/alerts")).alerts[0].resolution === "admin");
   await shot("06-resolved");
   await fail();

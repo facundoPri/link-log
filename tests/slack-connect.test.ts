@@ -325,6 +325,11 @@ describe("channels", () => {
       const picked = await pick(A, ["G0PRIV1"]);
       expect(picked.status).toBe(502);
     }
+    // Slack not answering is a fault for the admins too, by route and without the workspace.
+    expect(db.sqlite.query("SELECT subject,cause,count FROM alerts ORDER BY subject").all()).toEqual([
+      { subject: "GET /api/slack/connections/:team/:user/channels", cause: "slack-unavailable", count: 3 },
+      { subject: "PUT /api/slack/connections/:team/:user/channels", cause: "slack-unavailable", count: 3 },
+    ]);
     expect(JSON.parse(rows()[0]!.channels)).toEqual(["C0READ1"]);
   });
 

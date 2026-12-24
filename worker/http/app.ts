@@ -86,13 +86,16 @@ export function createApp() {
   // else is a server fault: a generic 500, logged by type only (messages can quote stored data).
   app.onError((error, c) => {
     if (error instanceof NothingToRun) return json({ error: error.message, skipped: error.skipped }, 400);
+    const report = () => c.executionCtx.waitUntil(reportError(c.env, { kind: "request", subject: `${c.req.method} ${c.req.routePath}`, error }));
+    // A service we depend on (Slack) did not answer: the user gets its message, and it is a fault all the same.
+    if (error instanceof HttpError && error.status >= 500) report();
     if (error instanceof HttpError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
     if (error instanceof LimitError) {
       const res = json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, 429);
       if (error.retryAfter) res.headers.set("Retry-After", String(error.retryAfter));
       return res;
     }
-    c.executionCtx.waitUntil(reportError(c.env, { kind: "request", subject: `${c.req.method} ${c.req.routePath}`, error }));
+    report();
     const message = error instanceof Error ? error.message : "";
     if (/D1_|SQLITE|constraint|owner|cross-owner/i.test(message)) {
       console.error("Database operation failed");

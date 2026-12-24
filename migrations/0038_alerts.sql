@@ -17,8 +17,10 @@ CREATE TABLE alerts (
   resolved_at TEXT,
   -- The feed's cursor: every change takes the next number, so a reader asks for what is after the last one it saw.
   seq INTEGER NOT NULL,
-  -- The last episode each optional destination was told about; NULL when a send failed, until the cron repeats it.
-  email_episode INTEGER DEFAULT 0,
-  slack_episode INTEGER DEFAULT 0
+  -- Per optional destination: the last episode it was told about, and when a run took the next one to send it.
+  email_episode INTEGER NOT NULL DEFAULT 0,
+  email_claimed_at INTEGER NOT NULL DEFAULT 0,
+  slack_episode INTEGER NOT NULL DEFAULT 0,
+  slack_claimed_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX alerts_seq ON alerts(seq);

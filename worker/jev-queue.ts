@@ -227,9 +227,9 @@ async function settle(env: Env, job: Job, settlement: Settlement) {
   } else {
     const jev = settlement.failed instanceof JevFailure ? settlement.failed : null;
     statements.push(
+      ...jobFailureAlert(env.DB, { id: job.id, from: ["running"], reason: jev?.reason ?? null, message: settlement.failed.message, now }),
       env.DB.prepare(`UPDATE jobs SET status='failed',step='Failed',error=?,reason=?,completed_at=? WHERE id=? ${running}`)
         .bind(settlement.failed.message, jev?.reason ?? null, now, job.id),
-      jobFailureAlert(env.DB, job.id, now),
     );
     if (jev?.reason === "account") {
       const stop = await accountStop({ db: env.DB, job, now, httpStatus: jev.detail.http_status ?? null });

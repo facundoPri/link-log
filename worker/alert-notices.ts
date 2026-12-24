@@ -4,6 +4,7 @@ import type { Alert } from "../src/types";
 import { alertCause, alertTitle } from "../src/alerts";
 import { adminEmails } from "./admin";
 import { readConfig } from "./config";
+import { errorType } from "./http/context";
 import { consume } from "./limits";
 
 /** Per destination, so an alert that keeps closing and coming back can't flood anyone. */
@@ -12,7 +13,7 @@ const SLACK_TIMEOUT_MS = 5_000;
 /** One failed link says little: a job alert is told from this many failures on. A refused Jev account is told at once. */
 const JOB_NOTICE_COUNT = 5;
 
-type Destination = { column: "email_episode" | "slack_episode"; send(alert: Notice): Promise<void> };
+type Destination = { name: "email" | "slack"; send(alert: Notice): Promise<void> };
 type Notice = Pick<Alert, "id" | "kind" | "subject" | "cause" | "episode" | "count" | "openedAt">;
 
 const lines = (alert: Notice, url: string) => [
@@ -22,19 +23,19 @@ const lines = (alert: Notice, url: string) => [
   url,
 ];
 
-function destinations(env: Env): Destination[] {
+async function destinations(env: Env): Promise<Destination[]> {
   const found: Destination[] = [];
   const panel = () => `${readConfig(env).baseURL}/admin/alerts`;
-  if (env.ALERT_EMAIL === "1")
+  const admins = env.ALERT_EMAIL !== "1" ? [] : (await env.DB.prepare('SELECT email FROM user WHERE "emailVerified"=1 AND lower(email) IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(adminEmails(env))).all<{ email: string }>()).results;
+  // With nobody to write to there is no destination yet, so an admin who verifies later still hears of what is open.
+  if (admins.length)
     found.push({
-      column: "email_episode",
+      name: "email",
       async send(alert) {
-        const { results } = await env.DB.prepare('SELECT email FROM user WHERE "emailVerified"=1 AND lower(email) IN (SELECT value FROM json_each(?))')
-          .bind(JSON.stringify(adminEmails(env))).all<{ email: string }>();
-        if (!results.length) return;
         const text = lines(alert, panel());
         await env.EMAIL.send({
-          to: results.map((r) => r.email),
+          to: admins.map((r) => r.email),
           from: readConfig(env).emailFrom,
           subject: `Linklog alert: ${text[0]}`,
           text: `${text.join("\n\n")}\n`,
@@ -47,7 +48,7 @@ function destinations(env: Env): Destination[] {
   if (hook) {
     if (hook.startsWith("https://hooks.slack.com/"))
       found.push({
-        column: "slack_episode",
+        name: "slack",
         async send(alert) {
           const res = await fetch(hook, {
             method: "POST",
@@ -64,27 +65,39 @@ function destinations(env: Env): Destination[] {
   return found;
 }
 
+const failed = (destination: string) => (error: unknown) => {
+  console.error(JSON.stringify({ event: "alert_notice_failed", destination, errorType: errorType(error) }));
+  return [];
+};
+
+/** How long a run may take to send a notice before another run may send it. Also the wait after a failed send. */
+const CLAIM_MS = 4 * 60_000;
+
 /**
- * Tells each destination about the open alerts it has not heard of. An episode is claimed before it is sent, so
- * simultaneous runs send it once. A send that failed is left for the cron (`retry`), and only for it: a destination
- * that is down must not slow every failing request. It never throws.
+ * Tells each destination about the open alerts it has not heard of. A run takes an alert before sending it, so
+ * simultaneous runs send it once. If the send fails or the run dies, a later one sends it when the claim runs out: a
+ * destination that is down is not asked again by every fault, and no notice is lost. It never throws.
  */
-export async function sendNotices(env: Env, { retry = false } = {}) {
-  for (const { column, send } of destinations(env)) {
-    let claimed: Notice | null = null;
+export async function sendNotices(env: Env) {
+  for (const { name, send } of await destinations(env).catch(failed("all"))) {
+    const [episode, claimed] = [`${name}_episode`, `${name}_claimed_at`];
     try {
-      const claim = env.DB.prepare(
-        `UPDATE alerts SET ${column}=episode WHERE id=(
-           SELECT id FROM alerts WHERE status='open' AND ${retry ? `coalesce(${column},0)` : column}<episode AND (kind<>'job' OR cause='account' OR count>=${JOB_NOTICE_COUNT}) ORDER BY seq LIMIT 1
-         ) RETURNING id,kind,subject,cause,episode,count,opened_at openedAt`,
-      );
-      while ((claimed = await claim.first<Notice>())) {
-        if (!(await consume(env.DB, `alert-notices:${column}`, DAILY_NOTICES))) throw new Error("Daily limit");
-        await send(claimed);
+      for (;;) {
+        const now = Date.now();
+        const alert = await env.DB.prepare(
+          `UPDATE alerts SET ${claimed}=? WHERE id=(
+             SELECT id FROM alerts WHERE status='open' AND ${episode}<episode AND ${claimed}<=? AND (kind<>'job' OR cause='account' OR count>=${JOB_NOTICE_COUNT}) ORDER BY seq LIMIT 1
+           ) RETURNING id,kind,subject,cause,episode,count,opened_at openedAt`,
+        ).bind(now, now - CLAIM_MS).first<Notice>();
+        if (!alert) break;
+        if (!(await consume(env.DB, `alert-notices:${name}`, DAILY_NOTICES))) throw new Error("Daily limit");
+        await send(alert);
+        // A send slower than its claim may find a newer episode told, or another run's claim: it leaves both alone.
+        await env.DB.prepare(`UPDATE alerts SET ${episode}=max(${episode},?),${claimed}=CASE ${claimed} WHEN ? THEN 0 ELSE ${claimed} END WHERE id=?`)
+          .bind(alert.episode, now, alert.id).run();
       }
     } catch (error) {
-      console.error(JSON.stringify({ event: "alert_notice_failed", destination: column.split("_")[0], reason: error instanceof Error ? error.name : "unknown" }));
-      if (claimed) await env.DB.prepare(`UPDATE alerts SET ${column}=NULL WHERE id=? AND ${column}=?`).bind(claimed.id, claimed.episode).run().catch(() => {});
+      failed(name)(error);
     }
   }
 }

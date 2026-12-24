@@ -70,6 +70,13 @@ export function client(env: Env, base = TEST_ORIGIN) {
   };
 }
 
+/** One run of the 5-minute cron with everything it started, and how many of its tasks failed. */
+export async function runCron(env: Env) {
+  const tasks: Promise<unknown>[] = [];
+  await worker.scheduled({} as ScheduledController, env, { waitUntil: (p: Promise<unknown>) => void tasks.push(p) } as unknown as ExecutionContext);
+  return (await Promise.allSettled(tasks)).filter((t) => t.status === "rejected").length;
+}
+
 export const cookieOf = (response: Response) =>
   response.headers.getSetCookie().map((c) => c.split(";")[0]!).filter((c) => !/=$/.test(c)).join("; ");
 

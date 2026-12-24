@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import type { AlertFeed } from "../src/types";
 import { LinkFailure } from "../worker/failures";
 import { dispatch, fakes, resetClock, setup, tick } from "./worker-harness";
-import worker from "../worker/index";
+import { runCron } from "./support/env";
 
 afterEach(resetClock);
 const realFetch = globalThis.fetch;
@@ -117,12 +117,7 @@ test("Jev that waited for a page with nothing to read is not an alert", async ()
 });
 
 const MINUTE = 60_000;
-/** One run of the 5-minute cron, with everything it started. A task that failed is reported by the platform too. */
-const cron = async (s: S) => {
-  const tasks: Promise<unknown>[] = [];
-  await worker.scheduled({} as ScheduledController, s.env, { waitUntil: (p: Promise<unknown>) => void tasks.push(p) } as unknown as ExecutionContext);
-  return (await Promise.allSettled(tasks)).filter((t) => t.status === "rejected").length;
-};
+const cron = (s: S) => runCron(s.env);
 const states = async (s: S) => (await alerts(s)).map((a) => [a.subject, a.status, a.resolution, a.episode, a.count]);
 
 test("alerts recover by themselves once the same work succeeds and an hour passes with no failure", async () => {
@@ -252,4 +247,30 @@ test("a refused Jev account is told at once, and Jev's queue tells too", async (
   await s.deliver(s.jevSent.splice(0, 1));
   expect(sent).toHaveLength(1);
   expect(sent[0]).toContain("Auto-tag is failing");
+});
+
+test("the same dead workflow settled by two deliveries at the same instant counts once", async () => {
+  const s = await start();
+  const [link] = await save(s, 1);
+  const { id } = s.db.query("SELECT id FROM jobs WHERE link_id=?").get(link!) as { id: string };
+  s.workflows.terminate = "ended";
+  Object.assign(s.env.PROCESS_LINK, { create: async () => { throw new Error("instance already exists"); } });
+  const deliver = () => dispatch({ messages: [{ body: { id }, ack() {}, retry() {} }] } as never, s.env);
+  await Promise.all([deliver(), deliver()]); // the clock does not move in between
+  expect(await groups(s)).toEqual([["extract", "interrupted", 1]]);
+});
+
+test("one source working again does not close another source's alert", async () => {
+  const s = await start();
+  fakes.discoverError = "The post reader broke";
+  await save(s, 1, "https://x.example/post");
+  await s.runQueued();
+  expect(await groups(s)).toEqual([["extract/x", "unknown", 1]]);
+  tick(MINUTE);
+  fakes.discoverError = undefined;
+  await save(s, 1, "https://web.example/page");
+  await s.runQueued();
+  tick(61 * MINUTE);
+  await cron(s);
+  expect((await states(s)).map((a) => a[1])).toEqual(["open"]);
 });

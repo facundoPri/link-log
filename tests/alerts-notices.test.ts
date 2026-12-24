@@ -1,10 +1,9 @@
 // FAC-642: the optional destinations. Both are off until configured, and they get one notice per episode with the
 // group's labels only. Every destination here is a local sink.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import type { AlertFeed } from "../src/types";
-import worker from "../worker/index";
 import { TestD1 } from "./support/d1";
-import { client, makeEnv, TEST_ORIGIN, type SentEmail } from "./support/env";
+import { client, makeEnv, runCron, TEST_ORIGIN, type SentEmail } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
 
 const ADMIN = "admin@example.test", HOOK = "https://hooks.slack.com/services/T000/B000/synthetic";
@@ -27,6 +26,8 @@ beforeEach(async () => {
   user = await testSession(env, "user@example.test");
 });
 afterEach(() => void (globalThis.fetch = realFetch));
+afterEach(() => void setSystemTime());
+const wait = (minutes: number) => setSystemTime(new Date(Date.now() + minutes * 60_000));
 
 const on = (vars: Record<string, unknown>) => {
   const { env, outbox } = makeEnv(db, { ADMIN_EMAILS: ADMIN, ...vars });
@@ -41,11 +42,7 @@ const on = (vars: Record<string, unknown>) => {
     const [a] = await feed();
     await call("/api/admin/alerts/resolve", { cookie: admin.cookie, body: { id: a!.id, episode: a!.episode } });
   };
-  const cron = async () => {
-    const tasks: Promise<unknown>[] = [];
-    await worker.scheduled({} as ScheduledController, env, { waitUntil: (p: Promise<unknown>) => void tasks.push(p) } as unknown as ExecutionContext);
-    await Promise.allSettled(tasks);
-  };
+  const cron = () => runCron(env);
   return { outbox, fail, feed, resolve, cron, env };
 };
 
@@ -87,17 +84,46 @@ test("email goes only to admins with a verified account", async () => {
   expect(s.outbox.flatMap((m) => m.to)).toEqual([ADMIN]);
 });
 
+test("an admin who verifies their email later still hears of what is open", async () => {
+  const s = on({ ALERT_EMAIL: "1" });
+  db.sqlite.query('UPDATE user SET "emailVerified"=0 WHERE email=?').run(ADMIN);
+  await s.fail();
+  await s.cron();
+  expect(s.outbox).toHaveLength(0);
+  db.sqlite.query('UPDATE user SET "emailVerified"=1 WHERE email=?').run(ADMIN);
+  await s.cron();
+  expect(s.outbox).toHaveLength(1);
+});
+
 test("a destination that is down does not touch the other, and the cron tries it again until it answers", async () => {
   slackStatus = 500;
   const s = on({ ALERT_EMAIL: "1", ALERT_SLACK_WEBHOOK_URL: HOOK });
   await s.fail();
-  await s.fail(); // the request path does not insist
+  await s.fail(); // it is not asked again at once
+  await s.cron();
   expect([s.outbox.length, slack.length]).toEqual([1, 1]);
+  wait(5);
   await s.cron();
   slackStatus = 200;
+  wait(5);
   await s.cron();
+  wait(5);
   await s.cron();
   expect([s.outbox.length, slack.length]).toEqual([1, 3]);
+});
+
+test("a run that died while sending leaves the notice for a later one", async () => {
+  const s = on({ ALERT_SLACK_WEBHOOK_URL: HOOK });
+  const answers = globalThis.fetch;
+  globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch; // the webhook call never returns
+  await Promise.race([s.fail(), Bun.sleep(300)]);
+  globalThis.fetch = answers;
+  await s.cron();
+  expect(slack).toHaveLength(0);
+  wait(5);
+  await s.cron();
+  await s.cron();
+  expect(slack).toHaveLength(1);
 });
 
 test("two runs at the same time send one notice", async () => {

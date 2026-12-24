@@ -1,13 +1,13 @@
 import { useEffect, useSyncExternalStore } from "react";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { alertCause, alertTitle } from "./alerts";
 import { api, apiRead } from "./api";
 import type { Alert, AlertFeed } from "./types";
 
-/** The feed as the page holds it. `live`: changes are being pushed right now. */
-export type LiveFeed = AlertFeed & { live: boolean };
 export const alertsKey = ["admin-alerts"] as const;
+/** Whether changes are being pushed right now. Apart from the feed: writing it there would clear the feed's own error. */
+export const alertsLiveKey = ["admin-alerts-live"] as const;
 
 /** Joins two copies of the feed: each alert once, in its newest version, open ones first and then the latest seen. */
 export function mergeFeed(held: AlertFeed | undefined, news: AlertFeed): AlertFeed {
@@ -18,12 +18,12 @@ export function mergeFeed(held: AlertFeed | undefined, news: AlertFeed): AlertFe
     cursor: Math.max(held?.cursor ?? 0, news.cursor),
   };
 }
-const merge = (client: QueryClient, news: AlertFeed, live?: boolean): LiveFeed => {
-  const held = client.getQueryData<LiveFeed>(alertsKey);
-  return { ...mergeFeed(held, news), live: live ?? held?.live ?? false };
-};
-const write = (client: QueryClient, news: AlertFeed, live?: boolean) => client.setQueryData<LiveFeed>(alertsKey, merge(client, news, live));
-const NOTHING: AlertFeed = { alerts: [], cursor: 0 };
+const merge = (client: QueryClient, news: AlertFeed) => mergeFeed(client.getQueryData<AlertFeed>(alertsKey), news);
+/** An answer of 401 or 404: this user may not read the alerts any more. */
+const isRefusal = (error: unknown) => [401, 404].includes((error as { status?: number } | null)?.status ?? 0);
+/** Adds news to the feed. News that was still on its way when the feed was refused is dropped: writing it would clear the refusal. */
+const write = (client: QueryClient, news: AlertFeed) =>
+  isRefusal(client.getQueryState(alertsKey)?.error) ? undefined : client.setQueryData<AlertFeed>(alertsKey, merge(client, news));
 
 /** The gap between two streams is about half a second: only a longer one is worth showing. */
 const GRACE_MS = 3_000;
@@ -71,15 +71,21 @@ export function followAlerts({ Source, cursor, onAlert, onLive, onLost }: {
   };
 }
 
-/** The alerts, read when a page opens and from then on kept up to date by `useAlertWatch`. */
+/**
+ * The alerts, read when a page opens and from then on kept up to date by `useAlertWatch`. Once they are refused,
+ * the ones already here are not shown either.
+ */
 export function useAlerts() {
   const client = useQueryClient();
-  return useQuery({
+  const { data, error, refetch, isFetching } = useQuery({
     queryKey: alertsKey,
     queryFn: async ({ signal }) => merge(client, await apiRead<AlertFeed>("/admin/alerts", signal)),
     refetchOnWindowFocus: false,
   });
+  return { data: isRefusal(error) ? undefined : data, error, refetch, isFetching };
 }
+
+export const useAlertsLive = () => useQuery<boolean>({ queryKey: alertsLiveKey, queryFn: skipToken }).data ?? false;
 
 const onVisibility = (changed: () => void) => {
   document.addEventListener("visibilitychange", changed);
@@ -92,42 +98,44 @@ const onVisibility = (changed: () => void) => {
  */
 export function useAlertWatch(onView: () => void) {
   const client = useQueryClient();
-  const { data, error, refetch } = useAlerts();
+  const { data, refetch } = useAlerts();
   const visible = useSyncExternalStore(onVisibility, () => document.visibilityState === "visible", () => false);
-  // An answer of 401 or 404 means this user may not read the feed any more, so asking again is pointless.
-  const refused = [401, 404].includes((error as { status?: number } | null)?.status ?? 0);
-  const following = !!data && visible && !refused;
+  const following = !!data && visible;
   useEffect(() => {
     if (!following) return;
+    const setLive = (live: boolean) => void client.setQueryData<boolean>(alertsLiveKey, live);
     const stop = followAlerts({
       Source: EventSource,
-      cursor: () => client.getQueryData<LiveFeed>(alertsKey)?.cursor ?? 0,
+      cursor: () => client.getQueryData<AlertFeed>(alertsKey)?.cursor ?? 0,
       onAlert(alert) {
-        const known = client.getQueryData<LiveFeed>(alertsKey)?.alerts.find((a) => a.id === alert.id);
+        const known = client.getQueryData<AlertFeed>(alertsKey)?.alerts.find((a) => a.id === alert.id);
         write(client, { alerts: [alert], cursor: alert.seq });
+        if (known && known.seq >= alert.seq) return;
         if (alert.status === "open" && !(known?.status === "open" && known.episode === alert.episode))
           toast.error(alertTitle(alert), { id: alert.id, description: alertCause(alert), action: { label: "View", onClick: onView } });
       },
-      onLive: (live) => void write(client, NOTHING, live),
+      onLive: setLive,
       onLost: () => void refetch(),
     });
     return () => {
       stop();
-      write(client, NOTHING, false);
+      setLive(false);
     };
   }, [client, following, onView, refetch]);
 }
 
-/** Resolves the episode the admin is looking at. */
+/** Resolves the episode the admin is looking at. True when it did. */
 export function useResolveAlert() {
   const client = useQueryClient();
   return async ({ id, episode }: Alert) => {
     try {
       const alert = await api<Alert>("/admin/alerts/resolve", "POST", { id, episode });
       write(client, { alerts: [alert], cursor: 0 });
+      return true;
     } catch (error) {
       toast.error((error as Error).message);
       void client.invalidateQueries({ queryKey: alertsKey });
+      return false;
     }
   };
 }

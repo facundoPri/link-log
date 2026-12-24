@@ -3,7 +3,7 @@ import { CheckCircle2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { alertCause, alertTitle } from "../../alerts";
-import { useAlerts, useAlertWatch, useResolveAlert } from "../../alertFeed";
+import { useAlerts, useAlertsLive, useAlertWatch, useResolveAlert } from "../../alertFeed";
 import { relativeTime } from "../../lib/time";
 import { cn } from "../../lib/utils";
 import type { Alert } from "../../types";
@@ -20,6 +20,8 @@ export function OpenAlerts() {
   return open ? <Badge variant="destructive" className="ml-1.5 tabular-nums">{open}<span className="sr-only"> open</span></Badge> : null;
 }
 
+const TITLE_ID = "alerts-title";
+
 /** Relative times on the page grow old while nothing changes. */
 function useEveryHalfMinute() {
   const [, tick] = useState(0);
@@ -31,20 +33,21 @@ function useEveryHalfMinute() {
 
 export function AlertsSection() {
   const { data, error, refetch, isFetching } = useAlerts();
+  const live = useAlertsLive();
   useEveryHalfMinute();
   const open = data?.alerts.filter((a) => a.status === "open") ?? [];
   const resolved = data?.alerts.filter((a) => a.status === "resolved") ?? [];
   return (
-    <section aria-labelledby="alerts-title" className="flex flex-col gap-6">
+    <section aria-labelledby={TITLE_ID} className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div>
-          <h2 id="alerts-title" className="text-sm font-semibold">Alerts</h2>
+          <h2 id={TITLE_ID} tabIndex={-1} className="text-sm font-semibold">Alerts</h2>
           <p className="text-xs text-muted-foreground">Faults of the service, grouped. New ones appear here on their own.</p>
         </div>
         {data && (
           <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span aria-hidden className={cn("size-2 rounded-full", data.live ? "bg-emerald-600 dark:bg-emerald-500" : "bg-muted-foreground/50")} />
-            {data.live ? "Live" : "Connecting…"}
+            <span aria-hidden className={cn("size-2 rounded-full", live ? "bg-emerald-600 dark:bg-emerald-500" : "bg-muted-foreground/50")} />
+            {live ? "Live" : "Connecting…"}
           </span>
         )}
       </div>
@@ -110,10 +113,12 @@ function AlertRow({ alert }: { alert: Alert }) {
           className="self-start"
           aria-label={`Resolve: ${alertTitle(alert)}`}
           disabled={saving}
-          onClick={async () => {
+          onClick={async ({ currentTarget }) => {
             setSaving(true);
-            await resolve(alert);
+            const done = await resolve(alert);
             setSaving(false);
+            // The row leaves this list and takes the button with it. Focus that has moved on meanwhile stays where it is.
+            if (done && [currentTarget, document.body].includes(document.activeElement as HTMLElement)) document.getElementById(TITLE_ID)?.focus();
           }}
         >
           Resolve

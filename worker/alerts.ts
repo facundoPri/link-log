@@ -1,14 +1,18 @@
+import { STALL_AGE_MIN, STALL_IDLE_MIN } from "../src/alerts";
 import type { Alert, AlertFeed } from "../src/types";
 import { sendNotices } from "./alert-notices";
-import { errorType } from "./http/context";
+import { errorType, HttpError } from "./http/context";
 import { contentMissing } from "./jobs";
 
-/** A fault to record. Its labels name code (a route pattern, a task, an error's type), never a user's data. */
+/** A fault to record. `subject` names code (a route's pattern, a task), never a request's own path or a user's data. */
 export type Signal = { kind: "request" | "background"; subject: string; error: unknown };
 
-/** The shape every label must have. Anything else could carry a message or a URL, so it is not stored. */
-const LABEL = /^[\w./:*? -]{1,80}$/;
-const label = (value: string) => (LABEL.test(value) ? value : "unknown");
+/**
+ * Our own code (`slack-unavailable`) or the error's type (`TypeError`, `Error D1_ERROR`). Any other name could carry
+ * text of someone's, so it is not stored.
+ */
+const causeOf = (error: unknown) =>
+  (error instanceof HttpError && error.code) || /^\w{0,40}(Error|Exception)( D1_[A-Z_]{1,30})?$/.exec(errorType(error))?.[0] || "unknown";
 
 /** The feed's next cursor. D1 runs one write at a time, so numbers become visible in order and none is skipped. */
 const NEXT_SEQ = "(SELECT coalesce(max(seq),0)+1 FROM alerts)";
@@ -24,17 +28,20 @@ const ON_REPEAT = `ON CONFLICT(id) DO UPDATE SET
  * being given, and stays in Workers Logs.
  */
 export async function reportError(env: Env, { kind, subject, error }: Signal) {
-  const [what, cause] = [label(subject), label(errorType(error))];
+  const cause = causeOf(error);
   const now = new Date().toISOString();
   try {
     await env.DB.prepare(
       `INSERT INTO alerts(id,kind,subject,cause,status,first_seen_at,opened_at,last_seen_at,seq) VALUES(?,?,?,?,'open',?,?,?,${NEXT_SEQ}) ${ON_REPEAT}`,
-    ).bind(`${kind}:${what}:${cause}`, kind, what, cause, now, now, now).run();
+    ).bind(`${kind}:${subject}:${cause}`, kind, subject, cause, now, now, now).run();
     await sendNotices(env);
   } catch (failure) {
     console.error(JSON.stringify({ event: "alert_record_failed", kind, errorType: errorType(failure) }));
   }
 }
+
+/** What a job alert is about: the kind of job and, once it is known, the source it read (`extract/youtube`). */
+const JOB_SUBJECT = "b.kind||coalesce('/'||j.adapter,'')";
 
 /**
  * The failure reasons that are ours or a provider's to fix. A site that blocks, is down or has no such page, a login
@@ -44,26 +51,28 @@ const OUR_REASONS = [
   "service_unavailable", "unknown", "interrupted", "storage_busy", "before_call", "not_configured", "account", "provider_error", "no_answer", "network", "invalid_response",
 ];
 
-/**
- * The statement that records a job's failure, for the transaction that settles it: both commit or neither does, and a
- * repeated settlement (another `completedAt`, or none) records nothing. Everything it stores is read from the job's row.
- * A job whose link or content was gone before it ran is a normal result too.
- */
-export const jobFailureAlert = (db: D1Database, jobId: string, completedAt: string) =>
-  db.prepare(
-    `INSERT INTO alerts(id,kind,subject,cause,status,job_id,first_seen_at,opened_at,last_seen_at,seq)
-     SELECT 'job:'||subject||':'||cause,'job',subject,cause,'open',?1,?2,?2,?2,${NEXT_SEQ} FROM (
-       SELECT b.kind||coalesce('/'||j.adapter,'') subject,CASE j.step WHEN 'Interrupted' THEN 'interrupted' ELSE coalesce(j.reason,'unknown') END cause
-       FROM jobs j JOIN batches b ON b.id=j.batch_id
-       WHERE j.id=?1 AND j.status='failed' AND j.completed_at=?2 AND j.step<>'Cancelled' AND coalesce(j.error,'')<>?3 AND instr(coalesce(j.error,''),'no longer exists')=0
-     ) WHERE cause IN (${OUR_REASONS.map((r) => `'${r}'`).join(",")}) ${ON_REPEAT}`,
-  ).bind(jobId, completedAt, contentMissing);
+/** A link or content that was gone before its job ran is a normal result too. */
+const normalResult = (message: string) => message === contentMissing || message.includes("no longer exists");
 
-/** A job alert recovers once this long passes without another failure and the same kind of job has succeeded since. */
-const QUIET_MS = 60 * 60_000;
-/** Work is stalled when a job has waited or run for this long and no job has finished for `STALL_IDLE_MS`. */
-const STALL_AGE_MS = 20 * 60_000;
-const STALL_IDLE_MS = 10 * 60_000;
+/**
+ * Records the failure of a job that is about to be settled. It goes in the transaction that settles it, before the
+ * UPDATE and with the same `from` states as that one's WHERE, so a job counts once however many times it is settled.
+ * Empty when the failure is a normal result.
+ */
+export function jobFailureAlert(db: D1Database, job: { id: string; from: ("queued" | "running")[]; reason: string | null; message: string; now: string }) {
+  const cause = job.reason ?? "unknown";
+  if (!OUR_REASONS.includes(cause) || normalResult(job.message)) return [];
+  return [db.prepare(
+    `INSERT INTO alerts(id,kind,subject,cause,status,job_id,first_seen_at,opened_at,last_seen_at,seq)
+     SELECT 'job:'||subject||':'||?1,'job',subject,?1,'open',?2,?3,?3,?3,${NEXT_SEQ} FROM (
+       SELECT ${JOB_SUBJECT} subject FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.id=?2 AND j.status IN (${job.from.map((s) => `'${s}'`).join(",")})
+     ) WHERE true ${ON_REPEAT}`,
+  ).bind(cause, job.id, job.now)];
+}
+
+const MINUTE_MS = 60_000;
+/** A job alert recovers once this long passes without another failure and the same work has succeeded since. */
+const QUIET_MS = 60 * MINUTE_MS;
 const STALLED = "stalled:jobs:no_progress";
 
 /**
@@ -78,15 +87,16 @@ async function checkAlerts(env: Env) {
       // One alert at a time: `seq` is unique and one statement would give them all the same.
       `UPDATE alerts SET status='resolved',resolution='recovered',resolved_at=?,seq=${NEXT_SEQ} WHERE id=(SELECT a.id FROM alerts a WHERE a.status='open' AND ${where} LIMIT 1)`,
     ).bind(at(), ...params).run();
+  // A job that died before it chose its source (no adapter yet, or still at its preview) is answered by any of its kind.
   const worked = `a.kind='job' AND a.last_seen_at<? AND EXISTS (
-    SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status='done' AND j.completed_at>a.last_seen_at AND instr(a.subject||'/',b.kind||'/')=1)`;
+    SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status='done' AND j.completed_at>a.last_seen_at AND a.subject IN (${JOB_SUBJECT},b.kind,b.kind||'/preview'))`;
   while ((await recover(worked, at(QUIET_MS))).meta.changes);
 
   // Batches without an owner never run (see recover() in worker/jobs.ts), so they are not waiting for anything.
   const stuck = await env.DB.prepare(
     `SELECT j.id FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status IN ('queued','running') AND j.created_at<? AND b.user_id IS NOT NULL
      AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.completed_at>? AND d.step<>'Cancelled') ORDER BY j.created_at LIMIT 1`,
-  ).bind(at(STALL_AGE_MS), at(STALL_IDLE_MS)).first<{ id: string }>();
+  ).bind(at(STALL_AGE_MIN * MINUTE_MS), at(STALL_IDLE_MIN * MINUTE_MS)).first<{ id: string }>();
   if (!stuck) return void (await recover("a.id=?", STALLED));
   await env.DB.prepare(
     `INSERT INTO alerts(id,kind,subject,cause,status,job_id,first_seen_at,opened_at,last_seen_at,seq)
@@ -94,19 +104,18 @@ async function checkAlerts(env: Env) {
   ).bind(STALLED, stuck.id, at()).run();
 }
 
-/** The cron's pass over the alerts: their state first, then the notices, with the ones that failed before. */
+/** The cron's pass over the alerts: their state first, then the notices that are due. */
 export async function watchAlerts(env: Env) {
   await checkAlerts(env);
-  await sendNotices(env, { retry: true });
+  await sendNotices(env);
 }
 
 const COLUMNS =
   "id,kind,subject,cause,status,resolution,episode,count,job_id jobId,first_seen_at firstSeenAt,opened_at openedAt,last_seen_at lastSeenAt,resolved_at resolvedAt,seq";
-const FEED_LIMIT = 200;
 
-/** The alerts as they are now: open ones first, then the latest seen. */
+/** Every alert as it is now, open ones first. Never a part of them: the cursor promises that nothing before it is missing. */
 export async function readFeed(db: D1Database): Promise<AlertFeed> {
-  const { results } = await db.prepare(`SELECT ${COLUMNS} FROM alerts ORDER BY status='open' DESC,last_seen_at DESC LIMIT ${FEED_LIMIT}`).all<Alert>();
+  const { results } = await db.prepare(`SELECT ${COLUMNS} FROM alerts ORDER BY status='open' DESC,last_seen_at DESC`).all<Alert>();
   return { alerts: results, cursor: Math.max(0, ...results.map((a) => a.seq)) };
 }
 
@@ -137,9 +146,10 @@ export function alertStream(db: D1Database, after: number) {
     start: (controller) => controller.enqueue(encoder.encode(`retry: ${RECONNECT_MS}\n\n`)),
     async pull(controller) {
       for (let poll = 1; !cancelled; poll++) {
-        if (Date.now() >= ends) return controller.close();
         const { results } = await db.prepare(`SELECT ${COLUMNS} FROM alerts WHERE seq>? ORDER BY seq LIMIT 50`).bind(cursor).all<Alert>();
         if (cancelled) return;
+        // Also with news in hand: the next stream sends them, once it has checked the admin again.
+        if (Date.now() >= ends) return controller.close();
         if (results.length) {
           cursor = results.at(-1)!.seq;
           return controller.enqueue(encoder.encode(results.map((a) => `id: ${a.seq}\nevent: alert\ndata: ${JSON.stringify(a)}\n\n`).join("")));

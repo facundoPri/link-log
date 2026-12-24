@@ -1,6 +1,10 @@
 import { failureMessage } from "./failures";
 import type { Alert } from "./types";
 
+/** Work is stalled when a job has waited or run for `STALL_AGE_MIN` minutes and none has finished for `STALL_IDLE_MIN`. */
+export const STALL_AGE_MIN = 20;
+export const STALL_IDLE_MIN = 10;
+
 const WORK: Record<string, string> = {
   extract: "Reading pages",
   preview: "Reading previews",
@@ -22,6 +26,6 @@ export function alertTitle({ kind, subject }: Pick<Alert, "kind" | "subject">) {
 
 /** What is known of the cause, or the cause's own label. */
 export function alertCause({ kind, cause }: Pick<Alert, "kind" | "cause">) {
-  if (kind === "stalled") return "A job has waited or run for over 20 minutes, and none finished in the last 10.";
+  if (kind === "stalled") return `A job has waited or run for over ${STALL_AGE_MIN} minutes, and none finished in the last ${STALL_IDLE_MIN}.`;
   return kind === "job" && cause !== "unknown" ? (failureMessage(cause) ?? cause) : cause;
 }

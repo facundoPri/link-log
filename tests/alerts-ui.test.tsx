@@ -3,10 +3,10 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { alertsKey, followAlerts, mergeFeed, type LiveFeed } from "../src/alertFeed";
+import { alertsKey, alertsLiveKey, followAlerts, mergeFeed } from "../src/alertFeed";
 import { AdminPage } from "../src/components/admin/AdminPage";
 import { settingsKey } from "../src/entities";
-import type { Alert } from "../src/types";
+import type { Alert, AlertFeed } from "../src/types";
 
 const alert = (over: Partial<Alert> = {}): Alert => ({
   id: "job:extract/web:service_unavailable", kind: "job", subject: "extract/web", cause: "service_unavailable",
@@ -120,10 +120,11 @@ describe("the connection", () => {
 });
 
 describe("/admin/alerts", () => {
-  const page = (feed?: LiveFeed, admin = true) => {
+  const page = (feed: AlertFeed, { live = true, admin = true } = {}) => {
     const client = new QueryClient();
     client.setQueryData(settingsKey, { admin });
-    if (feed) client.setQueryData(alertsKey, feed);
+    client.setQueryData(alertsKey, feed);
+    client.setQueryData(alertsLiveKey, live);
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
         <AdminPage path="/admin/alerts" onNavigate={() => {}} />
@@ -132,7 +133,7 @@ describe("/admin/alerts", () => {
   };
 
   test("says what fails, why, how often, and lets an admin resolve it", () => {
-    const html = page({ alerts: [alert({ count: 20, episode: 3 })], cursor: 1, live: true });
+    const html = page({ alerts: [alert({ count: 20, episode: 3 })], cursor: 1 });
     expect(html).toContain("Reading pages is failing (web)");
     expect(html).toContain("The page reader is unavailable right now.");
     expect(html).toContain("20 times");
@@ -144,7 +145,7 @@ describe("/admin/alerts", () => {
 
   test("tells an alert that recovered from one an admin closed, and offers neither again", () => {
     const at = { status: "resolved" as const, resolvedAt: "2026-12-24T11:00:00.000Z" };
-    const html = page({ alerts: [alert({ ...at, resolution: "recovered" }), { ...other, ...at, resolution: "admin" }], cursor: 2, live: true });
+    const html = page({ alerts: [alert({ ...at, resolution: "recovered" }), { ...other, ...at, resolution: "admin" }], cursor: 2 });
     expect(html).toContain("No open alerts");
     expect(html).toContain("Recovered");
     expect(html).toContain("Resolved by an admin");
@@ -152,12 +153,12 @@ describe("/admin/alerts", () => {
   });
 
   test("says when it is not live", () => {
-    expect(page({ alerts: [], cursor: 0, live: false })).toContain("Connecting");
+    expect(page({ alerts: [], cursor: 0 }, { live: false })).toContain("Connecting");
   });
 
   test("the navigation counts the open alerts, and only an admin sees any of it", () => {
-    const feed = { alerts: [alert(), other], cursor: 2, live: true };
+    const feed = { alerts: [alert(), other], cursor: 2 };
     expect(page(feed)).toMatch(/Alerts<span[^>]*>2<span class="sr-only"> open</);
-    expect(page(feed, false)).not.toContain("Reading pages");
+    expect(page(feed, { admin: false })).not.toContain("Reading pages");
   });
 });
