@@ -70,7 +70,9 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await user.getByRole("region", { name: "Feedback" }).getByRole("button", { name: "Send feedback" }).click();
   await user.getByLabel("Message").fill(`The list jumps after a delete. ${PRIVATE}`);
   await user.getByRole("radio", { name: "The admins, and a public issue on GitHub" }).check();
-  await check("The public text starts as the message", async () => (await user.getByLabel("Public text").inputValue()).includes(PRIVATE));
+  await check("The public text starts empty", async () => (await user.getByLabel("Public text").inputValue()) === "");
+  await user.getByRole("button", { name: "Copy my message here" }).click();
+  await check("The message is copied only when asked", async () => (await user.getByLabel("Public text").inputValue()).includes(PRIVATE));
   await user.getByLabel("Public title").fill("The list jumps after a delete");
   await user.getByLabel("Public text").fill("Write to demo-b@linklog.test");
   await check("An email address blocks it", async () =>
@@ -148,11 +150,16 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await step("The admin tries the refused issue again, with the text the author agreed to");
   await card("Refused issue.").getByRole("button", { name: "Try again…" }).click();
   const dialog = page.getByRole("dialog", { name: "Public issue on GitHub" });
+  await dialog.waitFor();
+  await page.keyboard.press("Escape");
+  await check("Escape closes the dialog and returns to the button", async () => (await dialog.count()) === 0 && (await focused(page)).trim() === "Try again…");
+  await page.keyboard.press("Enter");
   await check("The agreed text is there, and publishing waits for the review", async () =>
     (await dialog.getByLabel("Public title").inputValue()) === "Refused [qa:422-once]" && (await dialog.getByText("The author agreed to publish this text.").isVisible()) && (await dialog.getByRole("button", { name: "Publish on GitHub" }).isDisabled()));
   await dialog.getByRole("checkbox").check();
   await dialog.getByRole("button", { name: "Publish on GitHub" }).click();
   await check("The report links its issue", () => card("Refused issue.").getByRole("link", { name: "Public issue #3" }).isVisible());
+  await check("The focus is on that report", async () => (await focused(page)).includes("Refused issue."));
 
   await step("The lost one is found on GitHub instead of being made twice");
   await card("Lost answer.").getByRole("button", { name: "Try again…" }).click();

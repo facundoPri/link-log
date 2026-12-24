@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { ExternalLink, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -91,8 +91,10 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
     }
   };
   const { issue } = item;
+  // Closing the dialog returns the focus to what opened it, or to the report when that is gone: it was published.
+  const card = useRef<HTMLElement>(null), opener = useRef<HTMLButtonElement>(null);
   return (
-    <article aria-label={`${KINDS[item.kind]}, ${relativeTime(item.createdAt)}`} className="flex flex-col gap-4 rounded-lg border bg-card p-4">
+    <article ref={card} tabIndex={-1} aria-label={`${KINDS[item.kind]}, ${relativeTime(item.createdAt)}`} className="flex flex-col gap-4 rounded-lg border bg-card p-4 outline-none">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <Badge variant="secondary">{KINDS[item.kind]}</Badge>
         {item.sensitive && <Badge variant="destructive">Sensitive</Badge>}
@@ -118,7 +120,7 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
           {item.sensitive === "author" ? (
             <p className="text-sm text-muted-foreground">The author marked it as sensitive: it can’t be made public.</p>
           ) : (
-            issue?.state !== "published" && <Check id={`sensitive-${item.id}`} checked={item.sensitive === "admin"} onChange={(on) => void save({ sensitive: on }, on ? "Marked as sensitive" : "No longer sensitive")} label="Sensitive: never make it public" />
+            (!issue || issue.state === "failed") && <Check id={`sensitive-${item.id}`} checked={item.sensitive === "admin"} onChange={(on) => void save({ sensitive: on }, on ? "Marked as sensitive" : "No longer sensitive")} label="Sensitive: never make it public" />
           )}
         </div>
         <form
@@ -150,18 +152,18 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
                   {issue.state === "failed" ? `Not published. ${issue.error ? WHY[issue.error] : ""}` : issue.state === "sending" ? "Being published." : "GitHub’s answer got lost, so the issue may already exist. Trying again looks for it first."}
                 </p>
               )}
-              <Button variant="outline" size="sm" onClick={() => setPublishing(true)}>{issue ? "Try again…" : "Create public issue…"}</Button>
+              <Button ref={opener} variant="outline" size="sm" onClick={() => setPublishing(true)}>{issue ? "Try again…" : "Create public issue…"}</Button>
             </div>
           )
         )}
       </div>
-      {publishing && repo && <PublishDialog item={item} repo={repo} onClose={() => setPublishing(false)} />}
+      {publishing && repo && <PublishDialog item={item} repo={repo} onClose={() => setPublishing(false)} onClosed={() => (opener.current ?? card.current)?.focus()} />}
     </article>
   );
 }
 
 /** Where an admin writes and confirms the public text. The author's own words are offered only if they agreed to publish them. */
-function PublishDialog({ item, repo, onClose }: { item: FeedbackItem; repo: string; onClose: () => void }) {
+function PublishDialog({ item, repo, onClose, onClosed }: { item: FeedbackItem; repo: string; onClose: () => void; onClosed: () => void }) {
   const { publish, refresh } = useWriteReport();
   const [title, setTitle] = useState(item.issue?.title ?? "");
   const [body, setBody] = useState(item.issue?.body ?? "");
@@ -188,7 +190,7 @@ function PublishDialog({ item, repo, onClose }: { item: FeedbackItem; repo: stri
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" onCloseAutoFocus={(e) => { e.preventDefault(); onClosed(); }}>
         <DialogHeader>
           <DialogTitle>Public issue on GitHub</DialogTitle>
           <DialogDescription>

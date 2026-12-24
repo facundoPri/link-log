@@ -8,6 +8,8 @@ import { testSession } from "./support/auth.test-instance";
 
 type Who = { userId: string; cookie: string };
 let db: TestD1, call: ReturnType<typeof client>, admin: Who, ana: Who, github: ReturnType<typeof createFakeGithub>;
+/** Runs once, while the next request to GitHub is on its way. */
+let meanwhile: (() => Promise<unknown>) | null = null;
 const realFetch = globalThis.fetch;
 const server = (over: Record<string, unknown> = {}) => client(makeEnv(db, { ADMIN_EMAILS: "admin@example.test", ...FAKE_GITHUB_ENV, ...over }).env);
 
@@ -21,11 +23,15 @@ beforeEach(async () => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input as RequestInfo, init);
     if (new URL(request.url).origin !== "https://api.github.com") throw new Error(`Unexpected request to ${request.url}`);
+    const run = meanwhile;
+    meanwhile = null;
+    await run?.();
     return github.handle(request);
   }) as typeof fetch;
 });
 afterEach(() => {
   globalThis.fetch = realFetch;
+  meanwhile = null;
   setSystemTime();
 });
 
@@ -59,10 +65,17 @@ describe("the author publishes", () => {
     ["with an email address", { body: "Write to ana@example.test please" }],
     ["with an email address in the title", { title: "ana@example.test can't sign in" }],
     ["with an API key", { body: `My key is lk_${"a".repeat(64)}` }],
+    ["with an API key stuck to other text", { body: `KEY_lk_${"a".repeat(64)}` }],
   ])("refuses public text %s, and stores and publishes nothing", async (_, over) => {
     await send(report({ issue: issue(over) }), 400);
     expect(github.issues).toEqual([]);
     expect(await inbox()).toEqual([]);
+  });
+
+  test("a link can't hide where it goes: GitHub shows it as it was reviewed", async () => {
+    await send(report({ issue: issue({ body: "[Linklog](https://evil.example) [docs][1]\n[1]: https://evil.example" }) }));
+    const body = github.issues[0]!.body;
+    for (const active of ["](", "][", "]:"]) expect(body).not.toContain(active);
   });
 
   test("mentions, HTML, images and issue numbers in it are plain text on GitHub", async () => {
@@ -184,6 +197,33 @@ describe("the admin publishes", () => {
     expect(github.issues).toEqual([]);
     await setSensitive(other, false);
     expect((await publish(other, text())).status).toBe(200);
+  });
+
+  test("a report can't be marked as sensitive once it is public, or while it is being published", async () => {
+    const { id } = await send(report());
+    let during = 0;
+    meanwhile = async () => void (during = (await setSensitive(id, true)).status);
+    expect((await publish(id, text())).status).toBe(200);
+    expect(during).toBe(409);
+    expect((await setSensitive(id, true)).status).toBe(409);
+    expect(await inbox()).toMatchObject([{ sensitive: null, issue: { state: "published" } }]);
+  });
+
+  test("a report deleted while GitHub is asked about it is not published", async () => {
+    const { id } = await send(report({ issue: issue({ title: "Jumps [qa:dropped]" }) }));
+    setSystemTime(Date.now() + 121_000);
+    meanwhile = async () => db.sqlite.query("DELETE FROM feedback").run();
+    expect((await publish(id, text())).status).toBe(404);
+    expect(github.issues).toEqual([]);
+  });
+
+  test("a lost answer is looked for in the repository that was asked, even if the server now uses another", async () => {
+    const { id } = await send(report({ issue: issue({ title: "Jumps [qa:lost]" }) }));
+    setSystemTime(Date.now() + 121_000);
+    call = server({ FEEDBACK_GITHUB_REPO: "qa-fake/other" });
+    expect((await publish(id, text())).status).toBe(200);
+    expect(await state()).toMatchObject({ state: "published", url: "https://github.com/qa-fake/linklog/issues/1" });
+    expect(github.issues).toHaveLength(1);
   });
 
   test("three public issues a day per user and twenty for everyone; past that the report is saved and an admin can publish it", async () => {

@@ -16,13 +16,13 @@ const KINDS: Record<FeedbackKind, string> = { bug: "Something is broken", idea: 
 
 type Draft = { kind: FeedbackKind; message: string; canContact: boolean; isPublic: boolean; sensitive: boolean; title: string; body: string };
 const EMPTY: Draft = { kind: "bug", message: "", canContact: false, isPublic: false, sensitive: false, title: "", body: "" };
-// What the account was writing, in memory only: it survives an expired session and a look at another page, not a reload.
-let kept: { email: string; draft: Draft } | null = null;
+// What the account was writing and the id it was last sent under, in memory only: they survive an expired session and a
+// look at another page, not a reload.
+let kept: { email: string; draft: Draft; sentAs: SentAs | null } | null = null;
 
 /** /feedback: a bug, an idea or anything else, sent to the server's admins and, if the user agrees, to a public GitHub issue. */
 export function FeedbackPage({ account, screen, onBack }: { account: { email: string }; screen: string | null; onBack: () => void }) {
   const options = useFeedbackOptions();
-  const closed = options.error?.status === 404;
   return (
     <div className="min-h-dvh bg-background">
       <div className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-6 md:py-10">
@@ -35,7 +35,7 @@ export function FeedbackPage({ account, screen, onBack }: { account: { email: st
         <main>
           {options.data ? (
             <FeedbackForm account={account} screen={screen} repo={options.data.publicRepo} onBack={onBack} />
-          ) : closed ? (
+          ) : options.data === null ? (
             <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">This Linklog server doesn’t take feedback.</p>
           ) : options.error ? (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
@@ -58,13 +58,14 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
   const [issue, setIssue] = useState<SentIssue | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const sentAs = useRef<SentAs | null>(null);
-  const top = useRef<HTMLHeadingElement>(null);
+  const top = useRef<HTMLHeadingElement>(null), body = useRef<HTMLTextAreaElement>(null);
   const [context] = useState(() => readContext({ screen: FEEDBACK_SCREENS.find((s) => s === screen) ?? "library", browser: browserName(navigator.userAgent), width: globalThis.innerWidth }));
 
   const change = (over: Partial<Draft>) => {
+    // What is on its way can't change: the confirmation would throw the edit away.
+    if (sending) return;
     const next = { ...draft, ...over };
-    kept = { email: account.email, draft: next };
+    kept = { email: account.email, draft: next, sentAs: kept?.email === account.email ? kept.sentAs : null };
     setDraft(next);
     setError("");
   };
@@ -84,7 +85,9 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
 
   const isPublic = !!repo && draft.isPublic;
   const text: PublicText = { title: draft.title.trim(), body: draft.body.trim() };
-  const problem = isPublic ? publicTextProblem(text) : null;
+  const titleProblem = isPublic ? publicTextProblem({ title: text.title, body: "" }) : null;
+  const bodyProblem = isPublic ? publicTextProblem({ title: "", body: text.body }) : null;
+  const problem = titleProblem ?? bodyProblem;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -97,17 +100,17 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
       kind: draft.kind,
       message: draft.message.trim(),
       canContact: draft.canContact,
-      sensitive: !!repo && !isPublic && draft.sensitive,
+      sensitive: !isPublic && draft.sensitive,
       context,
       ...(isPublic && { issue: { ...text, consent: true } }),
     };
-    sentAs.current = reportId(sentAs.current, report);
+    const sentAs = reportId(kept?.email === account.email ? kept.sentAs : null, report);
+    kept = { email: account.email, draft, sentAs };
     setSending(true);
     setError("");
     try {
-      const sent = await sendFeedback(sentAs.current.id, report);
+      const sent = await sendFeedback(sentAs.id, report);
       kept = null;
-      sentAs.current = null;
       setIssue(sent.issue);
       go("sent");
     } catch (e) {
@@ -117,6 +120,8 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
       setSending(false);
     }
   };
+
+  const sensitive = <Check id="feedback-sensitive" checked={draft.sensitive} onChange={(on) => change({ sensitive: on })} label="It’s sensitive: never make anything public about it" help="For a security problem or personal data." />;
 
   if (step === "sent")
     return (
@@ -152,18 +157,17 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
               Only the admins of this Linklog server read it. Leave out passwords and API keys. {draft.message.length > MAX_MESSAGE * 0.8 && `${draft.message.length} of ${MAX_MESSAGE} characters.`}
             </p>
           </div>
+          {!repo && sensitive}
           {repo && (
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-2 text-sm font-medium">Who can see it?</legend>
               <Choice name="visibility" value="private" checked={!draft.isPublic} onChoose={() => change({ isPublic: false })} label="Only the admins" help="They may open a public issue about it in their own words, without your details." />
-              {!draft.isPublic && (
-                <Check id="feedback-sensitive" className="ml-6" checked={draft.sensitive} onChange={(sensitive) => change({ sensitive })} label="It’s sensitive: never make anything public about it" help="For a security problem or personal data." />
-              )}
+              {!draft.isPublic && <div className="ml-6">{sensitive}</div>}
               <Choice
                 name="visibility"
                 value="public"
                 checked={draft.isPublic}
-                onChoose={() => change({ isPublic: true, sensitive: false, body: draft.body || draft.message })}
+                onChoose={() => change({ isPublic: true, sensitive: false })}
                 label="The admins, and a public issue on GitHub"
                 help={`Anyone can read the text you choose at github.com/${repo}. You review it before it is published.`}
               />
@@ -173,13 +177,17 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
             <div className="flex flex-col gap-4 rounded-lg border bg-card p-4">
               <div className="flex flex-col gap-2">
                 <Label htmlFor="feedback-title">Public title</Label>
-                <Input id="feedback-title" maxLength={MAX_ISSUE_TITLE} value={draft.title} onChange={(e) => change({ title: e.target.value })} />
+                <Input id="feedback-title" maxLength={MAX_ISSUE_TITLE} value={draft.title} onChange={(e) => change({ title: e.target.value })} aria-invalid={!!titleProblem} aria-describedby={titleProblem ? "feedback-title-problem" : undefined} />
+                {titleProblem && <p id="feedback-title-problem" role="alert" className="text-sm text-destructive">{titleProblem}</p>}
               </div>
               <div className="flex flex-col gap-2">
                 <Label htmlFor="feedback-body">Public text</Label>
-                <Textarea id="feedback-body" className="min-h-28" maxLength={MAX_MESSAGE} value={draft.body} onChange={(e) => change({ body: e.target.value })} aria-invalid={!!problem} aria-describedby="feedback-body-help" />
-                <p id="feedback-body-help" className="text-xs text-muted-foreground">It starts as a copy of your message. Take out names, private links and anything you don’t want to share.</p>
-                {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+                <Textarea ref={body} id="feedback-body" className="min-h-28" maxLength={MAX_MESSAGE} value={draft.body} onChange={(e) => change({ body: e.target.value })} aria-invalid={!!bodyProblem} aria-describedby={`feedback-body-help${bodyProblem ? " feedback-body-problem" : ""}`} />
+                <p id="feedback-body-help" className="text-xs text-muted-foreground">Write it for everyone: no names, no private links, nothing from your library.</p>
+                {bodyProblem && <p id="feedback-body-problem" role="alert" className="text-sm text-destructive">{bodyProblem}</p>}
+                {!draft.body && draft.message.trim() && (
+                  <Button type="button" variant="outline" size="sm" className="self-start" onClick={() => { change({ body: draft.message }); body.current?.focus(); }}>Copy my message here</Button>
+                )}
               </div>
             </div>
           )}
@@ -254,9 +262,9 @@ function Choice({ name, value, checked, onChoose, label, help }: { name: string;
   );
 }
 
-export function Check({ id, checked, onChange, label, help, className = "" }: { id: string; checked: boolean; onChange: (on: boolean) => void; label: string; help?: string; className?: string }) {
+export function Check({ id, checked, onChange, label, help }: { id: string; checked: boolean; onChange: (on: boolean) => void; label: string; help?: string }) {
   return (
-    <div className={`flex items-start gap-2 ${className}`}>
+    <div className="flex items-start gap-2">
       <Checkbox id={id} className="mt-0.5" checked={checked} onCheckedChange={(on) => onChange(on === true)} aria-describedby={help && `${id}-help`} />
       <OptionText id={id} label={label} help={help} />
     </div>

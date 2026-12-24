@@ -33,11 +33,11 @@ export type PublicText = { title: string; body: string };
 export function publicTextProblem({ title, body }: PublicText) {
   const text = `${title}\n${body}`;
   if (/[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/i.test(text)) return "Remove the email address from the public text.";
-  if (/\blk_[A-Za-z]{20,}/.test(text)) return "Remove the API key from the public text, and revoke that key in Settings.";
+  if (/lk_[A-Za-z]{20,}/.test(text)) return "Remove the API key from the public text, and revoke that key in Settings.";
   return null;
 }
-/** The text as GitHub gets it: a zero-width space keeps it from notifying people, linking issues, or loading HTML and images. */
-export const inertText = (text: string) => text.replace(/[@<]|#(?=\d)|!(?=\[)/g, "$&\u200b");
+/** The text as GitHub gets it: a zero-width space keeps it from notifying people, linking issues, loading HTML and images, or hiding where a link goes. */
+export const inertText = (text: string) => text.replace(/[@<]|#(?=\d)|!(?=\[)|\](?=[([:])/g, "$&\u200b");
 
 /** `unknown`: GitHub's answer got lost, so the issue may exist. */
 export type IssueState = "sending" | "published" | "failed" | "unknown";

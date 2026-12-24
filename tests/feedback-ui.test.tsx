@@ -10,9 +10,9 @@ import { browserName, reportId } from "../src/lib/feedback-form";
 import { feedbackOptionsKey } from "../src/feedbackData";
 import type { FeedbackItem } from "../src/feedback";
 
-const text = (node: ReactNode, options?: { publicRepo: string | null }) => {
+const text = (node: ReactNode, options?: { publicRepo: string | null } | null) => {
   const client = new QueryClient();
-  if (options) client.setQueryData(feedbackOptionsKey, options);
+  if (options !== undefined) client.setQueryData(feedbackOptionsKey, options);
   return renderToStaticMarkup(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 };
 const page = (publicRepo: string | null) => text(<FeedbackPage account={{ email: "ana@example.test" }} screen="browser" onBack={() => {}} />, { publicRepo });
@@ -22,6 +22,14 @@ describe("/feedback", () => {
     const html = page(null);
     expect(html).toContain("Send feedback");
     expect(html).not.toContain("GitHub");
+    // The server may get a repository later: the mark has to be there already.
+    expect(html).toContain("It’s sensitive");
+  });
+
+  test("a server that takes no feedback shows no form", () => {
+    const html = text(<FeedbackPage account={{ email: "ana@example.test" }} screen={null} onBack={() => {}} />, null);
+    expect(html).toContain("doesn’t take feedback");
+    expect(html).not.toContain("<form");
   });
 
   test("with one, private is what is chosen until the user says otherwise", () => {

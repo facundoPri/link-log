@@ -5,16 +5,21 @@ import type { FeedbackContext, FeedbackItem, FeedbackKind, FeedbackStatus, Publi
 
 export type ApiError = Error & { status?: number };
 export const feedbackOptionsKey = ["feedback", "options"] as const;
-/** Whether this server takes feedback (a 404 says it doesn't) and which public repository it can open issues in. */
+/**
+ * Which public repository this server can open issues in, or null when it takes no feedback. That is an answer like any
+ * other, kept for the session: as an error it would be asked again, and the entries would blink, each time a menu opens.
+ */
 export const useFeedbackOptions = () =>
-  useQuery<{ publicRepo: string | null }, ApiError>({
+  useQuery<{ publicRepo: string | null } | null, ApiError>({
     queryKey: feedbackOptionsKey,
-    queryFn: ({ signal }) => apiRead<{ publicRepo: string | null }>("/feedback", signal),
+    queryFn: ({ signal }) => apiRead<{ publicRepo: string | null }>("/feedback", signal).catch((error: ApiError) => {
+      if (error.status === 404) return null;
+      throw error;
+    }),
     staleTime: Infinity,
-    retry: (failures, error) => error.status !== 404 && failures < 2,
   });
 /** Show an entry to feedback unless the server is known not to take it. */
-export const useTakesFeedback = () => useFeedbackOptions().error?.status !== 404;
+export const useTakesFeedback = () => useFeedbackOptions().data !== null;
 
 export type NewFeedback = { kind: FeedbackKind; message: string; canContact: boolean; sensitive: boolean; context: FeedbackContext; issue?: PublicText & { consent: true } };
 export const sendFeedback = (id: string, report: NewFeedback) => api<{ id: string; issue: SentIssue | null }>("/feedback", "POST", { id, ...report });

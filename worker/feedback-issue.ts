@@ -10,7 +10,7 @@ type Asked = PublicText & { by: "author" | "admin" };
 
 /** How long an attempt may still be running, or its issue still missing from GitHub's list. */
 const SETTLE_MS = 120_000;
-type Attempt = { kind: FeedbackKind; created_at: string; issue_ref: string; issue_state: IssueState | null; issue_attempted_at: number | null; issue_by: Asked["by"]; issue_title: string; issue_body: string; sensitive_by: string | null };
+type Attempt = { kind: FeedbackKind; created_at: string; issue_ref: string; issue_state: IssueState | null; issue_attempted_at: number | null; issue_by: Asked["by"]; issue_title: string; issue_body: string; issue_repo: string | null; sensitive_by: string | null };
 
 /**
  * Makes the report's one issue. GitHub has no idempotency key, so an attempt whose outcome is unknown (the answer got
@@ -18,7 +18,7 @@ type Attempt = { kind: FeedbackKind; created_at: string; issue_ref: string; issu
  */
 export async function publishReport(env: Env, id: string, asked: Asked): Promise<SentIssue | null> {
   const db = env.DB, target = githubTarget(env), now = Date.now();
-  const last = await db.prepare("SELECT kind,created_at,issue_ref,issue_state,issue_attempted_at,issue_by,issue_title,issue_body,sensitive_by FROM feedback WHERE id=?").bind(id).first<Attempt>();
+  const last = await db.prepare("SELECT kind,created_at,issue_ref,issue_state,issue_attempted_at,issue_by,issue_title,issue_body,issue_repo,sensitive_by FROM feedback WHERE id=?").bind(id).first<Attempt>();
   if (!last) throw notFound("report");
   if (last.sensitive_by) throw new HttpError(409, "This report is marked as sensitive, so it can't be public.", "report-sensitive");
   if (last.issue_state === "published") throw new HttpError(409, "This report already has a public issue.", "issue-published");
@@ -26,24 +26,28 @@ export async function publishReport(env: Env, id: string, asked: Asked): Promise
   const unsure = last.issue_state === "unknown" || last.issue_state === "sending";
   // An unsure attempt keeps its own text until it is known not to exist: that is what GitHub may be showing.
   const text = unsure ? { by: last.issue_by, title: last.issue_title, body: last.issue_body } : asked;
+  // And its repository, if the server uses another one by now.
+  const askedAt = unsure && target && last.issue_repo ? { ...target, repo: last.issue_repo } : target;
   // Only one request takes the attempt: the others no longer find the state they read.
   const claim = last.issue_state === "sending" && age < SETTLE_MS ? null : await db
-    .prepare("UPDATE feedback SET issue_state='sending',issue_attempted_at=?,issue_by=?,issue_title=?,issue_body=? WHERE id=? AND sensitive_by IS NULL AND issue_state IS ? AND issue_attempted_at IS ?")
-    .bind(now, text.by, text.title, text.body, id, last.issue_state, last.issue_attempted_at)
+    .prepare("UPDATE feedback SET issue_state='sending',issue_attempted_at=?,issue_by=?,issue_title=?,issue_body=?,issue_repo=? WHERE id=? AND sensitive_by IS NULL AND issue_state IS ? AND issue_attempted_at IS ?")
+    .bind(now, text.by, text.title, text.body, askedAt?.repo ?? last.issue_repo, id, last.issue_state, last.issue_attempted_at)
     .run();
   if (!claim?.meta.changes) throw new HttpError(409, "This report is being published. Try again in two minutes.", "issue-sending");
 
   if (unsure) {
-    const found = target ? await findIssue(target, last.issue_ref, last.created_at) : "unreadable";
-    if (target && typeof found === "number") {
-      await settle(db, id, published(target, found));
+    const found = askedAt ? await findIssue(askedAt, last.issue_ref, last.created_at) : "unreadable";
+    if (askedAt && typeof found === "number") {
+      await settle(db, id, published(askedAt, found));
       return sentIssue(db, id);
     }
     if (found === "unreadable" || age < SETTLE_MS) {
       await db.prepare("UPDATE feedback SET issue_state='unknown',issue_attempted_at=? WHERE id=?").bind(last.issue_attempted_at, id).run();
       throw new HttpError(409, found === "unreadable" ? "Could not check whether GitHub already has this issue. Try again later." : "GitHub doesn't list this issue yet. Try again in two minutes.", "issue-unknown");
     }
-    await db.prepare("UPDATE feedback SET issue_by=?,issue_title=?,issue_body=? WHERE id=?").bind(asked.by, asked.title, asked.body, id).run();
+    const { meta } = await db.prepare("UPDATE feedback SET issue_by=?,issue_title=?,issue_body=?,issue_repo=? WHERE id=?").bind(asked.by, asked.title, asked.body, target?.repo ?? null, id).run();
+    // Its account was deleted meanwhile.
+    if (!meta.changes) throw notFound("report");
   }
 
   if (!target) await settle(db, id, { state: "failed", error: "not_configured" });

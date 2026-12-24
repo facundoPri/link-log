@@ -33,6 +33,15 @@ describe("sending a report", () => {
     expect((await inbox()).items).toMatchObject([{ id: body.id, kind: "bug", message: "The list jumps to the top.", status: "new" }]);
   });
 
+  test("two accounts sending the same id at once: one is stored, and the other is refused", async () => {
+    const id = crypto.randomUUID();
+    // Ana's report lands after Ben's request looked for the id and before it writes.
+    db.sqlite.exec(`CREATE TRIGGER race AFTER INSERT ON app_rate_limits WHEN new.key LIKE 'feedback:%' BEGIN
+      INSERT INTO feedback(id,user_id,kind,message,created_at,updated_at,issue_ref) VALUES('${id}','${ana.userId}','bug','From Ana','2026-12-24','2026-12-24','ref'); END`);
+    expect((await send(ben, report({ id }))).status).toBe(409);
+    expect((await inbox()).items).toMatchObject([{ id, message: "From Ana" }]);
+  });
+
   test("a server without an admin takes no reports: nobody could read them", async () => {
     const without = client(makeEnv(db, { ADMIN_EMAILS: " , " }).env);
     expect((await without("/api/feedback", { cookie: ana.cookie })).status).toBe(404);

@@ -129,7 +129,7 @@ With an admin in `ADMIN_EMAILS`, **Send feedback** (account menu and Settings) t
 - `FEEDBACK_GITHUB_REPO`: the repository, as `owner/name` (a variable in `wrangler.jsonc`, or a secret).
 - `FEEDBACK_GITHUB_TOKEN` (secret): a fine-grained personal access token limited to that repository, with **Issues: read and write** and nothing else. Issues are opened as its owner.
 
-Authors review and agree to the public text before it is sent. Nothing else in a report leaves the server.
+Whoever publishes, the author or an admin, reviews and agrees to the exact text first. Only that text, the kind of report and a random reference go to GitHub.
 
 Documentation consulted: [Bun React](https://bun.sh/guides/ecosystem/react), [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/), [D1 prepared statements](https://developers.cloudflare.com/d1/worker-api/prepared-statements/).
 

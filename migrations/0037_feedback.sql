@@ -3,7 +3,7 @@
 -- marked the report as never to be published (NULL: nobody).
 -- The public issue, when there is one: `issue_title` and `issue_body` are the exact text its author or an admin agreed to
 -- publish (`issue_by`), never the private message. `issue_ref` is a random reference written in the issue, so an attempt
--- whose answer was lost can be looked up instead of repeated. `issue_state` NULL means nobody asked to publish it.
+-- whose answer was lost can be looked up instead of repeated, in the repository it was sent to (`issue_repo`). `issue_state` NULL means nobody asked to publish it.
 -- Deleting the user deletes their reports; an issue already public stays on GitHub.
 -- A new table only: the previous Worker never reads it.
 -- Rollback: scripts/migrations/rollback/0037_feedback.down.sql.
@@ -25,6 +25,7 @@ CREATE TABLE feedback (
   issue_by TEXT CHECK (issue_by IN ('author','admin')),
   issue_title TEXT,
   issue_body TEXT,
+  issue_repo TEXT,
   issue_error TEXT,
   issue_attempted_at INTEGER,
   issue_number INTEGER,

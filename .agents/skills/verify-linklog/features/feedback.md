@@ -26,9 +26,10 @@ Preconditions:
 - A fresh instance: Demo B's hourly limit is five reports.
 
 - **Send.** `getByLabel("Message")`, then `getByRole("button", { name: "Send feedback" })`. The heading `Thanks, we got your report` takes the focus.
-- **Publish.** `getByRole("radio", { name: "The admins, and a public issue on GitHub" })`, `getByLabel("Public title")`, `getByLabel("Public text")`, `Review public issue`, the checkbox, `Send and publish`.
+- **Publish.** `getByRole("radio", { name: "The admins, and a public issue on GitHub" })`, `getByLabel("Public title")`, `getByLabel("Public text")`, then the buttons and checkbox `Review public issue`, `Publish this text on GitHub, where anyone can read it` and `Send and publish`. The confirmation has the link `public issue on GitHub`. The public text starts empty; `Copy my message here` fills it.
 - **GitHub.** The QA Worker answers `api.github.com` with `qa/video/fake-github.ts`. A marker in the title picks a failure: `[qa:503]`, `[qa:422-once]`, `[qa:lost]` (created, answer dropped) or `[qa:dropped]` (nothing created). `api.get("/__qa/github-issues")` returns what anyone could read there.
-- **Inbox.** `getByRole("article").filter({ hasText: message })`; the publish dialog is named `Public issue on GitHub`. API: `GET /admin/feedback?status=&cursor=`, `PATCH /admin/feedback/:id`, `POST /admin/feedback/:id/issue`.
+- **Inbox.** `getByRole("article").filter({ hasText: message })`; `Create public issue…` or `Try again…` opens the dialog `Public issue on GitHub`; fill `Public title` and `Public text`, tick the review checkbox, then `Publish on GitHub`. The card then links `Public issue #<n>` and takes the focus. API: `GET /admin/feedback` (`?status=new`, `&cursor=<next>`), `PATCH /admin/feedback/:id`, `POST /admin/feedback/:id/issue`.
+- **Without an admin.** On a plain `V up`, `journeys/feedback-off.ts`: no entry in the menu or Settings, and `/feedback` says the server takes none.
 - Reference: `journeys/feedback.ts`.
 
 ## Gotchas

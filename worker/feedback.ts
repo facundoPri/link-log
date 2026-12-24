@@ -9,7 +9,7 @@ export type NewReport = { id: string; kind: FeedbackKind; message: string; canCo
  * Stores a report under the id its page chose. Sending it again (the answer got lost) stores nothing and answers false;
  * the same id with other text, or someone else's id, is refused.
  */
-export async function storeReport(db: D1Database, userId: string, report: NewReport) {
+export async function storeReport(db: D1Database, userId: string, report: NewReport): Promise<boolean> {
   const known = await db.prepare("SELECT user_id=?2 AND kind=?3 AND message=?4 same FROM feedback WHERE id=?1").bind(report.id, userId, report.kind, report.message).first<{ same: number }>();
   if (known?.same) return false;
   if (known) throw new HttpError(409, "This report was already sent with other text. Send it as a new one.");
@@ -19,8 +19,8 @@ export async function storeReport(db: D1Database, userId: string, report: NewRep
     .prepare("INSERT INTO feedback(id,user_id,kind,message,can_contact,sensitive_by,context,created_at,updated_at,issue_ref) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
     .bind(report.id, userId, report.kind, report.message, report.canContact ? 1 : 0, report.sensitive ? "author" : null, JSON.stringify(report.context), now, now, crypto.randomUUID())
     .run();
-  // Two copies sent at once: the other one stored it.
-  return meta.changes > 0;
+  // Two copies sent at once: the other one stored it, so this one is compared with what it stored.
+  return meta.changes > 0 || storeReport(db, userId, report);
 }
 
 type IssueColumns = { issue_state: IssueState | null; issue_by: "author" | "admin"; issue_title: string; issue_body: string; issue_error: IssueError | null; issue_number: number | null; issue_url: string | null };
@@ -61,16 +61,22 @@ export async function readReport(db: D1Database, id: string) {
   return itemOf(row);
 }
 
-/** Changes what the admin keeps on a report. Absent fields stay as they are, and so does the author's own sensitive mark. */
+/**
+ * Changes what the admin keeps on a report. Absent fields stay as they are, and so does the author's own sensitive mark.
+ * A report whose issue is public, or may be, can't be marked as sensitive: the mark promises there is none.
+ */
 export async function updateReport(db: D1Database, id: string, change: { status?: FeedbackStatus; note?: string; sensitive?: boolean }) {
   const now = new Date().toISOString();
-  await db
+  const { meta } = await db
     .prepare(
       `UPDATE feedback SET status=coalesce(?2,status),admin_note=coalesce(?3,admin_note),updated_at=?4,
          sensitive_by=CASE WHEN sensitive_by='author' OR ?5 IS NULL THEN sensitive_by WHEN ?5 THEN 'admin' END,
-         closed_at=CASE coalesce(?2,status) WHEN 'closed' THEN coalesce(closed_at,?4) END WHERE id=?1`,
+         closed_at=CASE coalesce(?2,status) WHEN 'closed' THEN coalesce(closed_at,?4) END
+       WHERE id=?1 AND (?5 IS NOT 1 OR issue_state IS NULL OR issue_state='failed')`,
     )
     .bind(id, change.status ?? null, change.note ?? null, now, change.sensitive ?? null)
     .run();
-  return readReport(db, id);
+  const report = await readReport(db, id);
+  if (!meta.changes) throw new HttpError(409, "This report has a public issue, or may have one, so it can't be marked as sensitive.", "issue-published");
+  return report;
 }
