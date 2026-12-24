@@ -1,4 +1,4 @@
-import { settle, widthSweep } from "../scripts/helpers";
+import { settle, WIDTHS } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 
 export default (async ({ page, api, d1, check, step, shot, note }) => {
@@ -20,12 +20,20 @@ export default (async ({ page, api, d1, check, step, shot, note }) => {
   await shot("01-preview");
 
   await step("Re-extract just this link after the public widget recovers");
-  await page.getByRole("button", { name: "Refetch" }).click();
   const dialog = page.getByRole("dialog", { name: /^Refetch from/ });
-  await check("Only one link is selected", () => dialog.isVisible());
-  await settle(page);
-  await check("Nothing about charges or browser time (FAC-638)", async () => !/charge|cost|billed|browser time/i.test(await dialog.innerText()));
-  await widthSweep({ page, check, shot, note }, "02-confirm");
+  // The inspector changes layout with the width and closes its dialog, so it is opened at each one; 1280 last, to confirm there.
+  for (const width of [...WIDTHS].reverse()) {
+    await page.setViewportSize({ width, height: 820 });
+    await settle(page);
+    await page.getByRole("button", { name: "Refetch" }).click();
+    await check(`Refetch opens for this link and says nothing about charges at ${width}px (FAC-638)`, async () =>
+      (await dialog.isVisible()) && !/charge|cost|billed|browser time/i.test(await dialog.innerText()));
+    await settle(page);
+    await shot(`02-confirm-${width}`);
+    if (width === 1280) break;
+    await page.keyboard.press("Escape");
+    await check(`Escape closes it at ${width}px`, async () => !(await dialog.isVisible()));
+  }
   await dialog.getByRole("button", { name: "Refresh preview & content" }).click();
   await check("The same link now has the post", async () => {
     const link = await api.link(url);
