@@ -45,7 +45,7 @@ export async function publishReport(env: Env, id: string, asked: Asked): Promise
       await db.prepare("UPDATE feedback SET issue_state='unknown',issue_attempted_at=? WHERE id=?").bind(last.issue_attempted_at, id).run();
       throw new HttpError(409, found === "unreadable" ? "Could not check whether GitHub already has this issue. Try again later." : "GitHub doesn't list this issue yet. Try again in two minutes.", "issue-unknown");
     }
-    const { meta } = await db.prepare("UPDATE feedback SET issue_by=?,issue_title=?,issue_body=?,issue_repo=? WHERE id=?").bind(asked.by, asked.title, asked.body, target?.repo ?? null, id).run();
+    const { meta } = await db.prepare("UPDATE feedback SET issue_by=?,issue_title=?,issue_body=?,issue_repo=? WHERE id=? AND issue_ref=?").bind(asked.by, asked.title, asked.body, target?.repo ?? null, id, last.issue_ref).run();
     // Its account was deleted meanwhile.
     if (!meta.changes) throw notFound("report");
   }

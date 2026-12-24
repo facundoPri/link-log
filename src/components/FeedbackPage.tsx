@@ -110,7 +110,8 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
     setError("");
     try {
       const sent = await sendFeedback(sentAs.id, report);
-      kept = null;
+      // Unless the page was left and opened again, and something else is being written by now.
+      if (kept?.draft === draft) kept = null;
       setIssue(sent.issue);
       go("sent");
     } catch (e) {

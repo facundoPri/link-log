@@ -77,20 +77,18 @@ export function AdminFeedbackSection() {
 export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: string | null }) {
   const { update } = useWriteReport();
   const [note, setNote] = useState(item.note);
-  const [busy, setBusy] = useState(false);
   const [publishing, setPublishing] = useState(false);
-  // The controls stay focusable while a change is saved, so the keyboard doesn't lose its place.
-  const save = async (change: Parameters<typeof update>[1], done: string) => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await update(item.id, change);
-      toast.success(done);
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  // One change at a time, in the order they were made. Nothing is disabled meanwhile: the keyboard would lose its place.
+  const queue = useRef(Promise.resolve());
+  const save = (change: Parameters<typeof update>[1], done: string) => {
+    queue.current = queue.current.then(async () => {
+      try {
+        await update(item.id, change);
+        toast.success(done);
+      } catch (error) {
+        toast.error((error as Error).message);
+      }
+    });
   };
   const { issue } = item;
   // Closing the dialog returns the focus to what opened it, or to the report when that is gone: it was published.
@@ -113,7 +111,7 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
               id={`status-${item.id}`}
               className={field}
               value={item.status}
-              onChange={(e) => void save({ status: e.target.value as FeedbackStatus }, `Marked as ${STATUSES[e.target.value as FeedbackStatus].toLowerCase()}`)}
+              onChange={(e) => save({ status: e.target.value as FeedbackStatus }, `Marked as ${STATUSES[e.target.value as FeedbackStatus].toLowerCase()}`)}
             >
               {FEEDBACK_STATUSES.map((s) => <option key={s} value={s}>{STATUSES[s]}</option>)}
             </select>
@@ -121,21 +119,21 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
           {item.sensitive === "author" ? (
             <p className="text-sm text-muted-foreground">The author marked it as sensitive: it can’t be made public.</p>
           ) : (
-            (!issue || issue.state === "failed") && <Check id={`sensitive-${item.id}`} checked={item.sensitive === "admin"} onChange={(on) => void save({ sensitive: on }, on ? "Marked as sensitive" : "No longer sensitive")} label="Sensitive: never make it public" />
+            (!issue || issue.state === "failed") && <Check id={`sensitive-${item.id}`} checked={item.sensitive === "admin"} onChange={(on) => save({ sensitive: on }, on ? "Marked as sensitive" : "No longer sensitive")} label="Sensitive: never make it public" />
           )}
         </div>
         <form
           className="flex flex-col gap-2 sm:flex-row sm:items-end"
           onSubmit={(e) => {
             e.preventDefault();
-            if (note.trim() !== item.note) void save({ note }, "Note saved");
+            if (note.trim() !== item.note) save({ note }, "Note saved");
           }}
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <Label htmlFor={`note-${item.id}`}>Private note</Label>
             <Textarea id={`note-${item.id}`} className="min-h-9" rows={1} maxLength={MAX_NOTE} value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
-          <Button type="submit" variant="outline" className="self-start aria-disabled:opacity-50 sm:self-auto" aria-disabled={busy || note.trim() === item.note}>Save note</Button>
+          <Button type="submit" variant="outline" className="self-start aria-disabled:opacity-50 sm:self-auto" aria-disabled={note.trim() === item.note}>Save note</Button>
         </form>
         {issue?.state === "published" && issue.url ? (
           <p className="text-sm">

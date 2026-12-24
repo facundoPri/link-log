@@ -67,6 +67,9 @@ describe("/feedback", () => {
     const first = reportId(null, { message: "One" });
     expect(reportId(first, { message: "One" })).toEqual(first);
     expect(reportId(first, { message: "Two" }).id).not.toBe(first.id);
+    // Trying again from another screen or a resized window is still the same report.
+    const sent = reportId(null, { message: "One", context: { screen: "library", width: 1280 } });
+    expect(reportId(sent, { message: "One", context: { screen: "settings", width: 390 } }).id).toBe(sent.id);
   });
 
   test.each([

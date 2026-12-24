@@ -13,8 +13,8 @@ export const contextLine = ({ screen, browser, width }: FeedbackContext) =>
   [screen && SCREENS[screen], browser, width && `${width} px wide`].filter(Boolean).join(", ");
 
 export type SentAs = { id: string; content: string };
-/** The id a report is sent under: the same one while its content is the same, so a retry never stores it twice. */
+/** The id a report is sent under: the same one while what the user wrote and chose is the same, so a retry never stores it twice. */
 export function reportId(last: SentAs | null, report: object): SentAs {
-  const content = JSON.stringify(report);
+  const content = JSON.stringify({ ...report, context: undefined });
   return last?.content === content ? last : { id: crypto.randomUUID(), content };
 }

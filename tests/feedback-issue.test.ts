@@ -217,6 +217,18 @@ describe("the admin publishes", () => {
     expect(github.issues).toEqual([]);
   });
 
+  test("nor is another report that took its id meanwhile", async () => {
+    const { id } = await send(report({ issue: issue({ title: "Jumps [qa:dropped]" }) }));
+    setSystemTime(Date.now() + 121_000);
+    meanwhile = async () => {
+      db.sqlite.query("DELETE FROM feedback").run();
+      await send(report({ id, sensitive: true }));
+    };
+    expect((await publish(id, text())).status).toBe(404);
+    expect(github.issues).toEqual([]);
+    expect(await inbox()).toMatchObject([{ id, sensitive: "author", issue: null }]);
+  });
+
   test("a lost answer is looked for in the repository that was asked, even if the server now uses another", async () => {
     const { id } = await send(report({ issue: issue({ title: "Jumps [qa:lost]" }) }));
     setSystemTime(Date.now() + 121_000);

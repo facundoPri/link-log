@@ -11,10 +11,7 @@ export default (async ({ page, api, ui, step, check, shot }) => {
   await check("API: 404", () => refused.includes("→ 404"));
 
   await step("The account menu, Settings and the page itself");
-  const asked = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/feedback");
   await page.getByRole("button", { name: "demo-a@linklog.test" }).click();
-  // The menu shows the entry until the server has answered.
-  await asked;
   await check("The menu has no Send feedback", async () => (await page.getByRole("menuitem", { name: "Settings" }).isVisible()) && (await page.getByRole("menuitem", { name: "Send feedback" }).count()) === 0);
   await settle(page);
   await shot("01-menu");
