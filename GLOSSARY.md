@@ -41,6 +41,10 @@ _Avoid_: Run, queue batch
 One batch's action on one link. A link runs one job at a time.
 _Avoid_: Task, request
 
+**Open failure**:
+A failed job that no later batch of the same action on the same link has made up for, and that still has something to do about it. A cancelled job is never one. See [ADR 0009](docs/adr/0009-open-failures-are-computed-on-read.md).
+_Avoid_: Error, unresolved job
+
 ## Programmatic access
 
 **API key**:

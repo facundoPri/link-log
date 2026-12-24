@@ -1,6 +1,6 @@
 # Slack
 
-Any Linklog user can add the Linklog Slack app to a workspace. Links in the messages they post in the channels they choose land in their library. Activity shows such a batch as `Extract context · Slack · <workspace>`, and Settings › Usage counts its Links under `Slack: <workspace>`.
+Any Linklog user can add the Linklog Slack app to a workspace. Links in the messages they post in the channels they choose land in their library. Activity shows such a batch as `Extract context` from `Slack · <workspace>`, and Settings › Usage counts its Links under the workspace's name.
 
 The design is the accepted decision doc [FAC-170](grills/FAC-170-slack.md) (B1–B9), and the routing rule is [ADR 0004](adr/0004-slack-connections-route-messages-by-author.md). The server shipped in FAC-321. The Settings › Slack screen is FAC-322, and importing a channel's past messages is FAC-323.
 

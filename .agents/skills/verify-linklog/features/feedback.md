@@ -4,7 +4,7 @@ A signed-in user sends a bug, an idea or a comment from `/feedback`. It is store
 
 ## Sub-features
 
-- `entry` the account menu and Settings › Feedback offer `Send feedback`; both are missing when the server has no `ADMIN_EMAILS` (`GET /api/feedback` answers 404).
+- `entry` the account menu offers `Send feedback`, which is the section of that name in the Settings window (`/settings/feedback`; the old `/feedback` opens it too); both are missing when the server has no `ADMIN_EMAILS` (`GET /api/feedback` answers 404).
 - `private` a report needs only a message. The form lists the context sent with it. The email reaches the admin only with `You can email me about this`.
 - `public` `The admins, and a public issue on GitHub` adds a title and a text, then a review step with an unticked agreement. An email address or an API key in the public text blocks it.
 - `failure` a lost connection keeps the text, and sending again stores one report. A GitHub failure still confirms the report.
@@ -15,7 +15,7 @@ A signed-in user sends a bug, an idea or a comment from `/feedback`. It is store
 ## How to get to it (user POV)
 
 - Sidebar footer (or the rail's avatar): the account button, then `Send feedback`.
-- Settings › Feedback › `Send feedback`.
+- Settings › `Send feedback`.
 - As an admin: Settings › Admin › `Open admin`, then `Feedback`.
 
 ## Driving it with verify.ts

@@ -33,7 +33,7 @@ Every library is private to its account (Better Auth on D1). Sign up with email 
   this window and skips links that are already open there. The selection stays; links that fail are listed in a toast with **Retry** (same operation, no duplicate tabs) and **Select failed**. On narrow and mobile screens **Open** is in the palette and the drawer.
 - When a batch started from the selection ends with failures, a card above the bar (in the chip's popover or the phone bar's **Details**) lists each failed link with its reason and **Select failed** selects exactly those links.
 - To add a bulk action, add one entry to `BULK_ACTIONS` in `src/bulkActions.ts` (label, group, key, availability rule, runner), or to `TAB_ACTIONS` in `src/browser/tabActions.ts` for Browser tabs. `SelectionSurface` renders the bar, chip, palette, drawer and keys from that list for either view, so the availability rules live only there.
-- In the sidebar, **Tags** `+` creates a tag and `…` edits it (name, description for the AI, confidence threshold) or deletes it. **Activity** and **Usage** live in the sidebar footer.
+- In the sidebar, **Tags** `+` creates a tag and `…` edits it (name, description for the AI, confidence threshold) or deletes it. **Activity**, in the sidebar footer, opens beside the sidebar: what is running, what failed and still needs attention, and what ran before. A link in it opens in the link panel, and failed links are retried from there. **Settings**, in the account menu, opens over the library with a search that goes to each option; **Usage** is one of its sections, each with an address (`/settings/usage`).
 
 ## Browser view (Chrome extension)
 
@@ -124,7 +124,7 @@ Secrets (`bunx wrangler secret put <NAME> --env production`): `BETTER_AUTH_SECRE
 
 ### Feedback (optional)
 
-With an admin in `ADMIN_EMAILS`, **Send feedback** (account menu and Settings) takes bugs and ideas into a private inbox at `/admin/feedback`. Without one, the page and its routes don't exist. To also allow public GitHub issues ([ADR 0007](docs/adr/0007-feedback-is-private-first.md)), set both:
+With an admin in `ADMIN_EMAILS`, **Send feedback** (account menu and Settings) takes bugs and ideas into a private inbox at `/admin/feedback`. Without one, the section and its routes don't exist. To also allow public GitHub issues ([ADR 0007](docs/adr/0007-feedback-is-private-first.md)), set both:
 
 - `FEEDBACK_GITHUB_REPO`: the repository, as `owner/name` (a variable in `wrangler.jsonc`, or a secret).
 - `FEEDBACK_GITHUB_TOKEN` (secret): a fine-grained personal access token limited to that repository, with **Issues: read and write** and nothing else. Issues are opened as its owner.
