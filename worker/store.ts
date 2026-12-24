@@ -77,9 +77,12 @@ export async function activeBatches(env: Env, userId: string, named: string[]) {
     .prepare("SELECT b.id FROM batches b WHERE b.user_id=? AND EXISTS (SELECT 1 FROM jobs j WHERE j.batch_id=b.id AND j.status IN ('queued','running','waiting'))")
     .bind(userId)
     .all<{ id: string }>();
-  const ids = [...new Set([...active.results.map((r) => r.id), ...named.slice(0, NAMED_BATCHES)])];
-  return (await read(env, userId, "compact", { links: [], batches: ids, tags: false, lenses: false })).batches;
+  return batchesById(env, userId, [...new Set([...active.results.map((r) => r.id), ...named.slice(0, NAMED_BATCHES)])]);
 }
+
+/** These of the owner's batches as the library lists them, newest first. An id that is not the owner's is left out. */
+export const batchesById = async (env: Env, userId: string, ids: string[]) =>
+  (await read(env, userId, "compact", { links: [], batches: ids, tags: false, lenses: false })).batches;
 
 /** What a write touched: the links it changed or removed, and whether it changed the tag or lens lists or these batches. */
 export type Touched = { links?: string[]; tags?: boolean; lenses?: boolean; batches?: string[] };

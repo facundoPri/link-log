@@ -158,6 +158,10 @@ export type Batch = {
   active: number;
   waiting: number;
 };
+/** A failed job nothing has made up for yet (see Open failure in GLOSSARY.md), with why it failed. */
+export type OpenFailure = Pick<Job, "id" | "batch_id" | "error" | "reason">;
+/** `GET /api/open-failures`: the owner's open failures and the batches they belong to, newest first. */
+export type OpenFailures = { batches: Batch[]; failures: OpenFailure[] };
 export type Capabilities = {
   markdown: boolean;
   jev: boolean;
