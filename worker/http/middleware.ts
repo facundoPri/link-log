@@ -1,5 +1,6 @@
 import { isAPIError } from "better-auth/api";
 import { createMiddleware } from "hono/factory";
+import { reportError } from "../alerts";
 import { findBySecret } from "../api-key-table";
 import { isAdmin } from "../admin";
 import { createAuth } from "../auth";
@@ -55,6 +56,7 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
     // Better Auth answers 401 itself when the session vanished mid-refresh (concurrent revocation).
     if (!(isAPIError(error) && error.statusCode === 401)) {
       console.error(JSON.stringify({ event: "session_lookup_failed" }));
+      c.executionCtx.waitUntil(reportError(c.env, { kind: "background", subject: "auth/session_lookup", error }));
       return json({ error: "Could not check your session. Try again.", code: "session-unavailable" }, 503);
     }
   }

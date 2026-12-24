@@ -1,5 +1,7 @@
 import type { Alert, AlertFeed } from "../src/types";
+import { sendNotices } from "./alert-notices";
 import { errorType } from "./http/context";
+import { contentMissing } from "./jobs";
 
 /** A fault to record. Its labels name code (a route pattern, a task, an error's type), never a user's data. */
 export type Signal = { kind: "request" | "background"; subject: string; error: unknown };
@@ -28,9 +30,74 @@ export async function reportError(env: Env, { kind, subject, error }: Signal) {
     await env.DB.prepare(
       `INSERT INTO alerts(id,kind,subject,cause,status,first_seen_at,opened_at,last_seen_at,seq) VALUES(?,?,?,?,'open',?,?,?,${NEXT_SEQ}) ${ON_REPEAT}`,
     ).bind(`${kind}:${what}:${cause}`, kind, what, cause, now, now, now).run();
+    await sendNotices(env);
   } catch (failure) {
     console.error(JSON.stringify({ event: "alert_record_failed", kind, errorType: errorType(failure) }));
   }
+}
+
+/**
+ * The failure reasons that are ours or a provider's to fix. A site that blocks, is down or has no such page, a login
+ * wall, a cancel and content too long are normal results of a link, so they never open an alert.
+ */
+const OUR_REASONS = [
+  "service_unavailable", "unknown", "interrupted", "storage_busy", "before_call", "not_configured", "account", "provider_error", "no_answer", "network", "invalid_response",
+];
+
+/**
+ * The statement that records a job's failure, for the transaction that settles it: both commit or neither does, and a
+ * repeated settlement (another `completedAt`, or none) records nothing. Everything it stores is read from the job's row.
+ * A job whose link or content was gone before it ran is a normal result too.
+ */
+export const jobFailureAlert = (db: D1Database, jobId: string, completedAt: string) =>
+  db.prepare(
+    `INSERT INTO alerts(id,kind,subject,cause,status,job_id,first_seen_at,opened_at,last_seen_at,seq)
+     SELECT 'job:'||subject||':'||cause,'job',subject,cause,'open',?1,?2,?2,?2,${NEXT_SEQ} FROM (
+       SELECT b.kind||coalesce('/'||j.adapter,'') subject,CASE j.step WHEN 'Interrupted' THEN 'interrupted' ELSE coalesce(j.reason,'unknown') END cause
+       FROM jobs j JOIN batches b ON b.id=j.batch_id
+       WHERE j.id=?1 AND j.status='failed' AND j.completed_at=?2 AND j.step<>'Cancelled' AND coalesce(j.error,'')<>?3 AND instr(coalesce(j.error,''),'no longer exists')=0
+     ) WHERE cause IN (${OUR_REASONS.map((r) => `'${r}'`).join(",")}) ${ON_REPEAT}`,
+  ).bind(jobId, completedAt, contentMissing);
+
+/** A job alert recovers once this long passes without another failure and the same kind of job has succeeded since. */
+const QUIET_MS = 60 * 60_000;
+/** Work is stalled when a job has waited or run for this long and no job has finished for `STALL_IDLE_MS`. */
+const STALL_AGE_MS = 20 * 60_000;
+const STALL_IDLE_MS = 10 * 60_000;
+const STALLED = "stalled:jobs:no_progress";
+
+/**
+ * The cron's check: closes what recovered and watches for work that stopped without any error. Request and background
+ * alerts stay open until an admin closes them, since nothing proves they are fixed.
+ */
+async function checkAlerts(env: Env) {
+  const now = Date.now();
+  const at = (ago = 0) => new Date(now - ago).toISOString();
+  const recover = (where: string, ...params: string[]) =>
+    env.DB.prepare(
+      // One alert at a time: `seq` is unique and one statement would give them all the same.
+      `UPDATE alerts SET status='resolved',resolution='recovered',resolved_at=?,seq=${NEXT_SEQ} WHERE id=(SELECT a.id FROM alerts a WHERE a.status='open' AND ${where} LIMIT 1)`,
+    ).bind(at(), ...params).run();
+  const worked = `a.kind='job' AND a.last_seen_at<? AND EXISTS (
+    SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status='done' AND j.completed_at>a.last_seen_at AND instr(a.subject||'/',b.kind||'/')=1)`;
+  while ((await recover(worked, at(QUIET_MS))).meta.changes);
+
+  // Batches without an owner never run (see recover() in worker/jobs.ts), so they are not waiting for anything.
+  const stuck = await env.DB.prepare(
+    `SELECT j.id FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status IN ('queued','running') AND j.created_at<? AND b.user_id IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.completed_at>? AND d.step<>'Cancelled') ORDER BY j.created_at LIMIT 1`,
+  ).bind(at(STALL_AGE_MS), at(STALL_IDLE_MS)).first<{ id: string }>();
+  if (!stuck) return void (await recover("a.id=?", STALLED));
+  await env.DB.prepare(
+    `INSERT INTO alerts(id,kind,subject,cause,status,job_id,first_seen_at,opened_at,last_seen_at,seq)
+     SELECT ?1,'stalled','jobs','no_progress','open',?2,?3,?3,?3,${NEXT_SEQ} WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE id=?1 AND status='open') ${ON_REPEAT}`,
+  ).bind(STALLED, stuck.id, at()).run();
+}
+
+/** The cron's pass over the alerts: their state first, then the notices, with the ones that failed before. */
+export async function watchAlerts(env: Env) {
+  await checkAlerts(env);
+  await sendNotices(env, { retry: true });
 }
 
 const COLUMNS =

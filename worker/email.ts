@@ -1,3 +1,4 @@
+import { reportError } from "./alerts";
 import type { AppConfig } from "./config";
 import { charge, LIMITS, sha256 } from "./limits";
 
@@ -64,6 +65,7 @@ export function createMailer(env: Env, config: AppConfig, waitUntil: (p: Promise
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? String(error.code) : "unknown";
       console.error(JSON.stringify({ event: "auth_email", kind: email.kind, outcome: "failed", code }));
+      await reportError(env, { kind: "background", subject: `auth_email/${email.kind}`, error });
     }
   }
   return {

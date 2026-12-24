@@ -62,6 +62,29 @@ describe("request errors", () => {
   });
 });
 
+describe("faults behind the answer", () => {
+  test("a sign-in email that could not be sent, without its address or link", async () => {
+    const { env } = makeEnv(db, { ADMIN_EMAILS: ADMIN, EMAIL: { send: async () => { throw new Error("rejected newcomer@example.test https://x.test/?token=abc"); } } });
+    await client(env)("/api/auth/sign-up/email", { body: { email: "newcomer@example.test", password: "correct horse battery", name: "New" } });
+    expect((await feed()).alerts).toMatchObject([{ kind: "background", subject: "auth_email/verify", cause: "Error" }]);
+    expect(JSON.stringify(db.sqlite.query("SELECT * FROM alerts").all())).not.toMatch(/newcomer|token|x\.test/);
+  });
+
+  test("a session that could not be checked", async () => {
+    db.sqlite.exec("ALTER TABLE session RENAME TO session_gone");
+    expect((await call("/api/library", { cookie: user.cookie })).status).toBe(503);
+    db.sqlite.exec("ALTER TABLE session_gone RENAME TO session");
+    expect((await feed()).alerts).toMatchObject([{ kind: "background", subject: "auth/session_lookup" }]);
+  });
+
+  test("an error whose type is not a plain name is stored as unknown", async () => {
+    const odd = Object.assign(new Error("x"), { name: "https://leak.test/?q=secret" });
+    const { env } = makeEnv(db, { ADMIN_EMAILS: ADMIN, EMAIL: { send: async () => { throw odd; } } });
+    await client(env)("/api/auth/sign-in/magic-link", { body: { email: ADMIN } });
+    expect((await feed()).alerts).toMatchObject([{ subject: "auth_email/magic", cause: "unknown" }]);
+  });
+});
+
 describe("resolving", () => {
   const resolve = (id: string, episode: number, cookie = admin.cookie) => call("/api/admin/alerts/resolve", { cookie, body: { id, episode } });
 

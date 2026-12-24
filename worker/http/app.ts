@@ -47,8 +47,9 @@ export function createApp() {
         return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
       }
       return response;
-    } catch {
+    } catch (error) {
       console.error(JSON.stringify({ event: "auth_handler_error" }));
+      c.executionCtx.waitUntil(reportError(c.env, { kind: "background", subject: "auth/handler", error }));
       return json({ error: "Authentication failed. Try again." }, 500);
     }
   });

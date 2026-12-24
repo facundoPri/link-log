@@ -1,5 +1,7 @@
 import type { JobConfig, Pool } from "./handlers";
 import { BATCH_KINDS, parseBatchKind, runsInJevQueue, sendJobs, type BatchKind } from "./job-routing";
+import { sendNotices } from "./alert-notices";
+import { jobFailureAlert, reportError } from "./alerts";
 import { badRequest } from "./http/context";
 import { batchesTouching, capabilities, parseLensDefinition } from "./store";
 import { jevUnavailable } from "../src/attention";
@@ -312,6 +314,7 @@ export async function dispatch(batch: MessageBatch<{ id: string }>, env: Env) {
               now,
               job.id,
             ),
+            jobFailureAlert(env.DB, job.id, now),
             // Not a final failure: the link goes back to how it was, like a cancelled job, unless another
             // extraction owns its queued state.
             env.DB.prepare(
@@ -321,10 +324,12 @@ export async function dispatch(batch: MessageBatch<{ id: string }>, env: Env) {
             ...(job.link_id ? [promoteWaiting(env.DB, job.link_id, { sql: won, params: [job.id, now] })] : []),
           ]);
           if (results[0]!.meta.changes) await startNext(env, [job.link_id]);
+          await sendNotices(env);
         }
       }
       m.ack();
-    } catch {
+    } catch (error) {
+      await reportError(env, { kind: "background", subject: "queue/dispatch", error });
       m.retry({ delaySeconds: 15 });
     }
   }
