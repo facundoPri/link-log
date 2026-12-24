@@ -390,9 +390,10 @@ function Verdict({ batch, job }: { batch: Batch; job: Job }) {
   const result = job.result ? (JSON.parse(job.result) as { answer?: never; answers?: { lens?: never } }) : null;
   const answer = result?.answer ?? result?.answers?.lens;
   return lens && answer ? (
-    // A long group or option name leaves room for the title.
-    <span className="flex min-w-0 max-w-[45%] shrink-0 justify-end overflow-hidden">
-      <LensVerdict lens={lens} result={{ lens_id: lens.id, answer }} size="sm" tipSide="bottom" tipAlign="end" />
+    // A long group or option name leaves room for the title. The tooltip (144 px at most) ends where the row does, past the
+    // duration (48 px with its gap), so with 96 px here it covers no title of the next rows.
+    <span className={cn("flex max-w-[45%] shrink-0 justify-end overflow-hidden", lens.type !== "noul" && "min-w-24")}>
+      <LensVerdict lens={lens} result={{ lens_id: lens.id, answer }} size="sm" tipSide="bottom" tipAlign="end" tipOffset={-48} />
     </span>
   ) : null;
 }

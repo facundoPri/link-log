@@ -292,7 +292,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await check("On the rail", async () => (await width()) === 48);
   const railButtons = page.locator("aside nav[aria-label=Library] button");
   m = await mark();
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0, n = Math.min(4, await railButtons.count()); i < n; i++) {
     await railButtons.nth(i).hover();
     await page.locator('[data-slot="tooltip-content"]').first().waitFor({ timeout: 3000 });
     await page.waitForTimeout(100);

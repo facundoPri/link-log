@@ -171,7 +171,7 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
     await settle(page);
     await shot(`10-phone-link-${width}`);
     await page.keyboard.press("Escape");
-    await check(`${width}px: Escape goes back to Activity`, async () => !(await sheet.isVisible()) && (await panel.isVisible()));
+    await check(`${width}px: Escape goes back to Activity`, async () => (await page.getByRole("dialog").count()) === 1 && (await panel.isVisible())); // Once the link's sheet has slid out.
     await closeActivity(page);
     await check(`${width}px: the focus is on Toggle sidebar`, async () => (await focused()) === "Toggle sidebar");
   }
