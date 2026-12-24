@@ -1,6 +1,7 @@
 // FAC-157: GET /api/usage/summary answers the signed-in user's current links window and this
 // calendar month's new Links split by API key and Web. Counts are read live from existing tables.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { apiRead } from "../src/api";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testApiKey, testSession } from "./support/auth.test-instance";
@@ -53,6 +54,25 @@ const makeLastMonth = (userId: string) => {
   db.sqlite.query("UPDATE batches SET created_at=? WHERE user_id=?").run(last, userId);
   db.sqlite.query("UPDATE jobs SET created_at=? WHERE batch_id IN (SELECT id FROM batches WHERE user_id=?)").run(last, userId);
 };
+
+describe("a tab opened before costs were removed (FAC-638)", () => {
+  // Its Settings page reads `month.total.usd` and each feature's units with no fallback, so this answer blanks the whole
+  // app. It does show the `error` of a refused read. It sends `x-linklog-rows`, as every web app read does.
+  test("is told to reload instead of getting an answer it can't draw", async () => {
+    const res = await call("/api/usage/summary", { cookie: A.cookie, headers: { "x-linklog-rows": "compact" } });
+    expect(res.status).toBe(409);
+    expect((await res.json()) as unknown).toEqual({ error: "Linklog was updated. Reload this page to see your usage." });
+  });
+
+  test("today's web app gets its usage", async () => {
+    let sent: HeadersInit | undefined;
+    const fetched = spyOn(globalThis, "fetch").mockImplementation((async (_url: string, init: RequestInit) => ((sent = init.headers), Response.json({}))) as never);
+    await apiRead("/usage/summary", new AbortController().signal).finally(() => fetched.mockRestore());
+    const res = await call("/api/usage/summary", { cookie: A.cookie, headers: sent as Record<string, string> });
+    expect(res.status).toBe(200);
+    expect((await res.json()) as Usage).toEqual(await usageOf(A));
+  });
+});
 
 describe("quota windows", () => {
   test("a user with no activity has nothing used; maximums and reset times describe the current window", async () => {

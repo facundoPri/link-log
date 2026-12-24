@@ -1,7 +1,7 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type { Usage } from "../../src/types";
 import { LIMITS, windowUsage } from "../limits";
-import { json } from "../store";
+import { json, ROWS_HEADER } from "../store";
 import { monthUsage } from "../usage-features";
 import { ownerOf, type AppEnv } from "../http/context";
 
@@ -11,6 +11,14 @@ const GROUP_OF = (b: string) =>
   `CASE json_extract(${b}.config,'$.source') WHEN 'slack' THEN '${SLACK_GROUP}'||json_extract(${b}.config,'$.teamId') ELSE json_extract(${b}.config,'$.apiKeyId') END`;
 const NAME_OF = (b: string) =>
   `CASE json_extract(${b}.config,'$.source') WHEN 'slack' THEN json_extract(${b}.config,'$.teamName') ELSE json_extract(${b}.config,'$.apiKeyName') END`;
+
+/**
+ * The web app says with this header that it reads runs only. A web app request (they all send `x-linklog-rows`) without
+ * it comes from a tab opened before FAC-638: its Settings page needs the costs this answer no longer has and would go
+ * blank, but it does show an error. Remove once no such tab can still be open.
+ */
+const USAGE_HEADER = "x-linklog-usage";
+const fromOldTab = (c: Context<AppEnv>) => !!c.req.header(ROWS_HEADER) && !c.req.header(USAGE_HEADER);
 
 /**
  * The links window, this calendar month's (UTC) new Links and the month's runs per
@@ -28,6 +36,7 @@ const NAME_OF = (b: string) =>
  * groups, so they always add up.
  */
 export const usageSummaryRoutes = new Hono<AppEnv>().get("/usage/summary", async (c) => {
+  if (fromOldTab(c)) return json({ error: "Linklog was updated. Reload this page to see your usage." }, 409);
   const db = c.env.DB, userId = ownerOf(c), now = new Date();
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
