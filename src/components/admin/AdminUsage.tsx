@@ -62,7 +62,17 @@ export function AdminUsageReport({ usage }: { usage: AdminUsage }) {
       <Table
         name="By feature"
         columns={["Feature", "Calls", "Failed", "Units", "Est. cost"]}
-        rows={totalsBy(usage.rows, "feature").map(([feature, t]) => [feature, count.format(t.calls), count.format(t.failed), billedUnits(t) || "—", formatUsd(t.usd)])}
+        wide="Units"
+        rows={totalsBy(usage.rows, "feature").map(([feature, t]) => [
+          <>
+            {feature}
+            <span className="block text-xs text-muted-foreground sm:hidden">{billedUnits(t)}</span>
+          </>,
+          count.format(t.calls),
+          count.format(t.failed),
+          billedUnits(t) || "—",
+          formatUsd(t.usd),
+        ])}
       />
       <Table
         name="By day"
@@ -94,8 +104,8 @@ function Figure({ label, value, alert = false }: { label: string; value: string;
   );
 }
 
-/** A table whose first column names the row and whose others are right-aligned figures. */
-function Table({ name, columns, rows }: { name: string; columns: string[]; rows: ReactNode[][] }) {
+/** A table whose first column names the row and whose others are right-aligned figures. The `wide` column has no room on a phone. */
+function Table({ name, columns, rows, wide }: { name: string; columns: string[]; rows: ReactNode[][]; wide?: string }) {
   return (
     <div>
       <h3 className="mb-2 text-sm font-medium">{name}</h3>
@@ -104,16 +114,16 @@ function Table({ name, columns, rows }: { name: string; columns: string[]; rows:
           <thead className="text-xs text-muted-foreground">
             <tr>
               {columns.map((c, i) => (
-                <th key={c} scope="col" className={cn("py-2 font-normal", i ? "pl-3 text-right" : "text-left")}>{c}</th>
+                <th key={c} scope="col" className={cn("py-2 font-normal", i ? "pl-3 text-right" : "text-left", c === wide && "max-sm:hidden")}>{c}</th>
               ))}
             </tr>
           </thead>
           <tbody className="divide-y border-t">
-            {rows.map(([head, ...cells]) => (
-              <tr key={String(head)}>
+            {rows.map(([head, ...cells], row) => (
+              <tr key={row}>
                 <th scope="row" className="py-1.5 text-left font-normal wrap-anywhere">{head}</th>
                 {cells.map((cell, i) => (
-                  <td key={columns[i + 1]} className="py-1.5 pl-3 text-right align-top tabular-nums">{cell}</td>
+                  <td key={columns[i + 1]} className={cn("py-1.5 pl-3 text-right align-top tabular-nums", columns[i + 1] === wide && "max-sm:hidden")}>{cell}</td>
                 ))}
               </tr>
             ))}

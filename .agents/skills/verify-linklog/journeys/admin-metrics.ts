@@ -1,13 +1,14 @@
-// private-costs (FAC-638): Demo B, a user, sees what their work did but no tokens, browser time or cost in Activity,
+// admin-metrics (FAC-638): Demo B, a user, sees what their work did but no tokens, browser time or cost in Activity,
 // Settings, Refetch or the API, and /admin is a page that does not exist. Demo A, an admin, reads the costs on /admin and
 // nowhere else. Run on `main`, the first captures show what a user saw before.
 //
+// The name of this file is in every fixture title, so it must not hold a word that PRIVATE looks for.
 // Needs an admin and priced AI calls. Start the instance with:
 //   bun $V up --var ADMIN_EMAILS=demo-a@linklog.test --var JEV_PROVIDER=typesafe --var TYPESAFE_API_KEY=qa-fake-key --var ALLOW_FIXTURE_JEV=0
 import type { Page } from "playwright-core";
 import type { AdminUsage } from "../../../../src/types";
 import type { Journey } from "../scripts/journey";
-import { settle, widthSweep } from "../scripts/helpers";
+import { settle, WIDTHS, widthSweep } from "../scripts/helpers";
 
 const PRIVATE = /\$\d|\btok(ens)?\b|\bcosts?\b|\bcharges?\b|\bbilled\b|\bbrowser time\b|unpriced/i;
 const PRIVATE_FIELD = /"(usage|[a-z_]*tokens?|usd|estimated_usd|total_usd|browser_?ms|duration_ms|[a-z_]*cost[a-z_]*)":/i;
@@ -76,16 +77,24 @@ export default (async ({ page, api, apiAs, pageAs, ui, fixture, step, check, sho
   await user.keyboard.press("Escape");
   await check("Escape closes Activity", async () => !(await user.getByRole("dialog", { name: "Activity" }).isVisible()));
   await user.getByText(theirs.link.title, { exact: true }).first().click();
-  await user.getByRole("button", { name: "Refetch" }).click();
   const refetch = user.getByRole("dialog", { name: /^Refetch from/ });
-  await check("Refetch opens and says nothing about charges", async () => (await refetch.isVisible()) && !PRIVATE.test(await refetch.innerText()));
-  await widthSweep(asUser, "05-user-refetch");
-  await user.keyboard.press("Escape");
+  for (const width of WIDTHS) {
+    // The inspector changes layout with the width and closes its dialog, so it is opened at each one.
+    await user.setViewportSize({ width, height: 820 });
+    await settle(user);
+    await user.getByRole("button", { name: "Refetch" }).click();
+    await check(`Refetch says nothing about charges at ${width}px`, async () => (await refetch.isVisible()) && !PRIVATE.test(await refetch.innerText()));
+    await settle(user);
+    await shot(`05-user-refetch-${width}`, user);
+    await user.keyboard.press("Escape");
+    await check(`Escape closes Refetch at ${width}px`, async () => !(await refetch.isVisible()));
+  }
+  await user.setViewportSize({ width: 1280, height: 820 });
 
   await step("Demo B: the API has no cost either, and the admin report does not exist");
-  for (const path of ["/library", "/batches", `/batches/${theirs.batchId}`, "/usage/summary", "/settings", `/links/${theirs.link.id}/details`]) {
+  for (const path of ["/library", `/batches?active&ids=${theirs.batchId}`, `/batches/${theirs.batchId}`, "/usage/summary", "/settings", `/links/${theirs.link.id}/details`]) {
     const answers = [JSON.stringify(await b.get(path))];
-    await check(`API: ${path.replace(/[0-9a-f-]{36}/, ":id")} has no token or cost field`, () => !PRIVATE_FIELD.test(answers[0]!));
+    await check(`API: ${path.replaceAll(theirs.batchId, ":batch").replaceAll(theirs.link.id, ":link")} has no token or cost field`, () => !PRIVATE_FIELD.test(answers[0]!));
   }
   await check("API: 404 for the admin report, the old event list and the old setting", async () =>
     (await status(user, `/admin/usage?from=${today}&to=${today}`)) === 404 &&
@@ -129,6 +138,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, fixture, step, check, sho
   const period = (n: number) => report.getByRole("radio", { name: `${n} days` });
   await period(30).focus();
   await page.keyboard.press("ArrowLeft");
+  await check("The arrow moves to 7 days", () => period(7).evaluate((el) => document.activeElement === el));
   await page.keyboard.press("Space");
   await check("7 days is chosen", async () => (await period(7).getAttribute("aria-checked")) === "true");
   await page.keyboard.press("Space");
