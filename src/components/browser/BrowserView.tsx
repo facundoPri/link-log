@@ -59,6 +59,7 @@ export function BrowserView({
   setPicked,
   narrow,
   mobile,
+  covered,
   onToggleSidebar,
   onEditLens,
   surfaceRef,
@@ -69,6 +70,8 @@ export function BrowserView({
   setPicked: (fn: (ids: string[]) => string[]) => void;
   narrow: boolean;
   mobile: boolean;
+  /** Settings is open over the view: its keys are not for the tabs. */
+  covered: boolean;
   onToggleSidebar: () => void;
   onEditLens: (lens: Lens) => void;
   surfaceRef: RefObject<SurfaceHandle | null>;
@@ -228,6 +231,7 @@ export function BrowserView({
   // One listener for the view's lifetime; it reads the latest state through a ref.
   const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
   onKey.current = (e: KeyboardEvent) => {
+    if (covered) return;
     const typing = isInput(e.target);
     if (e.key === "/" && !typing) {
       e.preventDefault();

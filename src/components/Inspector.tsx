@@ -305,7 +305,7 @@ export function Inspector({
       {!isHidden && <Button size="sm" variant={isSaved ? "ghost" : "outline"} disabled={isSaved || savingUrl === item.url} onClick={async () => {
         setSavingUrl(item.url);
         try { await onSaveRelated(item.url); }
-        catch (e) { if (!toastLinkLimit(e, { saved: 0, left: 1 })) toast.error((e as Error).message); }
+        catch (e) { if (!toastLinkLimit(e, { saved: 0, existing: 0, left: 1 })) toast.error((e as Error).message); }
         finally { setSavingUrl(null); }
       }}>{savingUrl === item.url ? <Loader2 className="size-3.5 animate-spin" /> : isSaved ? "Saved" : "Save"}</Button>}
     </div>;

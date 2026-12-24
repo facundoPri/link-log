@@ -8,7 +8,7 @@ import { AuthScreen, ResetPasswordScreen } from "./components/AuthScreen";
 import { AdminPage } from "./components/admin/AdminPage";
 import { SettingsWindow } from "./components/settings/SettingsWindow";
 import { settingsPath, settingsRoute } from "./lib/settings-route";
-import { navigate, usePath, useSearch } from "./navigation";
+import { goBackTo, navigate, usePath, useSearch } from "./navigation";
 import { gateView } from "./session";
 import { createQueryClient } from "./library";
 import { holdSavedLinks } from "./browser/saved";
@@ -65,6 +65,7 @@ export function Root() {
             account={account}
             route={settings}
             onSection={(section, push) => navigate(settingsPath(section), { replace: !push })}
+            onList={() => goBackTo(settingsPath())}
             onClose={() => navigate("/")}
             onSignOut={signOut}
             onAdmin={() => navigate("/admin")}

@@ -236,18 +236,19 @@ export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clea
           return false;
         });
         const parts = chunkByBytes(sendable, { maxItems: BROWSER_LIMITS.maxSaveItems, maxBytes: BROWSER_LIMITS.maxRequestBytes, overhead: 16 });
+        const count = (status: SaveResult["status"]) => results.filter((r) => r.status === status).length;
         let sent = 0;
         for (const part of parts) {
           const { status, data, retryAfter } = await call<LibraryPatch & { results: SaveResult[] }>("/browser/save", "POST", { urls: part });
-          if (toastLinkLimit({ status, data, retryAfter }, { saved: results.filter((r) => r.status !== "rejected").length, left: sendable.length - sent })) return;
+          if (toastLinkLimit({ status, data, retryAfter }, { saved: count("created"), existing: count("duplicate"), left: sendable.length - sent })) return;
           if (status >= 400) throw new Error(data.error || "Could not save.");
           results.push(...data.results);
           sent += part.length;
           const { results: _r, ...patch } = data;
           patchLibrary(patch);
         }
-        const created = results.filter((r) => r.status === "created").length;
-        const dup = results.filter((r) => r.status === "duplicate").length;
+        const created = count("created");
+        const dup = count("duplicate");
         const rejected = results.filter((r) => r.status === "rejected");
         const summary = [created && `${plural(created, "link")} saved`, dup && `${plural(dup, "link")} moved to the top`, rejected.length && `${rejected.length} can't be saved`].filter(Boolean);
         toast[created || dup ? "success" : "error"](summary.join(" · ") || "Nothing saved", {

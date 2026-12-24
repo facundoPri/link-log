@@ -58,8 +58,33 @@ function useWriteApiKeys() {
   };
 }
 
+/** Creates a key. The full secret lives only in this state: it is gone once dismissed or Settings is closed. */
+export function useCreateApiKey() {
+  const writeKeys = useWriteApiKeys();
+  const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState<{ name: string; secret: string } | null>(null);
+  const [error, setError] = useState("");
+  /** Answers whether the key was created. */
+  const create = async (name: string) => {
+    setCreating(true);
+    setError("");
+    try {
+      const r = await unwrap(authClient.apiKey.create({ name }));
+      writeKeys((list) => [keyView(r), ...list]);
+      setCreated({ name: r.name ?? "", secret: r.key });
+      return true;
+    } catch (e) {
+      setError((e as Error).message);
+      return false;
+    } finally {
+      setCreating(false);
+    }
+  };
+  return { create, creating, created, error, dismiss: () => setCreated(null) };
+}
+
 /** The owner's API keys: create one, and revoke, enable or delete the ones there are. */
-export function ApiKeysSection() {
+export function ApiKeysSection({ newKey: { create, creating, created, error: createError, dismiss } }: { newKey: ReturnType<typeof useCreateApiKey> }) {
   const list = useApiKeys();
   const usage = useUsageSummary().data;
   const keys = list.data;
@@ -68,27 +93,12 @@ export function ApiKeysSection() {
   const writeKeys = useWriteApiKeys();
   const invalidateUsage = useInvalidateUsage();
   const [name, setName] = useState("");
-  const [creating, setCreating] = useState(false);
-  // The full secret lives only in this state: it is gone once dismissed or the section is left.
-  const [created, setCreated] = useState<{ name: string; secret: string } | null>(null);
-  const [createError, setCreateError] = useState("");
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
   const [deleting, setDeleting] = useState<ApiKey | null>(null);
 
-  const create = async (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
-    setCreating(true);
-    setCreateError("");
-    try {
-      const r = await unwrap(authClient.apiKey.create({ name: name.trim() }));
-      writeKeys((list) => [keyView(r), ...list]);
-      setCreated({ name: r.name ?? "", secret: r.key });
-      setName("");
-    } catch (error) {
-      setCreateError((error as Error).message);
-    } finally {
-      setCreating(false);
-    }
+    if (await create(name.trim())) setName("");
   };
 
   const setEnabled = async (key: ApiKey, enabled: boolean) => {
@@ -138,7 +148,7 @@ export function ApiKeysSection() {
   return (
     <>
       <Heading>Create a key</Heading>
-      <form onSubmit={create} data-option="create-key" className="flex items-end gap-2 py-3">
+      <form onSubmit={submit} data-option="create-key" className="flex items-end gap-2 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1.5">
           <Label htmlFor="api-key-name">Name</Label>
           <Input id="api-key-name" value={name} maxLength={32} placeholder="e.g. Shortcuts" onChange={(e) => setName(e.target.value)} />
@@ -173,7 +183,7 @@ export function ApiKeysSection() {
               <Copy />
               Copy
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setCreated(null)}>
+            <Button variant="ghost" size="sm" onClick={dismiss}>
               Done
             </Button>
           </div>

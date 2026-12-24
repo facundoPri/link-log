@@ -66,8 +66,27 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await check("At 1280 px it opens over the list", () => sheet.isVisible());
   await settle(page);
   await shot("03-link-1280");
+  await panel.getByRole("button", { name: broken.title, exact: true }).click();
+  await check("Another link opens from Activity while the first is open", async () => (await page.getByRole("dialog", { name: broken.title }).isVisible()) && (await page.getByRole("dialog").count()) === 1);
+  await panel.getByRole("button", { name: ok.title, exact: true }).click();
+  await check("and back to the first", () => sheet.isVisible());
   await page.keyboard.press("Escape");
   await check("Escape closes the link, not Activity", async () => !(await sheet.isVisible()) && (await panel.isVisible()));
+  await check("The focus is back in Activity", async () => (await focused()) === ok.title);
+
+  await step("The last link asked for is the one that opens, however slow the read of the first is");
+  await page.route(`**/api/links?ids=${broken.id}*`, async (route) => { await new Promise((r) => setTimeout(r, 1500)); await route.fallback().catch(() => {}); });
+  await page.getByPlaceholder(/Search/).first().fill(ok.title);
+  await page.reload();
+  await openActivity(page);
+  await openRun(page, /^Auto-tag/);
+  await panel.getByRole("button", { name: "Show 1 done" }).click();
+  await panel.getByRole("button", { name: broken.title, exact: true }).click();
+  await panel.getByRole("button", { name: ok.title, exact: true }).click();
+  await page.waitForTimeout(2500);
+  await check("The second one stays open", async () => (await sheet.isVisible()) && (await page.getByRole("dialog").count()) === 1);
+  await page.unroute(`**/api/links?ids=${broken.id}*`);
+  await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1600, height: 900 });
   // Filtered out of the list: Activity still opens it.
   await page.getByPlaceholder(/Search/).first().fill("nothing like this");
@@ -82,7 +101,15 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await page.keyboard.press("Escape");
 
   await step("Cancel one queued link, then what is left");
+  const queueId = (await api.library()).batches.find((b) => b.active > 0)!.id;
+  let unread = true;
+  await page.route(`**/api/batches/${queueId}`, (route) => (unread && route.request().method() === "GET" ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Something went wrong." }) }) : route.fallback()));
+  await page.reload();
+  await openActivity(page);
   await openRun(page, /^Extract context.*of 6/);
+  await check("A run whose links can't be read can still be cancelled", async () => (await group("In progress").getByRole("alert").isVisible()) && (await group("In progress").getByRole("button", { name: "Cancel what is left" }).isVisible()));
+  unread = false;
+  await group("In progress").getByRole("button", { name: "Try again" }).click().catch(() => {}); // The poll may have read it already.
   const cancels = group("In progress").getByRole("button", { name: /^Cancel (?!what is left)/ });
   await check("Its links can be cancelled", async () => (await cancels.count()) > 1);
   await cancels.last().click();
@@ -97,7 +124,11 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await step("Fix what made the auto-tag fail and retry it: it is no longer open, in the first run either");
   await api.send("PUT", `/links/${broken.id}/content`, { markdown: "# Probe\n\nA tram line. jev:yes" });
   await openRun(page, /^Auto-tag/);
+  await check("A failed link says how long it took", () => group("Needs attention").getByRole("listitem").filter({ hasText: broken.title }).getByText(/^(\d+s|<1s|\d+ms)$/).isVisible());
+  const retried = page.waitForRequest((r) => r.url().endsWith(`/batches/${tagBatch}/retry`));
   await panel.getByRole("button", { name: "Retry 1 failed" }).click();
+  const sent = (await retried).postDataJSON();
+  await check("It retries the open failures and nothing else", () => JSON.stringify(sent) === JSON.stringify({ ids: [broken.id] }));
   await check("The retry is a run of its own, and Needs attention keeps only the missing page", async () =>
     (await group("Earlier").locator("button[aria-expanded]").filter({ hasText: /^Auto-tag/ }).count()) === 2 && (await group("Needs attention").locator("button[aria-expanded]").count()) === 1, { timeout: 60_000 });
   await check("In the first run the link reads Retried, with no second Retry", async () => (await panel.getByText("Retried", { exact: true }).isVisible()) && (await panel.getByRole("button", { name: /^Retry / }).count()) === 0);

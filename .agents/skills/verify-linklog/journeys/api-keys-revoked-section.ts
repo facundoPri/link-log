@@ -49,7 +49,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, aria, note }
   await bottom();
   await shot("01-revoked-section-closed");
 
-  await step("Open the section: revoked rows have Enable and Delete and no Revoke; the list scrolls");
+  await step("Open the section: revoked rows have Enable and Delete and no Revoke");
   await summary.click();
   const revoked = keys.getByRole("list", { name: "Revoked API keys" });
   await check("Both revoked keys are listed with Enable and Delete", async () => {
@@ -59,8 +59,8 @@ export default (async ({ page, api, ui, fixture, step, check, shot, aria, note }
     }
     return true;
   });
-  await check("The revoked list is scrollable (bounded height, vertical scroll)", () =>
-    revoked.evaluate((el) => getComputedStyle(el).overflowY === "auto" && getComputedStyle(el).maxHeight !== "none"));
+  await check("The list grows with the section: there is one scroll in the window, not one inside another", () =>
+    revoked.evaluate((el) => getComputedStyle(el).overflowY === "visible" && getComputedStyle(el.closest("[data-pane]")!).overflowY === "auto"));
   await bottom();
   await shot("02-revoked-section-open");
   await aria("02-revoked-section-open");

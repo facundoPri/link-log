@@ -47,7 +47,7 @@ export async function libraryId(env: Env, userId: string): Promise<string> {
   return (await readLibraryId(env, userId))!.value;
 }
 
-function retentionDays(env: Env) {
+export function retentionDays(env: Env) {
   const days = Number(env.BROWSER_RESULT_TTL_DAYS);
   return Number.isFinite(days) && days > 0 ? days : 7;
 }

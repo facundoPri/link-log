@@ -335,7 +335,7 @@ export function App({
         });
       } catch (e) {
         if (!captureActive.current) return;
-        if (toastLinkLimit(e, { saved: confirmed, left: urls.length - confirmed }, id)) return;
+        if (toastLinkLimit(e, { saved: added, existing, left: urls.length - confirmed }, id)) return;
         toast.error(confirmed ? summary(added, existing) : "Couldn't confirm the save", {
           id,
           description: `${(e as Error).message} You can paste again to retry; links won't be duplicated.`,
@@ -385,6 +385,11 @@ export function App({
     },
     [patchLibrary, trackBatch],
   );
+
+  const sheetOpener = useRef<Element | null>(null);
+  // The read of a link Activity opens. Opening or closing another one meanwhile leaves it behind.
+  const linkRead = useRef<AbortController | null>(null);
+  useEffect(() => () => linkRead.current?.abort(), [activeId, view, ws.activeTabId]);
 
   // Keyboard: / search, ⌘\ sidebar, ⌘A select all, Esc close inspector, ↑/↓ navigate while inspector open.
   // ⌘K and the action keys belong to each view's SelectionSurface.
@@ -982,12 +987,16 @@ export function App({
   );
   // From Activity, whose links may be past the list's loaded rows, or filtered out of it.
   const openLink = async (id: string) => {
+    linkRead.current?.abort();
     if (!rowOf(id)) {
+      const { signal } = (linkRead.current = new AbortController());
       try {
-        const { links } = await readRows([id], new AbortController().signal);
+        const { links } = await readRows([id], signal);
+        if (signal.aborted) return;
         if (!links.length) return void toast("That link is no longer in your library.");
         storeRows(queryClient, hydrate(links));
       } catch (e) {
+        if (signal.aborted) return;
         return void toast.error("Couldn't open the link", { description: (e as Error).message });
       }
     }
@@ -1115,6 +1124,7 @@ export function App({
             setPicked={setBrowserPicked}
             narrow={narrow}
             mobile={mobile}
+            covered={covered}
             onToggleSidebar={() =>
               mobile ? setMenuOpen(true) : setSidebarState(toggleRail)
             }
@@ -1248,17 +1258,27 @@ export function App({
           {inspector}
         </aside>
       )}
+      {/* Beside a docked Activity it covers the list only, so another link can be opened from there. */}
       <Sheet
+        modal={!activityDocked}
         open={showInspector && inspectorSheet}
         onOpenChange={(o) => !o && closeInspector()}
       >
         <SheetContent
           side="right"
           showCloseButton={false}
+          onInteractOutside={(event) => activityDocked && event.preventDefault()}
           onEscapeKeyDown={(event) => {
             if (view !== "browser" && activeLink && event.target instanceof HTMLTextAreaElement) event.preventDefault();
           }}
+          onCloseAutoFocus={(event) => {
+            // Back to what opened it, unless the user is already somewhere else.
+            event.preventDefault();
+            const from = sheetOpener.current;
+            if (from instanceof HTMLElement && from.isConnected && document.activeElement === document.body) from.focus();
+          }}
           onOpenAutoFocus={(event) => {
+            sheetOpener.current = document.activeElement;
             if (view === "browser") return;
             event.preventDefault();
             const sheet = event.target as HTMLElement;

@@ -84,7 +84,7 @@ export function ChannelPickerView({
   return (
     <div className="flex flex-col gap-2">
       {error ? (
-        <div className="flex items-center justify-between gap-3">
+        <div data-option="channels import" className="flex items-center justify-between gap-3">
           <p role="alert" className="text-sm text-destructive">{error.message}</p>
           {error.reconnect ? (
             <Button asChild variant="outline" size="sm">
@@ -99,7 +99,7 @@ export function ChannelPickerView({
       ) : !channels ? (
         <p className="text-sm text-muted-foreground" aria-busy="true">Loading channels…</p>
       ) : !channels.length ? (
-        <p className="text-sm text-muted-foreground">No channels yet. Add Linklog to a channel you are in, then come back.</p>
+        <p data-option="channels import" className="text-sm text-muted-foreground">No channels yet. Add Linklog to a channel you are in, then come back.</p>
       ) : (
         <ul aria-label={`Channels in ${connection.teamName}`} data-option="channels" className="flex flex-col gap-1.5">
           {channels.map((channel) => {
@@ -126,6 +126,9 @@ export function ChannelPickerView({
             );
           })}
         </ul>
+      )}
+      {!error && channels && channels.length > 0 && !channels.some((c) => ticked.has(c.id)) && (
+        <p data-option="import" className="text-xs text-muted-foreground">Pick a channel to save its links. Then you can import its earlier ones.</p>
       )}
       <p className="text-xs text-muted-foreground">
         Missing a channel? <code className="font-mono">/invite @Linklog</code> in Slack.

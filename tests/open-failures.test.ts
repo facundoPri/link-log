@@ -9,6 +9,7 @@ import type { OpenFailures } from "../src/types";
 
 type Who = { userId: string; cookie: string };
 type Row = [item: string, state: "done" | "failed" | "cancelled" | "queued" | "running" | "waiting", error?: string];
+const START = Date.now() - 2 * 86_400_000;
 let db: TestD1, call: ReturnType<typeof client>, A: Who, B: Who, clock = 0;
 
 beforeEach(async () => {
@@ -29,7 +30,8 @@ const link = (who: Who, id: string, attention: string | null = null) =>
 
 /** A simulated batch, later than every one before it. `lens` names the lens it ran; a browser batch's items are tab URLs. */
 function batch(who: Who, kind: string, rows: Row[], lens?: string) {
-  const id = `b${++clock}`, at = new Date(Date.UTC(2026, 11, 20) + clock * 60_000).toISOString();
+  // Within the last days, as a tab's record is kept for 7.
+  const id = `b${++clock}`, at = new Date(START + clock * 60_000).toISOString();
   const browser = kind.startsWith("browser");
   db.sqlite.query("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,?,?,?)").run(id, who.userId, kind, JSON.stringify(lens ? { lens: { id: lens, name: lens } } : {}), at);
   if (browser) db.sqlite.query("INSERT INTO browser_requests(request_id,user_id,payload_hash,kind,batch_id,library_id,session_id,created_at) VALUES(?,?,'h',?,?,'l','s',?)").run(id, who.userId, kind === "browser-lens" ? "lens" : "autogroup", id, at);
@@ -117,6 +119,15 @@ describe("open failures", () => {
     batch(A, "browser-lens", [["https://a.dev/", "done"]], "depth");
     expect(await open(A)).toEqual([`${first}-j1`]);
     db.sqlite.query("UPDATE browser_targets SET url='' WHERE request_id=?").run(first);
+    expect(await open(A)).toEqual([]);
+  });
+
+  test("a tab's failure closes after the days its record is kept, even while the sweep is behind", async () => {
+    const run = batch(A, "browser-lens", [["https://a.dev/", "failed"]], "depth");
+    const created = (days: number) => db.sqlite.query("UPDATE browser_targets SET created_at=? WHERE request_id=?").run(new Date(Date.now() - days * 86_400_000).toISOString(), run);
+    created(6);
+    expect(await open(A)).toEqual([`${run}-j0`]);
+    created(8);
     expect(await open(A)).toEqual([]);
   });
 

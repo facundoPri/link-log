@@ -73,6 +73,20 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
   await page.goBack();
   await check("Back opens the section it was on", async () => (await section("Usage").isVisible()) && path() === "/settings/usage");
 
+  await step("A new key is shown once, also when the server answers while another section is open");
+  await page.route("**/api/auth/api-key/create", async (route) => { await new Promise((r) => setTimeout(r, 1200)); await route.fallback(); });
+  await openSection(page, "API keys");
+  await section("API keys").getByLabel("Name").fill("Slow key");
+  await section("API keys").getByRole("button", { name: "Create key" }).click();
+  await openSection(page, "Usage");
+  await page.waitForTimeout(2000);
+  await openSection(page, "API keys");
+  await check("The secret is there to copy", () => section("API keys").getByLabel("New API key").isVisible());
+  await section("API keys").getByRole("button", { name: "Done" }).click();
+  await openSection(page, "Usage");
+  await openSection(page, "API keys");
+  await check("After Done it is gone", async () => (await section("API keys").getByLabel("New API key").count()) === 0 && (await section("API keys").getByText("Slow key").isVisible()));
+
   await step("Only the open section scrolls");
   await page.setViewportSize({ width: 1280, height: 520 });
   const scrolled = await page.locator("[data-pane]").evaluate((el) => { el.scrollTo(0, 400); return { pane: el.scrollTop, page: document.scrollingElement!.scrollTop, body: document.documentElement.scrollHeight <= innerHeight }; });
@@ -114,12 +128,22 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
     await check(`${width}px: the section takes the screen`, async () => !(await list.isVisible()));
     await page.goBack();
     await check(`${width}px: Back returns to the list, on that row`, async () => (await list.isVisible()) && (await focused()).endsWith("to-usage"));
+    await openSection(page, "Usage");
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await check(`${width}px: so does the Settings button`, async () => (await list.isVisible()) && path() === "/settings");
+    await page.goBack();
+    await check(`${width}px: which leaves nothing behind for Back: it returns to the library`, async () => !(await dialog.isVisible()) && path() === "/");
+    await page.goForward();
+    await list.waitFor();
     await search.fill("speed");
     const first = await found.first().textContent();
     await note(`phone-search-${width}`, first);
     await search.fill("create a key");
     await page.keyboard.press("Enter");
     await check(`${width}px: the search opens the option's section`, async () => path() === "/settings/api-keys" && (await section("API keys").getByLabel("Name").isVisible()));
+    await page.goBack();
+    await check(`${width}px: Back returns to what was found, with the keyboard in the search`, async () => (await found.count()) > 0 && (await search.evaluate((el) => el === document.activeElement)));
+    await search.press("Enter");
     await page.getByRole("button", { name: "Close settings" }).click();
     await check(`${width}px: closing returns to Toggle sidebar`, async () => !(await dialog.isVisible()) && (await focused()) === "Toggle sidebar");
   }

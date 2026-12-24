@@ -4,7 +4,7 @@ import { useSettings } from "../../entities";
 import { useTakesFeedback } from "../../feedbackData";
 import { focusInSidebar } from "../../lib/sidebar-focus";
 import type { SettingsRoute, SettingsSection } from "../../lib/settings-route";
-import { ApiKeysSection, useApiKeys } from "./ApiKeysSection";
+import { ApiKeysSection, useApiKeys, useCreateApiKey } from "./ApiKeysSection";
 import { FeedbackSection } from "./FeedbackSection";
 import { LoadSettings } from "./LoadSettings";
 import { searchSettings, SECTIONS, settingsOptions, type SettingsOption } from "./options";
@@ -28,8 +28,10 @@ export type SettingsWindowProps = {
   account: { email: string };
   /** Which section is open, or null while Settings is closed. */
   route: SettingsRoute | null;
-  /** Opens a section; null is a phone's list of them. With `push`, Back returns to what was open. */
-  onSection: (section: SettingsSection | null, push: boolean) => void;
+  /** Opens a section. With `push`, Back returns to what was open. */
+  onSection: (section: SettingsSection, push: boolean) => void;
+  /** Returns to a phone's list of sections. */
+  onList: () => void;
   onClose: () => void;
   onSignOut: () => void;
   onAdmin: () => void;
@@ -94,7 +96,7 @@ function reveal(pane: () => HTMLElement | null, { id, control }: SettingsOption)
   const until = Date.now() + 3000;
   let timer = 0;
   const look = () => {
-    const place = pane()?.querySelector<HTMLElement>(`[data-option="${CSS.escape(id)}"]`);
+    const place = pane()?.querySelector<HTMLElement>(`[data-option~="${CSS.escape(id)}"]`);
     const wanted = place && (control ? place.querySelector<HTMLElement>(control) : null);
     if ((!place || (control && !wanted)) && Date.now() < until) {
       timer = window.setTimeout(look, 60);
@@ -120,7 +122,7 @@ function reveal(pane: () => HTMLElement | null, { id, control }: SettingsOption)
 const NAV_ROW = "flex w-full items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /** The sections and the search on the left, the open one on the right; on a phone, one or the other. */
-function Panes({ account, route, onSection, onClose, onSignOut, onAdmin }: SettingsWindowProps & { route: SettingsRoute }) {
+function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin }: SettingsWindowProps & { route: SettingsRoute }) {
   const chosen = route.section;
   const section = chosen ?? "account";
   const admin = !!useSettings().data?.admin;
@@ -128,9 +130,12 @@ function Panes({ account, route, onSection, onClose, onSignOut, onAdmin }: Setti
   const connections = useSlackConnections().data;
   const slack = connections === null ? null : (connections?.connections ?? []);
   const keys = useApiKeys().data ?? [];
+  // Kept while Settings is open: a new key is shown once, whatever section is open when the server answers.
+  const newKey = useCreateApiKey();
 
   const pane = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(0);
   const target = useRef<SettingsOption | null>(null);
@@ -140,7 +145,7 @@ function Panes({ account, route, onSection, onClose, onSignOut, onAdmin }: Setti
   const active = found?.[Math.min(picked, found.length - 1)];
   const activeId = active && `${listId}-${active.id}`;
 
-  const go = (to: SettingsSection | null) => onSection(to, phone());
+  const go = (to: SettingsSection) => onSection(to, phone());
   const choose = (option: SettingsOption) => {
     target.current = option;
     if (option.section !== chosen) go(option.section);
@@ -158,7 +163,8 @@ function Panes({ account, route, onSection, onClose, onSignOut, onAdmin }: Setti
     if (left !== chosen || option) pane.current?.scrollTo({ top: 0 });
     // On a phone the list and the section replace each other, so the keyboard follows.
     if (option || (left !== chosen && chosen && phone())) title.current?.focus({ preventScroll: true });
-    else if (left && !chosen && phone()) document.getElementById(`${listId}-to-${left}`)?.focus();
+    // What was found is still listed after a search, instead of the sections.
+    else if (left && !chosen && phone()) (document.getElementById(`${listId}-to-${left}`) ?? search.current)?.focus();
   }, [chosen, jump, listId]);
   useEffect(() => {
     if (activeId) document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
@@ -190,7 +196,7 @@ function Panes({ account, route, onSection, onClose, onSignOut, onAdmin }: Setti
     account: () => <AccountSection account={account} admin={admin} onSignOut={onSignOut} onAdmin={onAdmin} />,
     usage: () => <UsageSection />,
     browser: () => <><Heading>Loading tabs</Heading><LoadSettings /></>,
-    "api-keys": () => <ApiKeysSection />,
+    "api-keys": () => <ApiKeysSection newKey={newKey} />,
     slack: () => <SlackSection />,
     feedback: () => <FeedbackSection account={account} screen={route.from ?? "settings"} onBack={onClose} />,
   };
@@ -205,10 +211,11 @@ function Panes({ account, route, onSection, onClose, onSignOut, onAdmin }: Setti
         <div className="relative mx-3 shrink-0 md:mx-2 md:mt-2">
           <Search aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
+            ref={search}
             type="text"
             role="combobox"
             aria-expanded={!!found}
-            aria-controls={listId}
+            aria-controls={found ? listId : undefined}
             aria-autocomplete="list"
             aria-activedescendant={activeId}
             aria-label="Search settings"
@@ -232,7 +239,7 @@ function Panes({ account, route, onSection, onClose, onSignOut, onAdmin }: Setti
               className="absolute right-1 top-1/2 -translate-y-1/2 text-muted-foreground"
               onClick={(e) => {
                 setQuery("");
-                e.currentTarget.parentElement?.querySelector("input")?.focus();
+                search.current?.focus();
               }}
             >
               <X />
@@ -297,7 +304,7 @@ function Panes({ account, route, onSection, onClose, onSignOut, onAdmin }: Setti
 
       <div className={cn("relative min-w-0 flex-1 flex-col md:flex", chosen ? "flex" : "hidden")}>
         <div className="flex shrink-0 items-center justify-between py-2 pl-1 pr-2 md:absolute md:right-5 md:top-3 md:z-10 md:p-0">
-          <Button variant="ghost" size="sm" className="gap-1 md:hidden" onClick={() => go(null)}><ChevronLeft />Settings</Button>
+          <Button variant="ghost" size="sm" className="gap-1 md:hidden" onClick={onList}><ChevronLeft />Settings</Button>
           {close}
         </div>
         <div ref={pane} key={section} data-pane role="region" aria-label={name} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">

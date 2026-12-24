@@ -4,9 +4,9 @@ import { toast } from "sonner";
 import { activityGroups } from "../activity";
 import { api } from "../api";
 import { BATCH_WORDS } from "../batches";
-import { useBatchJobs, useCancelBatches, useInvalidateBatches, useOpenFailures } from "../entities";
+import { useBatchJobs, useCancelBatches, useInvalidateBatches } from "../entities";
 import { failureMessage, jobProgress } from "../failures";
-import { isLive, useLibrary, usePatchLibrary } from "../library";
+import { isLive, useLibrary, useOpenFailures, usePatchLibrary } from "../library";
 import { activityLens } from "../lib/activity-lens";
 import { duration, plural } from "../lib/format";
 import { timeOf } from "../lib/link-limit";
@@ -45,8 +45,6 @@ export function batchLabel(b: Batch) {
   return `Lens: ${name}`;
 }
 
-// Jev is never retried automatically once called; failed auto-tag and lens jobs are retried from here.
-const retriable = (b: Batch) => b.kind === "autotag" || b.kind === "lens";
 /**
  * Cancel and retry from the sheet. Each answers with the library, which goes into the cache; the jobs
  * of every batch may have changed too, so their queries revalidate.
@@ -66,8 +64,8 @@ function useActivityActions() {
     }
   };
   return {
-    retryFailed: (id: string, ids?: string[]) =>
-      apply(api<LibraryPatch & { skipped?: string[] }>(`/batches/${id}/retry`, "POST", ids ? { ids } : {}), (data) =>
+    retryFailed: (id: string, ids: string[]) =>
+      apply(api<LibraryPatch & { skipped?: string[] }>(`/batches/${id}/retry`, "POST", { ids }), (data) =>
         data.skipped?.length ? `Retrying; ${data.skipped.length} without content were skipped` : "Retrying",
       ),
     // One job, whether queued, waiting or running. Cancelling an extraction also cancels the jobs waiting for it.
@@ -251,7 +249,7 @@ type BatchProps = {
   batch: Batch;
   /** Its open failures, or undefined until they are read. */
   failures: OpenFailure[] | undefined;
-  /** Its failed links can be retried from here: an auto-tag, or a lens that still exists. */
+  /** Its failed links can be retried from here (Jev is never called again on its own): an auto-tag, or a lens that still exists. */
   runnable: boolean;
   onShowAttention: () => void;
   onOpenLink: (id: string) => void;
@@ -281,7 +279,7 @@ function BatchRow({ open, onToggle, ...props }: BatchProps & { open: boolean; on
           <span className="flex items-baseline gap-2">
             <span className={cn("min-w-0 flex-1 truncate text-[13px] leading-5", (live || attention) && "font-medium")}>
               {actionOf(b)}
-              {!live && !attention && <span className="text-2xs text-muted-foreground tabular"> · {cancelled ? "Cancelled" : [itemsOf(b), b.failed && `${b.failed} failed`].filter(Boolean).join(", ")}</span>}
+              {!live && !attention && <span className="text-2xs text-muted-foreground tabular"> · {cancelled ? "Cancelled" : [itemsOf(b), b.failed && `${b.failed} failed`, b.cancelled && `${b.cancelled} cancelled`].filter(Boolean).join(", ")}</span>}
             </span>
             <span className={cn("shrink-0 text-2xs tabular", attention ? "font-medium text-destructive" : "text-muted-foreground")}>
               {live ? `${b.done + b.failed} of ${b.total - b.cancelled}` : attention ? `${failures.length} failed` : whenOf(b.created_at)}
@@ -316,9 +314,11 @@ function BatchDetail({ batch: b, failures, runnable, onShowAttention, onOpenLink
   const { cancelBatch, cancelJob, retryFailed } = useActivityActions();
   const [rest, setRest] = useState(false);
   const act = (work: Promise<unknown>) => void work.then(() => setTimeout(onSettled, 150));
+  const cancel = b.active > 0 && <Button variant="outline" size="xs" onClick={() => act(cancelBatch(b.id))}><X />Cancel what is left</Button>;
   if (!jobs)
     return (
       <div className="pb-3 pl-[42px] pr-4">
+        {cancel}
         {error ? <ReadError message={error.message} onRetry={() => void refetch()} /> : <p className="text-2xs text-muted-foreground" aria-busy="true">Loading…</p>}
       </div>
     );
@@ -343,8 +343,8 @@ function BatchDetail({ batch: b, failures, runnable, onShowAttention, onOpenLink
         {[!b.active && sourceOf(b), `Started ${today ? "" : `${whenOf(b.created_at)}, `}${timeOf(b.created_at)}`, itemsOf(b), took && `took ${took}`].filter(Boolean).join(" · ")}
       </p>
       <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
-        {b.active > 0 && <Button variant="outline" size="xs" onClick={() => act(cancelBatch(b.id))}><X />Cancel what is left</Button>}
-        {b.active === 0 && open.size > 0 && runnable && <Button variant="outline" size="xs" onClick={() => act(retryFailed(b.id))}><RotateCw />Retry {open.size} failed</Button>}
+        {cancel}
+        {b.active === 0 && open.size > 0 && runnable && <Button variant="outline" size="xs" onClick={() => act(retryFailed(b.id, failed.flatMap((j) => (open.has(j.id) && j.link_id ? [j.link_id] : []))))}><RotateCw />Retry {open.size} failed</Button>}
         {open.size > 0 && (b.kind === "extract" || b.kind === "preview") && <Button variant="outline" size="xs" onClick={onShowAttention}><Library />Show in library</Button>}
       </div>
       {open.size > 0 && b.kind.startsWith("browser") && <p className="mt-2 text-xs text-muted-foreground">{b.kind === "browser-lens" ? "Run this lens again from the Browser view." : "Run Autogroup again from the Browser view."}</p>}
@@ -389,7 +389,12 @@ function Verdict({ batch, job }: { batch: Batch; job: Job }) {
   const lens = activityLens(batch);
   const result = job.result ? (JSON.parse(job.result) as { answer?: never; answers?: { lens?: never } }) : null;
   const answer = result?.answer ?? result?.answers?.lens;
-  return lens && answer ? <LensVerdict lens={lens} result={{ lens_id: lens.id, answer }} size="sm" tipSide="bottom" tipAlign="end" /> : null;
+  return lens && answer ? (
+    // A long group or option name leaves room for the title.
+    <span className="flex min-w-0 max-w-[45%] shrink-0 justify-end overflow-hidden">
+      <LensVerdict lens={lens} result={{ lens_id: lens.id, answer }} size="sm" tipSide="bottom" tipAlign="end" />
+    </span>
+  ) : null;
 }
 
 type JobListProps = {
@@ -413,6 +418,7 @@ function JobList({ batch, title, failed, jobs, first, icons, action, onOpenLink 
       <ul aria-label={title ?? "Links"}>
         {(all || !cut ? jobs : jobs.slice(0, first)).map((j) => {
           const { step, note } = jobProgress(j);
+          const took = jobTook(j);
           return (
             <li key={j.id} className="flex min-h-7 items-center gap-2 py-0.5">
               {icons && <JobIcon job={j} />}
@@ -433,7 +439,7 @@ function JobList({ batch, title, failed, jobs, first, icons, action, onOpenLink 
               </span>
               <Verdict batch={batch} job={j} />
               {/* One width for the usual ones, so what is beside them lines up. */}
-              {j.status === "done" && <span className="min-w-10 shrink-0 text-right text-2xs text-muted-foreground tabular">{jobTook(j)}</span>}
+              {took && <span className="min-w-10 shrink-0 text-right text-2xs text-muted-foreground tabular">{took}</span>}
               {action?.(j)}
             </li>
           );

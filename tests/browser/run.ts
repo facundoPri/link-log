@@ -165,7 +165,7 @@ async function recordFeedback(page: Page) {
         const text = (el.textContent ?? "").trim();
         if (text && texts.at(-1) !== text) texts.push(text);
       }
-      const indicator = [...document.querySelectorAll("aside button")].map((b) => (b.textContent ?? "").trim()).find((t) => /^(Activity|Applying lens|Autogrouping|Extracting|Auto-tagging|Fetching preview)/.test(t));
+      const indicator = (document.querySelector("aside [data-activity]")?.textContent ?? "").trim();
       if (indicator && rec.sidebar.at(-1) !== indicator) rec.sidebar.push(indicator);
     };
     rec.timer = setInterval(rec.sample, 100);
@@ -183,26 +183,35 @@ async function recordFeedback(page: Page) {
 type Feedback = { toasts: string[][]; sidebar: string[] };
 /** Toasts (one per toast id) whose text ever matched. */
 const toastsMatching = (toasts: string[][], pattern: RegExp) => toasts.filter((texts) => texts.some((t) => pattern.test(t)));
+/** Opens Activity from the sidebar: a panel beside it at this window's width. */
+async function openActivity(page: Page) {
+  await page.locator("aside [data-activity]").click();
+  const panel = page.getByRole("region", { name: "Activity", exact: true });
+  await panel.waitFor();
+  return panel;
+}
+async function closeActivity(page: Page) {
+  const panel = page.getByRole("region", { name: "Activity", exact: true });
+  await panel.getByRole("button", { name: "Close activity" }).click();
+  await panel.waitFor({ state: "hidden" });
+}
 async function activityRows(page: Page, label: RegExp) {
-  await page.locator("aside").getByRole("button", { name: /^(Activity|Applying lens|Autogrouping)/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  await sheet.waitFor();
+  const panel = await openActivity(page);
   await Bun.sleep(1500);
-  const rows = await sheet.getByText(label).count();
-  await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden" });
+  // Earlier shows the 8 newest first.
+  await panel.getByRole("region", { name: "Earlier" }).locator(":scope > button", { hasText: /^Show \d+ more$/ }).click({ timeout: 500 }).catch(() => {});
+  const rows = await panel.locator("button[aria-expanded]").filter({ hasText: label }).count();
+  await closeActivity(page);
   return rows;
 }
 
 /** Opens Activity from the sidebar once it shows running work, and returns the text of the row for `label` while that row is still running. */
 async function activeActivityRow(page: Page, label: RegExp) {
-  await page.locator("aside").getByRole("button", { name: /^(Applying lens|Autogrouping)/ }).click({ timeout: 20000 });
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  await sheet.waitFor();
-  const row = sheet.locator("div").filter({ has: page.getByText(label) }).filter({ has: page.getByRole("button", { name: "Cancel batch" }) }).last();
+  await page.locator("aside [data-activity]").filter({ hasText: "running" }).waitFor({ timeout: 20000 });
+  const panel = await openActivity(page);
+  const row = panel.getByRole("region", { name: "In progress" }).locator("button[aria-expanded]").filter({ hasText: label }).last();
   const text = await waitFor("a running row in Activity", async () => (await row.count()) > 0 && (await row.innerText()), 10000);
-  await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden" });
+  await closeActivity(page);
   return text;
 }
 
@@ -569,16 +578,17 @@ try {
   });
   await check("activating lens A shows its run live: sidebar indicator, one progress toast, Activity row (no reload)", async () => {
     assert(activation, "activation not recorded");
-    const running = activation.sidebar.filter((t) => /^Applying lens$/.test(t));
+    const running = activation.sidebar.filter((t) => /^Activity: running/.test(t));
     assert(running.length > 0, `sidebar never showed running work: ${JSON.stringify(activation.sidebar)}`);
     const progress = toastsMatching(activation.toasts, /Applying lens to 20 tabs/);
     assert(progress.length === 1, `expected 1 progress toast, got ${progress.length}: ${JSON.stringify(activation.toasts)}`);
     const done = toastsMatching(activation.toasts, /Lens applied to 20 tabs/);
     assert(done.length === 1, `expected 1 completion toast, got ${done.length}: ${JSON.stringify(activation.toasts)}`);
-    // The toast is the only progress indicator: it counts, while the sidebar and Activity don't.
+    // The toast and Activity's run count; the sidebar says only that something runs.
     const progressed = progress[0]!.map((t) => /(\d+) of 20/.exec(t)).find((m) => m && Number(m[1]) < 20);
     assert(progressed, `the progress toast never showed "N of 20": ${JSON.stringify(progress[0])}`);
-    assert(!/\d+\/20/.test(live), `Activity shows a count, the toast should be the only one: ${JSON.stringify(live)}`);
+    assert(running.every((t) => !/\d/.test(t)), `the sidebar counts: ${JSON.stringify(running)}`);
+    assert(/\d+ of 20/.test(live), `Activity's run doesn't say how much is done: ${JSON.stringify(live)}`);
     const rows = await activityRows(L1, /^Browser lens: Relevant/);
     assert(rows === 1, `expected 1 "Browser lens: Relevant" row in Activity, got ${rows}`);
     return `sidebar ${running[0]}; toast ${progress[0]!.join(" → ")}; toast progress while running: ${progressed[0]}`;
@@ -880,11 +890,9 @@ try {
     assert((await toast.innerText()).includes("1 failed — see Activity"), `unexpected toast: ${await toast.innerText()}`);
     assert((await toast.getAttribute("data-type")) === "error", `expected an error toast, got ${await toast.getAttribute("data-type")}`);
     await toast.getByRole("button", { name: "Activity" }).click();
-    const sheet = L.getByRole("dialog", { name: "Activity" });
-    await sheet.waitFor();
+    await L.getByRole("region", { name: "Activity", exact: true }).waitFor();
     await shot(L, "06b-failed-toast-activity");
-    await L.keyboard.press("Escape");
-    await sheet.waitFor({ state: "hidden" });
+    await closeActivity(L);
     return "error toast “Lens applied to 1 tab · 1 failed — see Activity”; its Activity action opens Activity";
   });
   await check("an explicit run with some tabs failed ends in a toast that counts the failures and points to Activity", async () => {
@@ -1314,7 +1322,7 @@ try {
     const manual = (await inSw(ctx, async (id: number) => chrome.tabGroups.get(id), g0!)).title;
     assert(manual === "Manual", "grouped-meanwhile tab was moved");
     const { toasts, sidebar } = await feedback();
-    assert(sidebar.some((t) => /^Autogrouping$/.test(t)), `sidebar never showed the autogroup running: ${JSON.stringify(sidebar)}`);
+    assert(sidebar.some((t) => /^Activity: running/.test(t)), `sidebar never showed the autogroup running: ${JSON.stringify(sidebar)}`);
     const progress = toastsMatching(toasts, /Autogrouping 2 tabs/);
     assert(progress.length === 1, `expected 1 autogroup progress toast, got ${JSON.stringify(toasts)}`);
     const completion = toastsMatching(toasts, /Suggested groups for 2 tabs/);
@@ -1460,6 +1468,19 @@ try {
     assert((await api<{ links: unknown[] }>("/library")).links.length === links, "a key saved links");
     return seen.join(" · ") + "; G → group picker; C → 2 copied, library unchanged";
   });
+  await check("Settings over the Browser view keeps its keys to itself: the selection and the open tab stay", async () => {
+    const count = () => L.getByText(/^\d+ selected$/).first().textContent();
+    const before = await count();
+    await L.locator("[data-account]").click();
+    await L.getByRole("menuitem", { name: "Settings" }).click();
+    const settings = L.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Usage" }).focus();
+    for (const key of ["ControlOrMeta+a", "ArrowDown", "/"]) await L.keyboard.press(key);
+    await L.keyboard.press("Escape");
+    await waitFor("Settings closed", async () => !(await settings.isVisible()));
+    assert((await count()) === before, `selection went from ${before} to ${await count()}`);
+    return `${before}, before and after`;
+  });
   await check("narrow chip and phone drawer are the same surface as All links", async () => {
     try {
       await L.setViewportSize({ width: 900, height: 820 });
@@ -1558,12 +1579,11 @@ try {
 
   section("Activity");
   await check("browser evaluations appear in Activity", async () => {
-    await L.locator("aside").getByRole("button", { name: /Activity|Applying/ }).click();
-    const sheet = L.getByRole("dialog", { name: "Activity" });
+    const sheet = await openActivity(L);
     await waitFor("activity", async () => (await sheet.getByText(/^Browser lens: /).count()) > 0 && (await sheet.getByText(/^Autogroup · open tabs/).count()) > 0, 10000);
     await Bun.sleep(400);
     await shot(L, "14-activity");
-    await L.keyboard.press("Escape");
+    await closeActivity(L);
   });
 
   section("Entering Browser");

@@ -11,7 +11,7 @@ export const SECTIONS: Record<SettingsSection, { name: string; intro: string }> 
 };
 
 /**
- * One result of the search. Its place in the section is the element with `data-option` set to its id; a section's own
+ * One result of the search. Its place in the section is the element whose `data-option` names its id; a section's own
  * entry has no `place`. `also`: other words people use for it. `control`: what gets the keyboard, when it is not the
  * first control there.
  */
@@ -40,8 +40,8 @@ export function settingsOptions({ admin, feedback, slack, keys }: { admin: boole
     ...(slack ? [place("slack", "add-workspace", "Add a workspace", "connect install integration team")] : []),
     ...(slack?.length
       ? [
-          place("slack", "channels", "Channels that save links", "choose pick private", "[role=checkbox]"),
-          place("slack", "import", "Import earlier links", "history past messages backfill", "button:not(:disabled)"),
+          place("slack", "channels", "Channels that save links", "choose pick private"),
+          place("slack", "import", "Import earlier links", "history past messages backfill"),
           place("slack", "disconnect", "Disconnect a workspace", "remove integration team"),
           ...slack.map((c) => place("slack", workspaceOption(c), c.teamName, "workspace team")),
         ]

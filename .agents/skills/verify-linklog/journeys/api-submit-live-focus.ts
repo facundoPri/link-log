@@ -44,8 +44,8 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
 
   await step("The user comes back to the Linklog tab");
   await setVisibility(page, "visible");
-  await openRun(page, /^Extract context/);
   await check(`Activity shows "${label}" without a reload`, () => panel.getByText(label).first().isVisible(), { timeout: 10_000 });
+  await openRun(page, /^Extract context/);
   await page.waitForTimeout(600);
   await shot("02-activity-after-focus");
   await aria("02-activity-after-focus");

@@ -31,6 +31,11 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
   });
   await check("the invite hint reads 'Missing a channel? /invite @Linklog in Slack.'", async () => (await connection.getByText(/^Missing a channel\?/).textContent())?.replace(/\s+/g, " ").trim() === "Missing a channel? /invite @Linklog in Slack.");
 
+  await step("With no channel picked, the search for the import leads to what it needs");
+  await page.getByRole("combobox", { name: "Search settings" }).fill("import earlier");
+  await page.keyboard.press("Enter");
+  await check("It says to pick a channel first", async () => (await page.evaluate(() => document.activeElement?.textContent ?? "")).startsWith("Pick a channel to save its links."));
+
   await step("Reload: the outcome toast does not come back");
   await page.reload();
   await check("no toast after a reload", async () => (await slack.getByRole("listitem").count()) > 0 && !(await page.getByText("Linklog was added to Slack").isVisible()));

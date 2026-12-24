@@ -40,7 +40,7 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
   await check("Toast has no 'done' suffix and keeps Cancel", async () => (await toast.getByText(/done/).count()) === 0 && (await toast.getByRole("button", { name: "Cancel" }).isVisible()));
   await check("Toast offers Activity", () => toast.getByRole("button", { name: "Activity" }).isVisible());
   await check("No progress bar anywhere on the page", async () => (await page.getByRole("progressbar").count()) === 0 && (await page.getByRole("region", { name: "Running job" }).count()) === 0);
-  await check("Sidebar Activity button says it runs, with no count", async () => (await page.locator("[data-activity]").textContent()) === "Activity: running");
+  await check("Sidebar Activity button says it runs, with no count", async () => /^Activity: running\D*$/.test((await page.locator("[data-activity]").textContent()) ?? ""));
   await page.waitForTimeout(400);
   await shot("01-rows-in-progress");
 

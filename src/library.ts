@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { QueryClient, replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRead } from "./api";
-import type { Batch, Counts, DomainCount, Job, Lens, LibraryPatch, Library, Link, LinkDetails, Tag, WholeLibrary, WireLibrary, WireLink } from "./types";
+import type { Batch, Counts, DomainCount, Job, Lens, LibraryPatch, Library, Link, LinkDetails, OpenFailures, Tag, WholeLibrary, WireLibrary, WireLink } from "./types";
 import { idsRootKey, listDefaults, listedLinks, listsKey, patchLists } from "./linkList";
 import { cmp } from "./lib/order";
 import { cachedRows, readRows, reconcileRows, storeRows } from "./linkRows";
@@ -39,9 +39,20 @@ export const emptyLibrary: Library = {
 /** Every row the page holds: the lists' loaded pages and the rows read by id. */
 export const heldLinks = (client: QueryClient) => [...listedLinks(client), ...cachedRows(client).values()];
 
+/** The batches the page holds: the ones the library lists, and the older ones that came with an open failure. */
+export const heldBatches = (listed: readonly Batch[], open: OpenFailures | undefined) => {
+  const known = new Set(listed.map((b) => b.id));
+  return [...listed, ...(open?.batches ?? []).filter((b) => !known.has(b.id))];
+};
+
 /** Work is in flight while a batch has active jobs or a row the page shows is processing. */
-export const busy = (library: Library | undefined, links: readonly Link[]) =>
-  !!library && (links.some((l) => l.processing) || library.batches.some((b) => b.active > 0));
+export const busy = (library: Library | undefined, links: readonly Link[], open?: OpenFailures) =>
+  !!library && (links.some((l) => l.processing) || heldBatches(library.batches, open).some((b) => b.active > 0));
+
+/** The failures no later batch took, whichever batch they are in: Activity's Needs attention and the mark in the sidebar. */
+export function useOpenFailures() {
+  return useQuery({ queryKey: openFailuresKey, queryFn: ({ signal }) => apiRead<OpenFailures>("/open-failures", signal), gcTime: Infinity });
+}
 
 /** One cache per signed-in account; it is dropped with the account. */
 export const createQueryClient = () => {
@@ -116,7 +127,8 @@ const BATCHES_LISTED = 30;
 export const activeBatchesOptions = {
   queryKey: activeBatchesKey,
   queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
-    const held = client.getQueryData<Library>(libraryKey)?.batches.filter((b) => b.active > 0).map((b) => b.id) ?? [];
+    const holds = () => heldBatches(client.getQueryData<Library>(libraryKey)?.batches ?? [], client.getQueryData<OpenFailures>(openFailuresKey));
+    const held = holds().filter((b) => b.active > 0).map((b) => b.id);
     const { batches } = await apiRead<{ batches: Batch[] }>(`/batches?active${held.length ? `&ids=${held.join()}` : ""}`, signal);
     const library = client.getQueryData<Library>(libraryKey);
     if (!library) return batches;
@@ -127,10 +139,12 @@ export const activeBatchesOptions = {
       void invalidateLibrary(client);
       return batches;
     }
+    // A tab's job has no link whose reading would say that it failed.
+    const failed = new Map(holds().map((b) => [b.id, b.failed]));
     const merged = mergePatch(library, { links: [], removed: [], batches });
     if (merged !== library) client.setQueryData(libraryKey, merged);
-    // A tab's job has no link whose reading would say that it failed.
-    const failed = new Map(library.batches.map((b) => [b.id, b.failed]));
+    const news = new Map(batches.map((b) => [b.id, b]));
+    client.setQueryData<OpenFailures>(openFailuresKey, (open) => open && replaceEqualDeep(open, { ...open, batches: open.batches.map((b) => news.get(b.id) ?? b) }));
     if (batches.some((b) => failed.has(b.id) && b.failed !== failed.get(b.id))) void client.invalidateQueries({ queryKey: openFailuresKey });
     const stuck = [...new Set(heldLinks(client).filter((l) => l.processing).map((l) => l.id))];
     const watched = client.getQueriesData<Job[]>({ queryKey: ["batch"] }).some(([, jobs]) => jobs?.some(isLive));
@@ -142,7 +156,8 @@ export const activeBatchesOptions = {
 /** Polls the active batches while work is in flight (`busy`). Call it once, where the library is shown, with the rows it shows. */
 export function useActiveBatches(links: readonly Link[]) {
   const { data } = useLibrary();
-  useQuery({ ...activeBatchesOptions, enabled: busy(data, links), refetchInterval: POLL_MS, notifyOnChangeProps: [] });
+  const open = useOpenFailures().data;
+  useQuery({ ...activeBatchesOptions, enabled: busy(data, links, open), refetchInterval: POLL_MS, notifyOnChangeProps: [] });
 }
 
 /**

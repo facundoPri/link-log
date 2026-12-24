@@ -285,7 +285,7 @@ export function LinksPanel({
                 try {
                   await onSave(item.url);
                 } catch (e) {
-                  if (!toastLinkLimit(e, { saved: 0, left: 1 })) toast.error((e as Error).message);
+                  if (!toastLinkLimit(e, { saved: 0, existing: 0, left: 1 })) toast.error((e as Error).message);
                 } finally {
                   setSavingUrl(null);
                 }
