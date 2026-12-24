@@ -60,8 +60,8 @@ test("no private read answers with tokens, browser time, prices or costs, and an
     "/browser/catalog": "/browser/catalog",
     "/usage/summary": "/usage/summary",
   };
-  // Settings differs by design (`admin`); the others read YouTube, Slack or a browser request, never metered calls.
-  const elsewhere = ["/settings", "/browser/youtube/:videoId/transcript", "/browser/evaluations/:requestId{[A-Za-z0-9_-]{1,80}}"];
+  // Settings differs by design (`admin`), and feedback (404 without an admin) answers only a repository's name; the others read YouTube, Slack or a browser request, never metered calls.
+  const elsewhere = ["/settings", "/feedback", "/browser/youtube/:videoId/transcript", "/browser/evaluations/:requestId{[A-Za-z0-9_-]{1,80}}"];
   const reads = createApp().routes
     .filter((r) => r.method === "GET" && r.path.startsWith("/api/") && !/^\/api\/(auth|admin|slack)\//.test(r.path))
     .map((r) => r.path.slice("/api".length));
