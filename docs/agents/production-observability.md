@@ -8,6 +8,7 @@ What production (`https://linklog.facundopri.com`, `wrangler.jsonc` → `env.pro
 | --- | --- | --- |
 | D1 `jobs` + `batches` | Outcome of every job (`status`, `step`, `error`, `reason`), when it was saved and settled. The source of truth for success or failure. | `prod.ts sql` / `prod.ts timeline` |
 | D1 `usage_events` | Each provider call: `provider`, `service`, `status`, `duration_ms`, tokens, `estimated_usd`. | `prod.ts sql` |
+| D1 `alerts` | Our faults, grouped by what failed and why, with counts, first and last time and the last job's id. Live in `/admin/alerts`. See "Alerts" below. | `/admin/alerts` / `prod.ts sql` |
 | Workflow instances (`linklog-process-link-production`, id = job id) | When `create()` ran ("Queued"), when it started, each step's start, end, output and error. | `wrangler workflows instances describe` |
 | Workers Logs | `console.log` JSON events, mostly failures (`grep -rhoE 'event: "[a-z_]+"' worker` lists them). | Dashboard → Workers → linklog → Logs. The Observability API answers 403 to Wrangler's OAuth token. |
 | Workers Issues | Errors grouped by cause: uncaught exceptions, failed invocations, 5xx responses and `console.error` lines, with counts, first/last seen and source-mapped stack traces. Only traffic since FAC-219's deploy. | Dashboard → Workers → linklog → Issues. |
@@ -36,6 +37,23 @@ Jev queue failures log `job_id` and `detail`: `jev_settle_failed` means the job'
 
 Issues, traces and source maps are set in `wrangler.jsonc` (top level and `env.production`) and in `scripts/preview/model.ts` for PR previews. Keep `observability.issues.enabled` there: a Wrangler deploy without it turns Issues off. From 2026-12-01 traces count toward Workers Observability ingestion.
 
+## Alerts
+
+`worker/alerts.ts` keeps one row per fault in `alerts` (ADR 0008). What opens one:
+
+| Kind | Opens when | Closes when |
+| --- | --- | --- |
+| `request` | An API request ends in an unexpected 500. | An admin resolves it. |
+| `background` | A cron task, a queue delivery, a session check or a sign-in email fails. | An admin resolves it. |
+| `job` | A job fails for a reason that is ours or a provider's (`OUR_REASONS`). Counted in the transaction that settles the job, so once per job. | The same kind of job has worked since, and an hour passed with no such failure. |
+| `stalled` | A job has waited or run for over 20 minutes and none finished in the last 10. Checked by the cron. | A job finishes, or none is left. |
+
+A row holds labels from the code (route pattern, error type, job kind, adapter, reason) and the last job's id. Never put a message, URL, title, email or user id in one: `reportError` takes the error and stores only its type.
+
+The panel follows changes over a stream that reads D1 once a second, so an alert shows about a second after it is recorded. That figure was measured on local workerd, not on Cloudflare. Email (`ALERT_EMAIL=1`) and Slack (`ALERT_SLACK_WEBHOOK_URL`) are off unless set. Each gets one notice per episode, from the fifth failure for a job alert (at once for a refused Jev account), and at most 20 a day. A notice that failed is sent again by the cron.
+
+Rows are never deleted: there is one per distinct fault, so the table stays small. No retention period has been decided.
+
 ## Gaps
 
 Each entry: what could not be measured, the triage that hit it, and the cheapest fix. Remove an entry when it is fixed.
@@ -45,4 +63,6 @@ Each entry: what could not be measured, the triage that hit it, and the cheapest
 - **Stored logs need the dashboard.** The Workers Observability query API returns 403 to Wrangler's OAuth token. Fix: a read-only API token with Workers Observability read, kept out of the repo.
 - **Deploys don't name their commit.** The 2026-10-30 deploy has no tag or message, so the live code can't be tied to a commit. Fix: deploy with `--tag`/`--message` (see README → Cloudflare: production).
 - **Client interactions are invisible.** Nothing records which UI command a key press, paste or click ran, so a keyboard or palette bug (FAC-184, 2026-11-04) can only be reproduced locally, never measured. Fix: none for now; reproduction with `verify-linklog` is cheaper than collecting UI events.
-- **No alerts.** Nobody is told when errors spike or jobs pile up. Issues groups errors but nothing pushes them to anyone. Fix: a Cloudflare notification, or a scheduled check over D1 failures.
+- **Nothing outside watches the service.** Alerts are written to D1 by the Worker, so they can't tell that D1, the Worker or the cron is down. Fix: an external check of the public page (a scheduled GitHub Action, or Cloudflare Health Checks on a Pro zone).
+- **Spend and email limits don't alert.** Usage and costs are in `/admin`, but no alert opens on a day that costs too much, on `usage_unpriced`, or near the sign-in email cap. Fix: more conditions in `watchAlerts` (`worker/alerts.ts`), once there is data to set the thresholds.
+- **Slack import and Slack event faults don't alert.** `worker/slack-import.ts` and `worker/routes/slack.ts` only log them. Fix: `reportError` at those places.

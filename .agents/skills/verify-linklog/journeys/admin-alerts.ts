@@ -1,0 +1,124 @@
+// admin-alerts (FAC-642): an admin watches the panel while synthetic faults happen. They show up without a reload,
+// grouped, on every admin page; the page catches up after losing the network; alerts are resolved by hand or recover;
+// and another account sees none of it. It also measures how long an alert takes to reach the screen.
+// Needs a fresh instance with Demo A as the admin, and a synthetic Slack webhook that the QA Worker answers itself:
+//   verify.ts up --fast-retries --var ADMIN_EMAILS=demo-a@linklog.test --var ALERT_EMAIL=1 \
+//     --var ALERT_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/qa/synthetic
+import type { Page } from "playwright-core";
+import { settle, widthSweep } from "../scripts/helpers";
+import type { Journey } from "../scripts/journey";
+
+const TITLE = "Reading pages is failing (web)";
+const SAMPLES = 15;
+
+/** Records when each count of the alert first shows on the page, on the page's own clock. */
+const recordCounts = (page: Page) =>
+  page.evaluate((title) => {
+    const seen: Record<number, number> = ((window as any).__seen = {});
+    const look = () => {
+      const row = [...document.querySelectorAll('ul[aria-label="Open alerts"] > li')].find((li) => li.textContent?.includes(title));
+      const count = /(\d+) times/.exec(row?.textContent ?? "")?.[1] ?? (row?.textContent?.includes("Once") ? "1" : null);
+      if (count) seen[Number(count)] ??= Date.now();
+    };
+    look();
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+  }, TITLE);
+
+export default (async (ctx) => {
+  const { page, api, apiAs, pageAs, ui, fixture, step, check, shot, aria, note, d1 } = ctx;
+  let n = 0;
+  /** A page our reader can't open: Browser Rendering refuses our credentials (`service_unavailable`). */
+  const fail = (links = 1) => api.send("POST", "/import", { urls: Array.from({ length: links }, () => fixture("browser-auth", `fault-${n++}`)) });
+  const open = page.getByRole("list", { name: "Open alerts" }).getByRole("listitem").filter({ hasText: TITLE });
+  const resolved = page.getByRole("list", { name: "Resolved alerts" }).getByRole("listitem").filter({ hasText: TITLE });
+  const live = page.getByRole("status").filter({ hasText: /^Live$/ });
+  const slackCalls = async () => (await api.get("/__qa/slack-calls?method=incoming-webhook")).calls as number;
+
+  await step("The alerts page is empty and live");
+  await page.goto(`${ui}/admin/alerts`);
+  await check("no open alerts", () => page.getByText("No open alerts").isVisible());
+  await check("the page is live", () => live.isVisible());
+  await shot("01-empty-live");
+
+  await step("On another admin page, a fault shows a notice and a number in the navigation, with no reload");
+  await page.getByRole("link", { name: "Usage and costs" }).click();
+  await check("the usage page is open", () => page.getByRole("heading", { name: "Usage and costs" }).isVisible());
+  await page.evaluate(() => void ((window as any).__same = true));
+  await fail();
+  await check("the notice names the fault", () => page.getByText(TITLE).isVisible(), { timeout: 40_000 });
+  await check("the navigation counts it", () => page.getByRole("link", { name: /Alerts\s*1 open/ }).isVisible());
+  await settle(page);
+  await shot("02-notice-on-usage-page");
+  await page.getByRole("button", { name: "View" }).click();
+  await check("View opens the alert", () => open.getByText("Once").isVisible());
+
+  await step(`${SAMPLES} more faults, one at a time, each timed from the failed job to the screen`);
+  await recordCounts(page);
+  for (let i = 2; i <= SAMPLES + 1; i++) {
+    await fail();
+    await check(`count ${i} is on the screen`, () => page.evaluate((c) => (window as any).__seen[c], i), { timeout: 40_000 });
+  }
+  const failedAt = d1("SELECT completed_at FROM jobs WHERE reason='service_unavailable' ORDER BY completed_at").map((r) => Date.parse(String(r.completed_at)));
+  const seen: Record<number, number> = await page.evaluate(() => (window as any).__seen);
+  const latency = Array.from({ length: SAMPLES }, (_, i) => seen[i + 2]! - failedAt[i + 1]!).sort((a, b) => a - b);
+  const summary = { environment: "local workerd (wrangler dev) + Chromium on one machine", samples: SAMPLES, medianMs: latency[Math.floor(SAMPLES / 2)], p95Ms: latency[Math.ceil(SAMPLES * 0.95) - 1], maxMs: latency.at(-1), allMs: latency };
+  await note("latency", summary);
+  console.log("latency", JSON.stringify(summary));
+  await check("every fault is on the screen within 3 s", () => latency.every((ms) => ms >= 0 && ms < 3_000));
+
+  await step("A batch of 20 failures stays one alert, and Slack hears about it once");
+  await fail(20);
+  await check("one alert with all of them", () => open.getByText(`${SAMPLES + 21} times`).isVisible(), { timeout: 60_000 });
+  await check("still a single row", async () => (await open.count()) === 1);
+  await check("one call to the synthetic webhook", async () => (await slackCalls()) === 1);
+  await settle(page);
+  await shot("03-batch-grouped");
+  await aria("03-batch-grouped");
+
+  await step("Lose the network while more faults happen, then come back");
+  await page.context().setOffline(true);
+  await fail(3);
+  await check("the page says it is not live", () => page.getByText("Connecting…").isVisible(), { timeout: 60_000 });
+  await check("the faults happened meanwhile", async () => (await api.get("/admin/alerts")).alerts[0].count === SAMPLES + 24, { timeout: 40_000 });
+  await check("the page still shows the old count", () => open.getByText(`${SAMPLES + 21} times`).isVisible());
+  await shot("04-offline");
+  await page.context().setOffline(false);
+  await check("it catches up exactly", () => open.getByText(`${SAMPLES + 24} times`).isVisible(), { timeout: 40_000 });
+  await check("it is live again", () => live.isVisible());
+  await check("nothing is repeated", async () => (await open.count()) === 1);
+  await shot("05-caught-up");
+
+  await step("Resolve it; the next fault brings it back as a new one");
+  await open.getByRole("button", { name: `Resolve: ${TITLE}` }).click();
+  await check("it moves to Resolved", () => resolved.getByText(/Resolved by an admin/).isVisible());
+  await check("the API agrees", async () => (await api.get("/admin/alerts")).alerts[0].resolution === "admin");
+  await shot("06-resolved");
+  await fail();
+  await check("it is open again, counting from one", () => open.getByText("Once").isVisible(), { timeout: 40_000 });
+  await check("and says it came back", () => open.getByText("Came back after being resolved").isVisible());
+
+  await step("Extraction works again for an hour: the cron closes the alert");
+  await api.send("POST", "/links", { url: fixture("article", "works") });
+  await check("a page is read", () => d1("SELECT 1 FROM jobs WHERE status='done'").length > 0, { timeout: 40_000 });
+  d1("UPDATE alerts SET last_seen_at=?", new Date(Date.now() - 61 * 60_000).toISOString());
+  await check("it shows as recovered, on its own", () => resolved.getByText(/Recovered/).isVisible(), { timeout: 60_000 });
+  await check("no open alerts", () => page.getByText("No open alerts").isVisible());
+  await check("the page never reloaded", () => page.evaluate(() => (window as any).__same === true));
+  await shot("07-recovered");
+
+  await step("Nothing of the user is in the feed");
+  const feed = JSON.stringify(await api.get("/admin/alerts"));
+  await check("no URL, host, title or email", () => !/qa\.example|fault-|https?:|@|Article/.test(feed));
+  await note("feed", JSON.parse(feed));
+
+  await step("Another account sees no alerts, by page or API");
+  const b = await pageAs(1);
+  await b.goto(`${ui}/admin/alerts`);
+  await check("the page does not exist for them", () => b.getByText("Page not found").isVisible());
+  for (const path of ["/admin/alerts", "/admin/alerts/stream"])
+    await check(`${path} answers 404`, () => apiAs(1).get(path).then(() => false, (e: Error) => e.message.includes("404")));
+  await shot("08-other-account", b);
+
+  await step("Widths");
+  await widthSweep(ctx, "09-alerts");
+}) satisfies Journey;

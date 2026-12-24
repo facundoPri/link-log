@@ -74,3 +74,9 @@ _Avoid_: Opt-in, permission (Chrome's permissions are a different thing)
 **Admin**:
 A person who runs this Linklog server: signed in with a verified email that its `ADMIN_EMAILS` secret names. Only an Admin opens `/admin` and sees provider costs and tokens (ADR 0006). In the rest of Linklog an Admin is a user like any other.
 _Avoid_: Owner (the user a Link belongs to), superuser
+
+## Operations
+
+**Alert**:
+A fault of the service, grouped by what failed and why, that admins see in `/admin/alerts`. It is open until an admin resolves it or, for failed or stalled jobs, until the service recovers. If the fault comes back, the same alert opens again as a new episode. A site that blocks us or a page that no longer exists is not a fault.
+_Avoid_: Incident, notification, error log

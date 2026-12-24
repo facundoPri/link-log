@@ -144,6 +144,11 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
     await hit(`slack call ${method}`);
     return fakeSlack(request, { clientId: current.SLACK_CLIENT_ID, clientSecret: current.SLACK_CLIENT_SECRET, firstUse: async (code) => (await hit(`slack code ${code}`)) === 1 });
   }
+  // The alerts' Slack webhook (FAC-642), counted for __qa/slack-calls?method=incoming-webhook. It never leaves here.
+  if (url.hostname === "hooks.slack.com") {
+    await hit("slack call incoming-webhook");
+    return new Response("ok");
+  }
   if (current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
   console.log(JSON.stringify({ event: "qa_blocked_fetch", host: url.hostname }));
   throw new TypeError(`QA harness blocked network access to ${url.hostname}`);

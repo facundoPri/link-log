@@ -5,13 +5,15 @@ import { Toaster } from "@/components/ui/sonner";
 import { useSettings } from "../../entities";
 import { cn } from "../../lib/utils";
 import { AdminUsageSection } from "./AdminUsage";
+import { AlertsSection, AlertWatch, OpenAlerts } from "./Alerts";
 
 /**
  * The pages under /admin, in the navigation's order. Each reads its own `/api/admin/*` route, which checks the
- * permission itself. A new one adds its address, its name and its component here.
+ * permission itself. A new one adds its address, its name and its component here, and `Count` if its link shows a number.
  */
-export const ADMIN_SECTIONS: { path: string; label: string; Section: ComponentType }[] = [
+export const ADMIN_SECTIONS: { path: string; label: string; Section: ComponentType; Count?: ComponentType }[] = [
   { path: "/admin", label: "Usage and costs", Section: AdminUsageSection },
+  { path: "/admin/alerts", label: "Alerts", Section: AlertsSection, Count: OpenAlerts },
 ];
 
 /** The admin pages' frame: the way back, the navigation and the open section. To a user who is not an admin it is a page that does not exist. */
@@ -50,7 +52,7 @@ export function AdminPage({ path, onNavigate }: { path: string; onNavigate: (to:
           <h1 className="text-lg font-semibold">Admin</h1>
         </header>
         <nav aria-label="Admin" className="flex flex-wrap gap-1 border-b pb-2">
-          {ADMIN_SECTIONS.map(({ path: to, label }) => (
+          {ADMIN_SECTIONS.map(({ path: to, label, Count }) => (
             <a
               key={to}
               href={to}
@@ -62,6 +64,7 @@ export function AdminPage({ path, onNavigate }: { path: string; onNavigate: (to:
               )}
             >
               {label}
+              {Count && <Count />}
             </a>
           ))}
         </nav>
@@ -69,6 +72,7 @@ export function AdminPage({ path, onNavigate }: { path: string; onNavigate: (to:
           <open.Section />
         </main>
       </div>
+      <AlertWatch onNavigate={onNavigate} />
       <Toaster position="bottom-right" />
     </div>
   );
