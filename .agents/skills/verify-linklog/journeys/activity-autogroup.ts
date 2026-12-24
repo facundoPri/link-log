@@ -33,7 +33,9 @@ const layout = (page: Page) =>
 export default (async ({ page, api, step, check, shot, note, d1 }) => {
   const consoleErrors: string[] = [];
   // A server with no admins answers 404 to /api/feedback: it takes none.
-  page.on("console", (m) => m.type() === "error" && !m.location().url.endsWith("/api/feedback") && consoleErrors.push(`${m.text()} ${m.location().url}`));
+  // Offline, the QA browser refuses the font host (scripts/qa-fonts.ts), and Chromium logs that as an error.
+  const expected = (url: string) => url.endsWith("/api/feedback") || url.startsWith("https://fonts.googleapis.com/");
+  page.on("console", (m) => m.type() === "error" && !expected(m.location().url) && consoleErrors.push(`${m.text()} ${m.location().url}`));
   page.on("pageerror", (e) => consoleErrors.push(String(e)));
   const { libraryId } = await api.get("/browser/catalog");
   const capture = (marker: string) => ({

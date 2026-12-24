@@ -21,10 +21,11 @@ if (!process.env.CI && (!process.env.LINKLOG_SLOT || process.env.LINKLOG_SLOT ==
 // A run never rewrites tracked files by default. LINKLOG_BROWSER_EVIDENCE picks another directory;
 // docs/browser-validation is the committed evidence and only an explicit value writes there.
 const EVIDENCE = resolve(ROOT, process.env.LINKLOG_BROWSER_EVIDENCE ?? ".cache/browser-validation");
-// LINKLOG_BROWSER_ONLY=sleeping runs only the native Sleeping-tab checks (FAC-163).
+// LINKLOG_BROWSER_ONLY=sleeping runs only the native Sleeping-tab checks (FAC-163); =settings, only the check of
+// Settings over the Browser view (FAC-648).
 const ONLY = process.env.LINKLOG_BROWSER_ONLY || undefined;
 // Any other value would fall through to the full suite without its setup checks.
-if (ONLY !== undefined && ONLY !== "sleeping") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping" or unset, not "${ONLY}".`);
+if (ONLY !== undefined && ONLY !== "sleeping" && ONLY !== "settings") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping", "settings" or unset, not "${ONLY}".`);
 type Check = { area: string; name: string; ok: boolean; detail: string; ms: number };
 const checks: Check[] = [];
 const meta: Record<string, unknown> = { startedAt: new Date().toISOString() };
@@ -215,6 +216,62 @@ async function activeActivityRow(page: Page, label: RegExp) {
   return text;
 }
 
+/** Settings covers the Browser view: its keys must not reach the list. Opens its own two tabs when the run hasn't. */
+async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
+  await check("Settings over the Browser view keeps its keys to itself: selection, open tab and search stay; focus returns and the keys work again", async () => {
+    await L.bringToFront();
+    const ids: number[] = [];
+    for (const i of [11, 12]) ids.push((await tabOf(ctx, `/a/${i}?`))?.id ?? (await createTabs(ctx, windowId, [art(i, "jev:no")]))[0]!);
+    for (const id of ids) await L.locator(`[data-tab-id="${id}"]`).waitFor({ timeout: 20000 });
+    const clear = L.getByRole("button", { name: "Clear selection" });
+    if (await clear.isVisible()) await clear.click();
+    const picked = () => L.locator("[data-tab-id]:has(button[role=checkbox][aria-checked=true])").evaluateAll((rows) => rows.map((r) => Number((r as HTMLElement).dataset.tabId)).sort());
+    const open = () => L.locator("[data-browser-inspector]").getAttribute("data-browser-inspector");
+    const search = L.getByLabel("Search tabs", { exact: true });
+    const focused = () => search.evaluate((el) => el === document.activeElement);
+    assert((await picked()).length === 0, `${(await picked()).length} tabs still selected after clearing`);
+    await selectTabs(L, ids);
+    // An open tab, so the arrows would have somewhere to go.
+    await L.locator(`[data-tab-id="${ids[0]}"] p`).first().click();
+    const two = JSON.stringify([...ids].sort());
+    const state = async () => ({ picked: JSON.stringify(await picked()), open: await open(), search: await focused() });
+    const expected = JSON.stringify({ picked: two, open: String(ids[0]), search: false });
+    await waitFor("two tabs selected and one open", async () => JSON.stringify(await state()) === expected);
+
+    const account = L.locator("[data-account]");
+    await account.click();
+    await L.getByRole("menuitem", { name: "Settings" }).click();
+    const settings = L.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Usage" }).focus();
+    for (const key of ["ControlOrMeta+a", "ArrowDown", "ArrowUp", "ArrowDown", "/"]) await L.keyboard.press(key);
+    assert(await settings.evaluate((el) => el.contains(document.activeElement)), "a key moved the focus out of Settings");
+    await shot(L, "fac648-settings-over-browser");
+    await L.keyboard.press("Escape");
+    await waitFor("Settings closed", async () => !(await settings.isVisible()));
+    const after = JSON.stringify(await state());
+    assert(after === expected, `before ${expected}, after ${after}`);
+    await waitFor("focus back on the account button", () => account.evaluate((el) => el === document.activeElement), 3000);
+
+    // The same keys do act once Settings is gone, so the check above can't pass on a dead handler.
+    // From the page, not the account button: there ↓ opens its menu.
+    await account.evaluate((el) => (el as HTMLElement).blur());
+    await L.keyboard.press("ArrowDown");
+    await waitFor("ArrowDown opens the next tab", async () => (await open()) !== String(ids[0]), 5000);
+    await L.keyboard.press("ControlOrMeta+a");
+    const all = await rowCount(L);
+    await waitFor("⌘A selects every row", async () => (await picked()).length === all, 5000);
+    await L.keyboard.press("/");
+    await waitFor("/ focuses the search", focused, 5000);
+    // Leaves the two tabs selected and nothing open, as it found them in the full run.
+    await search.evaluate((el) => (el as HTMLElement).blur());
+    await L.locator("[data-browser-inspector]").getByRole("button", { name: "Close inspector" }).click();
+    await clear.click();
+    await selectTabs(L, ids);
+    await waitFor("the two tabs selected again", async () => JSON.stringify(await picked()) === two);
+    return `tabs ${ids.join(" and ")} selected and ${ids[0]} open, before and after; then ↓, ⌘A (${all} rows) and / work`;
+  });
+}
+
 // ---------- run ----------
 // Another worktree's run may hold the default ports. Stop before touching evidence; never kill it.
 for (const [name, port, env] of [
@@ -327,6 +384,19 @@ const extensionId = new URL((await sw(ctx)).url()).host;
 const manifest = await Bun.file(resolve(EXTENSION, "manifest.json")).json();
 Object.assign(meta, { browser: A.version, extensionId, extensionVersion: manifest.version, manifest, ui: UI, site: SITE });
 console.log(`  Chromium ${A.version} · extension ${extensionId} v${manifest.version}`);
+
+if (ONLY === "settings") {
+  section("Settings over Browser");
+  try {
+    const L = await openLinklog(ctx, "S");
+    home = L;
+    await settingsKeys(ctx, L, (await tabOf(ctx, "p=S"))!.windowId);
+  } catch (error) {
+    crashed("Settings over Browser", error);
+  } finally {
+    await finish("settings-run", () => ctx.close());
+  }
+}
 
 try {
   section("Connection");
@@ -1468,19 +1538,7 @@ try {
     assert((await api<{ links: unknown[] }>("/library")).links.length === links, "a key saved links");
     return seen.join(" · ") + "; G → group picker; C → 2 copied, library unchanged";
   });
-  await check("Settings over the Browser view keeps its keys to itself: the selection and the open tab stay", async () => {
-    const count = () => L.getByText(/^\d+ selected$/).first().textContent();
-    const before = await count();
-    await L.locator("[data-account]").click();
-    await L.getByRole("menuitem", { name: "Settings" }).click();
-    const settings = L.getByRole("dialog", { name: "Settings" });
-    await settings.getByRole("button", { name: "Usage" }).focus();
-    for (const key of ["ControlOrMeta+a", "ArrowDown", "/"]) await L.keyboard.press(key);
-    await L.keyboard.press("Escape");
-    await waitFor("Settings closed", async () => !(await settings.isVisible()));
-    assert((await count()) === before, `selection went from ${before} to ${await count()}`);
-    return `${before}, before and after`;
-  });
+  await settingsKeys(ctx, L, W1);
   await check("narrow chip and phone drawer are the same surface as All links", async () => {
     try {
       await L.setViewportSize({ width: 900, height: 820 });

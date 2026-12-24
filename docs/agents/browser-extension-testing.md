@@ -135,7 +135,15 @@ It uses Playwright's Chromium: install it once with
 Chromium binary. If a port of your slot is held by a run outside the slots, it
 stops and names the listener pids: report them, never kill another run, and stop
 only your own (its background task). `LINKLOG_BROWSER_ONLY=sleeping` runs only
-the native Sleeping-tab lane (about 5 minutes).
+the native Sleeping-tab lane (about 5 minutes), and `=settings` only the check
+of Settings over the Browser view (about a minute).
+
+The app's CSS imports Inter from Google Fonts, and a page's `load` waits for it.
+When the machine has no route to that host, every `goto` used to time out at
+30 s. Each QA browser now asks the host first (`scripts/qa-fonts.ts`); if it does
+not answer in 3 s, that browser refuses the font hosts, renders the fallback
+font and says so on stderr. With a network nothing changes. Don't judge text
+widths from a run that printed that notice.
 
 A check that fails once may be timing-flaky. Compare it with the committed
 `docs/browser-validation/run.md`. If it passed there and your branch doesn't touch
