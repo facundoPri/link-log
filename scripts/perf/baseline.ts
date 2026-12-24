@@ -588,6 +588,7 @@ async function main() {
   const chunk = (await (await fetch(session.ui)).text()).match(/src="[./]*(\/?chunk-[^"]+\.js)"/)?.[1];
   if (chunk) writeFileSync(join(outDir, "app.js.map"), await (await fetch(`${session.ui}/${chunk.replace(/^\//, "")}.map`)).text());
   const browser = await chromium.launch({ args: ["--disable-features=Translate", "--enable-precise-memory-info"] });
+  const browserVersion = browser.version();
   const env: Env = { browser, origin: proxy.origin, counts };
   const results: Record<string, Metrics[]> = {};
   const host: { run: number; flow: string; ok: boolean; at: string; idle_pct: number; waited_ms: number; load1: number }[] = [];
@@ -644,7 +645,7 @@ async function main() {
     proxy.stop();
   }
   const summary = Object.fromEntries(Object.entries(results).map(([flow, runs]) => [flow, Object.fromEntries(Object.keys(runs[0]!).map((k) => [k, r1(median(runs.flatMap((m) => m[k] ?? [])))]))]));
-  writeFileSync(join(outDir, `${PROFILE}.json`), JSON.stringify({ profile: PROFILE, settings: PROFILES, returningUser: RETURNING_USER, runs: RUNS, waitIdle: WAIT_IDLE, host, expected: counts, runsData: results, median: summary, console: [...consoleLog.values()], failedRequests: [...failedRequests.keys()] }, null, 2));
+  writeFileSync(join(outDir, `${PROFILE}.json`), JSON.stringify({ profile: PROFILE, settings: PROFILES, returningUser: RETURNING_USER, runs: RUNS, waitIdle: WAIT_IDLE, browser: `Chromium ${browserVersion}, headless`, host, expected: counts, runsData: results, median: summary, console: [...consoleLog.values()], failedRequests: [...failedRequests.keys()] }, null, 2));
   console.log(JSON.stringify(summary, null, 1));
   console.log(`console entries: ${consoleLog.size}; failed requests: ${failedRequests.size}\nwrote ${join(outDir, `${PROFILE}.json`)}`);
 }

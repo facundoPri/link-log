@@ -34,7 +34,7 @@ The `write-counts-reload` journey on `d1b4ca3`: each write is done through the i
 | 28 | [rail] Delete one link | 33 | yes | 1.9 s |
 | 29 | Save two tabs from Browser | 35 | yes | 3.2 s |
 
-"Settled after" is how long the journey waited for the server to finish its work and the page to go quiet. It is not a performance figure. Writes 14 and 15 cancel jobs that a fixture page holds open on purpose.
+"Settled after" is how long the journey waited for the server to finish its work and the page to go quiet. It is not a performance figure. Writes 14 and 15 first fill the queue with slow fixture pages, and the wait includes the ones that were not cancelled.
 
 ## What was changed to run it
 
