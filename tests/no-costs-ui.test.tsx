@@ -34,12 +34,13 @@ describe("Settings", () => {
 });
 
 describe("Activity", () => {
-  const job = { status: "done", step: "Done", created_at: "2026-12-01T10:00:00.000Z", completed_at: "2026-12-01T10:01:05.400Z" } as const;
-  test("a finished job shows how long it took; an open or cancelled one shows nothing", () => {
+  const job = { step: "Done", created_at: "2026-12-01T10:00:00.000Z", completed_at: "2026-12-01T10:01:05.400Z" } as const;
+  test("a finished job shows how long it took; an open, cancelled or stopped one shows nothing", () => {
     expect(jobTook(job)).toBe("1m 5s");
-    expect(jobTook({ ...job, status: "failed", step: "Failed" })).toBe("1m 5s");
-    expect(jobTook({ ...job, status: "running", completed_at: null })).toBe("");
-    expect(jobTook({ ...job, status: "failed", step: "Cancelled" })).toBe("");
+    expect(jobTook({ ...job, step: "Failed" })).toBe("1m 5s");
+    expect(jobTook({ ...job, completed_at: null })).toBe("");
+    expect(jobTook({ ...job, step: "Cancelled" })).toBe("");
+    expect(jobTook({ ...job, step: "Stopped" })).toBe(""); // Jev refused the account: the rest of the batch never ran
   });
 
   test('the status cell is 56px wide, enough for "Cancelled"', () => {

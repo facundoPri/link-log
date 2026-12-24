@@ -1,7 +1,8 @@
 // FAC-638: the admin's usage report: totals, by feature, by day and by user, with a missing price said out loud.
 import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AdminUsageReport } from "../src/components/admin/AdminUsage";
+import { AdminUsageReport, AdminUsageSection } from "../src/components/admin/AdminUsage";
 import { lastDays } from "../src/lib/admin-usage";
 import type { AdminUsage, AdminUsageRow } from "../src/types";
 
@@ -46,7 +47,8 @@ describe("the report", () => {
   });
 
   test("the users who spent the most", () => {
-    expect(cells(html(usage), "Users who spent the most", "ana@example.test")).toEqual(["16", "$0.0513"]);
+    expect(cells(html(usage), "Users who spent the most", "ana@example.test")).toEqual(["16", "$0.05133 without a price"]);
+    expect(cells(html({ ...usage, users: [{ ...usage.users[0]!, unpricedCalls: 0 }] }), "Users who spent the most", "ana@example.test")).toEqual(["16", "$0.0513"]);
   });
 
   test("says that the costs are estimates", () => {
@@ -58,6 +60,16 @@ describe("the report", () => {
     expect(empty).toContain("No provider calls in this period.");
     expect(empty).not.toContain("<table");
   });
+});
+
+test("a refresh that fails keeps the report it had, with the error above it", () => {
+  const client = new QueryClient(), days = lastDays(30);
+  const key = ["admin", "usage", days.from, days.to];
+  client.setQueryData(key, usage);
+  client.getQueryCache().find({ queryKey: key })!.setState({ status: "error", error: new Error("Could not reach Linklog.") });
+  const markup = renderToStaticMarkup(<QueryClientProvider client={client}><AdminUsageSection /></QueryClientProvider>);
+  expect(markup).toContain("Could not reach Linklog.");
+  expect(markup).toContain('aria-label="By feature"');
 });
 
 test("the last days end today, in UTC, and include it", () => {

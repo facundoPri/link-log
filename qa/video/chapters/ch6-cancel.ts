@@ -30,7 +30,7 @@ const badge = (r: Locator, text: string) => r.getByText(text, { exact: true });
 const TAG = "qa tag";
 const LENS = "QA lens";
 const ACTIVE = ["queued", "running", "waiting"];
-const BILLED = "Cancelled after calling Jev.";
+const CANCELLED_SENT = "Cancelled after calling Jev.";
 const FINISHED = "This job already finished.";
 const BUSY = "Wait for the running job to finish.";
 const EMPTY = "Couldn't get the content: The page returned no content. You can paste it manually.";
@@ -458,11 +458,11 @@ export default chapter({
       await expect.visible(jr.getByText("Evaluating with Jev").first(), "Activity: “Evaluating with Jev”");
       await click(jr.getByRole("button", { name: "Cancel", exact: true }));
       await toastSeen(expect, page, "Cancelled");
-      await expect(`API: the job is Cancelled with “${BILLED}”`, async () => {
+      await expect(`API: the job is Cancelled with “${CANCELLED_SENT}”`, async () => {
         const [s] = await jobsOf(api, S.id, "lens");
-        return cancelled(s) && s.error === BILLED;
+        return cancelled(s) && s.error === CANCELLED_SENT;
       });
-      await expect.visible(jr.getByText(BILLED, { exact: true }), `Activity: “${BILLED}”`);
+      await expect.visible(jr.getByText(CANCELLED_SENT, { exact: true }), `Activity: “${CANCELLED_SENT}”`);
       await expect("Usage: one Jev row for the slow link, marked failed", async () => {
         const rows = await jevUsage(api, S.id);
         return rows.length === 1 && rows[0].status === "failed";

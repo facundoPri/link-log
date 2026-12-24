@@ -117,12 +117,12 @@ function useActivityActions() {
   };
 }
 
-/** How long a finished job took, its wait included; a job still open, or one that never ran, has none. */
-export const jobTook = (j: Pick<Job, "status" | "step" | "created_at" | "completed_at">) =>
-  j.completed_at && j.step !== "Cancelled" ? duration(Date.parse(j.completed_at) - Date.parse(j.created_at)) : "";
+/** How long a finished job took, its wait included; one still open, cancelled, or stopped with its batch has none. */
+export const jobTook = (j: Pick<Job, "step" | "created_at" | "completed_at">) =>
+  j.completed_at && j.step !== "Cancelled" && j.step !== "Stopped" ? duration(Date.parse(j.completed_at) - Date.parse(j.created_at)) : "";
 
 /** The duration cell: the same width in every row, so the numbers line up. */
-export const TOOK_CELL = "w-14 shrink-0 text-right text-2xs tabular text-muted-foreground";
+const TOOK_CELL = "w-14 shrink-0 text-right text-2xs tabular text-muted-foreground";
 
 /** The status cell's width: 56px holds "Cancelled" whole; with a verdict chip the cell is wider. */
 export const statusCellWidth = (withVerdict: boolean) => (withVerdict ? "w-[min(9rem,32%)]" : "w-14");

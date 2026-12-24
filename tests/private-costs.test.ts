@@ -3,6 +3,7 @@
 // may hold those fields, and an admin gets on them exactly what anyone else gets.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createApp } from "../worker/http/app";
+import { lensFingerprint } from "@linklog/browser-protocol";
 import { fakes, resetClock, setup } from "./worker-harness";
 
 const FORBIDDEN = /token|usd|cost|price|rate_snapshot|browser_?ms|^usage$|^provider_|duration|^jev_/i;
@@ -87,4 +88,48 @@ test("the writes that answer with batches carry none either, whole or as a patch
     replies.push(run.data);
   }
   for (const reply of replies) expect(costFields(reply)).toEqual([]);
+});
+
+describe("a browser evaluation", () => {
+  /** A lens evaluated on one open tab, as the extension asks for it. */
+  async function evaluated() {
+    const { s } = await metered();
+    s.db.query("INSERT INTO lenses(id,user_id,name,type,question,options,created_at,scope) VALUES('bl',?,'Relevant','noul','Relevant?','{}','t','browser')").run(s.userId);
+    const { libraryId } = (await s.api("/browser/catalog")).data;
+    const lens = { type: "noul", question: "Relevant?", options: [], levels: [], criteria: { yes: "", no: "" } };
+    const capture = { source: "dom", capturedAt: new Date().toISOString(), completeness: "complete", reasons: [], facts: [], description: "", siteName: "", markdown: "# Tab" };
+    const started = await s.api("/browser/evaluations", "POST", {
+      requestId: "costs", libraryId, sessionId: "s", kind: "lens", lens: { id: "bl", fingerprint: lensFingerprint(lens as never) },
+      targets: [{ targetKey: "t", url: "https://x.dev/t", title: "Tab", capture }],
+    });
+    expect(started.status).toBeLessThan(300);
+    while (s.jevSent.length) await s.runQueued();
+    return { s, started, read: async () => (await s.api("/browser/evaluations/costs")).data };
+  }
+
+  test("answers with its verdict and no cost", async () => {
+    const { started, read } = await evaluated();
+    const result = await read();
+    expect(result.targets[0].state).toBe("done");
+    expect([started.data, result].flatMap((reply) => costFields(reply))).toEqual([]);
+  });
+
+  test("a failure stored before costs were private loses what it said about billing", async () => {
+    const { s, started, read } = await evaluated();
+    s.db.query("UPDATE jobs SET status='failed',error='Jev did not answer in time (may have been billed).' WHERE batch_id=?").run(started.data.batchId);
+    s.db.query("UPDATE browser_targets SET answer=NULL WHERE request_id='costs'").run();
+    expect((await read()).targets[0].error).toBe("Jev did not answer in time.");
+  });
+});
+
+test.each([
+  ["Jev did not answer in time (may have been billed).", "Jev did not answer in time."],
+  ["Failed before calling Jev (no cost): saved data was briefly unavailable.", "Failed before calling Jev: saved data was briefly unavailable."],
+  ["Jev refused the request: check the API key or the account balance. It may have been billed.", "Jev refused the request: check the API key or the account balance."],
+  ["Cancelled: link deleted. Jev was already called (may have been billed).", "Cancelled: link deleted. Jev was already called."],
+  ["Content missing", "Content missing"],
+])("Activity: %j, stored by an earlier version, reads %j", async (stored, shown) => {
+  const { s, batch } = await metered();
+  s.db.query("UPDATE jobs SET status='failed',error=? WHERE batch_id=?").run(stored, batch);
+  expect((await s.api(`/batches/${batch}`)).data.jobs[0].error).toBe(shown);
 });

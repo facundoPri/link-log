@@ -6,6 +6,7 @@ import { restoredContentStateSql } from "../content-state";
 import { badRequest, ownerOf, type AppEnv } from "../http/context";
 import { ownedBatch } from "./shared";
 import { DELETED_LINK, DELETED_TAB } from "../delete-links";
+import { withoutBilling } from "../../src/failures";
 
 /** What the owner reads of a job. Its provider call (`jev_call`, `jev_outcome`) and its metering stay on the server (ADR 0006). */
 const JOB_COLUMNS = ["id", "batch_id", "link_id", "link_title", "status", "step", "error", "result", "created_at", "completed_at", "attempt", "max_attempts", "attempt_started_at", "attempt_budget_ms", "adapter", "reason", "preview_reason"]
@@ -86,5 +87,5 @@ export const activityRoutes = new Hono<AppEnv>()
     const batch = await ownedBatch(env.DB, userId, c.req.param("id"));
     const jobs = await env.DB.prepare(`SELECT ${JOB_COLUMNS},${JOB_TITLE},CASE WHEN j.status='waiting' THEN (SELECT b.kind FROM jobs a JOIN batches b ON b.id=a.batch_id WHERE a.link_id=j.link_id AND a.status IN ('queued','running','waiting') AND a.id<>j.id ORDER BY a.status='waiting',a.created_at LIMIT 1) END waiting_for FROM jobs j ${OWNED_TITLE_JOINS} WHERE j.batch_id=?2 ORDER BY j.created_at`)
       .bind(userId, batch.id).all<Job>();
-    return revalidated(c, { jobs: jobs.results });
+    return revalidated(c, { jobs: jobs.results.map((j) => ({ ...j, error: j.error && withoutBilling(j.error) })) });
   });

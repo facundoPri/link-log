@@ -17,6 +17,7 @@ import { addLinks } from "./links";
 import { sendJobs } from "./job-routing";
 import { capabilities, json, parseLensDefinition, text } from "./store";
 import { jevUnavailable } from "../src/attention";
+import { withoutBilling } from "../src/failures";
 import { badRequest } from "./http/context";
 
 // Browser view API. Requests come from the signed-in Linklog page through the same-origin
@@ -192,7 +193,7 @@ export async function evaluationStatus(env: Env, userId: string, requestId: stri
     if (r.acked_at) return { ...base, state: "acked" };
     if (r.status === "done" && r.answer)
       return { ...base, state: "done", answer: JSON.parse(r.answer), model: r.model ?? undefined, evaluatedAt: r.evaluated_at ?? undefined };
-    if (r.status === "failed") return { ...base, state: "failed", error: r.error ?? "The evaluation failed." };
+    if (r.status === "failed") return { ...base, state: "failed", error: r.error ? withoutBilling(r.error) : "The evaluation failed." };
     return { ...base, state: r.status === "done" ? "running" : r.status };
   });
   return { requestId, batchId: request.batch_id, kind: request.kind, targets };

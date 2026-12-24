@@ -34,6 +34,9 @@ export const JEV_FAILURE_MESSAGES = {
 } as const;
 export type JevReason = keyof typeof JEV_FAILURE_MESSAGES;
 
+/** A stored job error without what versions before ADR 0006 wrote in it about billing. */
+export const withoutBilling = (error: string) => error.replace(/ \((?:may have been billed|no cost)\)| It may have been billed\./g, "");
+
 export const failureMessage = (reason: string | null | undefined) =>
   !reason ? null
     : reason in FAILURE_MESSAGES ? FAILURE_MESSAGES[reason as FailureReason]

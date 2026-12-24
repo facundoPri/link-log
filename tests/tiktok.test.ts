@@ -49,6 +49,18 @@ test("TT625 short link saves the exact public post, author, caption and still pr
   expect(fakes.calls.browser).toBe(0);
 });
 
+test("FAC-638: what the image reader's provider says about its account stays in the usage row, never in the link", async () => {
+  const s = await save(limitedVideo, limitedPage.replace("</head>", `<meta property="og:image" content="${cover}"></head>`));
+  const refusal = "4006: you have used up your daily free allocation of 10,000 neurons, please upgrade to a paid plan";
+  Object.assign(s.env, { AI: { run: async () => { throw new Error(refusal); } } });
+  s.db.query("UPDATE media_items SET ocr_state='failed'").run();
+  expect((await s.api(`/links/${s.id}/retry`, "POST", { step: "content" })).status).toBe(200);
+  await s.runQueued();
+  expect(s.db.query("SELECT ocr_state,ocr_error FROM media_items").get()).toEqual({ ocr_state: "failed", ocr_error: "The image reader is unavailable right now. Try again later." });
+  expect(JSON.stringify([await s.content(), s.link(), (await s.api(`/links/${s.id}/details`)).data])).not.toContain("neurons");
+  expect(s.db.query("SELECT error FROM usage_events WHERE service='image-ocr' AND status='failed'").get()).toEqual({ error: refusal });
+});
+
 test.each(["extraction", "metadata"])("TT625 retry replaces the old %s shell title and Markdown without resolving the short URL again", async (source) => {
   const s = await save(short, page(), nasaVideo);
   const key = s.link().content_key as string;

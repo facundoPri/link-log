@@ -72,6 +72,8 @@ export async function transcribeImage(env: Env, job: ExtractionJob, mediaKey: st
       return imageBytes(previewUrl);
     }
   });
+  // The provider's own words can be about our account or plan: they stay in the usage row, and the user reads this instead.
+  let refused = false;
   return measured(env, job, "image-ocr", "cloudflare", `ocr:${mediaKey}`, async (meter) => {
     meter.model = OCR_MODEL;
     const response = await env.AI.run(OCR_MODEL, {
@@ -82,7 +84,7 @@ export async function transcribeImage(env: Env, job: ExtractionJob, mediaKey: st
       temperature: 0,
       max_completion_tokens: 2500,
       chat_template_kwargs: { enable_thinking: false },
-    });
+    }).catch((e: unknown) => { refused = true; throw e; });
     meter.input_tokens = response.usage?.prompt_tokens;
     meter.output_tokens = response.usage?.completion_tokens;
     const choice = response.choices?.[0];
@@ -90,8 +92,8 @@ export async function transcribeImage(env: Env, job: ExtractionJob, mediaKey: st
     if (choice?.finish_reason === "length") throw new Error("OCR reached its output limit; text may be incomplete.");
     if (typeof raw !== "string") throw new Error("OCR returned no text result.");
     const text = raw.trim().replace(/\$\\rightarrow\$/g, "→");
-    if (text === EMPTY) return { state: "no_text", text: "" };
+    if (text === EMPTY) return { state: "no_text" as const, text: "" };
     if (!text || text.length > 30_000) throw new Error("OCR returned an empty or oversized result.");
-    return { state: "done", text };
-  });
+    return { state: "done" as const, text };
+  }).catch((e: unknown) => { throw refused ? new Error("The image reader is unavailable right now. Try again later.") : e; });
 }

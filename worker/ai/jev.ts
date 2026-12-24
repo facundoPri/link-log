@@ -230,7 +230,7 @@ export function beforeCall(e: unknown, message?: string, transient = D1_TRANSIEN
     ? new JevFailure("before_call", "storage_busy", undefined, { technical: technical(e) })
     : new JevFailure("before_call", "before_call", message, { technical: technical(e) });
 }
-/** No proof either way that this job's call was not sent: fail closed, never send, and say it may have been billed. */
+/** No proof either way that this job's call was not sent: fail closed, never send, and treat the call as made. */
 export const uncertain = (e: unknown) =>
   e instanceof JevFailure ? e : new JevFailure("sent", "interrupted", undefined, { technical: technical(e) });
 // Authentication, billing, quota or balance problems: the account can't be used until someone fixes it.
@@ -293,14 +293,14 @@ export async function judge(
   // Jev rejects more than 32k tokens per question and bills per input token. Only what is sent is capped.
   const input = { state: capJevText(state), questions };
   const provider = env.JEV_PROVIDER || "cloudflare";
-  // The configuration can change between enqueue and run; fail before Usage records a call.
+  // The configuration can change between enqueue and run; fail before a usage row is written.
   if (provider === "fixture" && !fixtureJevAllowed(env)) throw new JevFailure("before_call", "not_configured", "The fixture Jev provider is only available in local and test environments.");
   const unavailable = jevUnavailable(capabilities(env));
   if (unavailable) {
     console.error(JSON.stringify({ event: "jev_not_configured", provider, job: job.id }));
     throw new JevFailure("before_call", "not_configured", unavailable);
   }
-  // The usage row is written with the claim, right before sending: Usage only lists calls that may have been sent.
+  // The usage row is written with the claim, right before sending: only calls that may have been sent have one.
   const usageId = crypto.randomUUID(), started = Date.now(), meter: Meter = {};
   await claimCall(env, job, usageId, provider);
   let failure: JevFailure | null = null;

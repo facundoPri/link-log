@@ -26,17 +26,18 @@ export function AdminUsageSection() {
           ))}
         </ToggleGroup>
       </div>
-      {usage.error ? (
+      {usage.error && (
         <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
           <p className="text-sm text-destructive">{usage.error.message}</p>
           <Button variant="outline" size="sm" onClick={() => void usage.refetch()} disabled={usage.isFetching}>Try again</Button>
         </div>
-      ) : usage.data ? (
+      )}
+      {usage.data ? (
         <div aria-busy={usage.isPlaceholderData} className={cn("transition-opacity", usage.isPlaceholderData && "opacity-60")}>
           <AdminUsageReport usage={usage.data} />
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground" aria-busy="true">Loading…</p>
+        !usage.error && <p className="text-sm text-muted-foreground" aria-busy="true">Loading…</p>
       )}
     </section>
   );
@@ -71,7 +72,14 @@ export function AdminUsageReport({ usage }: { usage: AdminUsage }) {
       <Table
         name="Users who spent the most"
         columns={["User", "Calls", "Est. cost"]}
-        rows={usage.users.map((u) => [u.email, count.format(u.calls), formatUsd(u.usd)])}
+        rows={usage.users.map((u) => [
+          u.email,
+          count.format(u.calls),
+          <>
+            {formatUsd(u.usd)}
+            {u.unpricedCalls > 0 && <span className="block text-xs text-destructive">{count.format(u.unpricedCalls)} without a price</span>}
+          </>,
+        ])}
       />
     </div>
   );

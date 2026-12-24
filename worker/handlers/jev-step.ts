@@ -80,7 +80,7 @@ export async function evaluateWithJev(
     } catch (e) {
       failure = beforeCall(e);
     }
-    // On a later attempt, "no cost" holds only if no earlier callback has claimed the call meanwhile.
+    // On a later attempt, "before calling Jev" holds only if no earlier callback has claimed the call meanwhile.
     if (failure.phase === "before_call" && ctx.attempt > 1) {
       const claimed = await env.DB.prepare("SELECT jev_call FROM jobs WHERE id=?").bind(job.id).first<{ jev_call: string | null }>()
         .then((row) => !!row?.jev_call, () => true);

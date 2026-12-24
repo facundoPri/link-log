@@ -125,7 +125,7 @@ test("missing saved content is not a border case: one attempt, no call, no usage
   expect(calls.n + usage(s).length).toBe(0);
 });
 
-test("a provider 5xx is not retried; Activity says it may have been billed and a manual retry works", async () => {
+test("a provider 5xx is not retried; Activity says Jev returned an error and a manual retry works", async () => {
   const { s, ids } = await start();
   const calls = provider(() => new Response("upstream", { status: 503 }), answer);
   const batch = await autotag(s, ids);

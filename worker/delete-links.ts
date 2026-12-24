@@ -36,7 +36,7 @@ export async function deleteLinks(env: Env, userId: string, ids: string[]) {
     env.DB.prepare(
       `UPDATE jobs SET status='failed',step='Cancelled',error=CASE WHEN jev_call IS NOT NULL THEN ? ELSE ? END,reason=NULL,attempt_started_at=NULL,completed_at=? WHERE ${owned} AND status IN ('queued','running','waiting') RETURNING batch_id`,
     ).bind(LINK_DELETED_AFTER_JEV, LINK_DELETED, now, userId, wanted),
-    // A provider call cut short may still be billed; Usage records it like a cancel does.
+    // A provider call cut short may still be billed; its usage row is priced like a cancel does.
     env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE status='started' AND ${cancelled}`).bind(userId, wanted, now),
     env.DB.prepare(`DELETE FROM provider_leases WHERE ${cancelled}`).bind(userId, wanted, now),
     env.DB.prepare(`UPDATE jobs SET link_title=(SELECT coalesce(title,url) FROM links WHERE links.id=jobs.link_id) WHERE ${owned}`).bind(userId, wanted),
