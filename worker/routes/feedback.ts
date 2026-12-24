@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { hasAdmin } from "../admin";
-import { FEEDBACK_KINDS, FEEDBACK_STATUSES, MAX_MESSAGE, MAX_NOTE, readContext } from "../../src/feedback";
-import { listReports, storeReport, updateReport, type NewReport } from "../feedback";
+import { FEEDBACK_KINDS, FEEDBACK_STATUSES, MAX_ISSUE_TITLE, MAX_MESSAGE, MAX_NOTE, publicTextProblem, readContext, type PublicText } from "../../src/feedback";
+import { listReports, readReport, storeReport, updateReport, type NewReport } from "../feedback";
+import { publishForAuthor, publishReport } from "../feedback-issue";
+import { githubTarget } from "../github-issues";
 import { json } from "../store";
 import { HttpError, badRequest, ownerOf, type AppContext, type AppEnv } from "../http/context";
 
@@ -23,20 +25,36 @@ function reportOf(body: Record<string, unknown>): NewReport {
   if (typeof body.id !== "string" || !UUID.test(body.id)) throw badRequest("id must be a UUID.");
   const kind = FEEDBACK_KINDS.find((k) => k === body.kind);
   if (!kind) throw badRequest(`kind must be one of ${FEEDBACK_KINDS.join(", ")}.`);
-  return { id: body.id, kind, message: textOf(body.message, MAX_MESSAGE, "The message"), canContact: body.canContact === true, context: readContext(body.context) };
+  return { id: body.id, kind, message: textOf(body.message, MAX_MESSAGE, "The message"), canContact: body.canContact === true, sensitive: body.sensitive === true, context: readContext(body.context) };
+}
+
+/** The text of a public issue, with the explicit agreement to publish it. */
+function publicTextOf(value: unknown): PublicText {
+  const { title, body, consent } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  if (consent !== true) throw badRequest("Publishing needs an explicit agreement: send consent as true.");
+  const text = { title: textOf(title, MAX_ISSUE_TITLE, "The public title"), body: textOf(body, MAX_MESSAGE, "The public text") };
+  const problem = publicTextProblem(text);
+  if (problem) throw badRequest(problem);
+  return text;
 }
 
 /** Sending feedback: any signed-in user. Reading it back is only for an admin (`adminFeedbackRoutes`). */
 export const feedbackRoutes = new Hono<AppEnv>()
   .get("/feedback", (c) => {
     requireInbox(c);
-    return json({ publicRepo: null });
+    return json({ publicRepo: githubTarget(c.env)?.repo ?? null });
   })
   .post("/feedback", async (c) => {
     requireInbox(c);
-    const report = reportOf(c.get("body"));
+    const body = c.get("body");
+    const report = reportOf(body), text = body.issue === undefined ? null : publicTextOf(body.issue);
+    if (text && report.sensitive) throw badRequest("A sensitive report can't be public.");
     const stored = await storeReport(c.env.DB, ownerOf(c), report);
-    return json({ id: report.id, issue: null }, stored ? 201 : 200);
+    // Finished even if the page is closed meanwhile, so the outcome is always stored.
+    const publishing = text && publishForAuthor(c.env, ownerOf(c), report.id, text);
+    if (publishing) c.executionCtx.waitUntil(publishing.catch(() => {}));
+    const issue = await publishing;
+    return json({ id: report.id, issue }, stored ? 201 : 200);
   });
 
 const statusOf = (value: unknown) => {
@@ -52,7 +70,15 @@ export const adminFeedbackRoutes = new Hono<AppEnv>()
     return json(await listReports(c.env.DB, status === undefined ? null : statusOf(status), cursor ?? null));
   })
   .patch("/feedback/:id", async (c) => {
-    const { status, note } = c.get("body");
+    const { status, note, sensitive } = c.get("body");
+    if (sensitive !== undefined && typeof sensitive !== "boolean") throw badRequest("sensitive must be true or false.");
     if (note !== undefined && (typeof note !== "string" || note.length > MAX_NOTE)) throw badRequest(`The note must have at most ${MAX_NOTE} characters.`);
-    return json(await updateReport(c.env.DB, c.req.param("id"), { ...(status !== undefined && { status: statusOf(status) }), ...(note !== undefined && { note: note.trim() }) }));
+    return json(await updateReport(c.env.DB, c.req.param("id"), { ...(status !== undefined && { status: statusOf(status) }), ...(note !== undefined && { note: note.trim() }), ...(sensitive !== undefined && { sensitive }) }));
+  })
+  .post("/feedback/:id/issue", async (c) => {
+    const id = c.req.param("id"), text = publicTextOf(c.get("body"));
+    const publishing = publishReport(c.env, id, { ...text, by: "admin" });
+    c.executionCtx.waitUntil(publishing.catch(() => {}));
+    await publishing;
+    return json(await readReport(c.env.DB, id));
   });

@@ -1,9 +1,9 @@
 // The private feedback inbox (FAC-639, ADR 0007).
-import type { FeedbackContext, FeedbackItem, FeedbackKind, FeedbackStatus } from "../src/feedback";
+import type { FeedbackContext, FeedbackItem, FeedbackKind, FeedbackStatus, IssueError, IssueState } from "../src/feedback";
 import { HttpError, badRequest, notFound } from "./http/context";
 import { LIMITS, chargeOrThrow } from "./limits";
 
-export type NewReport = { id: string; kind: FeedbackKind; message: string; canContact: boolean; context: FeedbackContext };
+export type NewReport = { id: string; kind: FeedbackKind; message: string; canContact: boolean; sensitive: boolean; context: FeedbackContext };
 
 /**
  * Stores a report under the id its page chose. Sending it again (the answer got lost) stores nothing and answers false;
@@ -16,16 +16,17 @@ export async function storeReport(db: D1Database, userId: string, report: NewRep
   await chargeOrThrow(db, [{ key: `feedback:${userId}`, limit: LIMITS.feedbackPerUser, cost: 1, code: "feedback" }], "You have sent several reports this hour. Try again later.");
   const now = new Date().toISOString();
   const { meta } = await db
-    .prepare("INSERT INTO feedback(id,user_id,kind,message,can_contact,context,created_at,updated_at,issue_ref) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
-    .bind(report.id, userId, report.kind, report.message, report.canContact ? 1 : 0, JSON.stringify(report.context), now, now, crypto.randomUUID())
+    .prepare("INSERT INTO feedback(id,user_id,kind,message,can_contact,sensitive_by,context,created_at,updated_at,issue_ref) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
+    .bind(report.id, userId, report.kind, report.message, report.canContact ? 1 : 0, report.sensitive ? "author" : null, JSON.stringify(report.context), now, now, crypto.randomUUID())
     .run();
   // Two copies sent at once: the other one stored it.
   return meta.changes > 0;
 }
 
-type Row = { id: string; kind: FeedbackKind; message: string; context: string; email: string | null; status: FeedbackStatus; admin_note: string; created_at: string };
+type IssueColumns = { issue_state: IssueState | null; issue_by: "author" | "admin"; issue_title: string; issue_body: string; issue_error: IssueError | null; issue_number: number | null; issue_url: string | null };
+type Row = IssueColumns & { id: string; kind: FeedbackKind; message: string; context: string; email: string | null; status: FeedbackStatus; admin_note: string; sensitive_by: "author" | "admin" | null; created_at: string };
 // The address leaves the database only for a report whose author agreed to be contacted.
-const ITEM = `SELECT f.id,f.kind,f.message,f.context,f.status,f.admin_note,f.created_at,CASE f.can_contact WHEN 1 THEN u.email END email
+const ITEM = `SELECT f.id,f.kind,f.message,f.context,f.status,f.admin_note,f.sensitive_by,f.created_at,f.issue_state,f.issue_by,f.issue_title,f.issue_body,f.issue_error,f.issue_number,f.issue_url,CASE f.can_contact WHEN 1 THEN u.email END email
   FROM feedback f JOIN "user" u ON u.id=f.user_id`;
 const itemOf = (row: Row): FeedbackItem => ({
   id: row.id,
@@ -35,7 +36,9 @@ const itemOf = (row: Row): FeedbackItem => ({
   email: row.email,
   status: row.status,
   note: row.admin_note,
+  sensitive: row.sensitive_by,
   createdAt: row.created_at,
+  issue: row.issue_state && { state: row.issue_state, url: row.issue_url, number: row.issue_number, by: row.issue_by, title: row.issue_title, body: row.issue_body, error: row.issue_error },
 });
 
 const PAGE = 30;
@@ -58,15 +61,16 @@ export async function readReport(db: D1Database, id: string) {
   return itemOf(row);
 }
 
-/** Changes what the admin keeps on a report. Absent fields stay as they are. */
-export async function updateReport(db: D1Database, id: string, change: { status?: FeedbackStatus; note?: string }) {
+/** Changes what the admin keeps on a report. Absent fields stay as they are, and so does the author's own sensitive mark. */
+export async function updateReport(db: D1Database, id: string, change: { status?: FeedbackStatus; note?: string; sensitive?: boolean }) {
   const now = new Date().toISOString();
   await db
     .prepare(
       `UPDATE feedback SET status=coalesce(?2,status),admin_note=coalesce(?3,admin_note),updated_at=?4,
+         sensitive_by=CASE WHEN sensitive_by='author' OR ?5 IS NULL THEN sensitive_by WHEN ?5 THEN 'admin' END,
          closed_at=CASE coalesce(?2,status) WHEN 'closed' THEN coalesce(closed_at,?4) END WHERE id=?1`,
     )
-    .bind(id, change.status ?? null, change.note ?? null, now)
+    .bind(id, change.status ?? null, change.note ?? null, now, change.sensitive ?? null)
     .run();
   return readReport(db, id);
 }

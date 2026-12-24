@@ -20,6 +20,11 @@ interface Env {
   AUTH_EMAIL_DAILY_LIMIT?: string;
   /** Secret: who is an admin (worker/admin.ts), as comma-separated emails. Unset: nobody. */
   ADMIN_EMAILS?: string;
+  // Public issues from feedback (worker/github-issues.ts). Optional: without both, every report stays in the private inbox.
+  /** The repository they go to, as `owner/name`. */
+  FEEDBACK_GITHUB_REPO?: string;
+  /** Secret: a fine-grained token with only Issues: write on that repository. */
+  FEEDBACK_GITHUB_TOKEN?: string;
   // The Slack app (worker/slack.ts). Optional and outside readConfig: without all three the Slack routes answer 404.
   SLACK_CLIENT_ID?: string;
   SLACK_CLIENT_SECRET?: string;

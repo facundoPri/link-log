@@ -24,6 +24,9 @@ export const LIMITS = {
   slackInstallsPerUser: { window: 3600, max: 20 },
   /** Feedback reports a user may send per hour. */
   feedbackPerUser: { window: 3600, max: 5 },
+  /** Public issues authors may open from their feedback per day: each user, and everyone together. An admin's don't count. */
+  feedbackIssuesPerUser: { window: 86_400, max: 3 },
+  feedbackIssues: { window: 86_400, max: 20 },
 } satisfies Record<string, Limit>;
 
 export async function consume(db: D1Database, key: string, limit: Limit, cost = 1, now = Date.now()) {
