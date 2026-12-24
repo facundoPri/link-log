@@ -24,6 +24,8 @@ import { savedLinksOf } from "./browser/saved";
 //   settled job, a read of the whole library. A poll that finds nothing new leaves them alone.
 export const libraryKey = ["library"] as const;
 export const countsKey = ["counts"] as const;
+/** The open failures (`GET /api/open-failures`): what changes a link or a batch can open or close one, so they are read again with the counts. */
+export const openFailuresKey = ["open-failures"] as const;
 export const linkDetailsKey = (id: string) => ["link-details", id] as const;
 export const POLL_MS = 1800;
 
@@ -85,6 +87,7 @@ export const libraryOptions = {
     const library = await apiRead<Library>(LIBRARY_PATH, signal);
     // What a poll or a refocus brought can move any count.
     if (client.getQueryData(countsKey)) void client.invalidateQueries({ queryKey: countsKey });
+    if (client.getQueryData(openFailuresKey)) void client.invalidateQueries({ queryKey: openFailuresKey });
     return library;
   },
   // Kept while no view reads it (Settings), for as long as the account's client lives.
@@ -126,6 +129,9 @@ export const activeBatchesOptions = {
     }
     const merged = mergePatch(library, { links: [], removed: [], batches });
     if (merged !== library) client.setQueryData(libraryKey, merged);
+    // A tab's job has no link whose reading would say that it failed.
+    const failed = new Map(library.batches.map((b) => [b.id, b.failed]));
+    if (batches.some((b) => failed.has(b.id) && b.failed !== failed.get(b.id))) void client.invalidateQueries({ queryKey: openFailuresKey });
     const stuck = [...new Set(heldLinks(client).filter((l) => l.processing).map((l) => l.id))];
     const watched = client.getQueriesData<Job[]>({ queryKey: ["batch"] }).some(([, jobs]) => jobs?.some(isLive));
     if (!batches.some((b) => b.active > 0) && stuck.length && !watched) await reloadLinks(client, stuck, signal);
@@ -203,6 +209,7 @@ export function mergePatch(library: Library, patch: LibraryPatch): Library {
 export function patchLibrary(client: QueryClient, patch: LibraryPatch) {
   // The counts are asked for first: rendering the new rows blocks the page, and their request travels meanwhile.
   void client.invalidateQueries({ queryKey: countsKey });
+  void client.invalidateQueries({ queryKey: openFailuresKey });
   if (patch.links.length || patch.removed.length) void client.invalidateQueries({ queryKey: domainsKey });
   void client.cancelQueries({ queryKey: libraryKey });
   // What the link panel read about these links may have changed with them; a deleted link's details are gone.
@@ -269,6 +276,7 @@ export function invalidateLibrary(client: QueryClient) {
     client.invalidateQueries({ queryKey: libraryKey }),
     client.invalidateQueries({ queryKey: listsKey }),
     client.invalidateQueries({ queryKey: countsKey }),
+    client.invalidateQueries({ queryKey: openFailuresKey }),
     client.invalidateQueries({ queryKey: domainsKey }),
   ]);
 }

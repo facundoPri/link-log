@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { toastLinkLimit } from "../../saveLimit";
 import { Copy, ExternalLink, FileWarning, Link2, Loader2, Lock, Moon, RotateCw } from "lucide-react";
 import type { BrowserTab, Capture } from "@linklog/browser-protocol";
 import { relativeTime } from "../../lib/time";
@@ -284,7 +285,7 @@ export function LinksPanel({
                 try {
                   await onSave(item.url);
                 } catch (e) {
-                  toast.error((e as Error).message);
+                  if (!toastLinkLimit(e, { saved: 0, left: 1 })) toast.error((e as Error).message);
                 } finally {
                   setSavingUrl(null);
                 }

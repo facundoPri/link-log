@@ -68,7 +68,7 @@ async function connect(who: User, team: string, teamName: string, slackUser: str
 const result = (res: Response) => {
   expect(res.status).toBe(302);
   const location = new URL(res.headers.get("location")!, TEST_ORIGIN);
-  expect(location.pathname).toBe("/settings");
+  expect(location.pathname).toBe("/settings/slack");
   return location.searchParams.get("slack");
 };
 const clearsStateCookie = (res: Response) => {

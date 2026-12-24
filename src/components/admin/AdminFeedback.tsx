@@ -14,7 +14,7 @@ import {
 import { useFeedbackInbox, useFeedbackOptions, useWriteReport } from "../../feedbackData";
 import { contextLine } from "../../lib/feedback-form";
 import { relativeTime } from "../../lib/time";
-import { Check } from "../FeedbackPage";
+import { Check } from "../settings/FeedbackSection";
 
 const KINDS: Record<FeedbackKind, string> = { bug: "Bug", idea: "Idea", other: "Other" };
 const STATUSES: Record<FeedbackStatus, string> = { new: "New", triaged: "Triaged", planned: "Planned", closed: "Closed" };

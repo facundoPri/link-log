@@ -2,8 +2,8 @@ import { useCallback, useMemo } from "react";
 import { keepPreviousData, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, apiRead } from "./api";
-import { batchJobsKey, heldLinks, isLive, POLL_MS, reloadLinks, usePatchLibrary } from "./library";
-import type { AdminUsage, Batch, Job, LibraryPatch, Settings, Usage } from "./types";
+import { batchJobsKey, heldLinks, isLive, openFailuresKey, POLL_MS, reloadLinks, usePatchLibrary } from "./library";
+import type { AdminUsage, Batch, Job, LibraryPatch, OpenFailures, Settings, Usage } from "./types";
 
 export { batchJobsKey };
 
@@ -40,6 +40,11 @@ export const batchJobsOptions = (batchId: string) => ({
 /** The jobs of one batch. The cache is the only copy, so every reader of a batch shares one request. */
 export function useBatchJobs(batchId: string) {
   return useQuery(batchJobsOptions(batchId));
+}
+
+/** The failures no later batch took, whichever batch they are in: Activity's Needs attention and the mark in the sidebar. */
+export function useOpenFailures() {
+  return useQuery({ queryKey: openFailuresKey, queryFn: ({ signal }) => apiRead<OpenFailures>("/open-failures", signal), gcTime: Infinity });
 }
 
 const RUNNING_KINDS = ["extract", "preview", "autotag", "lens", "query"] as const;

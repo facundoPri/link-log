@@ -1,6 +1,6 @@
 // Slack connections (FAC-321, ADR 0004), behind the private API's session, same-origin and write-quota checks.
 //   GET /slack/install                          → Slack's authorize page, with a nonce bound to the user by a signed cookie
-//   GET /slack/callback                         → creates or updates the Slack connection, then /settings?slack=<result>
+//   GET /slack/callback                         → creates or updates the Slack connection, then /settings/slack?slack=<result>
 //   GET /slack/connections                      → the user's Slack connections (never a token)
 //   GET|PUT /slack/connections/:team/:user/channels → the channels they can pick, and which ones count
 //   DELETE /slack/connections/:team/:user       → disconnects it; the workspace's last one also uninstalls the app
@@ -38,8 +38,8 @@ function requireSlack(c: AppContext) {
   return slack;
 }
 const redirectUri = (c: AppContext) => `${c.get("config").baseURL}/api/slack/callback`;
-/** Where the browser lands after Slack: Settings, with the outcome for the Slack section to show. */
-const backToSettings = (c: AppContext, result: "connected" | "invalid" | "denied" | "failed" | "taken") => c.redirect(`/settings?slack=${result}`);
+/** Where the browser lands after Slack: Settings › Slack, with the outcome to show. */
+const backToSettings = (c: AppContext, result: "connected" | "invalid" | "denied" | "failed" | "taken") => c.redirect(`/settings/slack?slack=${result}`);
 
 type ConnectionRow = { bot_token: string; channels: string };
 

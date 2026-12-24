@@ -22,6 +22,7 @@ import type { Lens, LibraryPatch } from "../types";
 import { useInvalidateLibrary, usePatchLibrary } from "../library";
 import type { StartRun } from "../sessionRuns";
 import { plural } from "../lib/format";
+import { toastLinkLimit } from "../saveLimit";
 import { ackTargets, call, evaluationStatusQuery, postEvaluation } from "./api";
 import { summarizeOpen } from "./openLinks";
 import type { BrowserWorkspace, Destination } from "./useBrowserWorkspace";
@@ -235,10 +236,13 @@ export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clea
           return false;
         });
         const parts = chunkByBytes(sendable, { maxItems: BROWSER_LIMITS.maxSaveItems, maxBytes: BROWSER_LIMITS.maxRequestBytes, overhead: 16 });
+        let sent = 0;
         for (const part of parts) {
-          const { status, data } = await call<LibraryPatch & { results: SaveResult[] }>("/browser/save", "POST", { urls: part });
+          const { status, data, retryAfter } = await call<LibraryPatch & { results: SaveResult[] }>("/browser/save", "POST", { urls: part });
+          if (toastLinkLimit({ status, data, retryAfter }, { saved: results.filter((r) => r.status !== "rejected").length, left: sendable.length - sent })) return;
           if (status >= 400) throw new Error(data.error || "Could not save.");
           results.push(...data.results);
+          sent += part.length;
           const { results: _r, ...patch } = data;
           patchLibrary(patch);
         }

@@ -6,7 +6,7 @@ The design is the accepted decision doc [FAC-170](grills/FAC-170-slack.md) (B1â€
 
 ## How it works
 
-- **Slack connection.** Adding the app links one Slack identity (a workspace plus a Slack user) to the signed-in Linklog user. It is one row of `slack_connections`, keyed by `(team_id, slack_user_id)`. Several Linklog users can connect the same workspace, and one user can connect several workspaces. A Slack identity belongs to one Linklog user. Anyone else who tries it gets `/settings?slack=taken`.
+- **Slack connection.** Adding the app links one Slack identity (a workspace plus a Slack user) to the signed-in Linklog user. It is one row of `slack_connections`, keyed by `(team_id, slack_user_id)`. Several Linklog users can connect the same workspace, and one user can connect several workspaces. A Slack identity belongs to one Linklog user. Anyone else who tries it gets `/settings/slack?slack=taken`.
 - **Bot token.** Each workspace has its own bot token. It is stored sealed with `symmetricEncrypt` from `better-auth/crypto`, keyed by `BETTER_AUTH_SECRET`, and never in plaintext. No log line carries a token, an OAuth code or message text.
 - **`installed_at`.** This is the Worker clock in Unix milliseconds, set on every callback. It versions an installation: uninstall events and disconnects compare against it. Re-authorizing updates the row in place and keeps its channels.
 - **Routing.** Slack signs every event (v0 HMAC-SHA256 over the raw body, 5-minute window). A message lands only in the library of the Linklog user linked to its author `(team_id, event.user)`, and only if its channel is on that connection's list. Bots, edits, deletes, joins and authors from another workspace are dropped. A message with links costs its author 1 write. The links count against the hourly links quota. When that quota is used up the message is dropped, because Slack would retry long before the window resets. One message saves at most 100 links.
@@ -64,7 +64,7 @@ D1 runs one statement at a time. When two users disconnect a workspace's last tw
 
 Signed in to Linklog in the browser:
 
-1. Open `https://linklog.facundopri.com/api/slack/install` and click **Allow** on Slack's page. You land on `/settings?slack=connected`.
+1. Open `https://linklog.facundopri.com/api/slack/install` and click **Allow** on Slack's page. You land on `/settings/slack?slack=connected`.
 2. In Slack, run `/invite @Linklog` in each channel you want. The bot only receives messages from channels it is in.
 3. In the browser's DevTools console, on a Linklog page:
    ```js
@@ -87,7 +87,7 @@ All of these except the events route use the session cookie, as the web app does
 | Route | Answer |
 | --- | --- |
 | `GET /api/slack/install` | 302 to Slack's authorize page. 429 after 20 installs in an hour. |
-| `GET /api/slack/callback` | 302 to `/settings?slack=connected`, or `invalid`, `denied`, `failed` or `taken`. |
+| `GET /api/slack/callback` | 302 to `/settings/slack?slack=connected`, or `invalid`, `denied`, `failed` or `taken`. |
 | `GET /api/slack/connections` | `{connections: [{teamId, teamName, slackUserId, channels, installedAt}]}` |
 | `GET /api/slack/connections/:team/:user/channels` | `{channels: [{id, name, isPrivate}], selected}`. 502 `slack-unavailable` when Slack fails, 409 `slack-reconnect` for an unreadable token. |
 | `PUT /api/slack/connections/:team/:user/channels` | Body `{channels: [ids]}`, only ids from the list. Answers `{channels}`. |

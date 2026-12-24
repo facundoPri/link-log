@@ -7,7 +7,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 const CHOICES = Array.from({ length: LOAD_CONCURRENCY.max - LOAD_CONCURRENCY.min + 1 }, (_, i) => String(LOAD_CONCURRENCY.min + i));
 const settingsKey = ["browser", "load-settings"] as const;
 
-/** Settings' Browser row: how many tabs Load content keeps awake at once. The extension stores it, per browser. */
+/** Settings' Browser option: how many tabs Load content keeps awake at once. The extension stores it, per browser. */
 export function LoadSettings() {
   const browser = useBrowser();
   const client = useQueryClient();
@@ -22,12 +22,12 @@ export function LoadSettings() {
     }
   };
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+    <div data-option="tabs-at-once" className="flex flex-wrap items-center justify-between gap-x-12 gap-y-3 py-3 md:flex-nowrap">
       <div className="min-w-0">
         <div id="load-concurrency-label" className="text-sm font-medium">
           Tabs loaded at once
         </div>
-        <p className="text-xs text-muted-foreground">
+        <p className="mt-0.5 text-[13px] text-muted-foreground">
           {ready
             ? `Load content wakes this many sleeping tabs at a time in this browser. More is faster but uses more memory. Default ${LOAD_CONCURRENCY.default}.`
             : browser.connection === "checking"
@@ -36,7 +36,7 @@ export function LoadSettings() {
         </p>
       </div>
       {ready && settings.data && (
-        <ToggleGroup type="single" variant="outline" size="sm" aria-labelledby="load-concurrency-label" value={String(settings.data.concurrency)} onValueChange={(v) => void choose(v)}>
+        <ToggleGroup type="single" variant="outline" size="sm" className="shrink-0" aria-labelledby="load-concurrency-label" value={String(settings.data.concurrency)} onValueChange={(v) => void choose(v)}>
           {CHOICES.map((n) => (
             <ToggleGroupItem key={n} value={n} aria-label={`${n} at once`} className="min-w-8 tabular-nums">
               {n}
