@@ -1,16 +1,30 @@
 ---
 import BrowserDemo from "./BrowserDemo.astro";
+import Icon from "./Icon.astro";
+import { STORE_URL, INSTALL_GUIDE_URL } from "../data/site";
 ---
-
-<section id="browser" class="bg-surface px-4 py-24">
-  <div class="mx-auto max-w-6xl">
-    <div class="mx-auto flex max-w-[680px] flex-col items-center gap-4 text-center" data-reveal>
-      <p class="caption-3 rounded-full bg-white px-3 py-1 text-brand-strong shadow-[0_0_0_1px_var(--color-line)]">Chrome extension</p>
-      <h2 class="heading-4 md:heading-3 text-ink">Your open tabs, sorted too</h2>
-      <p class="body-3 text-muted">Every tab lands in a group you described. The ones you already saved can close.</p>
+<section id="browser" class="section bg-band" aria-labelledby="browser-title">
+  <div class="wrap split">
+    <div>
+      <h2 id="browser-title">Sort your tabs <br />with Linklog.</h2>
+      <p class="lead">Save tabs from your current window in desktop Chrome. Run Autogroup to suggest groups you can review and change.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href={STORE_URL}>
+          <img src="/icons/chrome.svg" data-icon="chrome" alt="" width="20" height="20" loading="lazy" />
+          Add Linklog to Chrome
+        </a>
+        <a class="link" href={INSTALL_GUIDE_URL}>Read the install guide <Icon name="arrow-up-right" /></a>
+      </div>
     </div>
-    <div class="mt-12" data-reveal style="--reveal-delay:80ms">
-      <BrowserDemo />
-    </div>
+    <BrowserDemo />
   </div>
 </section>
+
+<style>
+  .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 32px; }
+  .link { font-size: 16px; }
+  @media (max-width: 639px) {
+    h2 br { display: none; }
+    .actions { margin-top: 20px; gap: 4px; justify-content: center; }
+  }
+</style>

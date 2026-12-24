@@ -1,45 +1,47 @@
 ---
-import Logo from "./Logo.astro";
+import FinalCta from "./FinalCta.astro";
 import { APP_URL, REPO_URL, STORE_URL, INSTALL_GUIDE_URL, NAV } from "../data/site";
 const isHome = Astro.url.pathname === "/";
 const year = new Date().getFullYear();
 ---
-
-<footer class="bg-surface px-4 py-16 shadow-[inset_0_1px_0_var(--color-line)]">
-  <div class="mx-auto flex max-w-6xl flex-col gap-12 md:flex-row md:justify-between">
-    <div class="flex max-w-xs flex-col gap-4">
-      <a href="/" class="self-start rounded-md" aria-label="Linklog home"><Logo /></a>
-      <p class="body-6 text-muted">A personal library for links and open tabs, organized by rules you write.</p>
-    </div>
-    <div class="grid grid-cols-2 gap-12 sm:grid-cols-3">
-      <div>
-        <p class="caption-3 text-faint">Product</p>
-        <ul class="mt-4 flex flex-col gap-2">
-          {NAV.map((n) => (
-            <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={isHome ? n.href : `/${n.href}`}>{n.label}</a></li>
-          ))}
+<footer class:list={["footer--statement", { closing: isHome }]}>
+  <div class="wrap">
+    {isHome && <FinalCta />}
+    <div class="directory">
+      <nav aria-label="Footer">
+        <ul>
+          {NAV.map(n => <li><a href={isHome ? n.href : `/${n.href}`}>{n.label}</a></li>)}
         </ul>
-      </div>
-      <div>
-        <p class="caption-3 text-faint">Get started</p>
-        <ul class="mt-4 flex flex-col gap-2">
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={APP_URL}>Open the app</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={STORE_URL}>Chrome extension</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={INSTALL_GUIDE_URL}>Install guide</a></li>
+        <ul>
+          <li><a href={APP_URL}>Open the app</a></li>
+          <li><a href={STORE_URL}>Chrome extension</a></li>
+          <li><a href={INSTALL_GUIDE_URL}>Install guide</a></li>
         </ul>
-      </div>
-      <div>
-        <p class="caption-3 text-faint">Project</p>
-        <ul class="mt-4 flex flex-col gap-2">
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={REPO_URL}>Source on GitHub</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={`${REPO_URL}/issues`}>Report an issue</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={`${APP_URL}/privacy`}>Privacy policy</a></li>
+        <ul>
+          <li><a href={REPO_URL}>View on GitHub</a></li>
+          <li><a href={`${REPO_URL}/issues`}>Report an issue</a></li>
+          <li><a href={`${APP_URL}/privacy`}>Privacy policy</a></li>
         </ul>
+      </nav>
+      <div class="legal">
+        <span>© {year} Linklog</span>
+        <span>Product names and logos are trademarks of their owners.</span>
+        <a href="/previews/photographs.txt">Photographs via Unsplash</a>
       </div>
     </div>
-  </div>
-  <div class="caption-5 mx-auto mt-12 flex max-w-6xl flex-col gap-2 text-faint sm:flex-row sm:justify-between">
-    <p>© {year} Linklog</p>
-    <p>Made with Astro. Runs on Cloudflare.</p>
   </div>
 </footer>
+
+<style>
+  footer { background: #e6eff4; padding-block: 64px var(--padb); }
+  .closing .wrap { display: flex; flex-direction: column; justify-content: space-between; gap: 32px; }
+  nav, .legal { display: flex; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
+  nav { font-size: 16px; }
+  a { display: inline-flex; align-items: center; min-height: 44px; }
+  .legal { margin-top: 24px; align-items: center; font-size: 13px; color: #485563; }
+  @media (max-width: 639px) {
+    nav { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+    nav ul:first-child { grid-column: 1/-1; display: grid; grid-template-columns: 1fr auto auto; gap: 16px; }
+    .legal { gap: 4px; }
+  }
+</style>

@@ -1,0 +1,115 @@
+---
+import Icon from "./Icon.astro";
+import TagChip from "./TagChip.astro";
+import Sources from "./Sources.astro";
+import { trips } from "../data/demo";
+---
+<section id="features" class="section ground-surface" aria-labelledby="features-title">
+  <div class="wrap">
+    <div class="split">
+      <h2 id="features-title">One question for<br /> all your links.</h2>
+      <p class="lead">
+        A lens answers your question for each saved page. Pick a trip to compare its answer with the text.
+      </p>
+    </div>
+    <fieldset class="app ui window">
+      <legend class="sr-only">Choose a saved trip</legend>
+      <div class="lens"><Icon name="aperture" class="size-5 text-brand" />Can I get there by train?<span>3 links</span></div>
+      {trips.map((page, i) => (
+        <>
+          <input type="radio" name="trip" id={page.id} checked={i === 0} style={`grid-row: ${i + 2}`} />
+          <label for={page.id} style={`grid-row: ${i + 2}`}>
+            <img alt="" src={`/previews/${page.id}.webp`} width="64" height="48" loading="lazy" />
+            <span>{page.title}<small>{page.site}</small></span>
+            <span class:list={["answer", { yes: page.answer === "Yes" }]}>{page.answer}</span>
+          </label>
+          <div class="detail" role="region" aria-label={page.title}>
+            <div class="meta"><Icon name="globe" />{page.site}</div>
+            <div class="page-title">{page.title}</div>
+            <div class="tags">{page.tags.map(name => <TagChip name={name} />)}</div>
+            <div class="verdict">
+              <Icon name="aperture" />Can I get there by train?
+              <span class:list={["answer", { yes: page.answer === "Yes" }]}>{page.answer}</span>
+            </div>
+            <strong>Content</strong>
+            <p>{page.excerpt}</p>
+          </div>
+        </>
+      ))}
+    </fieldset>
+    <Sources />
+  </div>
+</section>
+
+<style>
+  .wrap { display: flex; flex-direction: column; justify-content: space-between; }
+  .app {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    grid-template-rows: 56px repeat(3, 1fr);
+    min-inline-size: 0;
+    padding: 0;
+    margin: 40px 0 24px;
+    border: 0;
+    font-size: 15px;
+    box-shadow: 0 0 0 1px var(--color-line), 0 8px 24px #14171c08;
+  }
+  label, .lens, .verdict, .tags, .meta { display: flex; align-items: center; gap: 10px; }
+  label, .lens { grid-column: 1; padding: 16px 24px; font-weight: 500; }
+  .lens { grid-row: 1; }
+  input {
+    grid-column: 1;
+    align-self: center;
+    margin-left: 20px;
+    z-index: 1;
+    accent-color: var(--color-brand);
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+  }
+  .lens span, small, .meta { font-size: 13px; color: var(--color-muted); font-weight: 400; }
+  .lens span { margin-left: auto; }
+  label { padding-left: 52px; border-top: 1px solid var(--color-line); cursor: pointer; transition: background 150ms var(--ease-base); }
+  label:hover { background: var(--color-surface); }
+  input:checked + label { background: #eaf6f0; box-shadow: inset 3px 0 var(--color-brand); }
+  input:focus-visible + label { outline: 2px solid var(--color-brand); outline-offset: -4px; }
+  label img { border-radius: 6px; object-fit: cover; }
+  small { display: block; margin-top: 2px; }
+  .answer { margin-left: auto; background: var(--color-subtle); padding: 2px 8px; border-radius: 6px; font-size: 13px; font-weight: 500; }
+  .yes { color: #07573b; background: #cff2df; }
+  .detail { grid-area: 1/2/5/3; padding: 32px 40px; border-left: 1px solid var(--color-line); display: none; }
+  input:checked + label + .detail { display: block; }
+  .page-title { font-size: 24px; font-weight: 500; letter-spacing: -.03em; margin: 12px 0; }
+  .verdict { margin: 24px 0; padding-block: 16px; border-block: 1px solid var(--color-line); }
+  .detail p { margin-top: 8px; font-size: 16px; line-height: 1.6; }
+  strong { font-weight: 500; }
+  @media (max-height: 820px) and (min-width: 1024px) {
+    .app { margin-block: 20px; }
+    .detail { padding: 20px 28px; }
+    .verdict { margin-block: 16px; }
+    label { padding-block: 10px; }
+  }
+  @media (max-width: 1023px) {
+    h2 br { display: none; }
+    .app { grid-template-columns: 1fr; grid-template-rows: auto; margin-top: 24px; }
+    label, .lens { padding: 10px 16px; }
+    input { margin-left: 14px; }
+    label { padding-left: 44px; }
+    .detail { grid-area: 5/1; padding: 20px; border-left: none; border-top: 1px solid var(--color-line); }
+    label img { width: 48px; height: 36px; }
+    .verdict { margin-block: 16px; }
+  }
+  @media (max-width: 639px) {
+    .app { font-size: 14px; margin-block: 16px 20px; }
+    label small, .lens span, .meta, .verdict, strong { display: none; }
+    label, .lens { min-height: 52px; padding: 8px 12px; gap: 8px; }
+    label img { width: 36px; }
+    .detail { padding: 16px; }
+    .page-title { font-size: 19px; margin-top: 0; }
+    input { margin-left: 10px; }
+    label { padding-left: 36px; }
+    .tags { margin-bottom: 12px; }
+    .detail p { font-size: 15px; }
+  }
+</style>

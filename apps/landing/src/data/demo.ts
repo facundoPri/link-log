@@ -1,88 +1,45 @@
-// Sample library used by the demos. Fictional pages on real kinds of sites.
-
-export type TagDef = { name: string; tone: number; count: number };
-
-export const TAGS: TagDef[] = [
-  { name: "research", tone: 5, count: 23 },
-  { name: "to read", tone: 2, count: 41 },
-  { name: "recipes", tone: 1, count: 17 },
-  { name: "side project", tone: 3, count: 12 },
-  { name: "design", tone: 6, count: 9 },
-  { name: "video", tone: 0, count: 14 },
-];
-
-// Tags that appear in the demos but not in the hero sidebar.
-const EXTRA_TONES: Record<string, number> = { "quick dinner": 7 };
-
-export const tone = (name: string) => TAGS.find((t) => t.name === name)?.tone ?? EXTRA_TONES[name] ?? 4;
-
-export type Row = {
-  title: string;
-  domain: string;
-  letter: string;
-  tone: number;
-  tags: { name: string; score?: number }[];
-  ago?: string;
-};
-
-export const LIBRARY: Row[] = [
+// Synthetic pages for a single library. The landing never reads the visitor's history.
+export const links = [
   {
-    title: "Designing calm interfaces for dense data",
-    domain: "uxdesign.cc",
-    letter: "U",
-    tone: 6,
-    tags: [{ name: "design" }, { name: "to read" }],
-    ago: "2h",
+    id: "lisbon", title: "A weekend in Lisbon by tram", site: "Slow Guides",
+    description: "A two-day route through Alfama and the old town, starting at the station.",
+    tags: ["weekend", "Portugal"],
+    excerpt: "Take the train to Santa Apolónia on Saturday. Walk up to Alfama and ride the tram back.",
+    answer: "Yes",
   },
   {
-    title: "D1 prepared statements and batching",
-    domain: "developers.cloudflare.com",
-    letter: "C",
-    tone: 1,
-    tags: [{ name: "side project" }],
-    ago: "5h",
+    id: "pasta", title: "Lemon pasta in 20 minutes", site: "The Table",
+    description: "Save some pasta water for a silky sauce of lemon zest, butter and Parmesan.",
+    tags: ["quick dinner"],
   },
   {
-    title: "Weeknight dal with crispy shallots",
-    domain: "bonappetit.com",
-    letter: "B",
-    tone: 0,
-    tags: [{ name: "recipes" }],
-    ago: "1d",
+    id: "type", title: "How letterpress shaped modern type", site: "Type Journal",
+    description: "A tour of a print shop and the small decisions that make type readable.",
+    tags: ["design", "to read"],
   },
   {
-    title: "How diffusion models learn to denoise",
-    domain: "youtube.com",
-    letter: "Y",
-    tone: 0,
-    tags: [{ name: "research" }, { name: "video" }],
-    ago: "3d",
+    id: "coast", title: "Walking the Algarve coast", site: "Footpaths",
+    description: "Clifftop trails and hidden coves along the southern coast.",
+    tags: ["Portugal", "to read"],
+    excerpt: "This five-day walk starts at a remote trailhead. You’ll need a car to get there and a second driver to pick you up at the end.",
+    answer: "No",
   },
-];
+  {
+    id: "porto", title: "Two days in Porto", site: "Slow Guides",
+    description: "An overnight rail trip with time for a walk along the Douro.",
+    tags: ["weekend", "Portugal"],
+    excerpt: "Arrive by train on Friday evening. Leave your bags near São Bento and walk down to the river. The last train home leaves on Sunday.",
+    answer: "Yes",
+  },
+] as const;
 
-export const INCOMING: Row[] = [
-  {
-    title: "Local first software: you own your data",
-    domain: "inkandswitch.com",
-    letter: "I",
-    tone: 5,
-    tags: [
-      { name: "research", score: 93 },
-      { name: "to read", score: 86 },
-    ],
-  },
-  {
-    title: "One pan lemon orzo with spinach",
-    domain: "seriouseats.com",
-    letter: "S",
-    tone: 2,
-    tags: [{ name: "recipes", score: 97 }],
-  },
-  {
-    title: "Manifest V3 service workers, explained",
-    domain: "developer.chrome.com",
-    letter: "D",
-    tone: 4,
-    tags: [{ name: "side project", score: 88 }],
-  },
-];
+export const tags = [
+  { name: "weekend", tone: 3 },
+  { name: "Portugal", tone: 5 },
+  { name: "quick dinner", tone: 1 },
+  { name: "design", tone: 7 },
+  { name: "to read", tone: 2 },
+].map(tag => ({ ...tag, count: links.filter(link => link.tags.some(name => name === tag.name)).length }));
+
+export const tone = (name: string) => tags.find(tag => tag.name === name)?.tone ?? 5;
+export const trips = links.filter(link => "answer" in link);

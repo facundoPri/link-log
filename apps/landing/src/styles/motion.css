@@ -1,0 +1,25 @@
+/* Finite entrance motion never gates visibility or keyboard access. */
+@media (prefers-reduced-motion: no-preference) {
+  .m-enter [data-enter] .hero-text { animation: rise 520ms var(--ease-base) both; }
+  .m-enter [data-enter-media] { animation: rise 660ms 90ms var(--ease-base) both; }
+}
+
+@keyframes rise {
+  from { opacity: .6; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Animate the same tag first on the rule, then on the matching result. */
+@media (min-width: 640px) and (prefers-reduced-motion: no-preference) {
+  .hero__window[data-loop] .result .chip,
+  .hero__window[data-loop] .meta .chip.t3 { animation: match-tag 3.8s var(--ease-base) infinite; }
+  .hero__window[data-loop] .meta .chip.t3 { animation-delay: 270ms; }
+}
+
+@keyframes match-tag {
+  0%, 65%, 100% { transform: none; }
+  76% { transform: translateY(-3px) scale(1.08); }
+  90% { transform: none; }
+}
+
+[data-loop]:is([data-paused], [data-offscreen]) * { animation-play-state: paused !important; }
