@@ -30,7 +30,7 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, note 
   await api.send("POST", "/links", { url: today });
   await answerSlackAuthorize(page, { team, teamName, user: "U_A1" });
   await page.goto(`${ui}/api/slack/install`);
-  await check("lands on /settings?slack=connected", () => new URL(page.url()).searchParams.get("slack") === "connected");
+  await check("lands on /settings/slack?slack=connected", () => new URL(page.url()).searchParams.get("slack") === "connected");
   await check("PUT channels stores C0READ1", async () => (await api.send("PUT", `/slack/connections/${team}/U_A1/channels`, { channels: ["C0READ1"] })).channels.join() === "C0READ1");
 
   await step("Importing a channel that isn't allowed is refused");

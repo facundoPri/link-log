@@ -8,7 +8,7 @@
 import type { Page } from "playwright-core";
 import type { AdminUsage } from "../../../../src/types";
 import type { Journey } from "../scripts/journey";
-import { settle, WIDTHS, widthSweep } from "../scripts/helpers";
+import { activityOf, closeActivity, openActivity, openRun, settle, WIDTHS, widthSweep } from "../scripts/helpers";
 
 const PRIVATE = /\$\d|\btok(ens)?\b|\bcosts?\b|\bcharges?\b|\bbilled\b|\bbrowser time\b|unpriced/i;
 const PRIVATE_FIELD = /"(usage|[a-z_]*tokens?|usd|estimated_usd|total_usd|browser_?ms|duration_ms|[a-z_]*cost[a-z_]*)":/i;
@@ -40,42 +40,41 @@ export default (async ({ page, api, apiAs, pageAs, ui, fixture, step, check, sho
 
   const user = await pageAs(1);
   const asUser = { page: user, check, note, shot: (name: string) => shot(name, user) };
-  const openActivity = async (p: Page) => {
-    await p.getByRole("button", { name: /^(Activity|Extracting|Auto-tagging)/ }).first().click();
-    const sheet = p.getByRole("dialog", { name: "Activity" });
-    await check("Activity is open", () => sheet.isVisible());
-    const run = sheet.getByRole("button", { name: /^Auto-tag/ }).first();
-    await run.click();
-    await check("The run lists its job", async () => (await sheet.getByRole("button", { name: /^Auto-tag/ }).first().getAttribute("aria-expanded")) === "true");
+  const openAutoTag = async (p: Page) => {
+    const panel = await openActivity(p);
+    const run = await openRun(p, /^Auto-tag/);
+    await check("The run lists its job", async () => (await run.getAttribute("aria-expanded")) === "true");
     await settle(p);
-    return sheet;
+    return panel;
   };
 
   await step("Demo B: Activity and Settings");
   await user.reload();
-  const sheet = await openActivity(user);
+  const sheet = await openAutoTag(user);
   await shot("01-user-activity", user);
   const activityText = await sheet.innerText();
-  await user.goto(`${ui}/settings`);
+  await user.goto(`${ui}/settings/usage`);
   const usage = user.getByRole("region", { name: "Usage" });
-  await check("Settings lists the features", () => usage.getByRole("table", { name: "Usage by feature" }).isVisible());
-  await usage.scrollIntoViewIfNeeded();
+  await check("Settings lists the features", () => usage.getByRole("list", { name: "Runs by feature" }).isVisible());
   await settle(user);
   await shot("02-user-settings", user);
   await aria("02-user-settings", user);
-  const settingsText = await user.getByRole("main").or(user.locator("body")).first().innerText();
+  const usageText = await usage.innerText();
+  await user.goto(`${ui}/settings/account`);
+  const settingsText = usageText + (await user.getByRole("dialog", { name: "Settings" }).innerText());
   await note("02-user-text", { activityText, settingsText });
   await check("Activity says nothing about tokens or cost", () => !PRIVATE.test(activityText));
   await check("Activity says how many links the run had", () => /1 link\b/.test(activityText));
   await check("Settings says nothing about tokens or cost, and offers no Admin", async () => !PRIVATE.test(settingsText) && (await user.getByRole("button", { name: "Open admin" }).count()) === 0);
+  await user.goto(`${ui}/settings/usage`);
   await widthSweep(asUser, "03-user-settings");
 
   await step("Demo B: Activity and Refetch at every width");
   await user.goto(ui);
-  await openActivity(user);
+  await openAutoTag(user);
   await widthSweep(asUser, "04-user-activity");
-  await user.keyboard.press("Escape");
-  await check("Escape closes Activity", async () => !(await user.getByRole("dialog", { name: "Activity" }).isVisible()));
+  await closeActivity(user);
+  await check("Escape closes Activity", async () => !(await activityOf(user).isVisible()));
   await user.getByText(theirs.link.title, { exact: true }).first().click();
   const refetch = user.getByRole("dialog", { name: /^Refetch from/ });
   for (const width of WIDTHS) {
@@ -108,10 +107,10 @@ export default (async ({ page, api, apiAs, pageAs, ui, fixture, step, check, sho
 
   await step("Demo A (admin): their own Activity has no cost either");
   await page.reload();
-  const own = await openActivity(page);
+  const own = await openAutoTag(page);
   await check("Activity says nothing about tokens or cost to an admin", async () => !PRIVATE.test(await own.innerText()));
   await shot("07-admin-activity");
-  await page.keyboard.press("Escape");
+  await closeActivity(page);
 
   await step("Demo A opens the admin report from Settings with the keyboard");
   await page.goto(`${ui}/settings`);

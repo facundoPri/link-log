@@ -327,7 +327,6 @@ function BatchDetail({ batch: b, failures, runnable, onShowAttention, onOpenLink
   const live = jobs.filter(isLive).sort((x, y) => Number(y.status === "running") - Number(x.status === "running"));
   const ended = jobs.filter((j) => j.status === "done" || isCancelled(j));
   const done = ended.filter((j) => j.status === "done").length;
-  const stoppable = live.some((j) => j.status !== "running");
   const today = whenOf(b.created_at) === timeOf(b.created_at);
   const took = batchTook(b, jobs);
   const list = { batch: b, onOpenLink };
@@ -344,7 +343,7 @@ function BatchDetail({ batch: b, failures, runnable, onShowAttention, onOpenLink
         {[!b.active && sourceOf(b), `Started ${today ? "" : `${whenOf(b.created_at)}, `}${timeOf(b.created_at)}`, itemsOf(b), took && `took ${took}`].filter(Boolean).join(" · ")}
       </p>
       <div className="mt-2 flex flex-wrap gap-2 empty:hidden">
-        {b.active > 0 && stoppable && <Button variant="outline" size="xs" onClick={() => act(cancelBatch(b.id))}><X />Cancel what is left</Button>}
+        {b.active > 0 && <Button variant="outline" size="xs" onClick={() => act(cancelBatch(b.id))}><X />Cancel what is left</Button>}
         {b.active === 0 && open.size > 0 && runnable && <Button variant="outline" size="xs" onClick={() => act(retryFailed(b.id))}><RotateCw />Retry {open.size} failed</Button>}
         {open.size > 0 && (b.kind === "extract" || b.kind === "preview") && <Button variant="outline" size="xs" onClick={onShowAttention}><Library />Show in library</Button>}
       </div>
@@ -415,7 +414,7 @@ function JobList({ batch, title, failed, jobs, first, icons, action, onOpenLink 
         {(all || !cut ? jobs : jobs.slice(0, first)).map((j) => {
           const { step, note } = jobProgress(j);
           return (
-            <li key={j.id} className="flex min-h-7 items-center gap-2">
+            <li key={j.id} className="flex min-h-7 items-center gap-2 py-0.5">
               {icons && <JobIcon job={j} />}
               <span className="min-w-0 flex-1">
                 <LabelTip text={j.title} side="bottom">
@@ -427,11 +426,14 @@ function JobList({ batch, title, failed, jobs, first, icons, action, onOpenLink 
                     <span className="block text-xs"><span data-label className="block truncate">{j.title}</span></span>
                   )}
                 </LabelTip>
-                {j.status === "running" && step && <span className="block text-2xs text-muted-foreground tabular">{step}</span>}
+                {step && step !== "Queued" && <span className="block text-2xs text-muted-foreground tabular">{step}</span>}
+                {/* Why, when it was not this user pressing Cancel: its link was deleted, or its extraction cancelled. */}
+                {isCancelled(j) && j.error && j.error !== "Cancelled" && <span className="block pb-1 text-2xs text-muted-foreground">{j.error}</span>}
                 {note && <span className="block pb-1 text-2xs text-muted-foreground">{note}</span>}
               </span>
               <Verdict batch={batch} job={j} />
-              {j.status === "done" && <span className="shrink-0 text-2xs text-muted-foreground tabular">{jobTook(j)}</span>}
+              {/* One width for the usual ones, so what is beside them lines up. */}
+              {j.status === "done" && <span className="min-w-10 shrink-0 text-right text-2xs text-muted-foreground tabular">{jobTook(j)}</span>}
               {action?.(j)}
             </li>
           );

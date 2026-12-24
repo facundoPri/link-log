@@ -4,6 +4,7 @@
 // visibilitychange event the browser sends when the user switches tabs.
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
+import { openActivity, openRun } from "../scripts/helpers";
 
 const setVisibility = (page: Page, state: "hidden" | "visible") =>
   page.evaluate((s) => {
@@ -16,16 +17,15 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   const name = `Focus ${Date.now() % 100000}`;
   const origin = new URL(page.url()).origin;
   const { key } = await api.send("POST", "/auth/api-key/create", { name });
-  const label = `Extract context · API · ${name}`;
+  const label = `API · ${name}`;
 
   await step("Open Activity on an idle page");
   await check("API: no link is processing and no batch is active", async () => {
     const lib = await api.library();
     return !lib.links.some((l: { processing: boolean }) => l.processing) && !lib.batches.some((b: { active: number }) => b.active > 0);
   }, { timeout: 60_000 });
-  await page.getByRole("button", { name: /^(Activity|Extracting)/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  await check("Activity opens", () => sheet.isVisible());
+  const panel = await openActivity(page);
+  await check("Activity opens", () => panel.isVisible());
 
   await step("The user switches to another tab");
   await setVisibility(page, "hidden");
@@ -40,11 +40,12 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await check("API: 202 with a batchId", () => res.status === 202 && accepted.batchId);
   await note("01-submit", { status: res.status, body: accepted });
   await page.waitForTimeout(3000);
-  await check(`While the tab is hidden, Activity doesn't list "${label}" yet`, async () => (await sheet.getByText(label, { exact: true }).count()) === 0);
+  await check(`While the tab is hidden, Activity doesn't list "${label}" yet`, async () => (await panel.getByText(label).count()) === 0);
 
   await step("The user comes back to the Linklog tab");
   await setVisibility(page, "visible");
-  await check(`Activity shows "${label}" without a reload`, () => sheet.getByText(label, { exact: true }).isVisible(), { timeout: 10_000 });
+  await openRun(page, /^Extract context/);
+  await check(`Activity shows "${label}" without a reload`, () => panel.getByText(label).first().isVisible(), { timeout: 10_000 });
   await page.waitForTimeout(600);
   await shot("02-activity-after-focus");
   await aria("02-activity-after-focus");

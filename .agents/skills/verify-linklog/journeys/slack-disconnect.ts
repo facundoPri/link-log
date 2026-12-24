@@ -78,6 +78,6 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, note }
   await note("04-ratelimited", failed);
   await check("answers 502 slack-unavailable", () => failed.status === 502 && failed.body.code === "slack-unavailable");
   await check("the connection is still listed", () => mine(limited));
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/slack`);
   await shot("01-settings-after");
 }) satisfies Journey;

@@ -27,7 +27,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, aria, note }
   await step("Set up: a link saved today; Demo A adds Linklog to Slack in two workspaces from Settings");
   const today = fixture("article", "saved-today");
   await api.send("POST", "/links", { url: today });
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/slack`);
   for (const [team, name] of [[`T0QC${stamp}`, teamName], [`T0REVOKED${stamp}`, revokedName]] as const) {
     await answerSlackAuthorize(page, { team, teamName: name, user: "U_A1" });
     await slack.getByRole("link", { name: "Add to Slack" }).click();
@@ -57,7 +57,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, aria, note }
 
   await step("Leave Settings and come back: the same import, still progressing");
   await page.goto(ui);
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/slack`);
   await check("the row shows the import after coming back", async () => (await read()) >= 15);
 
   await step("Cancel: the import stops; the row says how many Links and offers the action again");

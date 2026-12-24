@@ -4,6 +4,7 @@
 // Usage under the stored name, marked Deleted. Ends with the clear 400 for a body that is not valid JSON.
 // Rerunnable: key names are unique per run and counts are read as deltas.
 import type { Journey } from "../scripts/journey";
+import { openSection } from "../scripts/helpers";
 
 export default (async ({ page, api, ui, fixture, step, check, shot, aria, note }) => {
   const stamp = Date.now() % 100000;
@@ -17,8 +18,8 @@ export default (async ({ page, api, ui, fixture, step, check, shot, aria, note }
   const listOf = async () => (await api.get("/auth/api-key/list")).apiKeys as { id: string; name: string; enabled: boolean }[];
   const submit = (secret: string, urls: string[]) =>
     fetch(`${ui}/api/v1/links`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${secret}` }, body: JSON.stringify({ urls }) });
-  // The keys section sits below the fold: scroll to the bottom so the screenshots show it.
-  const bottom = () => page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  // The end of the open section, so the screenshots show it.
+  const bottom = () => page.locator("[data-pane]").evaluate((el) => el.scrollTo(0, el.scrollHeight));
   const revokedCount = async () => Number(/\((\d+)\)/.exec((await summary.textContent()) ?? "")?.[1] ?? 0);
 
   await step("Set up: three keys, one of them used for a Link");
@@ -28,6 +29,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, aria, note }
   await step("Open Settings: all three are active, so there is no Revoked keys section for them yet");
   await page.getByRole("button", { name: "demo-a@linklog.test" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await openSection(page, "API keys");
   for (const name of [keep, old, again])
     await check(`${name} is listed as active with Revoke and Delete`, async () => {
       const row = active.getByRole("listitem").filter({ hasText: name });
@@ -100,8 +102,8 @@ export default (async ({ page, api, ui, fixture, step, check, shot, aria, note }
     const row = u.month.apiKeys.find((k: { id: string }) => k.id === kOld.id);
     return row?.status === "deleted" && row.name === old && row.links === 1 && u;
   });
-  await page.reload();
-  await check("Settings Usage shows 'API key: <name>' with a Deleted badge and its count", async () => {
+  await page.goto(`${new URL(page.url()).origin}/settings/usage`);
+  await check("Usage shows the name with a Deleted badge and its count", async () => {
     const row = page.getByRole("region", { name: "Usage" }).getByRole("listitem").filter({ hasText: old });
     return (await row.getByText("Deleted").isVisible()) && (await row.textContent())?.endsWith("1");
   });

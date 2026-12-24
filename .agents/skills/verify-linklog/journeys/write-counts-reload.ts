@@ -11,7 +11,7 @@ import type { Journey } from "../scripts/journey";
 // By path, like infinite-scroll: CI's Browser journeys job selects journeys by the package name, and this one (restored by
 // QA for #112) is a QA journey for a seeded instance, so it is not run in CI: run it by hand with a verify lease.
 import { PROTOCOL_VERSION, lensBucket, lensSelectedKeys } from "../../../../packages/browser-protocol/src/index";
-import { connectExtension, installExtensionBridge } from "../scripts/helpers";
+import { closeActivity, connectExtension, installExtensionBridge, openActivity, openRun } from "../scripts/helpers";
 
 type Counts = Record<string, number | null>;
 // The list is virtualized (FAC-599): the DOM holds the rows near the viewport, so `list` is the window at the top of the
@@ -477,33 +477,28 @@ export default (async (ctx) => {
 
   grp("cancel");
   // Activity: cancel one job, cancel a batch. Six `slow-ok` links queue behind the Browser pool (2 slots, ~28 s each), so most jobs are still waiting.
-  const openActivity = async () => {
-    await page.getByRole("button", { name: /^(Activity|Extracting|Auto-tagging|Applying lens)/ }).first().click();
-    await page.getByRole("dialog", { name: "Activity" }).waitFor();
-  };
   const queuePool = async (tag: string) => {
     const urls = [1, 2, 3, 4, 5, 6].map((i) => fixture("slow-ok", `${tag}-${i}`));
     await api.send("POST", "/import", { urls });
     await page.reload();
     await open("all");
-    await openActivity();
-    const sheet = page.getByRole("dialog", { name: "Activity" });
-    await sheet.getByText("Extract context", { exact: true }).first().click();
+    const sheet = await openActivity(page);
+    await openRun(page, /^Extract context/);
     return sheet;
   };
   await write("Cancel one job in a batch", async () => {
     const sheet = await queuePool("cj");
-    const cancel = sheet.getByRole("button", { name: "Cancel", exact: true });
+    const cancel = sheet.getByRole("button", { name: /^Cancel (?!what is left)/ });
     await cancel.last().waitFor();
     await cancel.last().click();
     await Bun.sleep(500);
-    await page.keyboard.press("Escape");
+    await closeActivity(page);
   });
   await write("Cancel a whole batch", async () => {
     const sheet = await queuePool("cb");
-    await sheet.getByRole("button", { name: "Cancel batch" }).first().click();
+    await sheet.getByRole("button", { name: "Cancel what is left" }).first().click();
     await Bun.sleep(500);
-    await page.keyboard.press("Escape");
+    await closeActivity(page);
   });
 
   grp("tagadmin");

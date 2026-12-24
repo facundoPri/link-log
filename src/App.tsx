@@ -59,7 +59,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
 import { useActivityMark } from "./activity";
 import { batchJobsOptions, useRunningJobs } from "./entities";
-import { emptyLibrary, hydrateLinks, useActiveBatches, useCounts, useDomains, useLibrary, usePatchLibrary } from "./library";
+import { emptyLibrary, hydrateLinks, useActiveBatches, useCounts, useDomains, useInvalidateLibrary, useLibrary, usePatchLibrary } from "./library";
 import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -227,6 +227,14 @@ export function App({
     localStorage.setItem("linklog.sidebar", serializeRail(sidebarState.rail));
     localStorage.setItem("linklog.sidebar.width", serialize(sidebarState.width));
   }, [sidebarState]);
+
+  // What Settings started (a Slack import, a new key at work elsewhere) may have saved links meanwhile.
+  const invalidateLibrary = useInvalidateLibrary();
+  const wasCovered = useRef(covered);
+  useEffect(() => {
+    if (wasCovered.current && !covered) void invalidateLibrary();
+    wasCovered.current = covered;
+  }, [covered, invalidateLibrary]);
 
   const jobsByLink = useRunningJobs(library.batches);
   const queryClient = useQueryClient();

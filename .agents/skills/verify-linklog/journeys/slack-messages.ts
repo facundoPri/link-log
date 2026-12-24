@@ -19,7 +19,7 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
   await step("Set up: add Linklog to Slack as U_A1 and choose #read-later only");
   await answerSlackAuthorize(page, { team, teamName, user: "U_A1" });
   await page.goto(`${ui}/api/slack/install`);
-  await check("lands on /settings?slack=connected", () => new URL(page.url()).searchParams.get("slack") === "connected");
+  await check("lands on /settings/slack?slack=connected", () => new URL(page.url()).searchParams.get("slack") === "connected");
   await check("PUT channels stores C0READ1", async () => (await api.send("PUT", `/slack/connections/${team}/U_A1/channels`, { channels: ["C0READ1"] })).channels.join() === "C0READ1");
 
   await step("Slack delivers a message U_A1 wrote in #read-later, with two links in Slack's markup");
@@ -63,9 +63,9 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
   });
   await check("API: Web and API key counts unchanged", () => usage.month.web === before.month.web && JSON.stringify(usage.month.apiKeys) === JSON.stringify(before.month.apiKeys));
   await note("03-usage", usage.month);
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/usage`);
   const by = page.getByRole("region", { name: "Usage" }).getByRole("list", { name: "Links saved by source" });
-  await check(`Usage lists "Slack: ${teamName}" with 2`, async () => (await by.getByRole("listitem").filter({ hasText: `Slack: ${teamName}` }).textContent())?.endsWith("2"));
+  await check(`Usage lists "${teamName}" with 2`, async () => (await by.getByRole("listitem").filter({ hasText: teamName }).textContent())?.endsWith("2"));
   await by.scrollIntoViewIfNeeded();
   await shot("04-usage-slack-row");
   await aria("04-usage-slack-row");

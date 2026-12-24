@@ -39,9 +39,9 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
     return row?.name === renamed && row.links === 2 && u;
   });
   await note("03-usage-summary", usage.month.apiKeys.find((k) => k.id === key.id));
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/usage`);
   const usageRegion = page.getByRole("region", { name: "Usage" });
-  await check("Settings > Usage shows the row under the new name", () => usageRegion.getByText(`API key: ${renamed}`).isVisible());
+  await check("Settings > Usage shows the row under the new name", () => usageRegion.getByRole("listitem").filter({ hasText: renamed }).getByText(/^API key/).isVisible());
   await shot("03-usage-renamed");
 
   await step("Key writes draw on the shared writes budget: the key's own submissions spend it, and a create is then refused");
@@ -64,7 +64,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   await check("API: nothing was created", async () => !((await api.get("/auth/api-key/list")).apiKeys as { name: string }[]).some((k) => k.name === `Refused ${stamp}`));
 
   await step("Settings tells the user a create is refused");
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/api-keys`);
   const keys = page.getByRole("region", { name: "API keys" });
   await keys.getByLabel("Name").fill(`Refused ${stamp}`);
   await keys.getByRole("button", { name: "Create key" }).click();

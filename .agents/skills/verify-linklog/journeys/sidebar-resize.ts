@@ -8,6 +8,7 @@
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
+import { activityOf, closeActivity } from "../scripts/helpers";
 
 // A stand-in for the extension that connects Browser mode with a window of six tabs: three in a titled blue group,
 // one in an untitled red group, two ungrouped. Tab and group shapes follow journeys/extension-version.ts.
@@ -283,8 +284,8 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await check("The rail is still the rail", isRail);
   await railButton(/^All links/).click();
   await railButton(/^Activity/).click();
-  await check("Activity opens", () => page.getByRole("dialog", { name: "Activity" }).isVisible());
-  await page.keyboard.press("Escape");
+  await check("Activity opens", () => activityOf(page).isVisible());
+  await closeActivity(page);
   await railButton(/^demo-a@linklog.test/).click();
   await check("The account opens the same menu as the sidebar", async () =>
     (await page.getByRole("menuitem", { name: "Settings" }).isVisible()) && (await page.getByRole("menuitem", { name: "Sign out" }).isVisible()));

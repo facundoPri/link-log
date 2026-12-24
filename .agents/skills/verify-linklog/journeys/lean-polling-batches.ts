@@ -7,12 +7,12 @@
 // Work started in another tab is lean-polling-other-tab.ts; sign-out is lean-polling-signout.ts.
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
+import { activityOf, closeActivity, openActivity, openRun } from "../scripts/helpers";
 import { calm, judgeRows, readRecording, startRecording } from "../scripts/row-recorder";
 
 const COUNT = 60;
 const TAG = "topic";
 const LENS = "Worth reading?";
-const ACTIVITY = /^(Activity|Extracting|Auto-tagging|Applying lens|Fetching preview)/;
 
 export default (async ({ page, api, fixture, step, check, shot, note }) => {
   const origin = new URL(page.url()).origin;
@@ -49,16 +49,14 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   let links: Awaited<ReturnType<typeof api.library>>["links"] = [];
   let ids: string[] = [];
   const aside = () => page.locator("aside").first();
-  const activitySheet = page.getByRole("dialog", { name: "Activity" });
+  const activityPanel = activityOf(page);
   /** The sidebar and Activity as a user reads them (relative times masked). */
   const snapshot = async () => {
     const sidebar = calm(await aside().innerText());
-    await page.getByRole("button", { name: ACTIVITY }).first().click();
-    await activitySheet.waitFor();
+    await openActivity(page);
     await page.waitForTimeout(400);
-    const activity = calm(await activitySheet.innerText());
-    await page.keyboard.press("Escape");
-    await activitySheet.waitFor({ state: "hidden" });
+    const activity = calm(await activityPanel.innerText());
+    await closeActivity(page);
     return { sidebar, activity };
   };
   const finalTexts = async (ids: string[]) => {
@@ -257,24 +255,22 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   const runToast = page.locator("[data-sonner-toast]").filter({ hasText: /Auto-tagging \d+ links/ }).first();
   await check("UI: the batch toast is up with Cancel", () => runToast.getByRole("button", { name: "Cancel" }).isVisible(), { timeout: 10_000 });
   phase = "open-activity";
-  await page.getByRole("button", { name: ACTIVITY }).first().click();
-  await activitySheet.waitFor();
-  await activitySheet.getByText("Auto-tag", { exact: true }).first().click();
-  const cancelButtons = activitySheet.getByRole("button", { name: "Cancel", exact: true });
-  await check("Activity lists the batch's jobs with Cancel", async () => (await cancelButtons.count()) >= 5, { timeout: 15_000 });
+  await openActivity(page);
+  await openRun(page, /^Auto-tag/);
+  const cancelButtons = activityPanel.getByRole("button", { name: /^Cancel (?!what is left)/ });
+  await check("Activity lists the batch's jobs with Cancel", async () => (await activityPanel.getByRole("button", { name: /^Show \d+ more$/ }).last().click({ timeout: 500 }).catch(() => {}), await cancelButtons.count()) >= 5, { timeout: 15_000 });
   const before = await cancelButtons.count();
   const batchBefore = (await api.library()).batches.find((b) => b.id === cancelBatch.id)!;
   phase = "cancel-job";
   await cancelButtons.last().click();
   await check("API: the batch counts one more cancelled job", async () => (await api.library()).batches.find((b) => b.id === cancelBatch.id)!.cancelled === batchBefore.cancelled + 1, { timeout: 10_000 });
-  await check("Activity: the job reads Cancelled and one Cancel button is gone", async () => (await activitySheet.getByText("Cancelled", { exact: true }).count()) >= 1 && (await cancelButtons.count()) < before, { timeout: 8000 });
+  await check("Activity: the job counts as cancelled and one Cancel button is gone", async () => (await activityPanel.getByRole("button", { name: /^(Show|Hide) .*1 cancelled/ }).count()) >= 1 && (await cancelButtons.count()) < before, { timeout: 8000 });
   await shot("09-job-cancelled");
   const jobs = (await api.get(`/batches/${cancelBatch.id}`)) as { jobs: { link_id: string | null; step: string; status: string }[] };
   const oneCancelled = jobs.jobs.filter((j) => j.step === "Cancelled" && j.link_id).map((j) => j.link_id as string);
   await check("API: exactly that job is cancelled", () => oneCancelled.length === 1);
   phase = "close-activity";
-  await page.keyboard.press("Escape");
-  await activitySheet.waitFor({ state: "hidden" });
+  await closeActivity(page);
   await check("UI: the cancelled link's row no longer reads In progress… while the batch still runs", async () => {
     const t = await page.locator(`[data-pick-id="${oneCancelled[0]}"]`).first().innerText();
     return !t.includes("In progress…") && (await page.getByText("In progress…", { exact: true }).count()) > 3;

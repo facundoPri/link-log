@@ -2,6 +2,7 @@
 // curl example for the app's own origin. The copied command really submits a URL, and the example is
 // gone with the secret after Done or leaving Settings.
 import type { Journey } from "../scripts/journey";
+import { openSection } from "../scripts/helpers";
 
 export default (async ({ page, ui, step, check, shot, note }) => {
   const name = `Curl ${Date.now() % 100000}`;
@@ -12,6 +13,7 @@ export default (async ({ page, ui, step, check, shot, note }) => {
   await step("Create a key: the curl example appears with the secret");
   await page.getByRole("button", { name: "demo-a@linklog.test" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await openSection(page, "API keys");
   await keys.getByLabel("Name").fill(name);
   await keys.getByRole("button", { name: "Create key" }).click();
   const secret = await check("The secret is shown", async () => (await secretOf()).match(/^lk_[A-Za-z]{40,}$/)?.[0]);
@@ -41,6 +43,7 @@ export default (async ({ page, ui, step, check, shot, note }) => {
   await page.goBack();
   await page.getByRole("button", { name: "demo-a@linklog.test" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await openSection(page, "API keys");
   await check("Neither secret nor example is in the page", async () =>
     (await example.count()) === 0 && !(await page.content()).includes(secret) && !(await page.content()).includes("curl -X POST"));
   await shot("04-after-leaving");

@@ -12,7 +12,7 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
   const params = (p: typeof page) => new URL(p.url()).searchParams;
 
   await step("Open Settings: the Slack section offers Add to Slack as a link to /api/slack/install");
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/slack`);
   const add = slack.getByRole("link", { name: "Add to Slack" });
   await check("Add to Slack is a link to /api/slack/install", async () => (await add.getAttribute("href")) === "/api/slack/install");
   await shot("01-before-connecting");
@@ -20,8 +20,8 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
   await step("Click Add to Slack and Allow on Slack's (fake) page");
   await answerSlackAuthorize(page, { team, teamName, user: "U_A1" });
   await add.click();
-  await check("lands on /settings with the toast, and ?slack= is gone from the address", async () =>
-    new URL(page.url()).pathname === "/settings" && !params(page).has("slack") && (await page.getByText("Linklog was added to Slack").isVisible()));
+  await check("lands on Settings › Slack with the toast, and ?slack= is gone from the address", async () =>
+    new URL(page.url()).pathname === "/settings/slack" && !params(page).has("slack") && (await page.getByText("Linklog was added to Slack").isVisible()));
   await shot("02-connected");
   await check("API: the connection exists", mine);
   const connection = slack.getByRole("listitem").filter({ has: page.getByRole("heading", { name: teamName }) });
@@ -59,7 +59,7 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
     !params(page).has("slack") && (await page.getByText("Linklog wasn't added to Slack.").isVisible()));
   await shot("05-denied");
   const b = await pageAs(1);
-  await b.goto(`${ui}/settings`);
+  await b.goto(`${ui}/settings/slack`);
   await answerSlackAuthorize(b, { team, teamName, user: "U_A1" });
   await b.getByRole("region", { name: "Slack" }).getByRole("link", { name: "Add to Slack" }).click();
   await check("Demo B sees the taken toast and no workspace", async () =>

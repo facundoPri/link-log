@@ -5,6 +5,7 @@
 // window (FAC-359), the cron blanks its tabs' receipts and Activity names each row "Deleted tab".
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
+import { activityOf, openActivity, openRun } from "../scripts/helpers";
 
 const LONG_GROUP = "Quarterly-planning-and-roadmap-reading-list-for-leaders";
 const LONG_TITLE = "A very long tab title about quarterly planning, roadmaps and everything leadership reads before the review";
@@ -14,8 +15,8 @@ type Rect = { left: number; right: number; top: number; bottom: number };
 /** Layout facts of the open Activity panel, read in the page: nothing here depends on classes. */
 const layout = (page: Page) =>
   page.evaluate(() => {
-    const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
-    const box = dialog.querySelector('[data-slot="collapsible-content"]') as HTMLElement;
+    const dialog = document.querySelector('section[aria-label="Activity"]') as HTMLElement;
+    const box = dialog.querySelector('button[aria-expanded="true"] + div') as HTMLElement;
     const card = box.getBoundingClientRect();
     const outside = [...box.querySelectorAll("*")]
       .filter((el) => el.getBoundingClientRect().right > card.right + 0.5)
@@ -64,24 +65,16 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
   await check("API: the empty title falls back to the URL", () => jobs.some((j) => j.title === empty) && jobs.some((j) => j.title === LONG_TITLE));
   await check("API: the stored answer is the page's group key, as the extension needs it", () => jobs.every((j) => JSON.parse(j.result).answer.choice === pinned));
 
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  const row = (title: string) => sheet.getByText(title, { exact: true });
+  const panel = activityOf(page);
+  const row = (title: string) => panel.getByText(title, { exact: true });
   const rect = (title: string) => row(title).evaluate((el): Rect => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; });
 
   for (const [name, viewport] of [["default", { width: 1280, height: 820 }], ["390", { width: 390, height: 844 }], ["320", { width: 320, height: 640 }]] as const) {
     await step(`At ${name} width: open the run in Activity`);
     await page.setViewportSize(viewport);
     await page.waitForTimeout(500);
-    const activity = page.getByRole("button", { name: /^(Activity|Extracting)/ }).first();
-    // On a phone the sidebar is a drawer behind the toolbar toggle.
-    // The sidebar can be open or closed when the viewport narrows: try the button, and open the drawer if it's off screen.
-    if (!(await activity.isVisible()) || !(await activity.click({ timeout: 3000 }).then(() => true, () => false))) {
-      await page.getByRole("button", { name: "Toggle sidebar" }).click();
-      await activity.click();
-    }
-    await check("Activity lists the Autogroup run", () => sheet.getByText("Autogroup · open tabs").first().isVisible());
-    const expanded = await sheet.getByText("Autogroup · open tabs").first().getAttribute("aria-expanded").catch(() => null);
-    if (expanded !== "true") await sheet.getByText("Autogroup · open tabs").first().click();
+    await openActivity(page);
+    await openRun(page, /^Autogroup · open tabs/);
     await check("every job row shows its title or URL", async () => (await row(LONG_TITLE).isVisible()) && (await row("Short title").isVisible()) && (await row(empty).isVisible()));
     await check("the chip names the group, with no internal id", async () => {
       const { text } = await layout(page);
@@ -94,20 +87,20 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     await check("no row goes past the card's right edge", () => facts.outside.length === 0);
     await check("the panel has no horizontal scroll", () => facts.dialogOverflow <= 0 && facts.scrollers === 0);
     await check("every chip keeps its percentage inside itself", () => facts.chips.length === 3 && facts.chips.every((c) => c.percentInside && /^\d+%$/.test(c.percent ?? "")));
-    if (name !== "default") await check("a long group name is cut with an ellipsis", () => facts.chips.some((c) => c.truncated && c.ellipsis === "ellipsis"));
+    await check("a long group name is cut with an ellipsis", () => facts.chips.some((c) => c.truncated && c.ellipsis === "ellipsis"));
     await shot(`01-rows-${name}`);
 
-    const jobsBox = sheet.locator('[data-slot="collapsible-content"]').first();
-    await step(`At ${name} width: nothing intrudes into the row padding`);
-    const rows = await jobsBox.evaluate((box) => [...box.querySelectorAll(":scope > div > div")].map((r) => {
-      const rr = r.getBoundingClientRect();
-      const pad = parseFloat(getComputedStyle(r).paddingRight);
-      const inner = r.querySelector(":scope > div")!;
-      const over = [...inner.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > rr.right - pad + 0.5);
-      return { over: over.map((el) => el.textContent?.slice(0, 20)), pad };
-    }));
+    const jobsBox = panel.locator('button[aria-expanded="true"] + div').first();
+    await step(`At ${name} width: nothing intrudes into the panel's right padding`);
+    const rows = await jobsBox.evaluate((box) => {
+      const pad = parseFloat(getComputedStyle(box).paddingRight), edge = box.getBoundingClientRect().right - pad;
+      return [...box.querySelectorAll("li")].map((r) => ({
+        over: [...r.querySelectorAll("*")].filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > edge + 0.5).map((el) => el.textContent?.slice(0, 20)),
+        pad,
+      }));
+    });
     await note(`padding-${name}`, rows);
-    await check("no part of a row goes into its right padding", () => rows.length >= 3 && rows.every((r) => r.over.length === 0 && r.pad > 0));
+    await check("no part of a row goes into the right padding", () => rows.length >= 3 && rows.every((r) => r.over.length === 0 && r.pad > 0));
 
     await step(`At ${name} width: the duration column lines up from row to row`);
     const cells = await jobsBox.getByText(/^\d+(s|m \d+s| min)$/).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, align: getComputedStyle(el).textAlign, nums: getComputedStyle(el).fontVariantNumeric }; }));
@@ -138,7 +131,7 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
 
     await step(`At ${name} width: the group chip's tooltip stays inside the viewport and off the other rows' titles`);
-    const chip = sheet.locator('[data-variant="secondary"]').nth(1);
+    const chip = panel.locator('[data-variant="secondary"]').nth(1);
     await chip.hover();
     await check("the chip tooltip opens", () => tip.first().isVisible());
     const chipTip = await tip.first().boundingBox();
@@ -152,9 +145,9 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     await shot(`04-chip-tooltip-${name}`);
     await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
 
-    await check("the panel says nothing about tokens or cost", async () => !/\btok(ens)?\b|\$\d|cost|billed/i.test(await sheet.innerText()));
-    await sheet.getByRole("button", { name: "Close" }).click();
-    await check("Activity closes", async () => !(await sheet.isVisible()));
+    await check("the panel says nothing about tokens or cost", async () => !/\btok(ens)?\b|\$\d|cost|billed/i.test(await panel.innerText()));
+    await panel.getByRole("button", { name: "Close activity" }).click();
+    await check("Activity closes", async () => !(await panel.isVisible()));
   }
   await step("Make the run 8 days old, as if it was evaluated more than 7 days ago, and wait for the cron");
   const old = new Date(Date.now() - 8 * 86_400_000).toISOString();
@@ -171,15 +164,13 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
   await step("Reload and open the run in Activity: its rows say Deleted tab");
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.reload();
-  await page.getByRole("button", { name: /^(Activity|Extracting)/ }).first().click();
-  await check("Activity lists the Autogroup run", () => sheet.getByText("Autogroup · open tabs").first().isVisible());
-  const header = sheet.getByText("Autogroup · open tabs").first();
-  if ((await header.getAttribute("aria-expanded").catch(() => null)) !== "true") await header.click();
+  await openActivity(page);
+  await openRun(page, /^Autogroup · open tabs/);
   await check("three rows read Deleted tab and none shows its old title or URL", async () =>
-    (await sheet.getByText("Deleted tab", { exact: true }).count()) === 3 &&
-    !(await sheet.innerText()).match(/Short title|reading\.example|quarterly planning/i));
+    (await panel.getByText("Deleted tab", { exact: true }).count()) === 3 &&
+    !(await panel.innerText()).match(/Short title|reading\.example|quarterly planning/i));
   await shot("03-deleted-tabs");
   await note("console-errors", consoleErrors);
   await check("the console has no errors", () => consoleErrors.length === 0);
-  await sheet.getByRole("button", { name: "Close" }).click();
+  await panel.getByRole("button", { name: "Close activity" }).click();
 }) satisfies Journey;
