@@ -9,15 +9,6 @@ export const GEMMA_USD_PER_M_OUTPUT = 0.30;
  */
 export const BROWSER_USD_PER_HOUR = 0.09;
 /**
- * The only dollars a user is ever shown: the AI calls (service 'jev'). Page rendering and OCR cost money to run
- * but are never priced to the user (FAC-563), so every `usd` the API returns sums this and nothing else.
- * Metering is unchanged: each call still stores its own `estimated_usd`.
- */
-export const AI_USD = "sum(CASE WHEN service='jev' THEN estimated_usd END)";
-/** AI calls the user could be billed for with no estimate: a pricing gap. Rendering and OCR calls never count. */
-export const AI_UNKNOWN_COST_CALLS = "sum(service='jev' AND estimated_usd IS NULL)";
-export const OCR_USAGE_COLUMNS = "sum(service='image-ocr') ocr_images,sum(CASE WHEN service='image-ocr' THEN input_tokens ELSE 0 END) ocr_input_tokens,sum(CASE WHEN service='image-ocr' THEN output_tokens ELSE 0 END) ocr_output_tokens,max(CASE WHEN service='image-ocr' THEN model END) ocr_model";
-/**
  * The estimate for a call cut short before it reported its units (a crash, a cancel, an abandoned attempt):
  * it may still be billed, so it costs the average of the owner's last 50 finished calls to that service, or
  * everyone's when the owner has none (FAC-168). Migration 0027 applies the same estimate to older rows.
@@ -74,7 +65,7 @@ export async function finishUsage(env: Env, id: string, started: number, provide
     model: meter.model ?? null,
     browser_ms: meter.browser_ms ?? null,
   });
-  // Users never see an unpriced call: it is a pricing gap (a missing rate, a failure without units) to fix.
+  // An unpriced call is a pricing gap (a missing rate, a failure without units) to fix.
   if (cost === null) console.error(JSON.stringify({ event: "usage_unpriced", usage_id: id, provider, model: meter.model ?? null, status: error ? "failed" : "done" }));
   try {
     await env.DB.prepare(

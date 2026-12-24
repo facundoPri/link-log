@@ -8,7 +8,7 @@ export const LINK_DELETED = "Cancelled: link deleted";
 export const DELETED_LINK = "Deleted link";
 /** What Activity names a job whose evaluated tab's receipt the cron blanked after 7 days (FAC-359). */
 export const DELETED_TAB = "Deleted tab";
-const LINK_DELETED_AFTER_JEV = `${LINK_DELETED}. Jev was already called (may have been billed).`;
+const LINK_DELETED_AFTER_JEV = `${LINK_DELETED}. Jev was already called.`;
 
 /**
  * Deletes an owner's links and everything they own (ADR 0003). Their unfinished jobs, running ones included, are

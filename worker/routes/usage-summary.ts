@@ -13,8 +13,8 @@ const NAME_OF = (b: string) =>
   `CASE json_extract(${b}.config,'$.source') WHEN 'slack' THEN json_extract(${b}.config,'$.teamName') ELSE json_extract(${b}.config,'$.apiKeyName') END`;
 
 /**
- * The links window, this calendar month's (UTC) new Links and what the month's work cost per feature,
- * of the signed-in owner, read live. Only links are capped; the per-feature totals are not.
+ * The links window, this calendar month's (UTC) new Links and the month's runs per
+ * feature, of the signed-in owner, read live. Only links are capped; the runs are not.
  * Duplicates create no Link and no job, so they never count. Links are hard-deleted, so a deleted
  * Link drops out of its month's count.
  * Each of the month's Links counts once, under what created it: addLinks writes a Link and its
@@ -59,7 +59,7 @@ export const usageSummaryRoutes = new Hono<AppEnv>().get("/usage/summary", async
   const web = groups.results.find((r) => r.key_id === null)?.n ?? 0;
   const body: Usage = {
     quotas: { links },
-    month: { start, links: groups.results.reduce((sum, r) => sum + r.n, 0), web, apiKeys, slack, ...features },
+    month: { start, links: groups.results.reduce((sum, r) => sum + r.n, 0), web, apiKeys, slack, features },
   };
   return json(body);
 });

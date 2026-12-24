@@ -186,12 +186,12 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   // Auth needs raw/returning as well as the race-aware shim used by lifecycle tests.
   const authEnv = { ...env, DB: adapter.d1 };
   const session = await testSession(authEnv, "lifecycle@example.test");
-  const api = async (path: string, method = "GET", body?: unknown) => {
+  const api = async (path: string, method = "GET", body?: unknown, headers: Record<string, string> = {}) => {
     const waits: Promise<unknown>[] = [];
     const res = await worker.fetch(
       new Request(`http://localhost/api${path}`, {
         method,
-        headers: { "content-type": "application/json", origin: "http://localhost", cookie: session.cookie },
+        headers: { "content-type": "application/json", origin: "http://localhost", cookie: session.cookie, ...headers },
         body: method === "GET" ? undefined : JSON.stringify(body ?? {}),
       }) as never,
       env,

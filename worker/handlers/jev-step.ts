@@ -15,7 +15,7 @@ export async function readSaved(env: Env, key: string | null, missing: string) {
     if (object) return await object.text();
   } catch (e) {
     // Only R2's known transient answers are retried; a permanent or unknown error is final.
-    throw beforeCall(e, "Failed before calling Jev (no cost): the saved content could not be read.", R2_TRANSIENT);
+    throw beforeCall(e, "Failed before calling Jev: the saved content could not be read.", R2_TRANSIENT);
   }
   throw new JevFailure("before_call", "before_call", missing);
 }

@@ -60,7 +60,7 @@ export function Root() {
       {path === "/admin" || path.startsWith("/admin/") ? (
         <AdminPage path={path} onNavigate={navigate} />
       ) : path === "/settings" ? (
-        <SettingsPage account={account} onSignOut={signOut} onBack={() => navigate("/")} />
+        <SettingsPage account={account} onSignOut={signOut} onBack={() => navigate("/")} onAdmin={() => navigate("/admin")} />
       ) : (
         <App account={account} onSignOut={signOut} onSettings={() => navigate("/settings")} />
       )}

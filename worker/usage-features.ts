@@ -1,13 +1,11 @@
 import type { FeatureUsage } from "../src/types";
 
-// What Linklog spends per feature. One definition per feature says which batch kinds and metered
-// services belong to it and how its runs are counted; the usage summary reads them, and a later
+// What a user does with each feature, as runs. One definition per feature says which batch kinds and metered
+// services belong to it and how its runs are counted; Settings and the admin report read them, and a later
 // per-plan cap is a limit per feature checked against the same counts. Nothing here is capped.
 //
-// Usage rows (`usage_events`) carry the tokens, browser time and estimated cost of every provider call;
-// `jobs` and `batches` give the runs. Cost comes from `priceUsage`: a call it cannot price is counted
-// in `unknownCostCalls` (logged as `usage_unpriced`, not shown to users), never as free. Only AI calls (service
-// `jev`) are counted: rendering and OCR have no price to be missing (FAC-563).
+// `jobs` and `batches` give the runs. Usage rows (`usage_events`) carry the tokens, browser time and estimated cost of
+// every provider call; those go to the admin report only (worker/admin-usage.ts, ADR 0006).
 export type UsageFeatureKey = "extract" | "content" | "lens" | "autotag" | "ocr" | "autogroup";
 
 type FeatureDefinition = {
@@ -19,51 +17,43 @@ type FeatureDefinition = {
    * the feature is a run (a browser render, an image read).
    */
   kinds: readonly string[];
-  /** `usage_events.service` values whose tokens, browser time and cost belong to the feature. */
+  /** `usage_events.service` values whose calls belong to the feature. */
   services: readonly string[];
-  /**
-   * Whether the feature's cost is shown to the user in dollars. Page rendering and OCR run on Linklog's own
-   * infrastructure and are never priced to the user (FAC-563): their `usd` is null and stays out of the total.
-   */
-  priced: boolean;
 };
 
 export const USAGE_FEATURES: readonly FeatureDefinition[] = [
   // The preview is read with a plain fetch and has no metered call: it is counted as runs only. A retry
   // ("Retry preview", re-extraction) is another run.
-  { key: "extract", label: "Extract (preview)", kinds: ["extract", "preview"], services: [], priced: true },
-  // Browser Rendering Markdown / rendered HTML, billed by browser time. Every call counts, automatic retries included.
-  { key: "content", label: "Content (browser)", kinds: [], services: ["browser-markdown", "browser-content"], priced: false },
-  // Lens runs on saved Links and on open tabs, billed in Jev tokens.
-  { key: "lens", label: "Lenses", kinds: ["lens", "browser-lens"], services: ["jev"], priced: true },
+  { key: "extract", label: "Extract (preview)", kinds: ["extract", "preview"], services: [] },
+  // Browser Rendering Markdown / rendered HTML. Every call counts, automatic retries included.
+  { key: "content", label: "Content (browser)", kinds: [], services: ["browser-markdown", "browser-content"] },
+  // Lens runs on saved Links and on open tabs.
+  { key: "lens", label: "Lenses", kinds: ["lens", "browser-lens"], services: ["jev"] },
   // One run is one Link autotagged.
-  { key: "autotag", label: "Autotag", kinds: ["autotag"], services: ["jev"], priced: true },
-  // Images read with the vision model, billed in tokens.
-  { key: "ocr", label: "OCR (images)", kinds: [], services: ["image-ocr"], priced: false },
-  { key: "autogroup", label: "Autogroup (tabs)", kinds: ["browser-autogroup"], services: ["jev"], priced: true },
+  { key: "autotag", label: "Autotag", kinds: ["autotag"], services: ["jev"] },
+  // Images read with the vision model.
+  { key: "ocr", label: "OCR (images)", kinds: [], services: ["image-ocr"] },
+  { key: "autogroup", label: "Autogroup (tabs)", kinds: ["browser-autogroup"], services: ["jev"] },
 ];
 
 /** Metered services that cost nothing and belong to no feature (images are fetched from public CDNs). */
 export const FREE_SERVICES = ["image-fetch"];
 
-const OTHER = { key: "other", label: "Other" } as const;
-
-export type MonthUsage = { features: FeatureUsage[]; total: { usd: number; unknownCostCalls: number } };
+/** Where a call to a service no feature claims is counted. */
+export const OTHER = { key: "other", label: "Other" } as const;
 
 export const featureOf = (kind: string | null, service: string) =>
   USAGE_FEATURES.find((f) => f.services.includes(service) && (!f.kinds.length || (kind !== null && f.kinds.includes(kind))));
 
-type EventRow = { kind: string | null; service: string; calls: number; input: number | null; output: number | null; browser_ms: number | null; usd: number | null; unknown: number };
+type EventRow = { kind: string | null; service: string; calls: number };
 type RunRow = { kind: string; n: number };
 
-/** The owner's usage in [start, end), per feature. Finished calls only: a call still under way has no cost yet. */
-export async function monthUsage(db: D1Database, userId: string, start: string, end: string): Promise<MonthUsage> {
+/** The owner's runs in [start, end), per feature. Finished calls only: a call still under way is not a run yet. */
+export async function monthUsage(db: D1Database, userId: string, start: string, end: string): Promise<FeatureUsage[]> {
   const [events, jobs] = await Promise.all([
     db
       .prepare(
-        `SELECT b.kind,u.service,count(*) calls,sum(u.input_tokens) input,sum(u.output_tokens) output,sum(u.browser_ms) browser_ms,
-                sum(u.estimated_usd) usd,sum(u.estimated_usd IS NULL) unknown
-         FROM usage_events u LEFT JOIN batches b ON b.id=u.batch_id
+        `SELECT b.kind,u.service,count(*) calls FROM usage_events u LEFT JOIN batches b ON b.id=u.batch_id
          WHERE u.user_id=? AND u.status IN ('done','failed') AND u.created_at>=? AND u.created_at<?
          GROUP BY b.kind,u.service`,
       )
@@ -80,22 +70,13 @@ export async function monthUsage(db: D1Database, userId: string, start: string, 
       .bind(userId, start, end)
       .all<RunRow>(),
   ]);
-  const blank = (key: string, label: string, priced = true): FeatureUsage => ({ key, label, runs: 0, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: priced ? 0 : null, unknownCostCalls: 0 });
-  const rows = new Map<string, FeatureUsage>(USAGE_FEATURES.map((f) => [f.key, blank(f.key, f.label, f.priced)]));
-  // A service nothing recognizes is never AI, so it has no price either.
-  const other = blank(OTHER.key, OTHER.label, false);
+  const rows = new Map<string, FeatureUsage>(USAGE_FEATURES.map(({ key, label }) => [key, { key, label, runs: 0 }]));
+  const other: FeatureUsage = { ...OTHER, runs: 0 };
   for (const f of USAGE_FEATURES) if (f.kinds.length) rows.get(f.key)!.runs = jobs.results.filter((r) => f.kinds.includes(r.kind)).reduce((sum, r) => sum + r.n, 0);
   for (const e of events.results) {
     if (FREE_SERVICES.includes(e.service)) continue;
     const def = featureOf(e.kind, e.service);
-    const row = def ? rows.get(def.key)! : other;
-    if (!def?.kinds.length) row.runs += e.calls;
-    row.inputTokens += e.input ?? 0;
-    row.outputTokens += e.output ?? 0;
-    row.browserMs += e.browser_ms ?? 0;
-    if (row.usd !== null) row.usd += e.usd ?? 0;
-    if (row.usd !== null) row.unknownCostCalls += e.unknown;
+    if (!def?.kinds.length) (def ? rows.get(def.key)! : other).runs += e.calls;
   }
-  const features = [...rows.values(), ...(other.runs ? [other] : [])];
-  return { features, total: { usd: features.reduce((sum, f) => sum + (f.usd ?? 0), 0), unknownCostCalls: features.reduce((sum, f) => sum + f.unknownCostCalls, 0) } };
+  return [...rows.values(), ...(other.runs ? [other] : [])];
 }

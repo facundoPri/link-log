@@ -207,6 +207,9 @@ export default {
     if (url.pathname === "/api/__qa/health") return Response.json({ qa: true, fastRetries: env.QA_FAST_RETRIES === "1", jev: env.JEV_PROVIDER });
     // How many times the Worker called a slack.com method on the fake, e.g. ?method=apps.uninstall.
     if (url.pathname === "/api/__qa/slack-calls") return seen(env, `slack call ${url.searchParams.get("method")}`).then((calls) => Response.json({ calls }));
+    // Every metered provider call. The product answers with calls only to an admin, added up (ADR 0006).
+    if (url.pathname === "/api/__qa/calls")
+      return env.DB.prepare("SELECT batch_id,job_id,link_id,provider,service,operation,status FROM usage_events ORDER BY created_at DESC").all().then(({ results }) => Response.json({ events: results }));
     return worker.fetch!(request, qaEnv(env), ctx);
   },
 } satisfies ExportedHandler<QaEnv, { id: string }>;

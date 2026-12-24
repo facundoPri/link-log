@@ -4,10 +4,10 @@ import { ArrowLeft, ChevronRight, Copy, KeyRound, Loader2, Lock, LogOut } from "
 import { toast } from "sonner";
 import { apiKeysRead, apiRead, cancelSlackImport, disconnectSlack, saveSlackChannels, startSlackImport } from "../api";
 import { announceUnauthorized, authClient } from "../auth-client";
-import { useInvalidateUsage, useSettings, useShowCosts, useUsageSummary, useWriteSettings } from "../entities";
+import { useInvalidateUsage, useSettings, useUsageSummary } from "../entities";
 import { importRowState, importsPollInterval, nextSelection, runDisconnect, showSlackOutcome } from "../lib/slack-settings";
 import { relativeTime } from "../lib/time";
-import { featureCost, featureUnits, minutesUntil } from "../lib/usage-format";
+import { minutesUntil } from "../lib/usage-format";
 import { uploadCurl } from "../lib/upload-curl";
 import { LoadSettings } from "./browser/LoadSettings";
 import type { ApiKey, QuotaUsage, SlackChannel, SlackConnection, SlackImport, Usage } from "../types";
@@ -16,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Toaster } from "@/components/ui/sonner";
 import {
   AlertDialog,
@@ -75,9 +74,9 @@ function Section({ title, description, children }: { title: string; description?
 }
 
 /** Settings: the account basics, this browser's extension settings, usage and the owner's API keys. */
-export function SettingsPage({ account, onSignOut, onBack }: { account: { email: string }; onSignOut: () => void; onBack: () => void }) {
+export function SettingsPage({ account, onSignOut, onBack, onAdmin }: { account: { email: string }; onSignOut: () => void; onBack: () => void; onAdmin: () => void }) {
+  const settings = useSettings();
   const usage = useUsageSummary();
-  const showCosts = useShowCosts();
   // Shared: the key list manages the keys and Usage names the same keys, so its rows can tell them apart.
   const keys = useApiKeys();
   return (
@@ -101,10 +100,18 @@ export function SettingsPage({ account, onSignOut, onBack }: { account: { email:
             </Button>
           </div>
         </Section>
+        {settings.data?.admin && (
+          <Section title="Admin" description="Only accounts named in this server's configuration see this.">
+            <div className="flex items-center justify-between gap-3 p-4">
+              <p className="text-sm">What everyone's work used, and what it cost.</p>
+              <Button variant="outline" onClick={onAdmin}>Open admin</Button>
+            </div>
+          </Section>
+        )}
         <Section title="Browser" description="Settings for the Browser view and the Linklog extension in this browser.">
           <LoadSettings />
         </Section>
-        <UsageSection usage={usage.data ?? null} error={usage.data ? "" : (usage.error?.message ?? "")} keys={keys.data ?? null} showCosts={showCosts} />
+        <UsageSection usage={usage.data ?? null} error={usage.data ? "" : (usage.error?.message ?? "")} keys={keys.data ?? null} />
         <ApiKeys keys={keys.data ?? null} loadError={keys.data ? "" : (keys.error?.message ?? "")} monthly={usage.data ? Object.fromEntries(usage.data.month.apiKeys.map((k) => [k.id, k.links])) : null} />
         <SlackSection />
       </div>
@@ -129,72 +136,32 @@ function LinksWindow({ quota }: { quota: QuotaUsage }) {
   );
 }
 
-/**
- * What each feature used this month. Nothing here is capped. Money shows only with "Show costs" on, and only the AI
- * cost: rendering and OCR have no amount (a dash), and the total is the AI cost.
- */
-export function FeatureTable({ month, showCosts }: { month: Usage["month"]; showCosts: boolean }) {
-  const total = featureCost(month.total);
+/** How many times each feature ran this month. Nothing here is capped. */
+export function FeatureTable({ features }: { features: Usage["month"]["features"] }) {
   return (
     <table aria-label="Usage by feature" className="mt-2 w-full text-sm">
       <thead className="text-left text-xs text-muted-foreground">
         <tr>
           <th scope="col" className="pb-1 font-normal">Feature</th>
           <th scope="col" className="pb-1 text-right font-normal">Runs</th>
-          <th scope="col" className="hidden pb-1 pl-3 text-right font-normal sm:table-cell">Units</th>
-          {showCosts && <th scope="col" className="pb-1 pl-3 text-right font-normal">Est. cost</th>}
         </tr>
       </thead>
       <tbody className="divide-y">
-        {month.features.map((f) => {
-          const units = featureUnits(f), cost = featureCost(f);
-          return (
-            <tr key={f.key}>
-              <th scope="row" className="py-1.5 pr-2 text-left font-normal">
-                {f.label}
-                {units && <span className="block text-xs text-muted-foreground sm:hidden">{units}</span>}
-              </th>
-              <td className="py-1.5 text-right tabular-nums">{f.runs}</td>
-              <td className="hidden py-1.5 pl-3 text-right tabular-nums text-muted-foreground sm:table-cell">{units || "—"}</td>
-              {showCosts && <td className="py-1.5 pl-3 text-right tabular-nums">{cost}</td>}
-            </tr>
-          );
-        })}
-      </tbody>
-      {showCosts && (
-        <tfoot>
-          <tr className="border-t font-medium">
-            <th scope="row" className="pt-2 text-left font-medium">Est. AI cost</th>
-            <td />
-            <td className="hidden sm:table-cell" />
-            <td className="pt-2 pl-3 text-right tabular-nums">{total}</td>
+        {features.map((f) => (
+          <tr key={f.key}>
+            <th scope="row" className="py-1.5 pr-2 text-left font-normal">{f.label}</th>
+            <td className="py-1.5 text-right tabular-nums">{f.runs}</td>
           </tr>
-        </tfoot>
-      )}
+        ))}
+      </tbody>
     </table>
   );
 }
 
-/** The Show costs switch: off for everyone until they turn it on. It saves at once and changes Activity without a reload. */
-function ShowCostsRow({ showCosts }: { showCosts: boolean }) {
-  const settings = useSettings();
-  const write = useWriteSettings();
-  return (
-    <div className="flex items-center justify-between gap-4 border-b p-4">
-      <div className="min-w-0">
-        <Label htmlFor="show-costs" className="text-sm font-medium">Show costs</Label>
-        <p className="text-xs text-muted-foreground">Show what AI work (auto-tagging, lenses and browser evaluations) costs, in Activity and below. Page rendering and image reading are never shown in dollars.</p>
-      </div>
-      <Switch id="show-costs" checked={showCosts} disabled={!settings.data} onCheckedChange={(checked) => void write({ showCosts: checked })} />
-    </div>
-  );
-}
-
 /** `keys`: the owner's API keys (null while loading), to show the start of a key's secret and tell apart keys that share a name. */
-function UsageSection({ usage, error, keys, showCosts }: { usage: Usage | null; error: string; keys: ApiKey[] | null; showCosts: boolean }) {
+function UsageSection({ usage, error, keys }: { usage: Usage | null; error: string; keys: ApiKey[] | null }) {
   return (
-    <Section title="Usage" description={`Links you can save per hour, and what your work ${showCosts ? "cost" : "used"} this month. Duplicates do not count.`}>
-      <ShowCostsRow showCosts={showCosts} />
+    <Section title="Usage" description="Links you can save per hour, and what you ran this month. Duplicates do not count.">
       {error ? (
         <p className="p-4 text-sm text-destructive">{error}</p>
       ) : !usage ? (
@@ -238,7 +205,7 @@ function UsageSection({ usage, error, keys, showCosts }: { usage: Usage | null; 
               ))}
             </ul>
             <h4 className="mt-5 text-sm">By feature</h4>
-            <FeatureTable month={usage.month} showCosts={showCosts} />
+            <FeatureTable features={usage.month.features} />
           </div>
         </>
       )}

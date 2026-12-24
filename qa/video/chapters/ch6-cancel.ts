@@ -30,7 +30,7 @@ const badge = (r: Locator, text: string) => r.getByText(text, { exact: true });
 const TAG = "qa tag";
 const LENS = "QA lens";
 const ACTIVE = ["queued", "running", "waiting"];
-const BILLED = "Cancelled after calling Jev (may have been billed).";
+const BILLED = "Cancelled after calling Jev.";
 const FINISHED = "This job already finished.";
 const BUSY = "Wait for the running job to finish.";
 const EMPTY = "Couldn't get the content: The page returned no content. You can paste it manually.";
@@ -50,7 +50,7 @@ const byId = async (api: Api, id: string) => (await api.library()).links.find((l
 const content = async (api: Api, id: string) => (await api.get<{ markdown: string }>(`/links/${id}/content`)).markdown;
 /** Jev rows in Usage for a link (fake Browser calls are metered as cloudflare/browser-markdown and are not Jev). */
 const jevUsage = async (api: Api, linkId: string) =>
-  ((await api.get<{ events: any[] }>("/usage")).events ?? []).filter((e) => e.link_id === linkId && !/browser/i.test(`${e.provider} ${e.service} ${e.operation}`));
+  ((await api.get<{ events: any[] }>("/__qa/calls")).events ?? []).filter((e) => e.link_id === linkId && !/browser/i.test(`${e.provider} ${e.service} ${e.operation}`));
 const lensId = async (api: Api) => (await api.library()).lenses.find((x: any) => x.name === LENS)?.id as string;
 const cancelled = (j: any) => j?.status === "failed" && j.step === "Cancelled";
 
@@ -174,7 +174,7 @@ export default chapter({
     "Cancelling an extraction also cancels the Jev work waiting for it, and the link is left exactly as it was",
     "Cancel, then extract again: the link keeps processing until the new job ends",
     "A cancelled re-extract keeps the previous content and its version",
-    "Cancelling a waiting Jev job takes only that job; a Lens cancelled mid-call says it may have been billed",
+    "Cancelling a waiting Jev job takes only that job; a Lens cancelled mid-call says Jev was already called",
     "A finished job can't be cancelled; a cancelled retry leaves a Needs attention link as it was",
   ],
   env: { vars: { BROWSER_CONCURRENCY: "1" } },
@@ -429,10 +429,10 @@ export default chapter({
       await closeActivity(ctx);
     }),
 
-    scenario("CJ-04", "CJ-04 + CJ-10: ✕ on a Lens during its Jev call says it may have been billed; nothing is resent", {
+    scenario("CJ-04", "CJ-04 + CJ-10: ✕ on a Lens during its Jev call says Jev was already called; nothing is resent", {
       ticket: "FAC-55 (AC1)",
       covers: "CJ-04: cancelling a paid call in flight. CJ-10: a batch with one cancelled and one done job does not say “failed” and offers no Retry.",
-      expected: "Lens on two links; one Jev call takes 30 s. ✕ it while “Evaluating with Jev”: “Cancelled after calling Jev (may have been billed).”, a failed Usage row, no lens result. The batch reads Done (1 done, 1 cancelled, 0 failed). A recovery tick resends nothing.",
+      expected: "Lens on two links; one Jev call takes 30 s. ✕ it while “Evaluating with Jev”: “Cancelled after calling Jev.”, a failed Usage row, no lens result. The batch reads Done (1 done, 1 cancelled, 0 failed). A recovery tick resends nothing.",
     }, async (ctx) => {
       const { page, step, click, expect, api, fixture } = ctx;
       await step("Setup: the lens, a link whose Jev call takes 30 s (“jev:slow=30000 jev:yes”) and a quick one", "Two ready links");
@@ -452,7 +452,7 @@ export default chapter({
       }, { timeout: 10_000 });
       const [job] = await jobsOf(api, S.id, "lens");
 
-      await step("Activity → Lens: QA lens → ✕ on the slow link while Jev answers", "“Cancelled after calling Jev (may have been billed).”");
+      await step("Activity → Lens: QA lens → ✕ on the slow link while Jev answers", "“Cancelled after calling Jev.”");
       await openBatch(ctx, `Lens: ${LENS}`);
       const jr = jobRows(page).filter({ hasText: S.title });
       await expect.visible(jr.getByText("Evaluating with Jev").first(), "Activity: “Evaluating with Jev”");

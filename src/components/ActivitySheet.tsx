@@ -15,16 +15,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { api } from "../api";
-import { useBatchJobs, useCancelBatches, useInvalidateBatches, useInvalidateUsage, useShowCosts, useUsageTotals } from "../entities";
+import { useBatchJobs, useCancelBatches, useInvalidateBatches, useInvalidateUsage } from "../entities";
 import { useLibrary, usePatchLibrary } from "../library";
 import type { LibraryPatch } from "../types";
-import type { Batch, Job, Lens, UsageTotals } from "../types";
+import type { Batch, Job, Lens } from "../types";
 import { LensVerdict } from "./LensVerdict";
 import { LabelTip } from "./LabelTip";
 import { activityLens } from "../lib/activity-lens";
 import { jobProgress } from "../failures";
 import { relativeTime } from "../lib/time";
-import { usd, tokens, duration } from "../lib/format";
+import { duration, plural } from "../lib/format";
+import { BATCH_WORDS } from "../batches";
 import { cn } from "../lib/utils";
 import {
   Sheet,
@@ -44,47 +45,6 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-/**
- * Every dollar amount in Activity goes through this: shown only with "Show costs" on, and only an AI cost. The
- * server returns no amount for page rendering or OCR, so there is none to show for them.
- */
-export const money = (amount: number | null | undefined, showCosts: boolean) => (showCosts && amount != null ? usd(amount) : null);
-
-/** A batch row's chip: the AI cost with costs on (a dash when it has none), the tokens used with them off. */
-export function batchChip(b: Batch, showCosts: boolean) {
-  if (!b.usage) return null;
-  if (showCosts) return money(b.usage.usd, true) ?? "—";
-  const used = b.usage.input_tokens + b.usage.output_tokens;
-  return used > 0 ? `${tokens(used)} tok` : null;
-}
-
-/** The totals above the list: the AI cost leads with costs on, the tokens used with them off. */
-export function activityHeader(totals: UsageTotals, showCosts: boolean) {
-  const used = `${tokens(totals.input_tokens + totals.output_tokens)} tokens`;
-  const browser = totals.browser_ms ? `${duration(totals.browser_ms)} browser` : "";
-  const calls = `${totals.calls} calls`;
-  return showCosts
-    ? { lead: money(totals.usd, true) ?? "—", detail: [used, browser, calls].filter(Boolean).join(" · ") }
-    : { lead: used, detail: [browser, calls].filter(Boolean).join(" · ") };
-}
-
-export function batchUsageTip(b: Batch) {
-  if (!b.usage) return null;
-  const parts: string[] = [];
-  if (b.usage.input_tokens || b.usage.output_tokens)
-    parts.push(
-      `${tokens(b.usage.input_tokens)} input · ${tokens(b.usage.output_tokens)} output tokens`,
-    );
-  if (b.usage.browser_ms)
-    parts.push(`${duration(b.usage.browser_ms)} browser`);
-  if (b.usage.model && !b.usage.ocr) parts.push(b.usage.model);
-  if (b.usage.ocr) {
-    const ocr = b.usage.ocr;
-    parts.push(`OCR: ${ocr.images} ${ocr.images === 1 ? "image/preview" : "images/previews"} · ${tokens(ocr.input_tokens)} input · ${tokens(ocr.output_tokens)} output tokens · ${ocr.model ?? "model unknown"}`);
-  }
-  return parts.join(" · ") || null;
-}
-
 function kindIcon(kind: Batch["kind"] | "query") {
   return kind === "extract" || kind === "preview" ? (
     <FileText className="size-4 text-muted-foreground" />
@@ -157,51 +117,20 @@ function useActivityActions() {
   };
 }
 
-/** One cell of the tokens column: the same width in every row, so the numbers line up. */
-export const USAGE_CELL = "w-14 shrink-0 text-right";
+/** How long a finished job took, its wait included; a job still open, or one that never ran, has none. */
+export const jobTook = (j: Pick<Job, "status" | "step" | "created_at" | "completed_at">) =>
+  j.completed_at && j.step !== "Cancelled" ? duration(Date.parse(j.completed_at) - Date.parse(j.created_at)) : "";
 
-/** In a sheet narrower than 360px the cost cell goes (the row tooltip and the total keep the cost). */
-export const COST_CELL_NARROW = "@max-[360px]:hidden";
+/** The duration cell: the same width in every row, so the numbers line up. */
+export const TOOK_CELL = "w-14 shrink-0 text-right text-2xs tabular text-muted-foreground";
 
 /** The status cell's width: 56px holds "Cancelled" whole; with a verdict chip the cell is wider. */
 export const statusCellWidth = (withVerdict: boolean) => (withVerdict ? "w-[min(9rem,32%)]" : "w-14");
 
-/** A job's tokens (and cost, with costs on) in fixed-width cells; a job without usage keeps the same width. */
-export function JobUsage({ usage, showCosts }: { usage: Job["usage"] | undefined; showCosts: boolean }) {
-  const cell = cn(USAGE_CELL, "text-2xs tabular text-muted-foreground");
-  const used = usage && (usage.input_tokens || usage.output_tokens) ? `${tokens(usage.input_tokens + usage.output_tokens)} tok` : "";
-  const cost = (usage && money(usage.usd, showCosts)) || "";
-  const cells = (
-    <>
-      <span className={cell}>{used}</span>
-      {showCosts && <span className={cn(cell, COST_CELL_NARROW)}>{cost}</span>}
-    </>
-  );
-  if (!usage)
-    return (
-      <span className="flex shrink-0 gap-1" aria-hidden>
-        {cells}
-      </span>
-    );
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="flex shrink-0 gap-1">{cells}</span>
-      </TooltipTrigger>
-      <TooltipContent side="bottom" align="end" sideOffset={4} className="break-words">
-        {[usage.model, usage.duration_ms ? duration(usage.duration_ms) : null, money(usage.usd, showCosts)].filter(Boolean).join(" · ")}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
-
 function BatchJobs({ batch }: { batch: Batch }) {
   const { data: jobs = [], error } = useBatchJobs(batch.id);
-  const showCosts = useShowCosts();
   const { cancelJob, retryFailed } = useActivityActions();
   const lens = activityLens(batch);
-  const shownUsage = (j: Job) => (j.usage && !(batch.kind === "extract" && j.usage.ocr) ? j.usage : undefined);
-  const hasUsage = jobs.some((j) => shownUsage(j));
   return (
     <div className="space-y-1 px-2 pb-2">
       {error && <p className="text-xs text-destructive">{error.message}</p>}
@@ -217,7 +146,7 @@ function BatchJobs({ batch }: { batch: Batch }) {
                   <span data-label className="block truncate">{j.title}</span>
                 </span>
               </LabelTip>
-              {hasUsage && <JobUsage usage={shownUsage(j)} showCosts={showCosts} />}
+              <span className={TOOK_CELL}>{jobTook(j)}</span>
               <span className={cn("flex shrink-0 items-center justify-end gap-1", statusCellWidth(!!lens))}>
                 {answer && lens ? (
                   <span className="flex min-w-0 flex-1 justify-end">
@@ -264,22 +193,6 @@ function BatchJobs({ batch }: { batch: Batch }) {
                 )}
               </span>
             </div>
-            {batch.kind === "extract" && j.usage?.ocr && (
-              <div className="mt-1 text-2xs text-muted-foreground">
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 tabular">
-                  <span>OCR · {j.usage.ocr.images} {j.usage.ocr.images === 1 ? "image/preview" : "images/previews"}</span>
-                  <span>{tokens(j.usage.ocr.input_tokens + j.usage.ocr.output_tokens)} tok</span>
-                </div>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <p className="truncate">Model: {j.usage.ocr.model ?? "unknown"}</p>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {`${j.usage.ocr.model ?? "Model unknown"} · ${tokens(j.usage.ocr.input_tokens)} input · ${tokens(j.usage.ocr.output_tokens)} output tokens`}
-                  </TooltipContent>
-                </Tooltip>
-              </div>
-            )}
             {j.error && (
               <div className="mt-0.5 flex items-start gap-2">
                 <p
@@ -326,12 +239,10 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
     if (open) void refetch();
   }, [open, refetch]);
   const { cancelBatch, retryFailed } = useActivityActions();
-  const { data: totals } = useUsageTotals(open);
-  const showCosts = useShowCosts();
   const invalidateUsage = useInvalidateUsage();
   const hadActive = useRef(false);
   const activeCount = batches.filter((b) => b.active).length;
-  // A batch settling adds to the totals, whether or not the sheet is open.
+  // A batch settling adds to the month's runs in Settings, whether or not the sheet is open.
   useEffect(() => {
     if (hadActive.current && !activeCount) invalidateUsage();
     hadActive.current = !!activeCount;
@@ -341,24 +252,13 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
   );
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="@container w-full sm:max-w-md">
+      <SheetContent side="right" className="w-full sm:max-w-md">
         <SheetHeader>
           <SheetTitle>Activity</SheetTitle>
           <SheetDescription>
             Extraction, auto-tagging, lenses and browser evaluations.
           </SheetDescription>
         </SheetHeader>
-        {totals && (() => {
-          const header = activityHeader(totals, showCosts);
-          return (
-            <div className="flex items-center gap-2 border-b px-4 pb-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-lg font-semibold tabular">{header.lead}</div>
-                <p className="truncate text-2xs text-muted-foreground">{header.detail}</p>
-              </div>
-            </div>
-          );
-        })()}
         <div className="flex-1 space-y-0.5 overflow-y-auto overflow-x-hidden px-4 pb-4">
           {sorted.map((b) => (
             <Collapsible key={b.id}>
@@ -371,7 +271,7 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
                       {batchLabel(b)}
                     </span>
                     <span className="block text-2xs text-muted-foreground">
-                      {relativeTime(b.created_at)}
+                      {plural(b.total, BATCH_WORDS[b.kind].noun)} · {relativeTime(b.created_at)}
                     </span>
                   </span>
                   </CollapsibleTrigger>
@@ -422,16 +322,6 @@ export function ActivitySheet({ open, onOpenChange }: { open: boolean; onOpenCha
                       <Check className="size-3" />
                       Done
                     </span>
-                  )}
-                  {b.usage && batchUsageTip(b) && batchChip(b, showCosts) && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <span className="shrink-0 text-2xs tabular text-muted-foreground">
-                          {batchChip(b, showCosts)}
-                        </span>
-                      </TooltipTrigger>
-                      <TooltipContent>{batchUsageTip(b)}</TooltipContent>
-                    </Tooltip>
                   )}
                   <ChevronRight
                     className={cn(

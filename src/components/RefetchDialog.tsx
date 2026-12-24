@@ -1,6 +1,5 @@
 import type { Link } from "../types";
 import { canRetryPreview } from "../attention";
-import { isPublicPost } from "../post-url";
 import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 
@@ -58,9 +57,6 @@ export function RefetchDialog({ link, choice, change, confirm, restoreFocus }: {
           Failed extraction keeps the saved text.
         </p>}
         <p>Original URL, first captured preview, tags and lens results stay. Analysis won’t rerun.</p>
-        {scope !== "preview" && <p className="rounded-md bg-amber-500/15 p-2">
-          {isPublicPost(link.url) ? "Reading text in images may incur charges." : "Browser rendering or image recognition may incur charges."}
-        </p>}
         <DialogFooter>
           <DialogClose asChild><Button variant="ghost">Cancel</Button></DialogClose>
           <Button disabled={link.processing || !options.includes(scope)} onClick={() => {

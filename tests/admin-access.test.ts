@@ -78,3 +78,24 @@ describe("who reaches /api/admin", () => {
     expect((await withAdmins(ADMIN)(USAGE, { cookie: admin.cookie })).headers.get("cache-control")).toBe("no-store");
   });
 });
+
+describe("GET /api/settings", () => {
+  const settings = async (cookie: string) => (await withAdmins(ADMIN)("/api/settings", { cookie })).json() as Promise<unknown>;
+
+  test("says who is an admin, so only they see the link to /admin", async () => {
+    expect(await settings(admin.cookie)).toEqual({ admin: true });
+    expect(await settings(user.cookie)).toEqual({ admin: false });
+  });
+
+  test("ignores a stored Show costs choice, from before costs were private", async () => {
+    for (const { userId } of [admin, user]) db.sqlite.query("INSERT INTO user_settings(user_id,key,value,updated_at) VALUES(?,'show_costs','true','2026-12-01T00:00:00.000Z')").run(userId);
+    expect(await settings(admin.cookie)).toEqual({ admin: true });
+    expect(await settings(user.cookie)).toEqual({ admin: false });
+  });
+});
+
+test.each([["an admin", () => admin], ["a user", () => user]] as const)("the routes that carried costs are gone, even for %s", async (_, who) => {
+  const call = withAdmins(ADMIN), { cookie } = who();
+  expect((await call("/api/usage", { cookie })).status).toBe(404);
+  expect((await call("/api/settings", { cookie, method: "PUT", body: { showCosts: true } })).status).toBe(404);
+});

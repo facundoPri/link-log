@@ -9,12 +9,10 @@ import type {
   Batch,
   Lens,
   LensResult,
-  BatchUsage,
   MediaItem,
   WireLink,
   WireTag,
 } from "../src/types";
-import { AI_UNKNOWN_COST_CALLS, AI_USD, OCR_USAGE_COLUMNS } from "./usage";
 import { fixtureJevAllowed } from "./config";
 import { badRequest, ownerOf, type AppContext } from "./http/context";
 import { browserRunAvailable } from "./adapters/browser-run";
@@ -122,10 +120,9 @@ async function read(env: Env, userId: string, shape: RowShape, only?: { links: s
   const linkIds = only?.links;
   const ownedLinks = `SELECT id FROM links WHERE user_id=?1${linkIds ? " AND id IN (SELECT value FROM json_each(?2))" : ""}`;
   const batchFilter = only ? " AND b.id IN (SELECT value FROM json_each(?2))" : "";
-  const usageFilter = only ? " AND batch_id IN (SELECT value FROM json_each(?2))" : "";
   const noLinks = !withLinks || (only && !only.links.length);
   const noBatches = only && !only.batches.length;
-  const [links, tags, joins, evaluations, batches, lensRows, lensResults, usageRows, mediaRows, hiddenRows] =
+  const [links, tags, joins, evaluations, batches, lensRows, lensResults, mediaRows, hiddenRows] =
     await Promise.all([
     noLinks ? empty : bind(env.DB.prepare(`SELECT ${compact ? COMPACT_LINK_COLUMNS : "l.*"},EXISTS (SELECT 1 FROM jobs pj WHERE pj.link_id=l.id AND pj.status='done' AND pj.content_source='preview' AND (pj.batch_id IN (SELECT batch_id FROM tag_evaluations WHERE link_id=l.id) OR pj.batch_id IN (SELECT batch_id FROM lens_results WHERE link_id=l.id))) metadata_evaluated,(SELECT b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=l.id AND j.status IN ('queued','running','waiting') ORDER BY j.status='waiting',j.created_at LIMIT 1) active_kind FROM links l WHERE user_id=?1${linkIds ? " AND id IN (SELECT value FROM json_each(?2))" : ""} ORDER BY coalesce(last_saved_at,created_at) DESC,created_at DESC,id DESC`), linkIds).all<
       Link & { user_id?: string; active_kind: string | null }
@@ -156,21 +153,6 @@ async function read(env: Env, userId: string, shape: RowShape, only?: { links: s
     noLinks ? empty : bind(env.DB.prepare(`SELECT ${compact ? "link_id,lens_id,answer" : "*"} FROM lens_results WHERE link_id IN (${ownedLinks})`), linkIds).all<
       LensResultRow
     >(),
-    noBatches ? empty : bind(env.DB.prepare(
-      `SELECT batch_id,sum(input_tokens) input_tokens,sum(output_tokens) output_tokens,sum(browser_ms) browser_ms,max(model) model,${AI_USD} usd,${AI_UNKNOWN_COST_CALLS} unknown_cost_calls,${OCR_USAGE_COLUMNS} FROM usage_events WHERE user_id=?1 AND status IN ('done','failed')${usageFilter} GROUP BY batch_id`,
-    ), only?.batches).all<{
-      batch_id: string;
-      input_tokens: number | null;
-      output_tokens: number | null;
-      browser_ms: number | null;
-      model: string | null;
-      usd: number | null;
-      unknown_cost_calls: number;
-      ocr_images: number;
-      ocr_input_tokens: number | null;
-      ocr_output_tokens: number | null;
-      ocr_model: string | null;
-    }>(),
     noLinks || compact ? empty : bind(env.DB.prepare(`SELECT link_id,media_key,position,kind,url,preview_url,ocr_state,ocr_text,ocr_error,ocr_model FROM media_items WHERE link_id IN (${ownedLinks}) ORDER BY position`), linkIds).all<MediaItem & {link_id: string}>(),
     noLinks || compact ? empty : bind(env.DB.prepare(`SELECT link_id,url FROM hidden_related_links WHERE link_id IN (${ownedLinks}) ORDER BY hidden_at`), linkIds).all<{link_id: string; url: string}>(),
   ]);
@@ -180,35 +162,6 @@ async function read(env: Env, userId: string, shape: RowShape, only?: { links: s
   const mediaByLink = new Map<string, MediaItem[]>();
   for (const { link_id, ...media } of mediaRows.results)
     mediaByLink.set(link_id, [...(mediaByLink.get(link_id) || []), media]);
-  const usageByBatch = new Map<string, BatchUsage>();
-  for (const row of usageRows.results) {
-    let u = usageByBatch.get(row.batch_id);
-    if (!u)
-      usageByBatch.set(
-        row.batch_id,
-        (u = {
-          input_tokens: 0,
-          output_tokens: 0,
-          browser_ms: 0,
-          model: null,
-          usd: null,
-          unknown_cost_calls: 0,
-          ocr: null,
-        }),
-      );
-    u.input_tokens += row.input_tokens ?? 0;
-    u.output_tokens += row.output_tokens ?? 0;
-    u.browser_ms += row.browser_ms ?? 0;
-    u.model ??= row.model;
-    if (row.usd !== null) u.usd = (u.usd ?? 0) + row.usd;
-    u.unknown_cost_calls += row.unknown_cost_calls;
-    if (row.ocr_images) u.ocr = {
-      images: row.ocr_images,
-      input_tokens: row.ocr_input_tokens ?? 0,
-      output_tokens: row.ocr_output_tokens ?? 0,
-      model: row.ocr_model,
-    };
-  }
   const tagsById = new Map(tags.results.map((t) => [t.id, t]));
   const confidence = new Map(evaluations.results.map((e) => [`${e.link_id}:${e.tag_id}`, e.probability]));
   const membership = new Map<string, Tag[]>();
@@ -253,10 +206,7 @@ async function read(env: Env, userId: string, shape: RowShape, only?: { links: s
     links: rows,
     tags: tags.results,
     lenses,
-    batches: batches.results.map((b) => ({
-      ...b,
-      usage: usageByBatch.get(b.id) ?? null,
-    })),
+    batches: batches.results,
   };
 }
 

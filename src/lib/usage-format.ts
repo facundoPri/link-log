@@ -1,4 +1,4 @@
-import type { FeatureUsage } from "../types";
+import type { AdminUsageRow } from "../types";
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -18,12 +18,9 @@ export function formatBrowserTime(ms: number) {
 export const formatUsd = (usd: number) =>
   usd > 0 && usd < 0.0001 ? "<$0.0001" : new Intl.NumberFormat("en", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: usd > 0 && usd < 1 ? 4 : 2 }).format(usd);
 
-/** What a feature used, in the units it is billed in: tokens and/or browser time. */
-export const featureUnits = (f: Pick<FeatureUsage, "inputTokens" | "outputTokens" | "browserMs">) =>
+/** What calls used, in the units they are billed in: tokens and/or browser time. */
+export const billedUnits = (f: Pick<AdminUsageRow, "inputTokens" | "outputTokens" | "browserMs">) =>
   [formatTokens(f.inputTokens + f.outputTokens), formatBrowserTime(f.browserMs)].filter(Boolean).join(" · ");
-
-/** The cost cell: the estimated total, or a dash when nothing was billed. */
-export const featureCost = (f: Pick<FeatureUsage, "usd">) => (f.usd !== null && f.usd > 0 ? formatUsd(f.usd) : "—");
 
 /** Minutes until a window resets, at least 1. */
 export const minutesUntil = (iso: string, now = Date.now()) => Math.max(1, Math.ceil((Date.parse(iso) - now) / 60_000));

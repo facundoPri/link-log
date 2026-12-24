@@ -7,7 +7,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, Page, Worker } from "playwright-core";
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
-import { api, API, API_PORT, buildAll, createAccount, EXTENSION, launch, OTHER_APP_PORT, OUT, ROOT, signInRunAccount, SITE, SITE_PORT, startApi, startMarkedApp, startSite, UI, UI_PORT, waitFor } from "./env";
+import { api, API, API_PORT, buildAll, createAccount, EXTENSION, jevCalls, launch, OTHER_APP_PORT, OUT, ROOT, signInRunAccount, SITE, SITE_PORT, startApi, startMarkedApp, startSite, UI, UI_PORT, waitFor } from "./env";
 import { sleepingChecks } from "./sleeping";
 import { portInUse } from "../../scripts/ports";
 import { EXIT_BUSY } from "../../scripts/slots";
@@ -112,10 +112,6 @@ async function cacheStats(context: BrowserContext, lensId: string) {
           }
     return s;
   }, lensId);
-}
-async function calls() {
-  const usage = await api<{ events: { provider: string; service: string; status: string }[] }>("/usage");
-  return usage.events.filter((e) => e.provider === "fixture" && e.service === "jev").length;
 }
 async function settle(context: BrowserContext, lensId: string, done: number, timeout = 60000) {
   return waitFor(`${done} done for ${lensId}`, async () => {
@@ -262,7 +258,7 @@ const dev = await startApi();
 /** Writes the evidence for the checks that ran and exits with their verdict. */
 async function finish(name: string, close: () => Promise<unknown>) {
   meta.finishedAt = new Date().toISOString();
-  meta.providerCalls = await calls().catch(() => null);
+  try { meta.providerCalls = jevCalls(); } catch { meta.providerCalls = null; }
   await writeFile(resolve(EVIDENCE, `${name}.json`), JSON.stringify({ meta, checks }, null, 2));
   const md = [
     `# Browser integration run`,
@@ -563,7 +559,7 @@ try {
     await toggleLens(L1, "Relevant");
     live = await activeActivityRow(L1, /^Browser lens: Relevant/);
     await settle(ctx, lensA.id, 20);
-    const n = await calls();
+    const n = jevCalls();
     assert(n === 20, `expected 20 provider calls, got ${n}`);
     await waitFor("verdicts in rows", async () => (await L1.locator("[data-tab-id]", { hasText: /Yes|No/ }).count()) === 20);
     await shot(L1, "02-lens-active");
@@ -592,7 +588,7 @@ try {
     await Bun.sleep(800);
     await toggleLens(L1, "Relevant");
     await Bun.sleep(3000);
-    const n = await calls();
+    const n = jevCalls();
     assert(n === 20, `calls changed to ${n}`);
     assert((await cacheStats(ctx, lensA.id)).done === 20, "results lost");
   });
@@ -601,7 +597,7 @@ try {
   await check("3 new tabs with A active: only the 3 missing are evaluated; inactive B waits", async () => {
     await settle(ctx, lensA.id, 23);
     await Bun.sleep(1500);
-    const n = await calls();
+    const n = jevCalls();
     assert(n === 23, `expected 23 calls, got ${n}`);
     assert((await cacheStats(ctx, lensB.id)).done === 0, "lens B ran while inactive");
     return "20 reused + 3 new = 23 calls";
@@ -631,7 +627,7 @@ try {
   await check("two active lenses: AND across lenses, OR within a lens", async () => {
     await toggleLens(L1, "Kind");
     await settle(ctx, lensB.id, 24);
-    const n = await calls();
+    const n = jevCalls();
     assert(n === 48, `expected 48 calls, got ${n}`);
     await L1.locator(`[data-lens-filter="${lensA.id}"] button[aria-pressed]`, { hasText: "Yes" }).click();
     await L1.locator(`[data-lens-filter="${lensB.id}"] button[aria-pressed]`, { hasText: "Article" }).click();
@@ -660,7 +656,7 @@ try {
     const again = await openLinklog(ctx, "L1", W1);
     home = again;
     await waitFor("verdicts back", async () => (await again.locator("[data-tab-id]", { hasText: /Yes|No/ }).count()) === 24);
-    assert((await calls()) === 48, "calls changed");
+    assert(jevCalls() === 48, "calls changed");
   });
   let L = ctx.pages().find((p) => p.url().includes("p=L1"))!;
   home = L;
@@ -681,7 +677,7 @@ try {
     const probe = await inSw(ctx, async () => (globalThis as { __probe?: string }).__probe ?? "fresh", 0);
     assert(probe === "fresh", "the service worker was not restarted");
     assert(before === after, "browserSessionId changed");
-    assert((await calls()) === 48, "calls changed");
+    assert(jevCalls() === 48, "calls changed");
     return `worker stopped and restarted; session ${after.slice(0, 8)}… unchanged; 0 new calls`;
   });
   await check("API outage: stored answers stay visible, nothing is emptied", async () => {
@@ -693,7 +689,7 @@ try {
     await L.unroute("**/api/**");
     await settle(ctx, lensA.id, 25, 60000);
     await settle(ctx, lensB.id, 25, 60000);
-    const n = await calls();
+    const n = jevCalls();
     assert(n === 50, `expected 50 calls after recovery, got ${n}`);
     return "banner shown; recovered by request id; 2 new calls (A, B) for the new tab";
   });
@@ -712,7 +708,7 @@ try {
     await settle(ctx, lensB.id, 26, 60000);
     await L.unroute("**/api/browser/evaluations");
     const batchesAfter = (await api<{ batches: { kind: string }[] }>("/library")).batches.filter((b) => b.kind === "browser-lens").length;
-    const n = await calls();
+    const n = jevCalls();
     assert(dropped === 2, `dropped ${dropped}`);
     assert(n === 52, `expected 52 calls, got ${n}`);
     assert(batchesAfter - batchesBefore === 2, `expected 2 new batches, got ${batchesAfter - batchesBefore}`);
@@ -736,7 +732,7 @@ try {
     await settle(ctx, lensB.id, 28, 60000);
     L.off("request", count);
     const seconds = (Date.now() - started) / 1000;
-    const n = await calls();
+    const n = jevCalls();
     assert(n === 56, `expected 56, got ${n}`);
     // At most 2 requests (one per lens) polled every 1.5 s, plus the immediate polls after each submit.
     assert(polls / seconds < 4, `${polls} status polls in ${seconds.toFixed(1)} s`);
@@ -759,7 +755,7 @@ try {
     assert(inst[String(newId)].tabInstanceId !== oldInstance[String(t.id)].tabInstanceId, "instance reused");
     await settle(ctx, lensA.id, 28);
     await settle(ctx, lensB.id, 28);
-    const n = await calls();
+    const n = jevCalls();
     assert(n === 58, `expected 58, got ${n}`);
     return "new tabInstanceId; re-evaluated (2 calls)";
   });
@@ -768,7 +764,7 @@ try {
     const page = ctx.pages().find((p) => p.url().includes("/a/1?"))!;
     await page.evaluate(() => (location.hash = "#section"));
     await Bun.sleep(2500);
-    assert((await calls()) === 58, "hash change re-evaluated");
+    assert(jevCalls() === 58, "hash change re-evaluated");
     await page.evaluate(() => history.pushState({}, "", "/spa/next?m=jev:yes"));
     await waitFor("revision bump", async () => {
       const i = await inSw(ctx, async () => (await chrome.storage.session.get("instances")).instances as Record<string, any>, 0);
@@ -776,9 +772,9 @@ try {
     });
     await settle(ctx, lensA.id, 28);
     await settle(ctx, lensB.id, 28);
-    await waitFor("2 calls", async () => (await calls()) === 60);
+    await waitFor("2 calls", async () => jevCalls() === 60);
     await inSw(ctx, async ({ id, url }: { id: number; url: string }) => chrome.tabs.update(id, { url }), { id: t.id!, url: `${SITE}/a/99?m=jev:no` });
-    await waitFor("2 more calls", async () => (await calls()) === 62, 30000);
+    await waitFor("2 more calls", async () => jevCalls() === 62, 30000);
     return "hash: 0 calls; pushState: 2; full navigation: 2";
   });
   await check("editing a lens: threshold reuses answers, a new question re-evaluates", async () => {
@@ -787,12 +783,12 @@ try {
     await L.reload();
     await L.locator("aside").getByRole("button", { name: /^Browser/ }).click();
     await Bun.sleep(3000);
-    assert((await calls()) === 62, "threshold change re-evaluated");
+    assert(jevCalls() === 62, "threshold change re-evaluated");
     await api(`/lenses/${lensA.id}`, "PATCH", { ...full, question: "Is this page relevant to my thesis?" });
     await L.reload();
     await L.locator("aside").getByRole("button", { name: /^Browser/ }).click();
     const tabs = await rowCount(L);
-    await waitFor("re-evaluated", async () => (await calls()) === 62 + tabs, 60000);
+    await waitFor("re-evaluated", async () => jevCalls() === 62 + tabs, 60000);
     return `threshold: 0 calls; question: ${tabs} calls (one per tab)`;
   });
   await check("Re-evaluate this window runs every readable tab exactly once", async () => {
@@ -802,14 +798,14 @@ try {
     const pending = () => L.locator(`[data-lens-cell="${lensA.id}"]`, { hasText: /Waiting|Queued|Evaluating/ }).count();
     await waitFor("lens A settled", async () => (await pending()) === 0 && (await answered()) > 0, 30000);
     const readable = await answered();
-    const n = await calls();
+    const n = jevCalls();
     const feedback = await recordFeedback(L);
     await L.locator(`[data-lens-filter="${lensA.id}"]`).getByRole("button", { name: /options/ }).click();
     await L.getByRole("menuitem", { name: "Re-evaluate this window" }).click();
-    await waitFor("re-evaluated", async () => (await calls()) >= n + readable, 60000);
+    await waitFor("re-evaluated", async () => jevCalls() >= n + readable, 60000);
     await waitFor("answers back", async () => (await answered()) === readable, 30000);
     await Bun.sleep(3000);
-    const added = (await calls()) - n;
+    const added = jevCalls() - n;
     assert(added === readable, `expected ${readable} calls (one per tab), got ${added}`);
     assert(readable > 20, `expected more than 20 readable tabs, got ${readable}`);
     const { toasts } = await feedback();
@@ -823,9 +819,9 @@ try {
     await L.locator(`[data-lens-filter="${lensA.id}"]`).getByRole("button", { name: /options/ }).click();
     await L.getByRole("menuitem", { name: "Clean results…" }).click();
     await L.getByRole("button", { name: "Clean results" }).click();
-    const n = await calls();
+    const n = jevCalls();
     await Bun.sleep(3000);
-    assert((await calls()) === n, "Clean triggered evaluations");
+    assert(jevCalls() === n, "Clean triggered evaluations");
     assert((await cacheStats(ctx, lensA.id)).done === 0, "results remain");
     assert((await L.locator("aside button[aria-pressed=true]", { hasText: "Relevant" }).count()) === 0, "lens still active");
     return "0 results for A, A off, lens definition kept";
@@ -868,11 +864,11 @@ try {
     const [id] = await createTabs(ctx, W1, [art(40, "jev:fail")]);
     await waitFor("failed", async () => (await cacheStats(ctx, lensB.id)).failed === 1, 30000);
     await waitFor("row shows Failed", async () => (await L.locator(`[data-tab-id="${id}"]`, { hasText: "Failed" }).count()) === 1);
-    const n = await calls();
+    const n = jevCalls();
     await Bun.sleep(3000);
-    assert((await calls()) === n, "failure retried automatically");
+    assert(jevCalls() === n, "failure retried automatically");
     await L.locator(`[data-tab-id="${id}"]`).getByRole("button", { name: "Retry Kind" }).click();
-    await waitFor("explicit retry ran", async () => (await calls()) === n + 1, 20000);
+    await waitFor("explicit retry ran", async () => jevCalls() === n + 1, 20000);
     await shot(L, "06-failed-retry");
     return "no automatic retry; explicit retry = 1 call";
   });
@@ -969,9 +965,9 @@ try {
       (await L.locator(`[data-tab-id="${noAccess}"]`, { hasText: "No access" }).count()) === 1 &&
       (await L.locator(`[data-tab-id="${restricted}"]`, { hasText: "Can't read" }).count()) === 1,
     );
-    const n = await calls();
+    const n = jevCalls();
     await Bun.sleep(2500);
-    assert((await calls()) === n, "an unreadable tab was sent to Jev");
+    assert(jevCalls() === n, "an unreadable tab was sent to Jev");
     await shot(L, "07-access-states");
     return "No access / Can't read shown; neither evaluated nor activated";
   });
@@ -1300,8 +1296,7 @@ try {
     // One click = one run: one Activity batch and one Jev call per tab (dev StrictMode included).
     const runs = (await batches()).filter((id) => !batchesBefore.includes(id));
     assert(runs.length === 1, `expected 1 Autogroup batch in Activity, got ${runs.length}`);
-    const usage = await api<{ events: { batch_id: string; provider: string }[] }>("/usage");
-    const autogroupCalls = usage.events.filter((e) => e.batch_id === runs[0] && e.provider === "fixture").length;
+    const autogroupCalls = jevCalls(runs[0]);
     assert(autogroupCalls === 2, `expected 2 calls in the Autogroup batch, got ${autogroupCalls}`);
     await shot(L, "11-autogroup-review");
     // The user groups one tab while the suggestion is on screen.
@@ -1371,7 +1366,7 @@ try {
     const L3 = await openLinklog(ctx, "L3", W1);
     await L.reload();
     await L.locator("aside").getByRole("button", { name: /^Browser/ }).click();
-    const n = await calls();
+    const n = jevCalls();
     const eligible = await L.evaluate(() => [...document.querySelectorAll("[data-tab-id]")].filter((r) => !/No access|Can't read|Not loaded/.test(r.textContent ?? "")).length);
     await Promise.all([toggleLens(L, "Shared"), toggleLens(L3, "Shared")]);
     // Every readable tab ends done or failed (the jev:fail fixture) — once.
@@ -1380,7 +1375,7 @@ try {
       return st.inflight === 0 && st.done + st.failed + st.unavailable === eligible;
     }, 60000);
     await Bun.sleep(2000);
-    const added = (await calls()) - n;
+    const added = jevCalls() - n;
     const unreadable = (await cacheStats(ctx, lensC.id)).unavailable;
     assert(added === eligible - unreadable, `expected ${eligible - unreadable} calls, got ${added}`);
     await waitFor("both pages show results", async () => (await L3.locator("[data-tab-id]", { hasText: "Shared" }).count()) > 0);
@@ -1562,7 +1557,7 @@ try {
   });
 
   section("Activity");
-  await check("browser evaluations appear in Activity with their usage", async () => {
+  await check("browser evaluations appear in Activity", async () => {
     await L.locator("aside").getByRole("button", { name: /Activity|Applying/ }).click();
     const sheet = L.getByRole("dialog", { name: "Activity" });
     await waitFor("activity", async () => (await sheet.getByText(/^Browser lens: /).count()) > 0 && (await sheet.getByText(/^Autogroup · open tabs/).count()) > 0, 10000);
@@ -1573,7 +1568,7 @@ try {
 
   section("Entering Browser");
   await check("entering Browser refreshes the tabs without a reload, keeping the list on screen (FAC-558)", async () => {
-    const callsBefore = await calls();
+    const callsBefore = jevCalls();
     const closing = Number(await L.locator("[data-tab-id]").last().getAttribute("data-tab-id"));
     const leave = async () => {
       await L.locator("aside").getByRole("button", { name: /^All links/ }).click();
@@ -1607,7 +1602,7 @@ try {
     assert(rec.minRows > 0, `the list was empty while entering Browser (${rec.minRows} rows)`);
     assert(!rec.banner, "a connect or reconnecting state showed while entering Browser");
     assert(rec.refreshing, "no Refreshing indicator while the tabs were read");
-    assert((await calls()) === callsBefore, `entering Browser made ${(await calls()) - callsBefore} AI calls`);
+    assert(jevCalls() === callsBefore, `entering Browser made ${jevCalls() - callsBefore} AI calls`);
     await inSw(ctx, async (id: number) => chrome.tabs.remove(id), added!);
     return `new row listed, closed row gone, never fewer than ${rec.minRows} rows, 0 new calls`;
   });

@@ -199,7 +199,7 @@ describe("Settings page", () => {
   test("mounts the toaster itself: the library's is not on this page, so ?slack= toasts need one here", () => {
     const html = renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
-        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} />
+        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} />
       </QueryClientProvider>,
     );
     expect(html).toContain('aria-label="Notifications');
@@ -280,12 +280,12 @@ describe("Disconnect", () => {
 describe("Usage › Slack rows", () => {
   const usage = (slack: Usage["month"]["slack"]): Usage => ({
     quotas: { links: { used: 0, max: 500, windowSeconds: 3600, resetsAt: new Date(Date.now() + 600_000).toISOString() } },
-    month: { start: "2026-12-01T00:00:00.000Z", links: 7, web: 1, apiKeys: [], slack, features: [], total: { usd: 0, unknownCostCalls: 0 } },
+    month: { start: "2026-12-01T00:00:00.000Z", links: 7, web: 1, apiKeys: [], slack, features: [] },
   } as unknown as Usage);
   const html = (slack: Usage["month"]["slack"]) =>
     renderToStaticMarkup(
       <QueryClientProvider client={(() => { const c = new QueryClient(); c.setQueryData(usageSummaryKey, usage(slack)); return c; })()}>
-        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} />
+        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} />
       </QueryClientProvider>,
     );
 

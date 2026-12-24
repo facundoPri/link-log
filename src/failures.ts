@@ -18,19 +18,19 @@ export const FAILURE_MESSAGES = {
 } as const;
 export type FailureReason = keyof typeof FAILURE_MESSAGES;
 
-// Jev failures say whether the provider was called: before the call nothing is billed, after it may be.
+// Jev failures say whether the provider was called. What a call cost is the admin's to know, never said here (ADR 0006).
 export const JEV_FAILURE_MESSAGES = {
-  storage_busy: "Failed before calling Jev (no cost): saved data was briefly unavailable.",
-  before_call: "Failed before calling Jev (no cost).",
-  account_stopped: "Stopped before calling Jev (no cost): Jev refused an earlier request in this batch. Check the API key or the account balance.",
-  account: "Jev refused the request: check the API key or the account balance. It may have been billed.",
-  provider_error: "Jev returned an error (may have been billed).",
-  no_answer: "Jev did not answer in time (may have been billed).",
-  network: "Could not reach Jev (may have been billed).",
-  invalid_response: "Jev returned an invalid answer (may have been billed).",
+  storage_busy: "Failed before calling Jev: saved data was briefly unavailable.",
+  before_call: "Failed before calling Jev.",
+  account_stopped: "Stopped before calling Jev: Jev refused an earlier request in this batch. Check the API key or the account balance.",
+  account: "Jev refused the request: check the API key or the account balance.",
+  provider_error: "Jev returned an error.",
+  no_answer: "Jev did not answer in time.",
+  network: "Could not reach Jev.",
+  invalid_response: "Jev returned an invalid answer.",
   too_long: "Jev rejected the content for exceeding its token window. The full document is still saved and its tags were not changed. To classify it, split the content or paste a shorter version.",
-  interrupted: "The Jev call was interrupted (may have been billed).",
-  cancelled_sent: "Cancelled after calling Jev (may have been billed).",
+  interrupted: "The Jev call was interrupted.",
+  cancelled_sent: "Cancelled after calling Jev.",
 } as const;
 export type JevReason = keyof typeof JEV_FAILURE_MESSAGES;
 

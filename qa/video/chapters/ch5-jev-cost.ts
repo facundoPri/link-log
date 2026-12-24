@@ -31,9 +31,9 @@ const toast = (page: Page, text: string) => page.locator("[data-sonner-toast]").
 const TAG = "qa tag"; // "QA tag", stored lowercase
 const LENS = "QA lens";
 const NOT_CONFIGURED = "Jev is not configured: API key missing.";
-const REFUSED = "Jev refused the request: check the API key or the account balance. It may have been billed.";
-const STOPPED = "Stopped before calling Jev (no cost): Jev refused an earlier request in this batch. Check the API key or the account balance.";
-const PROVIDER = "Jev returned an error (may have been billed).";
+const REFUSED = "Jev refused the request: check the API key or the account balance.";
+const STOPPED = "Stopped before calling Jev: Jev refused an earlier request in this batch. Check the API key or the account balance.";
+const PROVIDER = "Jev returned an error.";
 const ALREADY = "These links were already retried.";
 /** The three links of JC-* / JP-01 / JP-02, by the path in their title ("QA article jc-00/trio-1"). */
 const TITLES = ["trio-1", "trio-2", "trio-3"];
@@ -48,7 +48,7 @@ const batchesOf = async (api: Api, kind: string) => ((await api.library()).batch
 const jobsIn = async (api: Api, batchId: string) => ((await api.get(`/batches/${batchId}`)) as any).jobs as any[];
 /** Jev rows in Usage (fake Browser calls are metered as cloudflare/browser-markdown and are not Jev). */
 const jevUsage = async (api: Api, linkIds?: string[]) =>
-  ((await api.get<{ events: any[] }>("/usage")).events ?? []).filter((e) => !/browser/i.test(`${e.provider} ${e.service} ${e.operation}`) && (!linkIds || linkIds.includes(e.link_id)));
+  ((await api.get<{ events: any[] }>("/__qa/calls")).events ?? []).filter((e) => !/browser/i.test(`${e.provider} ${e.service} ${e.operation}`) && (!linkIds || linkIds.includes(e.link_id)));
 const content = async (api: Api, id: string) => (await api.get<{ markdown: string }>(`/links/${id}/content`)).markdown;
 const byId = async (api: Api, id: string) => (await api.library()).links.find((l) => l.id === id)!;
 const lensId = async (api: Api) => (await api.library()).lenses.find((l: any) => l.name === LENS)?.id as string;
@@ -153,7 +153,7 @@ export default chapter({
     "No Jev key: Auto-tag, Lens, Re-evaluate and “run now” are off and say why; the API refuses and writes nothing",
     "A refused key stops the rest of the batch before calling Jev: one call, one Usage row, nothing in Needs attention",
     "After fixing the key, Retry failed runs the whole batch",
-    "A provider error may have been billed, so it is never retried automatically; a manual Retry works, once",
+    "A provider error comes after the call, so it is never retried automatically; a manual Retry works, once",
     "No request leaves the machine: a local fake TypeSafe answers (401 for the bad key, 500/402 by content marker)",
   ],
   env: CONFIGURED,
@@ -334,7 +334,7 @@ export default chapter({
     scenario("JP-01", "JP-01: a refused key stops the rest of the batch before calling Jev", {
       ticket: "FAC-54 (54-AC3)",
       covers: "JP-01 (P0) + X-03: profile BADKEY (the fake TypeSafe answers 401 to the key), restarted on the same data; Auto-tag the three links.",
-      expected: "One job “Jev refused the request…”, two “Stopped before calling Jev (no cost)…”. One call reached Jev and Usage has exactly one new Jev row. No link enters Needs attention.",
+      expected: "One job “Jev refused the request…”, two “Stopped before calling Jev…”. One call reached Jev and Usage has exactly one new Jev row. No link enters Needs attention.",
       env: BADKEY,
       keepState: true,
     }, async (ctx) => {
@@ -361,10 +361,10 @@ export default chapter({
           && jobs.filter((j) => j.reason === "account").length === 1 && jobs.filter((j) => j.reason === "account_stopped").length === 2;
       }, { timeout: 20_000 });
 
-      await step("Open Activity → Auto-tag", "One “Jev refused the request…”, two “Stopped before calling Jev (no cost)…”");
+      await step("Open Activity → Auto-tag", "One “Jev refused the request…”, two “Stopped before calling Jev…”");
       await openBatch(ctx, "Auto-tag");
       await expect("Activity: one job reads “Jev refused the request…”", async () => (await activity(page).getByText(REFUSED, { exact: true }).count()) === 1, { timeout: 5_000 });
-      await expect("Activity: two jobs read “Stopped before calling Jev (no cost)…”", async () => (await activity(page).getByText(STOPPED, { exact: true }).count()) === 2, { timeout: 5_000 });
+      await expect("Activity: two jobs read “Stopped before calling Jev…”", async () => (await activity(page).getByText(STOPPED, { exact: true }).count()) === 2, { timeout: 5_000 });
       await hold(1_500, "Reading Activity");
 
       await step("Check Usage, the calls and Needs attention", "Exactly one Jev call and one Usage row; nothing in Needs attention");
@@ -417,10 +417,10 @@ export default chapter({
       await expect.hidden(attentionNav(page), "No Needs attention entry");
     }),
 
-    scenario("JP-03", "JP-03: a provider error may have been billed — never retried automatically; manual Retry works", {
+    scenario("JP-03", "JP-03: a provider error comes after the call — never retried automatically; manual Retry works", {
       ticket: "FAC-54 (54-AC2)",
       covers: "JP-03 (P0) + X-03: a link whose Jev call answers HTTP 500 (marker qa:jev-http=500); apply the lens; fix the content; Retry the job.",
-      expected: "“Jev returned an error (may have been billed).” after one attempt, one Jev call and one Usage row, nothing resent, not in Needs attention. After editing the content, the job's Retry creates a new batch that succeeds.",
+      expected: "“Jev returned an error.” after one attempt, one Jev call and one Usage row, nothing resent, not in Needs attention. After editing the content, the job's Retry creates a new batch that succeeds.",
     }, async (ctx) => {
       const { page, step, click, expect, api, fixture, hold } = ctx as Ctx & Pick<ScenarioContext, "hold" | "fixture">;
       await step("Setup: the lens and a link whose content makes Jev answer HTTP 500", "A ready link");
@@ -491,7 +491,7 @@ export default chapter({
       const ids = links.map((l) => l.id);
       await page.reload();
 
-      await step("Select the three → Lens → “QA lens”", "All three fail with “may have been billed”");
+      await step("Select the three → Lens → “QA lens”", "All three fail and say Jev was called");
       await pick(ctx, links.map((l) => row(page, l.title)));
       await expect.visible(bar(page).getByText("3 selected", { exact: true }), "3 selected");
       await barButton(ctx, "Lens");
@@ -503,7 +503,7 @@ export default chapter({
         const jobs = await jobsIn(api, failed.id);
         return jobs.length === 3 && jobs.every((j) => j.status === "failed" && j.reason === "provider_error");
       }, { timeout: 20_000 });
-      await expect("Usage: 3 Jev rows (each call may have been billed)", async () => (await jevUsage(api, ids)).length === 3);
+      await expect("Usage: 3 Jev rows (one per call)", async () => (await jevUsage(api, ids)).length === 3);
 
       await step("Setup: replace the three contents with plain text (API)", "Jev will answer now");
       for (const l of links) await api.send("PUT", `/links/${l.id}/content`, { markdown: `QA fixed ${l.title} jev:yes` });
@@ -541,7 +541,7 @@ export default chapter({
     scenario("JP-01b", "JP-01b: an out-of-balance answer (402) stops the batch the same way", {
       ticket: "FAC-54 (54-AC3)",
       covers: "JP-01 with the balance variant (HTTP 402 “Insufficient balance”) under a working key; X-03.",
-      expected: "One job “Jev refused the request…”, two “Stopped before calling Jev (no cost)…”; one Jev call and one Usage row; nothing in Needs attention.",
+      expected: "One job “Jev refused the request…”, two “Stopped before calling Jev…”; one Jev call and one Usage row; nothing in Needs attention.",
     }, async (ctx) => {
       const { page, step, expect, api, fixture } = ctx as Ctx & Pick<ScenarioContext, "fixture">;
       await step("Setup: the tag and three links whose content makes Jev answer 402 (out of credits)", "Three ready links");
@@ -563,7 +563,7 @@ export default chapter({
       }, { timeout: 20_000 });
       await openBatch(ctx, "Auto-tag");
       await expect("Activity: one “Jev refused the request…”", async () => (await activity(page).getByText(REFUSED, { exact: true }).count()) === 1, { timeout: 5_000 });
-      await expect("Activity: two “Stopped before calling Jev (no cost)…”", async () => (await activity(page).getByText(STOPPED, { exact: true }).count()) === 2, { timeout: 5_000 });
+      await expect("Activity: two “Stopped before calling Jev…”", async () => (await activity(page).getByText(STOPPED, { exact: true }).count()) === 2, { timeout: 5_000 });
       await expect("Fake TypeSafe: exactly one new call, answered 402", async () => (await logEvents("qa_fake_typesafe")).filter((e) => e.status === 402).length === calls + 1);
       await expect("Usage: exactly one Jev row for the three links", async () => (await jevUsage(api, ids)).length === 1);
       await expect("X-03: API: no link has attention", () => noAttention(api));

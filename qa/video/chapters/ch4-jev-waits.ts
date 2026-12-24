@@ -70,7 +70,7 @@ async function whileRunning(expect: Expect, name: string, done: () => Promise<bo
 
 /** Jev rows in Usage for a link (fake Browser calls are metered as cloudflare/browser-markdown and are not Jev). */
 const jevUsage = async (api: Api, linkId: string) =>
-  ((await api.get<{ events: any[] }>("/usage")).events ?? []).filter((e) => e.link_id === linkId && !/browser/i.test(`${e.provider} ${e.service} ${e.operation}`));
+  ((await api.get<{ events: any[] }>("/__qa/calls")).events ?? []).filter((e) => e.link_id === linkId && !/browser/i.test(`${e.provider} ${e.service} ${e.operation}`));
 const content = async (api: Api, id: string) => (await api.get<{ markdown: string }>(`/links/${id}/content`)).markdown;
 const tagId = async (api: Api) => (await api.library()).tags.find((t: any) => t.name === TAG)?.id as string;
 const tagged = (l: any) => l.tags.some((t: any) => t.name === TAG);

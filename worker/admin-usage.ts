@@ -1,5 +1,5 @@
 import type { AdminUsage, AdminUsageRow } from "../src/types";
-import { FREE_SERVICES, featureOf } from "./usage-features";
+import { FREE_SERVICES, OTHER, featureOf } from "./usage-features";
 
 type EventRow = { day: string; kind: string | null; service: string; calls: number; failed: number; input: number; output: number; browser_ms: number; usd: number; unpriced: number };
 
@@ -33,7 +33,7 @@ export async function adminUsage(db: D1Database, from: string, to: string): Prom
   // Several batch kinds can belong to one feature.
   const rows = new Map<string, AdminUsageRow>();
   for (const e of events.results) {
-    const feature = featureOf(e.kind, e.service)?.label ?? "Other";
+    const feature = featureOf(e.kind, e.service)?.label ?? OTHER.label;
     const key = [e.day, e.service, feature].join("|");
     const row = rows.get(key) ?? { day: e.day, service: e.service, feature, calls: 0, failed: 0, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: 0, unpricedCalls: 0 };
     row.calls += e.calls;
