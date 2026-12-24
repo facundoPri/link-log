@@ -1,5 +1,5 @@
 // api-submit-activity (FAC-155): an integration submits URLs with a Bearer API key to POST
-// /api/v1/links; Activity lists the batch as "Extract context · API · <key name>" and the user
+// /api/v1/links; Activity lists the batch with "API · <key name>" and the user
 // cancels it from the panel. Also checks that the key cannot read the library and that Demo B sees
 // nothing. Launch with `V up --var BROWSER_CONCURRENCY=1` so the pool links stay queued.
 import type { Journey } from "../scripts/journey";

@@ -83,7 +83,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   const longTeam = `Supercalifragilisticexpialidocious${stamp}WorkspaceNameWithoutAnySpacesAtAllToTestOverflow`;
   const stub = { connections: [{ teamId: "T0QLONG", teamName: longTeam, slackUserId: "U_A1", channels: [], installedAt: 1 }] };
   await page.route("**/api/slack/connections", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(stub) }));
-  await page.route("**/api/slack/connections/T0QLONG/**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ channels: [], selected: [] }) }));
+  await page.route("**/api/slack/connections/T0QLONG/**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ channels: [], selected: [], imports: [] }) }));
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await page.reload();

@@ -1,10 +1,11 @@
 // slack-messages (FAC-321, slice 321b): a message Demo A posts in a Slack channel they chose lands in their library.
 // Demo A adds Linklog to Slack (as slack-connect.ts does) and picks one channel; then signed message events go to
 // /api/slack/events the way Slack sends them (qa/video/slack-events.ts). Activity names the batch
-// `Extract context · Slack · <workspace>` and Settings › Usage gets a `Slack: <workspace>` row. Messages from another
+// `Slack · <workspace>` and Settings › Usage gets a `Slack: <workspace>` row. Messages from another
 // channel, an unlinked author or a bot save nothing, and a redelivery adds nothing. Each run uses a new fake workspace.
 import { messageEvent, postSlackEvent } from "../../../../qa/video/slack-events";
 import type { Journey } from "../scripts/journey";
+import { openActivity, openRun } from "../scripts/helpers";
 import { answerSlackAuthorize } from "../scripts/slack";
 
 export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria, note }) => {
@@ -35,11 +36,10 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
 
   await step("Activity names the batch after the workspace");
   await page.goto(ui);
-  await page.getByRole("button", { name: /^(Activity|Extracting)/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  const label = `Extract context · Slack · ${teamName}`;
-  await check(`Activity shows "${label}"`, () => sheet.getByText(label, { exact: true }).first().isVisible());
-  await page.waitForTimeout(600); // let the sheet finish sliding in before the screenshot
+  const panel = await openActivity(page);
+  await openRun(page, /^Extract context/);
+  await check(`Activity shows "Slack · ${teamName}"`, () => panel.getByText(`Slack · ${teamName}`).first().isVisible());
+  await page.waitForTimeout(600); // let the panel finish opening before the screenshot
   await shot("02-activity-slack-batch");
   await aria("02-activity-slack-batch");
 
