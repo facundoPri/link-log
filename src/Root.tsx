@@ -6,12 +6,13 @@ import { forgetEarlyReads, rememberSignedIn } from "./api";
 import { authClient, onUnauthorized, signOutAndReset } from "./auth-client";
 import { AuthScreen, ResetPasswordScreen } from "./components/AuthScreen";
 import { AdminPage } from "./components/admin/AdminPage";
+import { FeedbackPage } from "./components/FeedbackPage";
 import { SettingsPage } from "./components/SettingsPage";
 import { gateView } from "./session";
 import { createQueryClient } from "./library";
 import { holdSavedLinks } from "./browser/saved";
 
-// The signed-in pages: the library, /settings and, for an admin, /admin. Back/forward switch between them; pushState
+// The signed-in pages: the library, /settings, /feedback and, for an admin, /admin. Back/forward switch between them; pushState
 // fires no popstate of its own, so navigate() sends one.
 const subscribePath = (onChange: () => void) => {
   window.addEventListener("popstate", onChange);
@@ -60,9 +61,11 @@ export function Root() {
       {path === "/admin" || path.startsWith("/admin/") ? (
         <AdminPage path={path} onNavigate={navigate} />
       ) : path === "/settings" ? (
-        <SettingsPage account={account} onSignOut={signOut} onBack={() => navigate("/")} onAdmin={() => navigate("/admin")} />
+        <SettingsPage account={account} onSignOut={signOut} onBack={() => navigate("/")} onAdmin={() => navigate("/admin")} onFeedback={() => navigate("/feedback?from=settings")} />
+      ) : path === "/feedback" ? (
+        <FeedbackPage account={account} screen={new URLSearchParams(window.location.search).get("from")} onBack={() => navigate("/")} />
       ) : (
-        <App account={account} onSignOut={signOut} onSettings={() => navigate("/settings")} />
+        <App account={account} onSignOut={signOut} onSettings={() => navigate("/settings")} onFeedback={(screen) => navigate(`/feedback?from=${screen}`)} />
       )}
     </AccountData>
   );

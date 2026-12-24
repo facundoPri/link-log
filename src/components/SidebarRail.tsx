@@ -72,6 +72,7 @@ export function SidebarRail({
   onActivity,
   onSignOut,
   onSettings,
+  onFeedback,
 }: {
   library: Library;
   view: View;
@@ -88,6 +89,7 @@ export function SidebarRail({
   onActivity: () => void;
   onSignOut: () => void;
   onSettings: () => void;
+  onFeedback: () => void;
 }) {
   const counts = shownCounts(useCounts().data);
   const views: { view: View; label: string; count: number | null; icon: ComponentType<{ className?: string }>; show: boolean }[] = [
@@ -181,7 +183,7 @@ export function SidebarRail({
               {account.email}
             </TooltipContent>
           </Tooltip>
-          <AccountMenuContent onSettings={onSettings} onSignOut={onSignOut} />
+          <AccountMenuContent onSettings={onSettings} onFeedback={onFeedback} onSignOut={onSignOut} />
         </DropdownMenu>
       </div>
     </div>

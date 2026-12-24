@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/sonner";
 import { useSettings } from "../../entities";
 import { cn } from "../../lib/utils";
+import { AdminFeedbackSection } from "./AdminFeedback";
 import { AdminUsageSection } from "./AdminUsage";
 
 /**
@@ -12,6 +13,7 @@ import { AdminUsageSection } from "./AdminUsage";
  */
 export const ADMIN_SECTIONS: { path: string; label: string; Section: ComponentType }[] = [
   { path: "/admin", label: "Usage and costs", Section: AdminUsageSection },
+  { path: "/admin/feedback", label: "Feedback", Section: AdminFeedbackSection },
 ];
 
 /** The admin pages' frame: the way back, the navigation and the open section. To a user who is not an admin it is a page that does not exist. */

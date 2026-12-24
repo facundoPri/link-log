@@ -199,7 +199,7 @@ describe("Settings page", () => {
   test("mounts the toaster itself: the library's is not on this page, so ?slack= toasts need one here", () => {
     const html = renderToStaticMarkup(
       <QueryClientProvider client={new QueryClient()}>
-        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} />
+        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} onFeedback={() => {}} />
       </QueryClientProvider>,
     );
     expect(html).toContain('aria-label="Notifications');
@@ -285,7 +285,7 @@ describe("Usage › Slack rows", () => {
   const html = (slack: Usage["month"]["slack"]) =>
     renderToStaticMarkup(
       <QueryClientProvider client={(() => { const c = new QueryClient(); c.setQueryData(usageSummaryKey, usage(slack)); return c; })()}>
-        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} />
+        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} onFeedback={() => {}} />
       </QueryClientProvider>,
     );
 

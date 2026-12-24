@@ -99,10 +99,12 @@ export function App({
   account,
   onSignOut,
   onSettings,
+  onFeedback,
 }: {
   account: { email: string };
   onSignOut: () => void;
   onSettings: () => void;
+  onFeedback: (screen: "library" | "browser") => void;
 }) {
   const libraryQuery = useLibrary();
   const library = libraryQuery.data ?? emptyLibrary;
@@ -754,6 +756,7 @@ export function App({
       onActivity={openActivity}
       onSignOut={onSignOut}
       onSettings={onSettings}
+      onFeedback={() => onFeedback(view === "browser" ? "browser" : "library")}
     />
   );
 
@@ -776,6 +779,7 @@ export function App({
       account={account}
       onSignOut={onSignOut}
       onSettings={onSettings}
+      onFeedback={() => onFeedback(view === "browser" ? "browser" : "library")}
       browserCount={browserCount}
       browserPanel={
         <BrowserSidebar

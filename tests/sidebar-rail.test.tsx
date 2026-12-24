@@ -40,7 +40,7 @@ const render = (over: Partial<Parameters<typeof SidebarRail>[0]> & { counts?: Co
         onOpenLens={noop}
         onActivity={noop}
         onSignOut={noop}
-        onSettings={noop}
+        onSettings={noop} onFeedback={noop}
         {...props}
       />
     </TooltipProvider></QueryClientProvider>,
