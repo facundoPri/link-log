@@ -25,7 +25,7 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
 <div>
     <div data-browser data-browser-data={JSON.stringify({ groups, tabs })}>
       <!-- The caption below says what each step does; the rows reorder too often to be read aloud. -->
-      <div class="window" aria-hidden="true">
+      <div class="window is-picked" aria-hidden="true">
         <!-- Chrome tab strip -->
         <div class="flex items-center gap-3 bg-subtle px-3 pt-2">
           <div class="traffic hidden pb-2 sm:flex"><span></span><span></span><span></span></div>
@@ -96,7 +96,7 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
               {
                 tabs.map((t) => (
                   <li class="tab-row flex items-center gap-3 rounded-lg px-2 py-2" data-row={t.id}>
-                    <span class="flex size-4 shrink-0 items-center justify-center rounded bg-ink text-white">
+                    <span class="pick flex size-4 shrink-0 items-center justify-center rounded text-white">
                       <Icon name="check" weight="bold" class="size-3" />
                     </span>
                     <span class={`favicon t${t.tone}`}>{t.letter}</span>
@@ -116,12 +116,12 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
             </ul>
 
             <!-- Selection bar -->
-            <div class="absolute inset-x-0 bottom-4 flex justify-center px-4">
+            <div class="bar absolute inset-x-0 bottom-4 flex justify-center px-4">
               <div class="flex max-w-full items-center justify-center gap-1 rounded-xl bg-white p-1 shadow-[0_0_0_1px_var(--color-line),0_8px_24px_oklch(0.2_0.01_260/0.12)]">
                 <span class="caption-3 tabular hidden px-2 text-ink sm:inline">8 selected</span>
+                <span class="step-btn" data-step="save"><Icon name="tray-arrow-down" class="hidden size-4 sm:block" /> Save</span>
                 <span class="step-btn" data-step="suggest"><Icon name="sparkle" weight="fill" class="hidden size-4 sm:block" /> Autogroup</span>
                 <span class="step-btn" data-step="apply"><Icon name="squares-four" class="hidden size-4 sm:block" /> <span>Apply<span class="hidden sm:inline"> groups</span></span></span>
-                <span class="step-btn" data-step="save"><Icon name="tray-arrow-down" class="hidden size-4 sm:block" /> Save</span>
               </div>
             </div>
           </div>
@@ -147,8 +147,13 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
   @keyframes glabel-in { from { opacity: 0; transform: scale(0.6); } }
   .tab-row { transition: opacity 300ms var(--ease-base), background-color 300ms var(--ease-base); }
   .tab-row.is-flash { background: var(--color-brand-soft); }
-  .dest { transition: opacity 500ms var(--ease-base), transform 500ms var(--ease-base); }
-  .dest.is-new { opacity: 0; transform: translateX(8px); }
+  .pick { box-shadow: inset 0 0 0 1px var(--color-line-strong); }
+  .is-picked .pick { background: var(--color-ink); box-shadow: none; }
+  .bar { transition: opacity 300ms var(--ease-base); }
+  .window:not(.is-picked) .bar { opacity: 0; }
+  /* These chips are created by the script, which does not carry the scope of this file. */
+  :global(.dest) { transition: opacity 500ms var(--ease-base), transform 500ms var(--ease-base); }
+  :global(.dest.is-new) { opacity: 0; transform: translateX(8px); }
 
   .step-btn {
     display: inline-flex;

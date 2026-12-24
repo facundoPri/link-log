@@ -57,7 +57,7 @@ test("every link into the site resolves, and the ways out are the known ones", a
     const broken = hrefs(html, "a[href]").filter((h) => {
       if (h!.startsWith("https://")) return false;
       const to = new URL(h!, `${SITE}${page}`);
-      return to.pathname === "/" ? to.hash !== "" && !has(home, to.hash) : to.pathname !== page || !has(html, to.hash);
+      return to.origin !== SITE || (to.pathname === "/" ? to.hash !== "" && !has(home, to.hash) : to.pathname !== page || !has(html, to.hash));
     });
     expect(broken).toEqual([]);
   }

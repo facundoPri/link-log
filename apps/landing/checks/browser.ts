@@ -104,10 +104,13 @@ test("the looping tab demo can be paused and resumed", async () => {
     await demo.scrollIntoViewIfNeeded();
     const pause = page.getByRole("button", { name: "Pause animation" });
     await pause.focus();
-    await page.getByText("Autogroup suggests").waitFor(); // the longest step has just begun
+    // The longest step has just begun: placeholders are shimmering and no suggestion is in yet.
+    await demo.locator("[data-browser-status]", { hasText: "Autogroup suggests" }).waitFor();
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(400); // the change under way settles
+    await page.waitForTimeout(900); // a chip that was entering takes 500 ms
     const still = await demo.innerText();
+    const moving = () => demo.evaluate((el) => el.querySelector(".window")!.getAnimations({ subtree: true }).filter((a) => a.playState === "running").length);
+    expect(await moving()).toBe(0);
     await page.waitForTimeout(2500);
     expect(await demo.innerText()).toBe(still);
 

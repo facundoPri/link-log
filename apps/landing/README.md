@@ -72,8 +72,9 @@ optional, and only the tab demo moves.
 2. **Reads the page, not just the link.** What Linklog keeps from web pages, YouTube, X and Instagram.
 3. **Describe it once. Linklog keeps it in order.** The rule written for each sample tag and its threshold.
 4. **Ask every link the same question.** Two lenses over the same five links.
-5. **Browser.** The store link and the install guide, then a Chrome window that loops on its own: Autogroup suggests a
-   group for each of eight tabs, Apply groups them and Save adds the new ones to the library. It has a pause button and stops off screen.
+5. **Browser.** The store link and the install guide, then a Chrome window that loops on its own: Save adds the
+   new tabs to the library, Autogroup suggests a group for each and Apply groups them. It has a pause button and
+   stops off screen.
 6. **Facts.** Privacy, keys, saved text and its versions, open source.
 7. **FAQ.** Six short answers, also published as FAQPage structured data.
 8. **Final CTA.** "Log it once. Find it whenever you need it."

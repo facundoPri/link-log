@@ -9,7 +9,7 @@ export const FAQ = [
   },
   {
     q: "What is a lens?",
-    a: "A question you ask about links or open tabs. The answer is yes or no, a pick from your options or a score. It never changes your tags.",
+    a: "A question you ask about links or open tabs. The answer is yes or no, one or more of your options, or a score. It never changes your tags.",
   },
   {
     q: "Do I need the Chrome extension?",

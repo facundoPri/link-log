@@ -4,8 +4,9 @@ type Group = { id: string; name: string; tone: number };
 type Tab = { id: number; title: string; group: string; saved: boolean };
 
 /**
- * Browser animation: Autogroup suggests a group per tab, Apply moves the tabs
- * into Chrome tab groups, Save adds the ones that are not in the library yet.
+ * Browser animation: Save adds the selected tabs that are not in the library yet,
+ * Autogroup suggests a group for each and Apply moves them into Chrome tab groups,
+ * which ends the selection, as in the app.
  * Loops while on screen, until the visitor pauses it.
  */
 export function initBrowserDemo() {
@@ -15,6 +16,7 @@ export function initBrowserDemo() {
   const q = <T extends Element = HTMLElement>(s: string) => root.querySelector<T>(s)!;
   const qa = <T extends Element = HTMLElement>(s: string) => [...root.querySelectorAll<T>(s)];
 
+  const frame = q(".window");
   const strip = q("[data-strip]");
   const list = q("[data-tab-rows]");
   const status = q("[data-browser-status]");
@@ -62,7 +64,7 @@ export function initBrowserDemo() {
   };
 
   const suggest = async () => {
-    status.textContent = "Autogroup suggests one of your groups for each tab.";
+    status.textContent = "Autogroup suggests one of your groups, or none if nothing fits.";
     for (const t of tabs) {
       const cell = rowEls.get(t.id)!.querySelector<HTMLElement>("[data-dest]")!;
       const sk = document.createElement("span");
@@ -101,6 +103,7 @@ export function initBrowserDemo() {
       for (const { t } of order()) list.append(rowEls.get(t.id)!);
     }, 700);
     grouped = true;
+    frame.classList.remove("is-picked");
     setCounts();
     if (!reducedMotion()) await step(700);
     status.textContent = "Four tab groups, built from your descriptions.";
@@ -133,6 +136,7 @@ export function initBrowserDemo() {
       }
     });
     grouped = false;
+    frame.classList.add("is-picked");
     setCounts();
     status.textContent = "Eight tabs, no groups.";
   };
@@ -153,6 +157,10 @@ export function initBrowserDemo() {
   pause.hidden = false;
   pause.addEventListener("click", () => {
     paused = !paused;
+    for (const a of frame.getAnimations({ subtree: true })) {
+      if (paused) a.pause();
+      else if (a.playState === "paused") a.play();
+    }
     pause.setAttribute("aria-label", paused ? "Play animation" : "Pause animation");
     for (const icon of qa("[data-pause-icon]")) icon.hidden = (icon.dataset.pauseIcon === "play") !== paused;
   });
@@ -169,11 +177,11 @@ export function initBrowserDemo() {
     (async () => {
       for (;;) {
         await step(1000);
+        await run("save", save);
+        await step(1800);
         await run("suggest", suggest);
         await step(1400);
         await run("apply", apply);
-        await step(1800);
-        await run("save", save);
         await step(3200);
         reset();
       }

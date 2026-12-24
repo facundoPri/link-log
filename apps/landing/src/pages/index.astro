@@ -19,7 +19,7 @@ const jsonLd = [
     applicationCategory: "ProductivityApplication",
     operatingSystem: "Web, Chrome",
     description:
-      "A private library for links and open tabs. Linklog reads each page, auto tags it with rules you write and answers questions about it with lenses.",
+      "A private library for links and open tabs. Linklog reads each page, sorts links with auto tags by rules you write and answers questions about them with lenses.",
     url: Astro.site?.toString(),
     sameAs: [REPO_URL],
   },
@@ -37,7 +37,7 @@ const jsonLd = [
 
 <Base
   title="Linklog: links and tabs, sorted the way you think"
-  description="Save links and open tabs in one private library. Linklog reads each page, auto tags it with rules you write and answers your questions with lenses."
+  description="Save links and open tabs in one private library. Linklog reads each page. Run auto tags by rules you write, or ask your own questions with lenses."
 >
   <script type="application/ld+json" slot="head" set:html={JSON.stringify(jsonLd)} />
   <Hero />
