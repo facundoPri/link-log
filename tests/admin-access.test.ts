@@ -6,7 +6,7 @@ import { client, makeEnv } from "./support/env";
 import { testApiKey, testSession } from "./support/auth.test-instance";
 
 const ADMIN = "admin@example.test";
-const USAGE = "/api/admin/usage";
+const USAGE = "/api/admin/usage?from=2026-12-01&to=2026-12-01";
 let db: TestD1;
 let admin: { userId: string; cookie: string }, user: { userId: string; cookie: string };
 
