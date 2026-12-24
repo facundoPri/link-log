@@ -50,10 +50,17 @@ test("the first screen offers the app, then the extension", () => {
 });
 
 test("every link into the site resolves, and the ways out are the known ones", async () => {
-  const links = [home, await Bun.file(join(out, "404.html")).text()].flatMap((html) => hrefs(html, "a[href]"));
-  const ids = new Set(find(home, "[id]").map((e) => e.attrs.id));
-  const inside = links.filter((h) => !h!.startsWith("https://"));
-  expect(inside.filter((h) => h !== "/" && !ids.has(h!.replace(/^\/?#/, "")))).toEqual([]);
+  const missing = await Bun.file(join(out, "404.html")).text();
+  const links = [home, missing].flatMap((html) => hrefs(html, "a[href]"));
+  const has = (html: string, hash: string) => find(html, "[id]").some((e) => `#${e.attrs.id}` === hash);
+  for (const [html, page] of [[home, "/"], [missing, "/nope"]] as const) {
+    const broken = hrefs(html, "a[href]").filter((h) => {
+      if (h!.startsWith("https://")) return false;
+      const to = new URL(h!, `${SITE}${page}`);
+      return to.pathname === "/" ? to.hash !== "" && !has(home, to.hash) : to.pathname !== page || !has(html, to.hash);
+    });
+    expect(broken).toEqual([]);
+  }
   expect([...new Set(links.filter((h) => h!.startsWith("https://")))].sort()).toEqual([
     STORE,
     "https://github.com/facundoPri/link-log",
@@ -84,4 +91,11 @@ test("the not found page stays out of search and leads home", async () => {
   const missing = await Bun.file(join(out, "404.html")).text();
   expect(find(missing, "meta[name=robots]")[0]!.attrs.content).toBe("noindex");
   expect(hrefs(missing, "main a[href]")).toEqual(["/"]);
+});
+
+test("the page shows no provider costs or token counts", async () => {
+  for (const page of ["index.html", "404.html"]) {
+    const text = (await Bun.file(join(out, page)).text()).replace(/<(style|script)(?![^>]*ld\+json)[\s\S]*?<\/\1>/g, "");
+    expect(text.match(/.{0,40}(\btokens?\b|\bcosts?\b|\bbilled\b|\$\d).{0,20}/gi)).toBeNull();
+  }
 });

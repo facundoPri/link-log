@@ -65,7 +65,7 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
             <ul class="flex flex-col gap-0.5">
               <li class="caption-4 flex items-center gap-2 rounded-md bg-white px-2 py-1 text-ink shadow-[0_0_0_1px_var(--color-line)]">
                 <Icon name="browsers" class="size-4 text-muted" /> This window
-                <span class="tabular ml-auto text-muted" data-tab-count>8</span>
+                <span class="tabular ml-auto text-muted">8</span>
               </li>
               <li class="caption-4 flex items-center gap-2 rounded-md px-2 py-1 text-muted">
                 <Icon name="folder-simple-dashed" class="size-4" /> Ungrouped
@@ -104,11 +104,9 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
                       <span class="body-5 block truncate text-ink">{t.title}</span>
                       <span class="caption-5 flex items-center gap-2 text-muted">
                         <span class="truncate">{t.domain}</span>
-                        {t.saved && (
-                          <span class="flex shrink-0 items-center gap-1 text-brand">
-                            <Icon name="check" weight="bold" class="size-3" /> Saved
-                          </span>
-                        )}
+                        <span class="flex shrink-0 items-center gap-1 text-brand-strong" data-saved hidden={!t.saved}>
+                          <Icon name="check" weight="bold" class="size-3" /> Saved
+                        </span>
                       </span>
                     </div>
                     <span class="flex shrink-0 justify-end sm:w-36" data-dest />
@@ -120,10 +118,10 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
             <!-- Selection bar -->
             <div class="absolute inset-x-0 bottom-4 flex justify-center px-4">
               <div class="flex max-w-full items-center justify-center gap-1 rounded-xl bg-white p-1 shadow-[0_0_0_1px_var(--color-line),0_8px_24px_oklch(0.2_0.01_260/0.12)]">
-                <span class="caption-3 tabular hidden px-2 text-ink sm:inline" data-selected>8 selected</span>
+                <span class="caption-3 tabular hidden px-2 text-ink sm:inline">8 selected</span>
                 <span class="step-btn" data-step="suggest"><Icon name="sparkle" weight="fill" class="hidden size-4 sm:block" /> Autogroup</span>
                 <span class="step-btn" data-step="apply"><Icon name="squares-four" class="hidden size-4 sm:block" /> <span>Apply<span class="hidden sm:inline"> groups</span></span></span>
-                <span class="step-btn" data-step="close"><Icon name="broom" class="hidden size-4 sm:block" /> Close saved</span>
+                <span class="step-btn" data-step="save"><Icon name="tray-arrow-down" class="hidden size-4 sm:block" /> Save</span>
               </div>
             </div>
           </div>
@@ -144,7 +142,6 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
   .ctab { transition: background-color 300ms var(--ease-base), opacity 300ms var(--ease-base); }
   .ctab:hover { background: oklch(1 0 0 / 0.6); }
   .ctab.is-grouped { box-shadow: inset 0 -2px 0 var(--tag-dot); }
-  .ctab.is-closing, .tab-row.is-closing { opacity: 0; }
   .glabel { background: var(--tag-bg); color: var(--tag-fg); }
   .glabel.pop-in { animation: glabel-in 500ms var(--ease-base); }
   @keyframes glabel-in { from { opacity: 0; transform: scale(0.6); } }

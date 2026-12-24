@@ -72,16 +72,17 @@ optional, and only the tab demo moves.
 2. **Reads the page, not just the link.** What Linklog keeps from web pages, YouTube, X and Instagram.
 3. **Describe it once. Linklog keeps it in order.** The rule written for each sample tag and its threshold.
 4. **Ask every link the same question.** Two lenses over the same five links.
-5. **Browser.** The store link and the install guide, then a Chrome window that loops on its own: Autogroup files
-   eight tabs into groups and the saved ones close. It has a pause button and stops off screen.
-6. **Facts.** Privacy, keys, usage, open source.
+5. **Browser.** The store link and the install guide, then a Chrome window that loops on its own: Autogroup suggests a
+   group for each of eight tabs, Apply groups them and Save adds the new ones to the library. It has a pause button and stops off screen.
+6. **Facts.** Privacy, keys, saved text and its versions, open source.
 7. **FAQ.** Six short answers, also published as FAQPage structured data.
 8. **Final CTA.** "Log it once. Find it whenever you need it."
 
 ## Content rules
 
-Every claim on the page comes from the repository README or the Browser docs. There are no
-testimonials, customer counts or prices because none exist yet; add them only from real sources.
+Every claim on the page must match what the app does; check it in the code, not only in the README. Auto-tag, lenses
+and Autogroup run when the user asks, never on save. There are no testimonials, customer counts or prices because
+none exist yet; add them only from real sources. The page never shows provider costs or token counts.
 Sample links live in `src/data/demo.ts`. Invented pages use `.example` hosts, so none is attributed to a real
 publication; the sample video and post name only their platform.
 

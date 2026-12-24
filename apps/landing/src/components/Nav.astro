@@ -5,7 +5,7 @@ const isHome = Astro.url.pathname === "/";
 const href = (h: string) => (isHome ? h : `/${h}`);
 ---
 
-<header class="fixed inset-x-0 top-0 z-50 bg-white/95 px-4 shadow-[inset_0_-1px_0_var(--color-line)]">
+<header class="fixed inset-x-0 top-0 z-50 bg-white px-4 shadow-[inset_0_-1px_0_var(--color-line)]">
   <nav
     aria-label="Main"
     class="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4"
@@ -37,6 +37,7 @@ const href = (h: string) => (isHome ? h : `/${h}`);
         aria-expanded="false"
         aria-controls="mobile-menu"
         data-menu-toggle
+        hidden
       >
         <span class="menu-line absolute h-0.5 w-4 rounded-full bg-current" data-line="top"></span>
         <span class="menu-line absolute h-0.5 w-4 rounded-full bg-current" data-line="bottom"></span>
@@ -47,7 +48,7 @@ const href = (h: string) => (isHome ? h : `/${h}`);
 
 <div
   id="mobile-menu"
-  class="mobile-menu fixed inset-0 z-40 flex flex-col bg-white px-4 pb-8 pt-24 md:hidden"
+  class="mobile-menu fixed inset-0 z-40 flex flex-col overflow-y-auto overscroll-contain bg-white px-4 pb-8 pt-24 md:hidden"
   hidden
 >
   <ul class="flex flex-col gap-2">
@@ -61,7 +62,7 @@ const href = (h: string) => (isHome ? h : `/${h}`);
       ))
     }
   </ul>
-  <div class="menu-item mt-auto flex flex-col gap-3" style={`--i:${NAV.length}`}>
+  <div class="menu-item mt-auto flex flex-col gap-3 pt-8" style={`--i:${NAV.length}`}>
     <a href={APP_URL} class="btn btn-primary button-md">Start your library</a>
     <a href={STORE_URL} class="btn btn-ghost button-md">Get the Chrome extension</a>
   </div>
@@ -95,6 +96,7 @@ const href = (h: string) => (isHome ? h : `/${h}`);
   const toggle = document.querySelector<HTMLButtonElement>("[data-menu-toggle]");
   const menu = document.getElementById("mobile-menu");
   if (toggle && menu) {
+    toggle.hidden = false;
     let closeTimer: ReturnType<typeof setTimeout> | undefined;
     const setOpen = (open: boolean) => {
       clearTimeout(closeTimer);

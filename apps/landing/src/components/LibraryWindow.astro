@@ -1,6 +1,6 @@
 ---
 // The app's Library with sample links: sidebar, list and the inspector with one link open.
-// It reads complete as it loads; opening another link is optional (scripts/library.ts).
+// It reads complete as it loads. scripts/library.ts turns the list into tabs that open the other links.
 import Icon from "./Icon.astro";
 import TagChip from "./TagChip.astro";
 import Thumb from "./Thumb.astro";
@@ -38,9 +38,9 @@ import { LENSES, RULES, SAMPLES, scored, tagsOf, tone } from "../data/demo";
         <span class="caption-5 text-muted">Sample library</span>
         <span class="button-xsm ml-auto flex items-center gap-1 rounded-lg bg-ink px-2 py-1 text-white"><Icon name="plus" weight="bold" class="size-3" /> Add link</span>
       </div>
-      <div class="rows" role="tablist" aria-label="Sample library" aria-orientation="vertical" data-library>
+      <div class="rows" data-library>
         {SAMPLES.map((s, i) => (
-          <button type="button" class="row" role="tab" id={`link-${s.id}`} aria-controls={`reader-${s.id}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1}>
+          <button type="button" class:list={["row", { selected: i === 0 }]} id={`link-${s.id}`} data-reader={`reader-${s.id}`} disabled>
             <Thumb art={s.art} />
             <span class="min-w-0 flex-1">
               <span class="body-5 block truncate text-ink">{s.title}</span>
@@ -57,7 +57,7 @@ import { LENSES, RULES, SAMPLES, scored, tagsOf, tone } from "../data/demo";
 
     <div class="readers">
     {SAMPLES.map((s, i) => (
-      <div class:list={["reader", { open: i === 0 }]} role="tabpanel" id={`reader-${s.id}`} aria-labelledby={`link-${s.id}`} tabindex="0">
+      <div class:list={["reader", { open: i === 0 }]} id={`reader-${s.id}`}>
         <p class="title-3 text-ink">{s.title}</p>
         <p class="caption-5 mt-1 text-muted">{s.domain} · saved {s.saved} ago</p>
         <p class="caption-4 mt-4 text-brand-strong">{s.source}</p>
@@ -75,7 +75,7 @@ import { LENSES, RULES, SAMPLES, scored, tagsOf, tone } from "../data/demo";
         </ul>
         <p class="title-4 mt-6 text-ink">Lenses</p>
         <ul class="caption-4 mt-2 flex flex-col gap-2 text-ink-2">
-          <li class="flex items-center gap-2"><Icon name="aperture" /> {LENSES.read} <span class="verdict">{s.lenses.read.answer} <span class="tabular">{s.lenses.read.score}%</span></span></li>
+          <li class="flex items-center gap-2"><Icon name="aperture" /> {LENSES.read} <span class:list={["verdict", { no: s.lenses.read.answer === "No" }]}>{s.lenses.read.answer} <span class="tabular">{s.lenses.read.score}%</span></span></li>
           <li class="flex items-center gap-2"><Icon name="aperture" /> {LENSES.project} <span class="verdict">{s.lenses.project.answer} <span class="tabular">{s.lenses.project.score}%</span></span></li>
         </ul>
       </div>
@@ -96,8 +96,8 @@ import { LENSES, RULES, SAMPLES, scored, tagsOf, tone } from "../data/demo";
   }
   .rows > :last-child { box-shadow: none; }
   .row { transition: background-color 200ms var(--ease-base); }
-  .row:hover { background: var(--color-surface); }
-  .row[aria-selected="true"] { background: var(--color-subtle); }
+  .row:enabled:hover { background: var(--color-surface); }
+  .row.selected { background: var(--color-subtle); }
   .row:focus-visible, .reader:focus-visible { outline-offset: -2px; }
   /* Readers share one cell, so the window keeps its height whichever is open. */
   .readers { display: grid; min-width: 0; }
@@ -111,6 +111,7 @@ import { LENSES, RULES, SAMPLES, scored, tagsOf, tone } from "../data/demo";
   .fill.off { background: var(--color-line-strong); }
   .mark { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--color-ink); }
   .verdict { margin-left: auto; border-radius: 6px; padding: 2px 8px; background: var(--color-brand-soft); color: var(--color-brand-strong); }
+  .verdict.no { background: var(--color-subtle); color: var(--color-ink-2); }
 </style>
 
 <script>

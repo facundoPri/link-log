@@ -77,13 +77,24 @@ test("the sample library opens a link from the keyboard, as the app does", async
   });
 });
 
+test("on a wide screen, where the reader sits beside the list, opening a link does not move the page", async () => {
+  await visit(size(1440, 800), async (page) => {
+    await page.getByRole("tab", { name: /diffusion models/ }).click();
+    expect(await page.getByRole("tabpanel").innerText()).toContain("clean photo");
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+  });
+});
+
 test("tapping a sample link on a phone shows its text without scrolling to look for it", async () => {
   await visit({ ...size(390, 844), hasTouch: true, isMobile: true }, async (page) => {
     await page.getByRole("tab", { name: /chrome.tabGroups/ }).tap();
     const reader = page.getByRole("tabpanel");
     expect(await reader.innerText()).toContain("rename, recolor, collapse");
     await page.waitForTimeout(600);
-    expect((await reader.boundingBox())!.y).toBeLessThan(844 - 120);
+    const { y } = (await reader.boundingBox())!;
+    expect(y).toBeGreaterThan(64);
+    expect(y).toBeLessThan(844 - 120);
   });
 });
 
@@ -93,10 +104,11 @@ test("the looping tab demo can be paused and resumed", async () => {
     await demo.scrollIntoViewIfNeeded();
     const pause = page.getByRole("button", { name: "Pause animation" });
     await pause.focus();
+    await page.getByText("Autogroup suggests").waitFor(); // the longest step has just begun
     await page.keyboard.press("Enter");
-    await page.waitForTimeout(1500); // lets the step that was running finish
+    await page.waitForTimeout(400); // the change under way settles
     const still = await demo.innerText();
-    await page.waitForTimeout(3500);
+    await page.waitForTimeout(2500);
     expect(await demo.innerText()).toBe(still);
 
     await page.getByRole("button", { name: "Play animation" }).click();
@@ -192,11 +204,25 @@ test("the phone menu works from the keyboard and gives focus back", async () => 
   });
 });
 
+test("every link in the phone menu can be reached in landscape", async () => {
+  await visit(size(568, 320), async (page) => {
+    await page.getByRole("button", { name: "Open menu" }).click();
+    const store = page.locator("#mobile-menu").getByRole("link", { name: "Get the Chrome extension" });
+    await store.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    const box = (await store.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(320);
+  });
+});
+
 test("the page reads whole without JavaScript, with no control that does nothing", async () => {
   await visit({ ...size(1440, 900), javaScriptEnabled: false }, async (page) => {
     for (const heading of await page.locator("main :is(h1, h2)").all()) expect(await heading.isVisible()).toBe(true);
-    expect(await page.getByRole("tabpanel").getByText("seven ideals").isVisible()).toBe(true);
-    expect(await page.getByRole("button", { name: "Pause animation" }).isVisible()).toBe(false);
+    expect(await page.getByText("It lists seven ideals").isVisible()).toBe(true);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.locator("button:enabled:visible").count()).toBe(0);
+    }
     await page.getByText("Do I need the Chrome extension?").click();
     expect(await page.getByText("The library works in any browser").isVisible()).toBe(true);
   });

@@ -1,13 +1,13 @@
 ---
 import { REPO_URL } from "../data/site";
-const keys = [["T", "Auto-tag"], ["L", "Lens"], ["E", "Extract"], ["O", "Open"]];
+const keys = [["T", "Auto-tag"], ["L", "Lens"], ["E", "Extract"], ["C", "Copy URLs"]];
 ---
 
-<section class="px-4 py-20 md:py-28" aria-label="Privacy, keyboard, usage and source">
+<section class="px-4 py-20 md:py-28" aria-label="Privacy, keyboard, saved text and source">
   <div class="mx-auto grid max-w-6xl gap-x-16 gap-y-10 md:grid-cols-2">
     <div>
       <h2 class="heading-6 text-ink">Private to your account</h2>
-      <p class="body-3 mt-2 max-w-[480px] text-muted">Nobody else sees your library. The extension reads no tab until you accept, and only while a Linklog page is open.</p>
+      <p class="body-3 mt-2 max-w-[480px] text-muted">Nobody else sees your library. The extension reads no tab until you accept, and stops when you close Linklog, once any Load content run you started is done.</p>
     </div>
     <div>
       <h2 class="heading-6 text-ink">Select, press a key, done</h2>
@@ -16,8 +16,8 @@ const keys = [["T", "Auto-tag"], ["L", "Lens"], ["E", "Extract"], ["O", "Open"]]
       </ul>
     </div>
     <div>
-      <h2 class="heading-6 text-ink">Usage you can check</h2>
-      <p class="body-3 mt-2 max-w-[480px] text-muted">Every model call is logged with its link, tokens and time. Paid steps are never retried silently.</p>
+      <h2 class="heading-6 text-ink">The text stays yours to fix</h2>
+      <p class="body-3 mt-2 max-w-[480px] text-muted">Edit what Linklog read, or fetch the page again. Earlier versions stay with the link, and any of them copies as Markdown.</p>
     </div>
     <div>
       <h2 class="heading-6 text-ink">Open source</h2>

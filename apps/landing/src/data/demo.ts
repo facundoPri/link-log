@@ -18,6 +18,7 @@ export const RULES = [
   { name: "recipes", rule: "Pages with a recipe I can cook at home.", threshold: 80, count: 18 },
   { name: "quick dinner", rule: "Dinner on a weeknight, under 30 minutes.", threshold: 85, count: 7 },
   { name: "side project", rule: "Docs and threads for the extension I am building.", threshold: 80, count: 13 },
+  { name: "design", rule: "Interface ideas worth showing the club.", threshold: 80, count: 9 },
   { name: "to read", rule: "Long reads for a quiet hour. No reference docs.", threshold: 75, count: 42 },
 ];
 
@@ -52,7 +53,7 @@ export const SAMPLES: Sample[] = [
       "The essay asks for apps that feel as shared as a web app while the main copy of your work stays on your device.",
       "It lists seven ideals, among them working offline, no waiting on a server and files that outlive the company.",
     ],
-    scores: { research: 93, "to read": 86, "side project": 41 },
+    scores: { research: 93, "to read": 86, "side project": 41, design: 38, recipes: 1, "quick dinner": 1 },
     lenses: { read: { answer: "Yes", score: 91 }, project: { answer: "Thesis", score: 84 } },
   },
   {
@@ -67,7 +68,7 @@ export const SAMPLES: Sample[] = [
       "Toast the orzo in butter, add stock in two pours and stir until it turns creamy.",
       "Off the heat, fold in spinach, lemon zest and feta. Serves two, with leftovers for lunch.",
     ],
-    scores: { recipes: 97, "quick dinner": 88, "to read": 12 },
+    scores: { recipes: 97, "quick dinner": 88, "to read": 12, design: 3, research: 2, "side project": 1 },
     lenses: { read: { answer: "No", score: 11 }, project: { answer: "Other", score: 78 } },
   },
   {
@@ -82,7 +83,7 @@ export const SAMPLES: Sample[] = [
       "We start with a clean photo and add a little noise, a thousand times, until nothing is left of it.",
       "The network only ever learns one small step back. Run it a thousand times and a picture appears.",
     ],
-    scores: { research: 91, "to read": 68, design: 22 },
+    scores: { research: 91, "to read": 68, design: 22, "side project": 9, recipes: 1, "quick dinner": 1 },
     lenses: { read: { answer: "Yes", score: 87 }, project: { answer: "Thesis", score: 92 } },
   },
   {
@@ -97,7 +98,7 @@ export const SAMPLES: Sample[] = [
       "Extensions can rename, recolor, collapse and move the groups in the tab strip.",
       "Adding a tab to a group, or taking it out, goes through chrome.tabs instead.",
     ],
-    scores: { "side project": 95, "to read": 31, research: 18 },
+    scores: { "side project": 95, "to read": 31, research: 18, design: 7, recipes: 1, "quick dinner": 1 },
     lenses: { read: { answer: "No", score: 24 }, project: { answer: "Extension", score: 96 } },
   },
   {
@@ -112,12 +113,12 @@ export const SAMPLES: Sample[] = [
       "The reading list for our interface club. Bring one screenshot you argue with.",
       "In the image: week 1, dense tables. Week 2, empty states. Week 3, undo.",
     ],
-    scores: { design: 94, "to read": 83, research: 52 },
+    scores: { design: 94, "to read": 83, research: 52, "side project": 14, recipes: 1, "quick dinner": 1 },
     lenses: { read: { answer: "Yes", score: 80 }, project: { answer: "Other", score: 61 } },
   },
 ];
 
-const thresholdOf = (name: string) => RULES.find((r) => r.name === name)?.threshold ?? 80;
+const thresholdOf = (name: string) => RULES.find((r) => r.name === name)!.threshold;
 export const scored = (s: Sample) =>
   Object.entries(s.scores).map(([name, score]) => ({ name, score, threshold: thresholdOf(name), applied: score >= thresholdOf(name) }));
 export const tagsOf = (s: Sample) => scored(s).filter((t) => t.applied);
