@@ -140,10 +140,13 @@ of Settings over the Browser view (about a minute).
 
 The app's CSS imports Inter from Google Fonts, and a page's `load` waits for it.
 When the machine has no route to that host, every `goto` used to time out at
-30 s. Each QA browser now asks the host first (`scripts/qa-fonts.ts`); if it does
+30 s. Each QA browser now asks the host first (`scripts/qa-offline.ts`); if it does
 not answer in 3 s, that browser refuses the font hosts, renders the fallback
-font and says so on stderr. With a network nothing changes. Don't judge text
-widths from a run that printed that notice.
+font and says so on stderr. With a network nothing changes. Set
+`LINKLOG_QA_OFFLINE=1` for a connection that comes and goes. Don't judge text
+widths from a run that printed that notice. Both QA harnesses also turn off
+Wrangler's update check and telemetry: offline, each kept a finished `wrangler`
+command from exiting, and the run ended in "API did not start".
 
 A check that fails once may be timing-flaky. Compare it with the committed
 `docs/browser-validation/run.md`. If it passed there and your branch doesn't touch

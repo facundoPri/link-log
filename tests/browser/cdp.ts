@@ -6,7 +6,7 @@ import { rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { headed } from "../../scripts/headed";
-import { fontArgs } from "../../scripts/qa-fonts";
+import { fontArgs } from "../../scripts/qa-offline";
 
 export type Target = { targetId: string; type: string; url: string };
 type Listener = (method: string, params: any) => void;

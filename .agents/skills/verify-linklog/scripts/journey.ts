@@ -5,7 +5,7 @@ import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync
 import { join, relative, resolve } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { headed } from "../../../../scripts/headed";
-import { fontArgs } from "../../../../scripts/qa-fonts";
+import { fontArgs } from "../../../../scripts/qa-offline";
 import type { Session } from "./verify";
 
 const VIEWPORT = { width: 1280, height: 820 };

@@ -10,6 +10,7 @@ import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import { api, API, API_PORT, buildAll, createAccount, EXTENSION, jevCalls, launch, OTHER_APP_PORT, OUT, ROOT, signInRunAccount, SITE, SITE_PORT, startApi, startMarkedApp, startSite, UI, UI_PORT, waitFor } from "./env";
 import { sleepingChecks } from "./sleeping";
 import { portInUse } from "../../scripts/ports";
+import { WRANGLER_OFFLINE } from "../../scripts/qa-offline";
 import { EXIT_BUSY } from "../../scripts/slots";
 
 // Heavy runs go through a slot (FAC-572): `bun run test:browser` takes one and sets LINKLOG_SLOT and this run's ports.
@@ -303,7 +304,7 @@ if (!ONLY) await check("0010 applies on a real local D1 with existing rows", asy
   await writeFile(resolve(dir, "old.jsonc"), cfg(resolve(dir, "old")));
   await writeFile(resolve(dir, "new.jsonc"), cfg(resolve(ROOT, "migrations")));
   const wr = async (args: string[]) => {
-    const p = Bun.spawn(["bunx", "wrangler", ...args, "--local", "--persist-to", resolve(dir, "state")], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, CI: "1" } });
+    const p = Bun.spawn(["bunx", "wrangler", ...args, "--local", "--persist-to", resolve(dir, "state")], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...WRANGLER_OFFLINE, CI: "1" } });
     const out = await new Response(p.stdout).text();
     if ((await p.exited) !== 0) throw new Error(out + (await new Response(p.stderr).text()));
     return out;

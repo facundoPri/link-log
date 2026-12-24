@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { chromium, type BrowserContext, type Worker } from "playwright-core";
 import { headed } from "../../scripts/headed";
-import { fontArgs } from "../../scripts/qa-fonts";
+import { fontArgs, WRANGLER_OFFLINE } from "../../scripts/qa-offline";
 
 export const ROOT = resolve(import.meta.dir, "../..");
 export const OUT = resolve(ROOT, ".cache/browser-test");
@@ -110,6 +110,7 @@ export async function startApi() {
     cwd: ROOT,
     env: {
       ...process.env,
+      ...WRANGLER_OFFLINE,
       LINKLOG_UI_PORT: String(UI_PORT),
       LINKLOG_API_PORT: String(API_PORT),
       LINKLOG_WRANGLER_CONFIG: resolve(OUT, "wrangler.jsonc"),
