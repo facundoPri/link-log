@@ -1,3 +1,4 @@
+import { jobFailureAlert } from "./alerts";
 import {
   BROWSER_LIMITS,
   GROUP_COLORS,
@@ -284,12 +285,15 @@ export async function createEvaluation(env: Env, userId: string, body: Obj): Pro
     // Never leave a receipt whose jobs can't run: those targets fail visibly (no provider
     // call was made) and the user can evaluate them again explicitly.
     console.error(`Could not store ${lost.length} browser snapshot(s)`);
+    const message = "The page snapshot could not be stored. Evaluate the tab again.";
+    const now = new Date().toISOString();
     await env.DB.batch(
-      lost.map((t) =>
+      lost.flatMap((t) => [
+        ...jobFailureAlert(env.DB, { id: t.jobId, from: ["queued"], reason: null, message, now }),
         env.DB.prepare(
           "UPDATE jobs SET status='failed',step='Failed',error=?,completed_at=? WHERE id=? AND status='queued'",
-        ).bind("The page snapshot could not be stored. Evaluate the tab again.", new Date().toISOString(), t.jobId),
-      ),
+        ).bind(message, now, t.jobId),
+      ]),
     );
   }
   const ready = targets.filter((t) => !lost.includes(t));

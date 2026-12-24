@@ -20,6 +20,10 @@ interface Env {
   AUTH_EMAIL_DAILY_LIMIT?: string;
   /** Secret: who is an admin (worker/admin.ts), as comma-separated emails. Unset: nobody. */
   ADMIN_EMAILS?: string;
+  /** "1" emails new alerts to the verified admins (worker/alert-notices.ts). Unset: no email. */
+  ALERT_EMAIL?: string;
+  /** Secret: a Slack incoming webhook that gets new alerts. Unset: nothing goes to Slack. */
+  ALERT_SLACK_WEBHOOK_URL?: string;
   // Public issues from feedback (worker/github-issues.ts). Optional: without both, every report stays in the private inbox.
   /** The repository they go to, as `owner/name`. */
   FEEDBACK_GITHUB_REPO?: string;

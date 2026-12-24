@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { reportError } from "../alerts";
 import { AUTH_BASE_PATH } from "../auth";
 import { NothingToRun } from "../jobs";
 import { LimitError } from "../limits";
@@ -47,8 +48,9 @@ export function createApp() {
         return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
       }
       return response;
-    } catch {
+    } catch (error) {
       console.error(JSON.stringify({ event: "auth_handler_error" }));
+      c.executionCtx.waitUntil(reportError(c.env, { kind: "background", subject: "auth/handler", error }));
       return json({ error: "Authentication failed. Try again." }, 500);
     }
   });
@@ -86,12 +88,16 @@ export function createApp() {
   // else is a server fault: a generic 500, logged by type only (messages can quote stored data).
   app.onError((error, c) => {
     if (error instanceof NothingToRun) return json({ error: error.message, skipped: error.skipped }, 400);
+    const report = () => c.executionCtx.waitUntil(reportError(c.env, { kind: "request", subject: `${c.req.method} ${c.req.routePath}`, error }));
+    // A service we depend on (Slack) did not answer: the user gets its message, and it is a fault all the same.
+    if (error instanceof HttpError && error.status >= 500) report();
     if (error instanceof HttpError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
     if (error instanceof LimitError) {
       const res = json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, 429);
       if (error.retryAfter) res.headers.set("Retry-After", String(error.retryAfter));
       return res;
     }
+    report();
     const message = error instanceof Error ? error.message : "";
     if (/D1_|SQLITE|constraint|owner|cross-owner/i.test(message)) {
       console.error("Database operation failed");

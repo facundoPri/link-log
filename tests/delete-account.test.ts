@@ -17,7 +17,7 @@ let A: User, B: User;
 // Tables with no user column and no foreign key path to `user`. A new table must either reach `user` through
 // a foreign key (then it is covered below) or be listed here on purpose. `verification` holds the email of a
 // pending sign-in link until the 5-minute cron purges it after expiry; the other four hold no user data.
-const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits"];
+const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits", "alerts"];
 
 type Fk = { id: number; from: string; table: string; to: string };
 const tables = () =>

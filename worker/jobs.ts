@@ -1,5 +1,7 @@
 import type { JobConfig, Pool } from "./handlers";
 import { BATCH_KINDS, parseBatchKind, runsInJevQueue, sendJobs, type BatchKind } from "./job-routing";
+import { sendNotices } from "./alert-notices";
+import { jobFailureAlert, reportError } from "./alerts";
 import { badRequest } from "./http/context";
 import { batchesTouching, capabilities, parseLensDefinition } from "./store";
 import { jevUnavailable } from "../src/attention";
@@ -302,13 +304,14 @@ export async function dispatch(batch: MessageBatch<{ id: string }>, env: Env) {
           // (or settled) while the status was read is left alone, and so is whatever runs on its link now.
           const now = new Date().toISOString();
           const won = "EXISTS (SELECT 1 FROM jobs WHERE id=? AND step='Interrupted' AND completed_at=?)";
+          const message = job.target_id ? "The evaluation was interrupted. Retry it explicitly." : "Extraction was interrupted. Try again.";
+          const alert = jobFailureAlert(env.DB, { id: job.id, from: ["queued", "running"], reason: "interrupted", message, now });
           const results = await env.DB.batch([
+            ...alert,
             env.DB.prepare(
               "UPDATE jobs SET status='failed',step='Interrupted',error=?,completed_at=? WHERE id=? AND status IN ('queued','running')",
             ).bind(
-              job.target_id
-                ? "The evaluation was interrupted. Retry it explicitly."
-                : "Extraction was interrupted. Try again.",
+              message,
               now,
               job.id,
             ),
@@ -320,11 +323,13 @@ export async function dispatch(batch: MessageBatch<{ id: string }>, env: Env) {
             env.DB.prepare(`DELETE FROM provider_leases WHERE job_id=? AND ${won}`).bind(job.id, job.id, now),
             ...(job.link_id ? [promoteWaiting(env.DB, job.link_id, { sql: won, params: [job.id, now] })] : []),
           ]);
-          if (results[0]!.meta.changes) await startNext(env, [job.link_id]);
+          if (results[alert.length]!.meta.changes) await startNext(env, [job.link_id]);
+          await sendNotices(env);
         }
       }
       m.ack();
-    } catch {
+    } catch (error) {
+      await reportError(env, { kind: "background", subject: "queue/dispatch", error });
       m.retry({ delaySeconds: 15 });
     }
   }

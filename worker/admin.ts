@@ -1,4 +1,5 @@
-const adminEmails = (env: Env) => (env.ADMIN_EMAILS ?? "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
+/** The emails in the ADMIN_EMAILS secret, in lower case. */
+export const adminEmails = (env: Env) => (env.ADMIN_EMAILS ?? "").split(",").map((email) => email.trim().toLowerCase()).filter(Boolean);
 
 /** Whether this server has anyone who can open `/admin`. */
 export const hasAdmin = (env: Env) => adminEmails(env).length > 0;

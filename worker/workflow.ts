@@ -9,6 +9,8 @@ import { legacyPostShell, preservedContentStateSql } from "./content-state";
 import { accountStop, poolLimit, contentMissing, promoteWaiting, startNext, type Config, type JobRow } from "./jobs";
 import type { Link } from "../src/types";
 
+import { sendNotices } from "./alert-notices";
+import { jobFailureAlert } from "./alerts";
 import { contentPrefix } from "./store";
 import { contentFailureAttentionSql } from "./attention";
 import { canUsePreview, dropUnusedPreview, readPreview, storePreview, usePreviewStatement } from "./preview-content";
@@ -66,6 +68,7 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
     const { job, link, target } = data;
     const progress: { preview?: "ok" | "failed" } = {};
     let stoppedLinks: (string | null)[] = [];
+    let failed = false;
     const acquire = async (pool: Pool | null) => {
       if (!pool) return;
       const limit = poolLimit(env, pool);
@@ -126,6 +129,7 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
         await logJevBatchProgress(env, job);
       });
     } catch (error) {
+      failed = true;
       stoppedLinks = await step.do("record-failure", { retries: { limit: 5, delay: "2 seconds", backoff: "exponential" } }, async () => {
         await env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE job_id=? AND status='started'`).bind(job.id).run();
         const raw = error instanceof Error ? error.message : "Could not process";
@@ -166,7 +170,7 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
         // Jev, lens and browser failures never put a link in Needs attention.
         const failedStep = job.kind === "extract" || job.kind === "preview" ? "'Needs attention'" : "'Failed'";
         const now = new Date().toISOString();
-        statements.push(env.DB.prepare(
+        statements.push(...jobFailureAlert(env.DB, { id: job.id, from: ["running"], reason, message, now }), env.DB.prepare(
           `UPDATE jobs SET status='failed',step=${usedPreview ? `CASE WHEN EXISTS (SELECT 1 FROM links WHERE id=? AND content_key=?) THEN 'Used the preview' ELSE ${failedStep} END` : failedStep},error=?,reason=?,completed_at=? WHERE id=? AND status='running'`,
         ).bind(...(usedPreview ? [link!.id, fallbackKey] : []), message, reason, now, job.id));
         // The link's next waiting job starts in the same transaction that settles this one.
@@ -195,6 +199,8 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
       });
       const next = [job.link_id, ...stoppedLinks];
       if (next.some(Boolean)) await step.do("start-next", () => startNext(env, next));
+      // Last, so a slow destination holds neither the slot nor the link's next job.
+      if (failed) await step.do("alert-notices", () => sendNotices(env));
     }
   }
 }

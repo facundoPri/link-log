@@ -2,6 +2,8 @@
 // with no Workflow and no lease. The queue's max_batch_size × max_concurrency caps simultaneous Jev calls.
 // Delivery is at-least-once and nothing here is durable, so every step is derived from the job's row:
 // the guarded start, the `jev_call` claim inside judge() and the running-status fence on every write.
+import { sendNotices } from "./alert-notices";
+import { jobFailureAlert, reportError } from "./alerts";
 import { beforeCall, judge, JevFailure, outcomeFailure, uncertain, type JevOutcome, type JevResult } from "./ai/jev";
 import { classifyInput, classifySave } from "./handlers/classify";
 import { browserInput, browserSave, dropSnapshot, loadTarget } from "./handlers/browser";
@@ -47,8 +49,10 @@ class AbandonedBeforeCall extends JevFailure {
 type Subject = { link: Link; target: null } | { link: null; target: BrowserTargetRow };
 type Settlement = { done: D1PreparedStatement[]; snapshot: BrowserTargetRow | null } | { failed: Error };
 
-const logError = (event: string, jobId: string, error: unknown) =>
+async function logError(env: Env, event: string, jobId: string, error: unknown) {
   console.error(JSON.stringify({ event, job_id: jobId, detail: String(error).slice(0, 300) }));
+  await reportError(env, { kind: "background", subject: `queue/${event}`, error });
+}
 
 export async function consumeJevJobs(batch: MessageBatch<JobMessage>, env: Env) {
   await Promise.all(batch.messages.map((message) => consume(env, message)));
@@ -78,7 +82,7 @@ async function consume(env: Env, message: Message<JobMessage>) {
     message.ack();
   } catch (error) {
     // Nothing was started, or the start could not be read back: the job is still queued for the next delivery.
-    logError("jev_consume_failed", message.body.id, error);
+    await logError(env, "jev_consume_failed", message.body.id, error);
     message.retry({ delaySeconds: CONSUME_RETRY_DELAY_S });
   }
 }
@@ -104,12 +108,12 @@ async function execute(env: Env, job: Job, abandoned: boolean): Promise<"retry" 
     await settle(env, job, settlement);
   } catch (error) {
     // The job stays running; once abandoned, a later delivery settles it from its recorded call.
-    logError("jev_settle_failed", job.id, error);
+    await logError(env, "jev_settle_failed", job.id, error);
     return "settled";
   }
   // The snapshot is only needed until its answer is saved. If this fails, the retention sweep drops it.
   if ("done" in settlement && settlement.snapshot)
-    await dropSnapshot(env, settlement.snapshot).catch((error: unknown) => logError("jev_snapshot_drop_failed", job.id, error));
+    await dropSnapshot(env, settlement.snapshot).catch((error: unknown) => logError(env, "jev_snapshot_drop_failed", job.id, error));
   return "settled";
 }
 
@@ -223,6 +227,7 @@ async function settle(env: Env, job: Job, settlement: Settlement) {
   } else {
     const jev = settlement.failed instanceof JevFailure ? settlement.failed : null;
     statements.push(
+      ...jobFailureAlert(env.DB, { id: job.id, from: ["running"], reason: jev?.reason ?? null, message: settlement.failed.message, now }),
       env.DB.prepare(`UPDATE jobs SET status='failed',step='Failed',error=?,reason=?,completed_at=? WHERE id=? ${running}`)
         .bind(settlement.failed.message, jev?.reason ?? null, now, job.id),
     );
@@ -238,7 +243,8 @@ async function settle(env: Env, job: Job, settlement: Settlement) {
   try {
     await logJevBatchProgress(env, job);
     await startNext(env, [job.link_id, ...stopped]);
+    if ("failed" in settlement) await sendNotices(env);
   } catch (error) {
-    logError("jev_start_next_failed", job.id, error);
+    await logError(env, "jev_start_next_failed", job.id, error);
   }
 }
