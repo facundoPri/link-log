@@ -97,6 +97,8 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("INSERT INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,created_at,installed_at) VALUES('T0ACME',?,?,'Acme','sealed','UBOT',?,?)").run(`U_${tag}`, who.userId, now, Date.now());
   db.sqlite.query("INSERT INTO slack_imports(team_id,slack_user_id,channel_id,user_id,status,instance_id,started_at,updated_at) VALUES('T0ACME',?,'C0READ1',?,'running','run-0',?,?)").run(`U_${tag}`, who.userId, now, now);
   db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,?,1)").run(`slack-install:${who.userId}`, Math.floor(Date.now() / 1000 / 3600) * 3600);
+  db.sqlite.query("INSERT INTO feedback(id,user_id,kind,message,created_at,updated_at,issue_ref) VALUES(?,?,'bug','It jumps',?,?,'ref')").run(`report-${tag}`, who.userId, now, now);
+  for (const key of ["feedback", "feedback-issues"]) db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,?,1)").run(`${key}:${who.userId}`, Math.floor(Date.now() / 1000 / 86_400) * 86_400);
   return { linkId: link.id as string };
 }
 
@@ -161,7 +163,7 @@ describe("deleting an account", () => {
     const unrelated = db.sqlite.query("SELECT * FROM app_rate_limits WHERE key NOT LIKE '%' || ? ORDER BY key").all(A.userId);
 
     const plan = (await planDeletion(target, "a@example.test"))!;
-    expect(plan).toMatchObject({ userId: A.userId, email: "a@example.test", counters: [`links:${A.userId}`, `slack-install:${A.userId}`, `writes:${A.userId}`, `youtube-transcripts:${A.userId}`] });
+    expect(plan).toMatchObject({ userId: A.userId, email: "a@example.test", counters: [`feedback-issues:${A.userId}`, `feedback:${A.userId}`, `links:${A.userId}`, `slack-install:${A.userId}`, `writes:${A.userId}`, `youtube-transcripts:${A.userId}`] });
     expect(plan.rows).toMatchObject({ links: 1, tags: 1, lenses: 1, api_keys: 2, browser_requests: 1, browser_targets: 2, browser_groups: 1 });
     expect(plan.rows.sessions).toBeGreaterThanOrEqual(2);
     expect(plan.r2Objects).toBe(keysUnder(`users/${A.userId}/`).length);

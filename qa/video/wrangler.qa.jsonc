@@ -45,6 +45,9 @@
     // The fake slack.com in fake-slack.ts (FAKE_SLACK_ENV there) answers only these.
     "SLACK_CLIENT_ID": "qa-fake-slack-client",
     "SLACK_CLIENT_SECRET": "qa-fake-slack-client-secret",
-    "SLACK_SIGNING_SECRET": "qa-fake-slack-signing-secret"
+    "SLACK_SIGNING_SECRET": "qa-fake-slack-signing-secret",
+    // The fake GitHub in fake-github.ts (FAKE_GITHUB_ENV there) answers only these.
+    "FEEDBACK_GITHUB_REPO": "qa-fake/linklog",
+    "FEEDBACK_GITHUB_TOKEN": "qa-fake-github-token"
   }
 }

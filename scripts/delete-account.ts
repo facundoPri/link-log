@@ -27,8 +27,9 @@
 // Deletes, in this order (FAC-358, docs/grills/FAC-175.md D5):
 //   1. the user's browser_targets (the one foreign key without ON DELETE; steps 1 and 2 are one D1 batch)
 //   2. the user row; D1 cascades links, tags, lenses, batches, browser requests and groups, usage,
-//      sessions, accounts, API keys, Slack connections and settings
-//   3. the app_rate_limits keys writes:<id>, links:<id>, slack-install:<id> and youtube-transcripts:<id>
+//      sessions, accounts, API keys, Slack connections, feedback reports and settings (a report's public issue stays on GitHub)
+//   3. the app_rate_limits keys writes:<id>, links:<id>, slack-install:<id>, youtube-transcripts:<id>,
+//      feedback:<id> and feedback-issues:<id>
 //      (email:to:<sha256> expires within 2 days on its own)
 //   4. every R2 object under users/<id>/
 // Running it again, or with an unknown email, finds no account, deletes nothing and exits 1. If a run stops
@@ -61,7 +62,7 @@ export type Plan = {
 
 const SAFE_ID = /^[A-Za-z0-9_-]{16,}$/;
 const r2Prefix = (userId: string) => `users/${userId}/`;
-const counterKeys = (userId: string) => [`writes:${userId}`, `links:${userId}`, `slack-install:${userId}`, `youtube-transcripts:${userId}`];
+const counterKeys = (userId: string) => [`writes:${userId}`, `links:${userId}`, `slack-install:${userId}`, `youtube-transcripts:${userId}`, `feedback:${userId}`, `feedback-issues:${userId}`];
 
 async function listKeys(bucket: R2Bucket, prefix: string) {
   const keys: string[] = [];
@@ -111,7 +112,8 @@ export async function planDeletion(target: Target, email: string): Promise<Plan 
          (SELECT count(*) FROM session WHERE userId=?1) sessions,
          (SELECT count(*) FROM account WHERE userId=?1) accounts,
          (SELECT count(*) FROM user_settings WHERE user_id=?1) user_settings,
-         (SELECT count(*) FROM slack_connections WHERE user_id=?1) slack_connections`,
+         (SELECT count(*) FROM slack_connections WHERE user_id=?1) slack_connections,
+         (SELECT count(*) FROM feedback WHERE user_id=?1) feedback`,
     )
     .bind(id)
     .first<Record<string, number>>();
