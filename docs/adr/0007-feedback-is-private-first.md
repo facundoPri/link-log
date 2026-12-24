@@ -1,0 +1,19 @@
+# Feedback is stored privately first, and only agreed text becomes a public issue
+
+A report a user sends from `/feedback` is stored in D1 before anything else happens, and only admins ([ADR 0006](0006-costs-and-tokens-are-for-admins.md)) read it, on `/admin/feedback`. The repository is public, so a GitHub issue is a second, separate step with its own text: the author writes, reviews and agrees to it, or an admin writes and reviews one. The private message, the account, the context and the admin's note never go to GitHub, and the server refuses public text with an email address or a Linklog API key. A report its author marked as sensitive can never be published.
+
+If GitHub fails, the report stays with the reason and an admin tries again. GitHub has no idempotency key, so each issue carries a random reference. An attempt whose answer got lost is looked up by that reference, and repeated only after two minutes without finding it.
+
+Both parts are optional for a self-hosted server. Without `ADMIN_EMAILS` nobody could read a report, so the page and the routes don't exist. Without `FEEDBACK_GITHUB_REPO` and `FEEDBACK_GITHUB_TOKEN` every report is private. Decided by the owner in FAC-639 (2026-12).
+
+## Considered Options
+
+- **Open the issue directly from the user's text.** A public repository would publish whatever people paste, and a GitHub failure would lose the report.
+- **Let users file issues on GitHub themselves.** It needs a GitHub account and leaves private or sensitive reports without a place.
+- **Retry failed issues from the cron.** An admin looks at the report anyway, and an automatic retry could publish something they had just decided to keep private.
+
+## Consequences
+
+- Reports are kept until their account is deleted. A retention period is still open.
+- Deleting an account deletes its reports, not the issues already public. The review step and the privacy policy say so.
+- Issues are opened as the owner of the token, not as the author.

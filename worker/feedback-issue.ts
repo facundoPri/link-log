@@ -16,7 +16,7 @@ type Attempt = { kind: FeedbackKind; created_at: string; issue_ref: string; issu
  * Makes the report's one issue. GitHub has no idempotency key, so an attempt whose outcome is unknown (the answer got
  * lost, or the Worker stopped) is looked up by its reference first, and repeated only when GitHub has had time to list it.
  */
-export async function publishReport(env: Env, id: string, asked: Asked): Promise<SentIssue> {
+export async function publishReport(env: Env, id: string, asked: Asked): Promise<SentIssue | null> {
   const db = env.DB, target = githubTarget(env), now = Date.now();
   const last = await db.prepare("SELECT kind,created_at,issue_ref,issue_state,issue_attempted_at,issue_by,issue_title,issue_body,sensitive_by FROM feedback WHERE id=?").bind(id).first<Attempt>();
   if (!last) throw notFound("report");
@@ -65,7 +65,7 @@ async function settle(db: D1Database, id: string, end: End) {
 }
 
 /** The author's own request, right after their report was stored. Sending the report again answers what happened to it. */
-export async function publishForAuthor(env: Env, userId: string, id: string, text: PublicText): Promise<SentIssue> {
+export async function publishForAuthor(env: Env, userId: string, id: string, text: PublicText): Promise<SentIssue | null> {
   const { issue } = await readReport(env.DB, id);
   if (issue) return sentIssue(env.DB, id);
   const asked: Asked = { ...text, by: "author" };
@@ -75,7 +75,7 @@ export async function publishForAuthor(env: Env, userId: string, id: string, tex
   ]);
   if (allowed)
     return publishReport(env, id, asked).catch((error) => {
-      // A second copy of this request is publishing it, or already did.
+      // A second copy of this request is publishing it, or the report is marked as sensitive.
       if (error instanceof HttpError) return sentIssue(env.DB, id);
       throw error;
     });
@@ -84,8 +84,8 @@ export async function publishForAuthor(env: Env, userId: string, id: string, tex
   return sentIssue(env.DB, id);
 }
 
-/** What the author learns: the state and, once it is public, its address. */
-export async function sentIssue(db: D1Database, id: string): Promise<SentIssue> {
+/** What the author learns: the state and, once it is public, its address. Null when nothing was asked of GitHub. */
+export async function sentIssue(db: D1Database, id: string): Promise<SentIssue | null> {
   const { issue } = await readReport(db, id);
-  return { state: issue!.state, url: issue!.url };
+  return issue && { state: issue.state, url: issue.url };
 }

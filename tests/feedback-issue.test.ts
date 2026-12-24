@@ -173,6 +173,10 @@ describe("the admin publishes", () => {
     expect((await setSensitive(id, false)).status).toBe(200);
     expect((await publish(id, text())).status).toBe(409);
     await send(report({ sensitive: true, issue: issue() }), 400);
+    // Nor by sending it again without the mark.
+    const marked = report({ sensitive: true });
+    await send(marked);
+    expect(await send({ ...marked, sensitive: false, issue: issue() }, 200)).toMatchObject({ issue: null });
 
     const { id: other } = await send(report());
     await setSensitive(other, true);

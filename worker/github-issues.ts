@@ -17,7 +17,7 @@ const call = ({ repo, token }: GithubTarget, query: string, init: RequestInit = 
     // A renamed repository redirects: the token goes only to the address it was configured for.
     redirect: "manual",
     signal: AbortSignal.timeout(TIMEOUT_MS),
-    headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "linklog", "x-github-api-version": "2022-11-28" },
+    headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "user-agent": "linklog", "x-github-api-version": "2026-03-10" },
   });
 
 /** Why GitHub refused. `access`: the token or the repository's name is wrong, or the token can't write issues. */
