@@ -1,11 +1,11 @@
 export const FAQ = [
   {
     q: "What happens when I save a link?",
-    a: "Linklog fetches the preview, reads the page as Markdown (or YouTube captions) and auto tags it from that text.",
+    a: "Linklog fetches the preview and reads the page as Markdown (or YouTube captions) when available. Select links and run Auto-tag to tag them from that text.",
   },
   {
     q: "How does auto tagging decide?",
-    a: "Each tag has a description and a threshold, 80% to start. All tags are scored in one call and only the ones above their threshold are applied.",
+    a: "Each tag has a description and a threshold, 80% to start. All tags are scored in one call and only the ones at or above their threshold are applied.",
   },
   {
     q: "What is a lens?",
@@ -21,6 +21,6 @@ export const FAQ = [
   },
   {
     q: "Is it open source?",
-    a: "Yes. The app, the Worker and the extension are in one public GitHub repository.",
+    a: "The app, the Worker and the extension are in one public GitHub repository. It has no open-source license.",
   },
 ];

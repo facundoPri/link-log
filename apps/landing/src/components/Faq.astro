@@ -1,35 +1,51 @@
 ---
 import Icon from "./Icon.astro";
-import SectionHeader from "./SectionHeader.astro";
 import { FAQ } from "../data/faq";
+import { REPO_URL } from "../data/site";
+const icons = ["link-simple", "tag", "aperture", "browsers", "lock-simple", "github-logo"];
 ---
-
-<section id="faq" class="bg-surface px-4 py-24">
-  <div class="mx-auto grid max-w-6xl gap-12 lg:grid-cols-[1fr_1.4fr]">
-    <SectionHeader
-      eyebrow="FAQ"
-      title="Questions, answered"
-      lede="Anything else? Ask on GitHub."
-    />
-    <div class="flex flex-col gap-2" data-reveal>
-      {
-        FAQ.map((item) => (
-          <details class="faq group rounded-xl bg-white shadow-[0_0_0_1px_var(--color-line)] transition-shadow duration-300 ease-base open:shadow-[0_0_0_1px_var(--color-line-strong),0_4px_16px_oklch(0.2_0.01_260/0.06)]">
-            <summary class="title-3 flex cursor-pointer list-none items-center justify-between gap-4 rounded-xl p-4 text-ink [&::-webkit-details-marker]:hidden">
-              {item.q}
-              <span class="flex size-6 shrink-0 items-center justify-center rounded-md bg-subtle text-muted transition-transform duration-500 ease-base group-open:rotate-45">
-                <Icon name="plus" weight="bold" class="size-3" />
-              </span>
-            </summary>
-            <p class="faq-body body-6 px-4 pb-4 text-muted">{item.a}</p>
-          </details>
-        ))
-      }
+<section id="faq" class="section" aria-labelledby="faq-title">
+  <div class="wrap split">
+    <div>
+      <p class="eyebrow">FAQ</p>
+      <h2 id="faq-title">Questions, answered</h2>
+      <a href={`${REPO_URL}/issues`} class="link mt-4">Anything else? Ask on GitHub. <Icon name="arrow-up-right" /></a>
+    </div>
+    <div>
+      {FAQ.map((item, i) => (
+        <details>
+          <summary>
+            <Icon name={icons[i]!} class="size-6 text-brand" />
+            {item.q}
+            <Icon name="plus" class="ml-auto size-5" />
+          </summary>
+          <p>{item.a}</p>
+        </details>
+      ))}
     </div>
   </div>
 </section>
 
 <style>
-  .faq[open] .faq-body { animation: faq-in 500ms var(--ease-base); }
-  @keyframes faq-in { from { opacity: 0; transform: translateY(-4px); } }
+  section { min-height: 100svh; display: grid; background: var(--color-surface); }
+  .wrap > div + div { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+  details { border-bottom: 1px solid var(--color-line); }
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-block: 20px;
+    cursor: pointer;
+    list-style: none;
+    font-size: clamp(17px, 1.4vw, 20px);
+    font-weight: 500;
+    letter-spacing: -.02em;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary:hover { color: var(--color-brand-strong); }
+  summary :global(svg) { flex-shrink: 0; transition: transform 220ms var(--ease-base); }
+  details[open] :global(svg:last-child) { transform: rotate(45deg); }
+  details[open] p { animation: rise 280ms var(--ease-base); }
+  details p { margin: 0 24px 20px 36px; color: var(--color-ink-2); }
+  @media (max-width: 639px) { details p { margin-inline: 0; } }
 </style>

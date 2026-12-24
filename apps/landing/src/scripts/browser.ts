@@ -1,4 +1,4 @@
-import { flip, reducedMotion, wait, watchVisibility } from "./motion";
+import { demoClock, flip, type Wait } from "./motion";
 
 type Group = { id: string; name: string; tone: number };
 type Tab = { id: number; title: string; group: string; saved: boolean };
@@ -61,7 +61,7 @@ export function initBrowserDemo() {
     return el;
   };
 
-  const suggest = async () => {
+  const suggest = async (wait: Wait) => {
     status.textContent = "Autogroup picks one of your groups for each tab.";
     for (const t of tabs) {
       const cell = rowEls.get(t.id)!.querySelector<HTMLElement>("[data-dest]")!;
@@ -69,14 +69,12 @@ export function initBrowserDemo() {
       sk.className = "skeleton h-5 w-20 rounded-md";
       cell.replaceChildren(sk);
     }
-    await wait(reducedMotion() ? 0 : 500);
+    await wait(500);
     for (const t of tabs) {
       const cell = rowEls.get(t.id)!.querySelector<HTMLElement>("[data-dest]")!;
       const chip = destChip(t);
-      if (!reducedMotion()) chip.classList.add("is-new");
       cell.replaceChildren(chip);
-      requestAnimationFrame(() => requestAnimationFrame(() => chip.classList.remove("is-new")));
-      if (!reducedMotion()) await wait(110);
+      await wait(110);
     }
     stage = "suggested";
     status.textContent = "You check the suggestions, then apply.";
@@ -85,7 +83,7 @@ export function initBrowserDemo() {
   const order = () =>
     groups.flatMap((g) => tabs.filter((t) => t.group === g.id).map((t) => ({ g, t })));
 
-  const apply = async () => {
+  const apply = () => {
     const movers = [...tabEls.values(), ...rowEls.values()];
     flip(movers, () => {
       for (const g of groups) {
@@ -103,17 +101,16 @@ export function initBrowserDemo() {
     }, 700);
     stage = "grouped";
     setCounts();
-    await wait(reducedMotion() ? 0 : 700);
     status.textContent = "Four tab groups, built from your descriptions.";
   };
 
-  const close = async () => {
+  const close = async (wait: Wait) => {
     const saved = tabs.filter((t) => t.saved);
     for (const t of saved) {
       tabEls.get(t.id)!.classList.add("is-closing");
       rowEls.get(t.id)!.classList.add("is-closing");
     }
-    await wait(reducedMotion() ? 0 : 320);
+    await wait(320);
     flip([...tabEls.values(), ...rowEls.values(), ...labels.values()], () => {
       for (const t of saved) {
         tabEls.get(t.id)!.hidden = true;
@@ -149,45 +146,33 @@ export function initBrowserDemo() {
     status.textContent = "Twelve tabs, no groups.";
   };
 
-  setCounts();
-
-  if (reducedMotion()) {
-    // Show the sorted end state without movement.
-    void (async () => {
-      await suggest();
-      await apply();
-    })();
-    status.textContent = "Twelve tabs in four groups.";
-    return;
-  }
-
-  let visible = false;
-  let started = false;
-  const step = async (ms: number) => {
-    await wait(ms);
-    while (!visible) await wait(250);
-  };
-  const run = async (key: keyof typeof buttons, fn: () => Promise<void>) => {
-    press(key);
-    await fn();
-    await wait(300);
+  const showStill = () => {
     press(null);
+    reset();
+    for (const t of tabs) {
+      rowEls.get(t.id)!.querySelector("[data-dest]")!.replaceChildren(destChip(t));
+    }
+    apply();
   };
-  watchVisibility(root, (v) => {
-    visible = v;
-    if (!v || started) return;
-    started = true;
-    (async () => {
-      for (;;) {
-        await step(1000);
-        await run("suggest", suggest);
-        await step(1400);
-        await run("apply", apply);
-        await step(1800);
-        await run("close", close);
-        await step(3200);
-        reset();
-      }
-    })();
+
+  demoClock(root, showStill, async wait => {
+    for (;;) {
+      await wait(1400);
+      reset();
+      await wait(1000);
+      press("suggest");
+      await suggest(wait);
+      press(null);
+      await wait(1400);
+      press("apply");
+      apply();
+      await wait(700);
+      press(null);
+      await wait(1800);
+      press("close");
+      await close(wait);
+      press(null);
+      await wait(2400);
+    }
   });
 }

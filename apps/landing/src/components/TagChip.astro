@@ -15,5 +15,5 @@ const { name, score, auto = false, class: className, ...rest } = Astro.props;
   <span class="dot"></span>
   {name}
   {auto && <Icon name="sparkle" weight="fill" class="size-3" />}
-  {score !== undefined && <span class="tabular opacity-60">{score}%</span>}
+  {score !== undefined && <span class="tabular">{score}%</span>}
 </span>

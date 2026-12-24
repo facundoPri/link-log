@@ -1,30 +1,51 @@
 export const reducedMotion = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** Suspend scripted steps and in-flight FLIP animations with the same controls as CSS loops. */
+export function demoClock(root: Element, showStill: () => void, play: (wait: Wait) => Promise<void>) {
+  const region = root.closest<HTMLElement>("[data-demo]")!;
+  const preference = matchMedia("(prefers-reduced-motion: reduce)");
+  let controller: AbortController | undefined;
+  const blocked = () => document.hidden || region.matches("[data-paused], [data-offscreen]");
+  const resume = new Set<() => void>();
+  const sync = () => {
+    for (const animation of root.getAnimations({ subtree: true })) {
+      if (animation instanceof CSSAnimation) continue;
+      if (preference.matches) animation.cancel();
+      else if (blocked()) animation.pause();
+      else if (animation.playState === "paused") animation.play();
+    }
+    if (!blocked() || preference.matches) {
+      for (const wake of resume) wake();
+      resume.clear();
+    }
+  };
+  new MutationObserver(sync).observe(region, { attributeFilter: ["data-paused", "data-offscreen"] });
+  document.addEventListener("visibilitychange", sync);
 
-/** Calls `onEnter` once, the first time `el` is at least `threshold` visible. */
-export function onceInView(el: Element, onEnter: () => void, threshold = 0.35) {
-  const io = new IntersectionObserver(
-    (entries) => {
-      if (entries.some((e) => e.isIntersecting && e.intersectionRatio >= threshold)) {
-        io.disconnect();
-        onEnter();
-      }
-    },
-    { threshold },
-  );
-  io.observe(el);
+  const start = () => {
+    controller?.abort();
+    sync();
+    if (preference.matches) {
+      showStill();
+      return;
+    }
+    controller = new AbortController();
+    const { signal } = controller;
+    const wait = async (ms: number) => {
+      await new Promise<void>(resolve => setTimeout(resolve, ms));
+      if (!signal.aborted && blocked()) await new Promise<void>(resolve => resume.add(resolve));
+      signal.throwIfAborted();
+    };
+    play(wait).catch(error => {
+      if (!signal.aborted) throw error;
+    });
+  };
+  preference.addEventListener("change", start);
+  start();
 }
 
-/** Reports visibility changes, so looping demos can pause off screen. */
-export function watchVisibility(el: Element, onChange: (visible: boolean) => void) {
-  const io = new IntersectionObserver((entries) => {
-    for (const e of entries) onChange(e.isIntersecting);
-  });
-  io.observe(el);
-  return () => io.disconnect();
-}
+export type Wait = (ms: number) => Promise<void>;
 
 /**
  * FLIP: measure, let `mutate` move nodes in the DOM, then animate each node
@@ -64,4 +85,3 @@ export function flip(nodes: HTMLElement[], mutate: () => void, duration = 600) {
     );
   }
 }
-

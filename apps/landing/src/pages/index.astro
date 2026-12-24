@@ -1,15 +1,13 @@
 ---
 import Base from "../layouts/Base.astro";
 import Hero from "../components/Hero.astro";
-import Sources from "../components/Sources.astro";
 import Bento from "../components/Bento.astro";
 import Showcase from "../components/Showcase.astro";
-import Tagline from "../components/Tagline.astro";
 import Faq from "../components/Faq.astro";
-import FinalCta from "../components/FinalCta.astro";
 import { FAQ } from "../data/faq";
 import { REPO_URL } from "../data/site";
 
+const description = "Save links and open tabs in one private library. Linklog reads pages and answers your questions with lenses. Run Auto-tag with rules you write.";
 const jsonLd = [
   {
     "@context": "https://schema.org",
@@ -17,8 +15,7 @@ const jsonLd = [
     name: "Linklog",
     applicationCategory: "ProductivityApplication",
     operatingSystem: "Web, Chrome",
-    description:
-      "A private library for links and open tabs. Linklog reads each page, auto tags it with rules you write and answers questions about it with lenses.",
+    description,
     url: Astro.site?.toString(),
     sameAs: [REPO_URL],
   },
@@ -36,14 +33,11 @@ const jsonLd = [
 
 <Base
   title="Linklog: links and tabs, sorted the way you think"
-  description="Save links and open tabs in one private library. Linklog reads each page, auto tags it with rules you write and answers your questions with lenses."
+  description={description}
 >
   <script type="application/ld+json" slot="head" set:html={JSON.stringify(jsonLd)} />
   <Hero />
-  <Sources />
   <Bento />
   <Showcase />
-  <Tagline />
   <Faq />
-  <FinalCta />
 </Base>

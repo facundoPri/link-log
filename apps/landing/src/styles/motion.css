@@ -1,0 +1,14 @@
+/* Finite entrance motion never gates visibility or keyboard access. */
+@media (prefers-reduced-motion: no-preference) {
+  .m-enter [data-enter] .hero-text { animation: rise 520ms var(--ease-base) both; }
+  .m-enter [data-enter-media] { animation: rise 660ms 90ms var(--ease-base) both; }
+}
+
+@keyframes rise {
+  from { opacity: .6; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+.no-js *, .no-js *::after { animation: none !important; }
+[data-loop]:is([data-paused], [data-offscreen]) *,
+[data-loop]:is([data-paused], [data-offscreen]) *::after { animation-play-state: paused !important; }
