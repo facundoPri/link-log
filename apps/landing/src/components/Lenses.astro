@@ -1,0 +1,48 @@
+---
+import Icon from "./Icon.astro";
+import { LENSES, SAMPLES } from "../data/demo";
+---
+
+<section class="px-4 pb-20 md:pb-28">
+  <div class="mx-auto max-w-6xl">
+    <div class="grid gap-4 md:grid-cols-2 md:items-end md:gap-16">
+      <h2 class="heading-4 md:heading-3 text-ink">Ask every link<br /> the same question</h2>
+      <p class="body-3 max-w-[480px] text-muted">
+        A lens answers yes or no, or picks one of your options. Run it on saved links or on open tabs. Your tags stay as they are.
+      </p>
+    </div>
+    <div class="window mt-10">
+      <table class="lenses w-full text-left">
+        <caption class="sr-only">Two sample lenses run over five sample links</caption>
+        <thead class="title-4 text-ink">
+          <tr>
+            <th scope="col"><span class="sr-only sm:not-sr-only">Link</span></th>
+            {Object.values(LENSES).map((name) => (
+              <th scope="col"><span class="flex items-center gap-2"><Icon name="aperture" class="hidden size-4 text-brand sm:block" /> {name}</span></th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {SAMPLES.map((s) => (
+            <tr>
+              <th scope="row"><span class="body-5 block text-ink">{s.title}</span><span class="caption-5 hidden text-muted sm:block">{s.domain}</span></th>
+              <td><span class:list={["answer", { yes: s.lenses.read.answer === "Yes" }]}>{s.lenses.read.answer} <span class="tabular">{s.lenses.read.score}%</span></span></td>
+              <td><span class="answer">{s.lenses.project.answer} <span class="tabular">{s.lenses.project.score}%</span></span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<style>
+  .lenses { table-layout: fixed; }
+  .lenses th, .lenses td { padding: 14px 12px; font-weight: inherit; vertical-align: middle; }
+  .lenses thead { background: var(--color-surface); }
+  .lenses tbody tr { box-shadow: inset 0 1px 0 var(--color-line); }
+  .lenses tr > :first-child { width: 38%; padding-left: 16px; }
+  .answer { display: inline-flex; flex-wrap: wrap; column-gap: 6px; border-radius: 6px; font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; color: var(--color-ink-2); }
+  .answer.yes { margin-left: -8px; padding: 2px 8px; background: var(--color-brand-soft); color: var(--color-brand-strong); }
+  @media (min-width: 640px) { .lenses th, .lenses td { padding: 14px 24px; } .lenses tr > :first-child { width: 44%; padding-left: 24px; } }
+</style>

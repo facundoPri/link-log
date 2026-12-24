@@ -11,49 +11,45 @@ const groups = [
 
 const tabs = [
   { id: 1, title: "facundoPri/link-log", domain: "github.com", letter: "G", tone: 4, group: "dev", saved: true },
-  { id: 2, title: "75% mechanical keyboard, hot swap", domain: "amazon.com", letter: "A", tone: 1, group: "shopping", saved: false },
-  { id: 3, title: "Attention is all you need", domain: "arxiv.org", letter: "A", tone: 0, group: "research", saved: true },
-  { id: 4, title: "One pan lemon orzo with spinach", domain: "seriouseats.com", letter: "S", tone: 2, group: "recipes", saved: false },
+  { id: 2, title: "Ultralight tents compared", domain: "trailnotes.example", letter: "T", tone: 3, group: "shopping", saved: false },
+  { id: 3, title: "Attention Is All You Need", domain: "arxiv.org", letter: "A", tone: 0, group: "research", saved: true },
+  { id: 4, title: "One pan lemon orzo with spinach", domain: "tidekitchen.example", letter: "K", tone: 2, group: "recipes", saved: false },
   { id: 5, title: "chrome.tabGroups API reference", domain: "developer.chrome.com", letter: "D", tone: 4, group: "dev", saved: false },
   { id: 6, title: "How diffusion models learn to denoise", domain: "youtube.com", letter: "Y", tone: 0, group: "research", saved: false },
-  { id: 7, title: "Weeknight dal with crispy shallots", domain: "bonappetit.com", letter: "B", tone: 0, group: "recipes", saved: true },
-  { id: 8, title: "Workflows: durable execution", domain: "developers.cloudflare.com", letter: "C", tone: 1, group: "dev", saved: false },
-  { id: 9, title: "Ultralight tents compared", domain: "rei.com", letter: "R", tone: 3, group: "shopping", saved: false },
-  { id: 10, title: "Local first software", domain: "inkandswitch.com", letter: "I", tone: 5, group: "research", saved: false },
-  { id: 11, title: "Crispy chickpea salad", domain: "cooking.nytimes.com", letter: "N", tone: 6, group: "recipes", saved: false },
-  { id: 12, title: "Debounce inside a service worker", domain: "stackoverflow.com", letter: "S", tone: 1, group: "dev", saved: true },
+  { id: 7, title: "Weeknight dal with crispy shallots", domain: "smallpot.example", letter: "S", tone: 1, group: "recipes", saved: true },
+  { id: 8, title: "Hot swap keyboards, side by side", domain: "keyloft.example", letter: "K", tone: 6, group: "shopping", saved: false },
 ];
 const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
 ---
 
 <div>
     <div data-browser data-browser-data={JSON.stringify({ groups, tabs })}>
-      <div class="window">
+      <!-- The caption below says what each step does; the rows reorder too often to be read aloud. -->
+      <div class="window" aria-hidden="true">
         <!-- Chrome tab strip -->
         <div class="flex items-center gap-3 bg-subtle px-3 pt-2">
           <div class="traffic hidden pb-2 sm:flex"><span></span><span></span><span></span></div>
           <div class="flex min-w-0 flex-1 items-end gap-0.5" data-strip>
             {
               groups.map((g) => (
-                <span class={`glabel t${g.tone} caption-3 mb-1 flex h-6 shrink-0 items-center rounded-md px-2`} data-glabel={g.id} hidden>
+                <span class={`glabel t${g.tone} caption-3 mb-1 flex h-6 shrink-0 items-center rounded-md px-1 lg:px-2`} data-glabel={g.id} hidden>
                   <span class="hidden lg:inline">{g.name}</span>
-                  <span class="dot bg-(--tag-fg) lg:hidden" />
+                  <span class="dot lg:hidden" />
                 </span>
               ))
             }
             {
               tabs.map((t) => (
-                <div class={`ctab t${toneOf(t.group)} flex h-8 min-w-0 flex-1 items-center justify-center rounded-t-lg px-2`} data-tab={t.id}>
+                <div class={`ctab t${toneOf(t.group)} flex h-8 min-w-0 flex-1 items-center justify-center rounded-t-lg`} data-tab={t.id}>
                   <span class={`favicon t${t.tone} size-4 rounded-sm`}>{t.letter}</span>
-                  <span class="sr-only">{t.title}</span>
                 </div>
               ))
             }
-            <span class="ctab-active mb-0 flex h-8 w-24 shrink-0 items-center gap-2 rounded-t-lg bg-white px-2 sm:w-32">
+            <span class="ctab-active flex h-8 shrink-0 items-center gap-2 rounded-t-lg bg-white px-2 sm:w-32">
               <span class="flex size-4 items-center justify-center rounded-sm bg-brand text-white">
                 <Icon name="link-simple" weight="bold" class="size-3" />
               </span>
-              <span class="caption-4 truncate text-ink">Linklog</span>
+              <span class="caption-4 hidden truncate text-ink sm:block">Linklog</span>
             </span>
           </div>
         </div>
@@ -69,15 +65,15 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
             <ul class="flex flex-col gap-0.5">
               <li class="caption-4 flex items-center gap-2 rounded-md bg-white px-2 py-1 text-ink shadow-[0_0_0_1px_var(--color-line)]">
                 <Icon name="browsers" class="size-4 text-muted" /> This window
-                <span class="tabular ml-auto text-muted" data-tab-count>12</span>
+                <span class="tabular ml-auto text-muted" data-tab-count>8</span>
               </li>
               <li class="caption-4 flex items-center gap-2 rounded-md px-2 py-1 text-muted">
                 <Icon name="folder-simple-dashed" class="size-4" /> Ungrouped
-                <span class="tabular ml-auto" data-ungrouped-count>12</span>
+                <span class="tabular ml-auto" data-ungrouped-count>8</span>
               </li>
             </ul>
             <div>
-              <p class="caption-3 px-2 pb-1 text-faint">Groups</p>
+              <p class="caption-3 px-2 pb-1 text-muted">Groups</p>
               <ul class="flex flex-col gap-1">
                 {
                   groups.map((g) => (
@@ -87,7 +83,7 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
                         {g.name}
                         <span class="tabular ml-auto text-muted" data-group-count={g.id}>0</span>
                       </span>
-                      <span class="caption-5 mt-0.5 block text-faint">{g.rule}</span>
+                      <span class="caption-5 mt-0.5 block text-muted">{g.rule}</span>
                     </li>
                   ))
                 }
@@ -122,20 +118,25 @@ const toneOf = (g: string) => groups.find((x) => x.id === g)!.tone;
             </ul>
 
             <!-- Selection bar -->
-            <div class="absolute inset-x-0 bottom-4 flex justify-center px-4" aria-hidden="true">
-              <div class="flex max-w-full flex-wrap items-center justify-center gap-1 rounded-xl bg-white p-1 shadow-[0_0_0_1px_var(--color-line),0_8px_24px_oklch(0.2_0.01_260/0.12)]">
-                <span class="caption-3 tabular hidden px-2 text-ink sm:inline" data-selected>12 selected</span>
-                <span class="step-btn" data-step="suggest"><Icon name="sparkle" weight="fill" class="size-4" /> Autogroup</span>
-                <span class="step-btn" data-step="apply"><Icon name="squares-four" class="size-4" /> <span>Apply<span class="hidden sm:inline"> groups</span></span></span>
-                <span class="step-btn" data-step="close"><Icon name="broom" class="size-4" /> Close saved</span>
+            <div class="absolute inset-x-0 bottom-4 flex justify-center px-4">
+              <div class="flex max-w-full items-center justify-center gap-1 rounded-xl bg-white p-1 shadow-[0_0_0_1px_var(--color-line),0_8px_24px_oklch(0.2_0.01_260/0.12)]">
+                <span class="caption-3 tabular hidden px-2 text-ink sm:inline" data-selected>8 selected</span>
+                <span class="step-btn" data-step="suggest"><Icon name="sparkle" weight="fill" class="hidden size-4 sm:block" /> Autogroup</span>
+                <span class="step-btn" data-step="apply"><Icon name="squares-four" class="hidden size-4 sm:block" /> <span>Apply<span class="hidden sm:inline"> groups</span></span></span>
+                <span class="step-btn" data-step="close"><Icon name="broom" class="hidden size-4 sm:block" /> Close saved</span>
               </div>
             </div>
           </div>
         </div>
       </div>
-      <p class="caption-5 mt-4 text-center text-muted" data-browser-status>
-        Twelve tabs, no groups.
-      </p>
+      <div class="mt-4 flex min-h-11 items-center justify-between gap-4">
+        <p class="body-6 text-muted" data-browser-status>Eight tabs, no groups.</p>
+        <!-- Shown by the script once the loop runs. -->
+        <button type="button" class="btn btn-ghost button-sm shrink-0" aria-label="Pause animation" data-pause hidden>
+          <span data-pause-icon="pause"><Icon name="pause" weight="fill" class="size-4" /></span>
+          <span data-pause-icon="play" hidden><Icon name="play" weight="fill" class="size-4" /></span>
+        </button>
+      </div>
     </div>
 </div>
 

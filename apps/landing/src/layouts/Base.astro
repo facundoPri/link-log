@@ -2,6 +2,7 @@
 import "../styles/global.css";
 import Nav from "../components/Nav.astro";
 import Footer from "../components/Footer.astro";
+import geist from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 
 interface Props {
   title: string;
@@ -15,7 +16,7 @@ const ogImage = new URL("/og.png", Astro.site);
 ---
 
 <!doctype html>
-<html lang="en" class="no-js">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -23,6 +24,7 @@ const ogImage = new URL("/og.png", Astro.site);
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
     {noindex && <meta name="robots" content="noindex" />}
+    <link rel="preload" href={geist} as="font" type="font/woff2" crossorigin />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <meta name="theme-color" content="#ffffff" />
 
@@ -40,9 +42,6 @@ const ogImage = new URL("/og.png", Astro.site);
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
 
-    <script is:inline>
-      document.documentElement.classList.remove("no-js");
-    </script>
     <slot name="head" />
   </head>
   <body>
@@ -57,10 +56,5 @@ const ogImage = new URL("/og.png", Astro.site);
       <slot />
     </main>
     <Footer />
-
-    <script>
-      import { initReveal } from "../scripts/reveal";
-      initReveal();
-    </script>
   </body>
 </html>

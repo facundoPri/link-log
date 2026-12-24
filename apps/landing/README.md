@@ -7,12 +7,22 @@ one stylesheet and a few small scripts for the demos; no framework runtime.
 bun run landing:dev       # http://localhost:4321
 bun run landing:build     # static output in apps/landing/dist
 bun run landing:preview   # serve the build
+bun run landing:check     # build, then test it in headless Chromium (local only)
 ```
 
 | Variable         | Default                          | Use                                    |
 | ---------------- | -------------------------------- | -------------------------------------- |
 | `PUBLIC_APP_URL` | `https://linklog.facundopri.com` | Target of every "Start your library"   |
 | `LANDING_SITE`   | `https://linklog.facundopri.com` | Canonical URL, `og:url` and `og:image` (CI sets the workers.dev URL) |
+| `CHROME_PATH`    | Playwright's headless Chromium   | Browser for `landing:check`            |
+
+## Tests
+
+- `tests/landing.test.ts` builds the site and reads the HTML: links, metadata, FAQ data, 404. It runs in
+  `bun test`, so in CI too.
+- `checks/browser.ts` opens the build in Chromium: overflow from 320 px, keyboard, pause, reduced motion,
+  contrast, no JavaScript, no outside requests. CI has no browser, so run it before opening a PR. It covers
+  Chromium only, not Safari or Firefox.
 
 ## Deploy
 
@@ -38,10 +48,11 @@ Deploy landing afterwards: the pages are built at deploy time. Never use the app
 src/pages/index.astro        sections in order, JSON-LD (SoftwareApplication + FAQPage)
 src/pages/404.astro          branded not found page
 src/layouts/Base.astro       head, meta and social tags, skip link, nav, footer
-src/components/              one file per section; Showcase wraps BrowserDemo; Icon.astro inlines
-                             Phosphor SVGs at build time
-src/scripts/                 animation logic: hero.ts, browser.ts
+src/components/              one file per section; LibraryWindow is the sample library, Showcase wraps
+                             BrowserDemo; Icon.astro inlines Phosphor SVGs at build time
+src/scripts/                 library.ts (open a sample link), browser.ts (tab demo loop)
 src/scripts/motion.ts        shared helpers: reduced motion, in view, FLIP transitions
+checks/browser.ts            browser checks of the build
 src/data/                    sample library, FAQ copy, URLs
 src/styles/global.css        tokens copied from src/index.css, named text styles, motion
 public/og.png                1200x630 social image
@@ -52,28 +63,27 @@ The colors are the app's: the neutral ramp at hue 260, the green brand
 
 ## Page outline
 
-Short copy, motion carries the explanation.
+Short copy; the sample data does the explaining. The page reads whole as it loads: opening a sample link is
+optional, and only the tab demo moves.
 
-1. **Hero.** "Your links and tabs, sorted the way you think." One CTA, three proof points and an
-   animated app window: a pasted list becomes rows that fetch a preview, read the page and get
-   tagged. On wide screens three floating cards show an auto tag, a lens and Autogroup.
-2. **Sources.** A marquee of what Linklog reads (web pages, YouTube captions, X and Instagram
-   posts, text in images, open tabs).
-3. **Features.** A bento grid; each card has a looping animation and one line of copy. Loops pause
-   off screen.
-4. **Browser.** A Chrome window that loops on its own: Autogroup files the tabs into groups and
-   the saved ones close. Nothing to click; it pauses off screen.
-5. **Tagline reveal.** "Describe it once. Linklog keeps it in order." lights up word by word.
-6. **FAQ.** Six short answers, also published as FAQPage structured data.
-7. **Final CTA.** "Log it once. Find it whenever you need it."
-
-The marquee is the one animation on a linear curve, because a ticker must move at constant speed.
+1. **Hero.** "Your links and tabs, sorted the way you think." Start your library, then the Chrome Web Store
+   item, then the app's Library with five sample links. Opening one (click, or ↑ ↓ as in the app) shows its
+   text, its score for each tag and its lens answers.
+2. **Reads the page, not just the link.** What Linklog keeps from web pages, YouTube, X and Instagram.
+3. **Describe it once. Linklog keeps it in order.** The rule written for each sample tag and its threshold.
+4. **Ask every link the same question.** Two lenses over the same five links.
+5. **Browser.** The store link and the install guide, then a Chrome window that loops on its own: Autogroup files
+   eight tabs into groups and the saved ones close. It has a pause button and stops off screen.
+6. **Facts.** Privacy, keys, usage, open source.
+7. **FAQ.** Six short answers, also published as FAQPage structured data.
+8. **Final CTA.** "Log it once. Find it whenever you need it."
 
 ## Content rules
 
 Every claim on the page comes from the repository README or the Browser docs. There are no
 testimonials, customer counts or prices because none exist yet; add them only from real sources.
-The sample links in the demos are fictional pages on real kinds of sites.
+Sample links live in `src/data/demo.ts`. Invented pages use `.example` hosts, so none is attributed to a real
+publication; the sample video and post name only their platform.
 
-Not shipped yet: privacy policy and terms pages (the footer links to the GitHub repository and its
-issues instead) and cookie consent (the page sets no cookies and loads no third party scripts).
+The footer links the app's privacy policy. Not shipped yet: a terms page. There is no cookie consent because the
+page sets no cookies and loads nothing from third parties.

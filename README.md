@@ -88,8 +88,8 @@ Details: [plan](docs/browser-feature-plan.md) · [implementation](docs/browser-i
 ## Landing page
 
 `apps/landing` is the static marketing site (Astro + Tailwind, same palette as the app), with
-animated demos of auto tags, lenses and Browser. `bun run landing:dev` serves it on port 4321;
-`bun run landing:build` writes `apps/landing/dist`. Details in [its README](apps/landing/README.md).
+a sample library and a looping Browser demo. `bun run landing:dev` serves it on port 4321;
+`bun run landing:build` writes `apps/landing/dist`; `bun run landing:check` tests the build in Chromium. Details in [its README](apps/landing/README.md).
 
 ## Metadata and URLs
 

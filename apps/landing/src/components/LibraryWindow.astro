@@ -1,0 +1,119 @@
+---
+// The app's Library with sample links: sidebar, list and the inspector with one link open.
+// It reads complete as it loads; opening another link is optional (scripts/library.ts).
+import Icon from "./Icon.astro";
+import TagChip from "./TagChip.astro";
+import Thumb from "./Thumb.astro";
+import { LENSES, RULES, SAMPLES, scored, tagsOf, tone } from "../data/demo";
+---
+
+<div class="window text-left">
+  <div class="grid lg:grid-cols-[184px_minmax(0,1fr)_minmax(0,1fr)]">
+    <!-- Sidebar and toolbar only set the scene: nothing here is a control. -->
+    <div class="hidden flex-col gap-6 bg-surface p-3 shadow-[inset_-1px_0_0_var(--color-line)] lg:flex" aria-hidden="true">
+      <ul class="caption-4 flex flex-col gap-1 text-ink-2">
+        <li class="flex items-center gap-2 rounded-md bg-line/60 px-2 py-1 text-ink"><Icon name="tray" /> All links <span class="tabular ml-auto">128</span></li>
+        <li class="flex items-center gap-2 px-2 py-1"><Icon name="tag" /> Untagged <span class="tabular ml-auto">6</span></li>
+        <li class="flex items-center gap-2 px-2 py-1"><Icon name="globe-simple" /> Browser</li>
+      </ul>
+      <div>
+        <p class="caption-3 px-2 pb-1 text-muted">Tags</p>
+        <ul class="caption-4 flex flex-col gap-1 text-ink-2">
+          {RULES.map((r) => (
+            <li class={`flex items-center gap-2 px-2 py-1 t${tone(r.name)}`}><span class="dot" /> {r.name} <span class="tabular ml-auto">{r.count}</span></li>
+          ))}
+        </ul>
+      </div>
+      <div>
+        <p class="caption-3 px-2 pb-1 text-muted">Lenses</p>
+        <ul class="caption-4 flex flex-col gap-1 text-ink-2">
+          {Object.values(LENSES).map((name) => <li class="flex items-center gap-2 px-2 py-1"><Icon name="aperture" /> {name}</li>)}
+        </ul>
+      </div>
+    </div>
+
+    <div class="min-w-0 lg:shadow-[inset_-1px_0_0_var(--color-line)]">
+      <div class="flex h-12 items-center gap-2 px-4 shadow-[inset_0_-1px_0_var(--color-line)]" aria-hidden="true">
+        <span class="title-4 text-ink">All links</span>
+        <span class="caption-5 text-muted">Sample library</span>
+        <span class="button-xsm ml-auto flex items-center gap-1 rounded-lg bg-ink px-2 py-1 text-white"><Icon name="plus" weight="bold" class="size-3" /> Add link</span>
+      </div>
+      <div class="rows" role="tablist" aria-label="Sample library" aria-orientation="vertical" data-library>
+        {SAMPLES.map((s, i) => (
+          <button type="button" class="row" role="tab" id={`link-${s.id}`} aria-controls={`reader-${s.id}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i === 0 ? 0 : -1}>
+            <Thumb art={s.art} />
+            <span class="min-w-0 flex-1">
+              <span class="body-5 block truncate text-ink">{s.title}</span>
+              <span class="caption-5 hidden truncate text-muted sm:block">{s.description}</span>
+              <span class="mt-1 flex flex-wrap items-center gap-1">
+                <span class="caption-5 mr-1 text-muted">{s.domain}</span>
+                {tagsOf(s).map((t) => <TagChip name={t.name} />)}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <div class="readers">
+    {SAMPLES.map((s, i) => (
+      <div class:list={["reader", { open: i === 0 }]} role="tabpanel" id={`reader-${s.id}`} aria-labelledby={`link-${s.id}`} tabindex="0">
+        <p class="title-3 text-ink">{s.title}</p>
+        <p class="caption-5 mt-1 text-muted">{s.domain} · saved {s.saved} ago</p>
+        <p class="caption-4 mt-4 text-brand-strong">{s.source}</p>
+        {s.text.map((p) => <p class="body-6 mt-2 text-ink-2">{p}</p>)}
+        <p class="title-4 mt-6 text-ink">Tags</p>
+        <ul class="mt-2 flex flex-col gap-2">
+          {scored(s).map((t) => (
+            <li class={`score t${tone(t.name)}`}>
+              <span class="caption-4 text-ink-2">{t.name}</span>
+              <span class="bar" aria-hidden="true"><span class:list={["fill", { off: !t.applied }]} style={`width:${t.score}%`} /><span class="mark" style={`left:${t.threshold}%`} /></span>
+              <span class="caption-4 tabular text-ink">{t.score}%</span>
+              <span class="caption-5 text-muted">{t.applied ? "applied" : `under ${t.threshold}%`}</span>
+            </li>
+          ))}
+        </ul>
+        <p class="title-4 mt-6 text-ink">Lenses</p>
+        <ul class="caption-4 mt-2 flex flex-col gap-2 text-ink-2">
+          <li class="flex items-center gap-2"><Icon name="aperture" /> {LENSES.read} <span class="verdict">{s.lenses.read.answer} <span class="tabular">{s.lenses.read.score}%</span></span></li>
+          <li class="flex items-center gap-2"><Icon name="aperture" /> {LENSES.project} <span class="verdict">{s.lenses.project.answer} <span class="tabular">{s.lenses.project.score}%</span></span></li>
+        </ul>
+      </div>
+    ))}
+    </div>
+  </div>
+</div>
+
+<style>
+  .row {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    text-align: left;
+    box-shadow: inset 0 -1px 0 var(--color-line);
+  }
+  .rows > :last-child { box-shadow: none; }
+  .row { transition: background-color 200ms var(--ease-base); }
+  .row:hover { background: var(--color-surface); }
+  .row[aria-selected="true"] { background: var(--color-subtle); }
+  .row:focus-visible, .reader:focus-visible { outline-offset: -2px; }
+  /* Readers share one cell, so the window keeps its height whichever is open. */
+  .readers { display: grid; min-width: 0; }
+  .reader { grid-area: 1 / 1; min-width: 0; padding: 24px; visibility: hidden; }
+  .reader.open { visibility: visible; animation: reader-in 300ms var(--ease-base); }
+  @keyframes reader-in { from { opacity: 0.4; } }
+  @media (max-width: 1023px) { .readers { box-shadow: inset 0 1px 0 var(--color-line); } }
+  .score { display: grid; grid-template-columns: 84px minmax(40px, 1fr) 32px 60px; align-items: center; gap: 8px; }
+  .bar { position: relative; height: 6px; border-radius: 3px; background: var(--color-subtle); }
+  .fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--tag-dot); }
+  .fill.off { background: var(--color-line-strong); }
+  .mark { position: absolute; top: -3px; bottom: -3px; width: 1px; background: var(--color-ink); }
+  .verdict { margin-left: auto; border-radius: 6px; padding: 2px 8px; background: var(--color-brand-soft); color: var(--color-brand-strong); }
+</style>
+
+<script>
+  import { initLibrary } from "../scripts/library";
+  initLibrary();
+</script>

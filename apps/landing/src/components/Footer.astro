@@ -13,33 +13,30 @@ const year = new Date().getFullYear();
     </div>
     <div class="grid grid-cols-2 gap-12 sm:grid-cols-3">
       <div>
-        <p class="caption-3 text-faint">Product</p>
-        <ul class="mt-4 flex flex-col gap-2">
+        <p class="caption-3 text-muted">Product</p>
+        <ul class="mt-2 flex flex-col">
           {NAV.map((n) => (
-            <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={isHome ? n.href : `/${n.href}`}>{n.label}</a></li>
+            <li><a class="body-6 block py-1.5 text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={isHome ? n.href : `/${n.href}`}>{n.label}</a></li>
           ))}
         </ul>
       </div>
       <div>
-        <p class="caption-3 text-faint">Get started</p>
-        <ul class="mt-4 flex flex-col gap-2">
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={APP_URL}>Open the app</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={STORE_URL}>Chrome extension</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={INSTALL_GUIDE_URL}>Install guide</a></li>
+        <p class="caption-3 text-muted">Get started</p>
+        <ul class="mt-2 flex flex-col">
+          <li><a class="body-6 block py-1.5 text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={APP_URL}>Open the app</a></li>
+          <li><a class="body-6 block py-1.5 text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={STORE_URL}>Chrome extension</a></li>
+          <li><a class="body-6 block py-1.5 text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={INSTALL_GUIDE_URL}>Install guide</a></li>
         </ul>
       </div>
       <div>
-        <p class="caption-3 text-faint">Project</p>
-        <ul class="mt-4 flex flex-col gap-2">
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={REPO_URL}>Source on GitHub</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={`${REPO_URL}/issues`}>Report an issue</a></li>
-          <li><a class="body-6 rounded-sm text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={`${APP_URL}/privacy`}>Privacy policy</a></li>
+        <p class="caption-3 text-muted">Project</p>
+        <ul class="mt-2 flex flex-col">
+          <li><a class="body-6 block py-1.5 text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={REPO_URL}>Source on GitHub</a></li>
+          <li><a class="body-6 block py-1.5 text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={`${REPO_URL}/issues`}>Report an issue</a></li>
+          <li><a class="body-6 block py-1.5 text-ink-2 transition-colors duration-300 ease-base hover:text-ink" href={`${APP_URL}/privacy`}>Privacy policy</a></li>
         </ul>
       </div>
     </div>
   </div>
-  <div class="caption-5 mx-auto mt-12 flex max-w-6xl flex-col gap-2 text-faint sm:flex-row sm:justify-between">
-    <p>© {year} Linklog</p>
-    <p>Made with Astro. Runs on Cloudflare.</p>
-  </div>
+  <p class="caption-5 mx-auto mt-12 max-w-6xl text-muted">© {year} Linklog</p>
 </footer>

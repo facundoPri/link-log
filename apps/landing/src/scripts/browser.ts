@@ -7,7 +7,7 @@ type Stage = "start" | "suggested" | "grouped" | "closed";
 /**
  * Browser animation: Autogroup suggests a group per tab, Apply moves the tabs
  * into Chrome tab groups, Close saved removes tabs that already live in the
- * library. Loops while on screen; nothing to click.
+ * library. Loops while on screen, until the visitor pauses it.
  */
 export function initBrowserDemo() {
   const root = document.querySelector<HTMLElement>("[data-browser]");
@@ -146,7 +146,7 @@ export function initBrowserDemo() {
     });
     stage = "start";
     setCounts();
-    status.textContent = "Twelve tabs, no groups.";
+    status.textContent = "Eight tabs, no groups.";
   };
 
   setCounts();
@@ -157,16 +157,23 @@ export function initBrowserDemo() {
       await suggest();
       await apply();
     })();
-    status.textContent = "Twelve tabs in four groups.";
     return;
   }
 
   let visible = false;
   let started = false;
+  let paused = false;
   const step = async (ms: number) => {
     await wait(ms);
-    while (!visible) await wait(250);
+    while (!visible || paused) await wait(250);
   };
+  const pause = q<HTMLButtonElement>("[data-pause]");
+  pause.hidden = false;
+  pause.addEventListener("click", () => {
+    paused = !paused;
+    pause.setAttribute("aria-label", paused ? "Play animation" : "Pause animation");
+    for (const icon of qa("[data-pause-icon]")) icon.hidden = (icon.dataset.pauseIcon === "play") !== paused;
+  });
   const run = async (key: keyof typeof buttons, fn: () => Promise<void>) => {
     press(key);
     await fn();

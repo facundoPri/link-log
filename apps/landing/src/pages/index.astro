@@ -1,10 +1,11 @@
 ---
 import Base from "../layouts/Base.astro";
 import Hero from "../components/Hero.astro";
-import Sources from "../components/Sources.astro";
-import Bento from "../components/Bento.astro";
+import Reads from "../components/Reads.astro";
+import Rules from "../components/Rules.astro";
+import Lenses from "../components/Lenses.astro";
 import Showcase from "../components/Showcase.astro";
-import Tagline from "../components/Tagline.astro";
+import Facts from "../components/Facts.astro";
 import Faq from "../components/Faq.astro";
 import FinalCta from "../components/FinalCta.astro";
 import { FAQ } from "../data/faq";
@@ -40,10 +41,11 @@ const jsonLd = [
 >
   <script type="application/ld+json" slot="head" set:html={JSON.stringify(jsonLd)} />
   <Hero />
-  <Sources />
-  <Bento />
+  <Reads />
+  <Rules />
+  <Lenses />
   <Showcase />
-  <Tagline />
+  <Facts />
   <Faq />
   <FinalCta />
 </Base>

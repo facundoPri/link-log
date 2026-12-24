@@ -1,0 +1,27 @@
+---
+import { REPO_URL } from "../data/site";
+const keys = [["T", "Auto-tag"], ["L", "Lens"], ["E", "Extract"], ["O", "Open"]];
+---
+
+<section class="px-4 py-20 md:py-28" aria-label="Privacy, keyboard, usage and source">
+  <div class="mx-auto grid max-w-6xl gap-x-16 gap-y-10 md:grid-cols-2">
+    <div>
+      <h2 class="heading-6 text-ink">Private to your account</h2>
+      <p class="body-3 mt-2 max-w-[480px] text-muted">Nobody else sees your library. The extension reads no tab until you accept, and only while a Linklog page is open.</p>
+    </div>
+    <div>
+      <h2 class="heading-6 text-ink">Select, press a key, done</h2>
+      <ul class="body-3 mt-3 flex flex-wrap gap-x-5 gap-y-2 text-muted">
+        {keys.map(([k, label]) => <li class="flex items-center gap-2"><kbd class="kbd">{k}</kbd> {label}</li>)}
+      </ul>
+    </div>
+    <div>
+      <h2 class="heading-6 text-ink">Usage you can check</h2>
+      <p class="body-3 mt-2 max-w-[480px] text-muted">Every model call is logged with its link, tokens and time. Paid steps are never retried silently.</p>
+    </div>
+    <div>
+      <h2 class="heading-6 text-ink">Open source</h2>
+      <p class="body-3 mt-2 max-w-[480px] text-muted">The app, the server and the extension share <a class="link" href={REPO_URL}>one public repository</a>. Read how it works or report a problem there.</p>
+    </div>
+  </div>
+</section>
