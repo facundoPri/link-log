@@ -1,6 +1,6 @@
 // admin-alerts (FAC-642): an admin watches the panel while synthetic faults happen. They show up without a reload,
 // grouped, on every admin page; the page catches up after losing the network; alerts are resolved by hand or recover;
-// and another account sees none of it. It also measures how long an alert takes to reach the screen.
+// it lives next to the feedback inbox; and another account sees none of it. It also measures how long an alert takes to reach the screen.
 // Needs a fresh instance with Demo A as the admin, and a synthetic Slack webhook that the QA Worker answers itself:
 //   verify.ts up --fast-retries --var ADMIN_EMAILS=demo-a@linklog.test --var ALERT_EMAIL=1 \
 //     --var ALERT_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/qa/synthetic
@@ -10,6 +10,7 @@ import type { Journey } from "../scripts/journey";
 
 const TITLE = "Reading pages is failing (web)";
 const SAMPLES = 15;
+const REPORT = "Synthetic idea: sort the tags by name";
 
 /** Records when each count of the alert first shows on the page, on the page's own clock. */
 const recordCounts = (page: Page) =>
@@ -95,8 +96,25 @@ export default (async (ctx) => {
   await check("the keyboard focus stays on the page's section", () => page.evaluate(() => document.activeElement?.id === "alerts-title"));
   await check("the API agrees", async () => (await api.get("/admin/alerts")).alerts[0].resolution === "admin");
   await shot("06-resolved");
+
+  await step("It comes back while the admin writes in the feedback inbox, which keeps their text and their place");
+  await api.send("POST", "/feedback", { id: crypto.randomUUID(), kind: "idea", message: REPORT });
+  const nav = page.getByRole("navigation", { name: "Admin" });
+  await check("the navigation holds the three sections", async () => (await nav.getByRole("link").allInnerTexts()).join() === "Usage and costs,Feedback,Alerts");
+  await nav.getByRole("link", { name: "Feedback" }).press("Enter");
+  const report = page.getByRole("article").filter({ hasText: REPORT });
+  const draft = report.getByLabel("Private note");
+  await check("the inbox shows the report", () => report.isVisible());
+  await draft.fill("A note that is not saved yet");
   await fail();
-  await check("it is open again, counting from one", () => open.getByText("Once").isVisible(), { timeout: 40_000 });
+  await check("the notice shows over the inbox", () => page.getByText(TITLE).isVisible(), { timeout: 40_000 });
+  await check("the navigation counts it here too", () => nav.getByRole("link", { name: /Alerts\s*1 open/ }).isVisible());
+  await check("the text and the focus are where they were", async () => (await draft.inputValue()) === "A note that is not saved yet" && (await draft.evaluate((el) => document.activeElement === el)));
+  await widthSweep(ctx, "06-inbox-and-alert");
+  await report.getByRole("button", { name: "Save note" }).click();
+  await check("the note is saved", async () => (await api.get("/admin/feedback")).items.some((i: { message: string; note: string }) => i.message === REPORT && i.note === "A note that is not saved yet"));
+  await nav.getByRole("link", { name: /^Alerts/ }).click();
+  await check("it is open again, counting from one", () => open.getByText("Once").isVisible());
   await check("and says it came back", () => open.getByText("Came back after being resolved").isVisible());
 
   await step("Extraction works again for an hour: the cron closes the alert");
@@ -110,14 +128,14 @@ export default (async (ctx) => {
 
   await step("Nothing of the user is in the feed");
   const feed = JSON.stringify(await api.get("/admin/alerts"));
-  await check("no URL, host, title or email", () => !/qa\.example|fault-|https?:|@|Article/.test(feed));
+  await check("no URL, host, title or email", () => !/qa\.example|fault-|https?:|@|Article|Synthetic|note/.test(feed));
   await note("feed", JSON.parse(feed));
 
   await step("Another account sees no alerts, by page or API");
   const b = await pageAs(1);
   await b.goto(`${ui}/admin/alerts`);
   await check("the page does not exist for them", () => b.getByText("Page not found").isVisible());
-  for (const path of ["/admin/alerts", "/admin/alerts/stream"])
+  for (const path of ["/admin/alerts", "/admin/alerts/stream", "/admin/feedback"])
     await check(`${path} answers 404`, () => apiAs(1).get(path).then(() => false, (e: Error) => e.message.includes("404")));
   await shot("08-other-account", b);
 

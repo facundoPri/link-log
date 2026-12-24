@@ -56,6 +56,18 @@ describe("request errors", () => {
     expect((await feed()).alerts).toEqual([]);
   });
 
+  test("a report that could not be saved is an alert without its text, and a tab told to reload is none", async () => {
+    const send = () => call("/api/feedback", { cookie: user.cookie, body: { id: crypto.randomUUID(), kind: "bug", message: "My private report" } });
+    db.sqlite.exec("ALTER TABLE feedback RENAME TO feedback_gone");
+    expect((await send()).status).toBe(500);
+    expect((await call("/api/admin/feedback", { cookie: admin.cookie })).status).toBe(500);
+    db.sqlite.exec("ALTER TABLE feedback_gone RENAME TO feedback");
+    expect((await send()).status).toBe(201);
+    expect((await call("/api/usage/summary", { cookie: user.cookie, headers: { "x-linklog-rows": "compact" } })).status).toBe(409);
+    expect((await feed()).alerts.map((a) => a.subject).sort()).toEqual(["GET /api/admin/feedback", "POST /api/feedback"]);
+    expect(JSON.stringify(db.sqlite.query("SELECT * FROM alerts").all())).not.toContain("private report");
+  });
+
   test("a fault that can't be recorded leaves the user's answer as it was", async () => {
     db.sqlite.exec("DROP TABLE alerts");
     expect((await failLibrary()).status).toBe(500);
