@@ -96,9 +96,9 @@ function reveal(pane: () => HTMLElement | null, { id, control }: SettingsOption)
   const until = Date.now() + 3000;
   let timer = 0;
   const look = () => {
-    const named = `[data-option~="${CSS.escape(id)}"]`;
-    // Of several workspaces, the first one where there is something to press.
-    const place = pane()?.querySelector<HTMLElement>(`${named}:has(button:not(:disabled))`) ?? pane()?.querySelector<HTMLElement>(named);
+    const find = (name: string) => pane()?.querySelector<HTMLElement>(`[data-option~="${CSS.escape(name)}"]`);
+    // Without the option itself, what says why; but not while another workspace may still bring it.
+    const place = find(id) ?? (pane()?.querySelector("[aria-busy=true]") ? null : find(`${id}-else`));
     const wanted = place && (control ? place.querySelector<HTMLElement>(control) : null);
     if ((!place || (control && !wanted)) && Date.now() < until) {
       timer = window.setTimeout(look, 60);

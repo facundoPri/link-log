@@ -155,7 +155,13 @@ export async function openActivity(page: Page) {
 /** Closes Activity as a keyboard user does: Escape inside it. The page around a docked panel has its own Escape. */
 export async function closeActivity(page: Page) {
   const panel = activityOf(page);
-  await panel.getByRole("button", { name: "Close activity" }).press("Escape");
+  // After a resize across 1100 px the sheet is still sliding out beside the docked panel.
+  await panel.nth(1).waitFor({ state: "detached" });
+  const close = panel.getByRole("button", { name: "Close activity" });
+  await close.focus();
+  // A row that had the focus shows its title in a tooltip, and an open tooltip takes the first Escape.
+  await page.locator('[data-slot="tooltip-content"]').first().waitFor({ state: "detached" });
+  await close.press("Escape");
   await panel.waitFor({ state: "hidden" });
 }
 

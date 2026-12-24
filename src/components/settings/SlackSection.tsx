@@ -84,7 +84,7 @@ export function ChannelPickerView({
   return (
     <div className="flex flex-col gap-2">
       {error ? (
-        <div data-option="channels import" className="flex items-center justify-between gap-3">
+        <div data-option="channels import-else" className="flex items-center justify-between gap-3">
           <p role="alert" className="text-sm text-destructive">{error.message}</p>
           {error.reconnect ? (
             <Button asChild variant="outline" size="sm">
@@ -99,7 +99,7 @@ export function ChannelPickerView({
       ) : !channels ? (
         <p className="text-sm text-muted-foreground" aria-busy="true">Loading channels…</p>
       ) : !channels.length ? (
-        <p data-option="channels import" className="text-sm text-muted-foreground">No channels yet. Add Linklog to a channel you are in, then come back.</p>
+        <p data-option="channels import-else" className="text-sm text-muted-foreground">No channels yet. Add Linklog to a channel you are in, then come back.</p>
       ) : (
         <ul aria-label={`Channels in ${connection.teamName}`} data-option="channels" className="flex flex-col gap-1.5">
           {channels.map((channel) => {
@@ -128,7 +128,7 @@ export function ChannelPickerView({
         </ul>
       )}
       {!error && channels && channels.length > 0 && !channels.some((c) => ticked.has(c.id)) && (
-        <p data-option="import" className="text-xs text-muted-foreground">Pick a channel to save its links. Then you can import its earlier ones.</p>
+        <p data-option="import-else" className="text-xs text-muted-foreground">Pick a channel to save its links. Then you can import its earlier ones.</p>
       )}
       <p className="text-xs text-muted-foreground">
         Missing a channel? <code className="font-mono">/invite @Linklog</code> in Slack.
@@ -143,13 +143,13 @@ function ChannelImport({ channel, imp, busy, onImport, onCancel }: { channel: st
   return (
     <div className="flex flex-col gap-1.5">
       {row.line && (
-        <p role="status" className={`text-xs [overflow-wrap:anywhere] ${row.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}>
+        <p role="status" data-option={row.action === "cancel" ? "import-else" : undefined} className={`text-xs [overflow-wrap:anywhere] ${row.tone === "error" ? "text-destructive" : "text-muted-foreground"}`}>
           {row.line}
         </p>
       )}
       {row.note && <p className="text-xs text-muted-foreground">{row.note}</p>}
       {row.action !== "none" && (
-        <div data-option="import" className="flex flex-wrap gap-2">
+        <div data-option={row.action === "cancel" ? undefined : "import"} className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" aria-label={`Import earlier links from ${channel}`} disabled={busy || row.action === "cancel"} onClick={onImport}>
             Import earlier links
           </Button>

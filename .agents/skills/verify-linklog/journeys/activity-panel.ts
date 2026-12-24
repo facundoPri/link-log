@@ -102,7 +102,8 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await page.keyboard.press("Escape");
   await panel.getByRole("button", { name: broken.title, exact: true }).click();
   await check("Asked for on its own, the first opens when it is read", () => column(broken.title).isVisible());
-  await page.keyboard.press("Escape");
+  await page.locator("main + aside").getByRole("button", { name: /^Close/ }).last().click();
+  await check("Closed from inside, the keyboard is back on its row", async () => (await focused()) === broken.title);
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.reload();
   await openActivity(page);
@@ -192,7 +193,7 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
     await settle(page);
     await shot(`10-phone-link-${width}`);
     await page.keyboard.press("Escape");
-    await check(`${width}px: Escape goes back to Activity`, async () => (await page.getByRole("dialog").count()) === 1 && (await panel.isVisible())); // Once the link's sheet has slid out.
+    await check(`${width}px: Escape goes back to Activity`, async () => (await page.getByRole("dialog").count()) === 1 && (await panel.isVisible()) && (await focused()) === ok.title); // Once the link's sheet has slid out.
     await closeActivity(page);
     await check(`${width}px: the focus is on Toggle sidebar`, async () => (await focused()) === "Toggle sidebar");
   }

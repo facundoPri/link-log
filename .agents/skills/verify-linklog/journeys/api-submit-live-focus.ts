@@ -28,6 +28,8 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await check("Activity opens", () => panel.isVisible());
   await page.waitForLoadState("networkidle"); // What opening it reads must not bring the batch sent below.
 
+  const runs = panel.locator("button[aria-expanded]"), listed = await runs.count();
+
   await step("The user switches to another tab");
   await setVisibility(page, "hidden");
 
@@ -45,7 +47,8 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
 
   await step("The user comes back to the Linklog tab");
   await setVisibility(page, "visible");
-  await openRun(page, /^Extract context · 1 link|^Extract context.*of 1/);
+  await check("One more run is listed, without a reload", async () => (await runs.count()) === listed + 1, { timeout: 10_000 });
+  await openRun(page, /^Extract context/);
   await check(`Activity shows "${label}" without a reload`, () => panel.getByText(label).first().isVisible(), { timeout: 10_000 });
   await page.waitForTimeout(600);
   await shot("02-activity-after-focus");

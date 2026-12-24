@@ -124,8 +124,14 @@ export function App({
   const [activeId, setOpenLink] = useState<string | null>(null);
   // The read of a link Activity opens. Whatever is opened or closed meanwhile leaves it behind.
   const linkRead = useRef<AbortController | null>(null);
+  // What opened a link from Activity, to return the keyboard to.
+  const linkOpener = useRef<Element | null>(null);
   const setActiveId = useCallback((next: SetStateAction<string | null>) => {
-    linkRead.current?.abort();
+    // A function only tidies up after something else, like a delete that ended.
+    if (typeof next !== "function") {
+      linkRead.current?.abort();
+      if (next) linkOpener.current = null;
+    }
     setOpenLink(next);
   }, []);
   const [picked, setPicked] = useState<string[]>([]);
@@ -771,6 +777,7 @@ export function App({
     setMenuOpen(false);
   };
   const closeActivity = () => {
+    linkRead.current?.abort();
     setActivityOpen(false);
     // The sheet of a narrow window does it once it has closed.
     if (activityDocked) focusInSidebar("[data-activity]");
@@ -975,6 +982,11 @@ export function App({
   );
   const inspector = view === "browser" ? browserInspector : libraryInspector;
 
+  // Closed from inside, the column takes the focus with it. (A narrow window's sheet gives it back itself.)
+  useEffect(() => {
+    if (!activeId && document.activeElement === document.body && linkOpener.current instanceof HTMLElement) linkOpener.current.focus();
+  }, [activeId]);
+
   const activityPanel = (
     <ActivityPanel
       onClose={closeActivity}
@@ -992,6 +1004,7 @@ export function App({
   );
   // From Activity, whose links may be past the list's loaded rows, or filtered out of it.
   const openLink = async (id: string) => {
+    const opener = document.activeElement;
     linkRead.current?.abort();
     if (!rowOf(id)) {
       const { signal } = (linkRead.current = new AbortController());
@@ -1007,6 +1020,7 @@ export function App({
     }
     if (view === "browser") setView("all");
     setActiveId(id);
+    linkOpener.current = opener;
     setFocusTags(false);
   };
 
@@ -1272,6 +1286,10 @@ export function App({
           showCloseButton={false}
           onEscapeKeyDown={(event) => {
             if (view !== "browser" && activeLink && event.target instanceof HTMLTextAreaElement) event.preventDefault();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (linkOpener.current instanceof HTMLElement) linkOpener.current.focus();
           }}
           onOpenAutoFocus={(event) => {
             if (view === "browser") return;

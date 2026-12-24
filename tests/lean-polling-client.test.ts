@@ -115,6 +115,12 @@ test("an active batch that only the open failures hold is followed until it ends
   await poll();
   expect(calls).toEqual(["/api/batches?active&ids=old"]);
   expect(reread()).toBe(false);
+  // One that waited for its extraction is queued now.
+  answers["/api/batches"] = () => ({ batches: [old({ active: 9, waiting: 1 })] });
+  await poll();
+  expect(reread()).toBe(true);
+  client.setQueryData<OpenFailures>(openFailuresKey, (open) => open);
+  expect(reread()).toBe(false);
   // Its last job ends well: the open failures are read again, and with them the batch.
   answers["/api/batches"] = () => ({ batches: [old({ active: 0, done: 9 })] });
   await poll();

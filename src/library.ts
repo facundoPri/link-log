@@ -143,13 +143,14 @@ export const activeBatchesOptions = {
     if (merged !== library) client.setQueryData(libraryKey, merged);
     // The open failures are read again when a listed batch has another one (a tab's job has no link whose reading would
     // say so), and when anything moved in an older batch, which only they hold.
+    // The next poll waits for that read, or it would find the same difference and start it over.
     const news = new Map(batches.map((b) => [b.id, b]));
-    const moved = (b: Batch) => (["active", "done", "failed", "cancelled"] as const).some((n) => news.get(b.id)?.[n] !== b[n]);
+    const moved = (b: Batch) => (["active", "waiting", "done", "failed", "cancelled"] as const).some((n) => news.get(b.id)?.[n] !== b[n]);
     if (
       library.batches.some((b) => news.has(b.id) && news.get(b.id)!.failed !== b.failed) ||
       open?.batches.some((b) => b.active > 0 && !listed.has(b.id) && moved(b))
     )
-      void client.invalidateQueries({ queryKey: openFailuresKey });
+      await client.invalidateQueries({ queryKey: openFailuresKey });
     const stuck = [...new Set(heldLinks(client).filter((l) => l.processing).map((l) => l.id))];
     const watched = client.getQueriesData<Job[]>({ queryKey: ["batch"] }).some(([, jobs]) => jobs?.some(isLive));
     if (!batches.some((b) => b.active > 0) && stuck.length && !watched) await reloadLinks(client, stuck, signal);

@@ -11,7 +11,7 @@ export const SECTIONS: Record<SettingsSection, { name: string; intro: string }> 
 };
 
 /**
- * One result of the search. Its place in the section is the element whose `data-option` names its id; a section's own
+ * One result of the search. Its place in the section is the element whose `data-option` names its id (`<id>-else`: what explains why it is not there); a section's own
  * entry has no `place`. `also`: other words people use for it. `control`: what gets the keyboard, when it is not the
  * first control there.
  */
