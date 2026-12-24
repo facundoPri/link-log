@@ -24,10 +24,7 @@ export default (async ({ page, api, d1, check, step, shot, note }) => {
   const dialog = page.getByRole("dialog", { name: /^Refetch from/ });
   await check("Only one link is selected", () => dialog.isVisible());
   await settle(page);
-  await check("Image costs are conditional and browser time is not charged", async () => {
-    const text = await dialog.innerText();
-    return text.includes("images may incur charges") && !text.includes("browser time");
-  });
+  await check("Nothing about charges or browser time (FAC-638)", async () => !/charge|cost|billed|browser time/i.test(await dialog.innerText()));
   await widthSweep({ page, check, shot, note }, "02-confirm");
   await dialog.getByRole("button", { name: "Refresh preview & content" }).click();
   await check("The same link now has the post", async () => {

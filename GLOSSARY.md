@@ -68,3 +68,9 @@ _Avoid_: Hibernated tab, discarded tab, unloaded tab
 **Consent**:
 The user's **Accept and connect** on the extension's Connect page, after its disclosure. Until then the extension reads no tab, URL, title or group, and Linklog's Browser view shows "Not connected yet" (ADR 0005). Granting page content is a separate, later step.
 _Avoid_: Opt-in, permission (Chrome's permissions are a different thing)
+
+## Administration
+
+**Admin**:
+A person who runs this Linklog server: signed in with a verified email that its `ADMIN_EMAILS` secret names. Only an Admin opens `/admin` and sees provider costs and tokens (ADR 0006). In the rest of Linklog an Admin is a user like any other.
+_Avoid_: Owner (the user a Link belongs to), superuser

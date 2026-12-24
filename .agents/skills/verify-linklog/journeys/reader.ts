@@ -85,7 +85,7 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, d1 }) => 
     await jump("Source");
     await button("Refetch").click();
     const dialog = page.getByRole("dialog", { name: /^Refetch from/ });
-    await check("Cost and replacement visible", async () => /Replaces v3.*may incur charges/s.test(await dialog.innerText()));
+    await check("Replacement visible, nothing about charges", async () => /Replaces v3/.test(await dialog.innerText()) && !/charge|cost/i.test(await dialog.innerText()));
     await settle(page);
     await shot("refetch-" + width);
     await dialog.getByRole("button", { name: "Cancel" }).click();

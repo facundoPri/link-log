@@ -1,8 +1,7 @@
 // activity-autogroup (FAC-559): the rows of an Autogroup run in Activity stay inside their card, name the
-// group in words (never `p:<uuid>`), start with the tab's title or URL, and the token tooltip never covers
-// another row's title. FAC-565/FAC-566: the group chip's tooltip stays inside the viewport and off the other
-// rows' titles, the tokens column has the same width and right edge in every row, and a title's tooltip opens
-// only when the title is cut off. Checked at 1280, 390 and 320 px. Once the run is older than the retention
+// group in words (never `p:<uuid>`) and start with the tab's title or URL. FAC-565/FAC-566: the group chip's
+// tooltip stays inside the viewport and off the other rows' titles, the duration column has the same width and
+// right edge in every row, and a title's tooltip opens only when the title is cut off. FAC-638: no tokens or cost. Checked at 1280, 390 and 320 px. Once the run is older than the retention
 // window (FAC-359), the cron blanks its tabs' receipts and Activity names each row "Deleted tab".
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
@@ -55,8 +54,6 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     ],
   };
 
-  await api.send("PUT", "/settings", { showCosts: true });
-
   await step("Run an Autogroup evaluation like the extension does, with a long group name and a tab without a title");
   const { batchId } = await api.send("POST", "/browser/evaluations", request);
   await check("API: every tab is evaluated", async () => {
@@ -101,7 +98,7 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     await shot(`01-rows-${name}`);
 
     const jobsBox = sheet.locator('[data-slot="collapsible-content"]').first();
-    await step(`At ${name} width, costs on: nothing intrudes into the row padding, and the cost cell goes below 360px`);
+    await step(`At ${name} width: nothing intrudes into the row padding`);
     const rows = await jobsBox.evaluate((box) => [...box.querySelectorAll(":scope > div > div")].map((r) => {
       const rr = r.getBoundingClientRect();
       const pad = parseFloat(getComputedStyle(r).paddingRight);
@@ -111,14 +108,11 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     }));
     await note(`padding-${name}`, rows);
     await check("no part of a row goes into its right padding", () => rows.length >= 3 && rows.every((r) => r.over.length === 0 && r.pad > 0));
-    // The cost cell is the second cell of each tokens column entry; fixture jobs may have no cost text, so look at the box, not the text.
-    const costs = await jobsBox.locator('[data-slot="tooltip-trigger"]:has(> span.tabular:nth-child(2))').evaluateAll((els) => els.map((el) => getComputedStyle(el.children[1]!).display !== "none"));
-    await check(name === "320" ? "at 320 px the cost cell is hidden" : "the cost cell is shown", () => costs.length >= 3 && costs.every((shown) => shown === (name !== "320")));
 
-    await step(`At ${name} width: the tokens column lines up from row to row`);
-    const cells = await jobsBox.getByText(/ tok$/).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, align: getComputedStyle(el).textAlign, nums: getComputedStyle(el).fontVariantNumeric }; }));
-    await note(`tokens-${name}`, cells);
-    await check("every row's tokens cell has the same width and right edge, right-aligned with tabular digits", () =>
+    await step(`At ${name} width: the duration column lines up from row to row`);
+    const cells = await jobsBox.getByText(/^\d+(s|m \d+s| min)$/).evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, align: getComputedStyle(el).textAlign, nums: getComputedStyle(el).fontVariantNumeric }; }));
+    await note(`durations-${name}`, cells);
+    await check("every row's duration cell has the same width and right edge, right-aligned with tabular digits", () =>
       cells.length >= 3 && cells.every((c) => Math.abs(c.width - cells[0]!.width) < 0.5 && Math.abs(c.right - cells[0]!.right) < 0.5 && ["right", "end"].includes(c.align) && c.nums.includes("tabular-nums")));
 
     await step(`At ${name} width: the title's tooltip opens only when the title is cut off`);
@@ -158,40 +152,7 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
     await shot(`04-chip-tooltip-${name}`);
     await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
 
-    await step(`At ${name} width: every tooltip in the sheet stays inside the viewport`);
-    const triggers = [
-      ["row usage", jobsBox.locator('[data-slot="tooltip-trigger"]:has(> span.tabular:nth-child(2))').nth(1)],
-      ["batch usage chip", sheet.locator('[data-slot="collapsible-trigger"]').first().locator("xpath=following::*[@data-slot='tooltip-trigger'][1]")],
-    ] as const;
-    for (const [what, trigger] of triggers) {
-      await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
-      await trigger.hover();
-      await check(`the ${what} tooltip opens`, () => page.locator('[data-slot="tooltip-content"]').first().isVisible());
-      await page.waitForTimeout(300);
-      const b = await page.locator('[data-slot="tooltip-content"]').first().boundingBox();
-      const vp = page.viewportSize()!;
-      await note(`tooltip-${what.replace(/ /g, "-")}-${name}`, { b, vp });
-      await check(`the ${what} tooltip is fully inside the viewport`, () => b !== null && b.x >= 0 && b.y >= 0 && b.x + b.width <= vp.width && b.y + b.height <= vp.height);
-      if (what === "row usage") await shot(`05-usage-tooltip-${name}`);
-    }
-    await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
-
-    await step(`At ${name} width: the token tooltip leaves the other rows' titles visible`);
-    const tokens = jobsBox.getByText(/ tok$/);
-    await check("the rows show their tokens", async () => (await tokens.count()) >= 3);
-    // The second row's tooltip is the one that used to open over the first row's title.
-    const index = 1;
-    const titles = [LONG_TITLE, empty, "Short title"];
-    await tokens.nth(index).hover();
-    const tooltip = page.locator('[data-slot="tooltip-content"]');
-    await check("the tooltip opens", () => tooltip.first().isVisible());
-    const box = await tooltip.first().boundingBox();
-    const others = await Promise.all(titles.filter((_, i) => i !== index).map(rect));
-    await note(`tooltip-${name}`, { box, others });
-    await check("the tooltip covers no other row's title", () =>
-      others.every((o) => box!.x + box!.width <= o.left || box!.x >= o.right || box!.y + box!.height <= o.top || box!.y >= o.bottom));
-    await shot(`02-tooltip-${name}`);
-    await page.mouse.move(page.viewportSize()!.width - 4, page.viewportSize()!.height - 4, { steps: 8 });
+    await check("the panel says nothing about tokens or cost", async () => !/\btok(ens)?\b|\$\d|cost|billed/i.test(await sheet.innerText()));
     await sheet.getByRole("button", { name: "Close" }).click();
     await check("Activity closes", async () => !(await sheet.isVisible()));
   }
@@ -206,8 +167,6 @@ export default (async ({ page, api, step, check, shot, note, d1 }) => {
   const [blank] = d1("SELECT count(*) n, sum(url<>'' OR title<>'' OR capture_meta<>'{}' OR answer IS NOT NULL OR model IS NOT NULL) remaining FROM browser_targets WHERE request_id=?", request.requestId);
   await check("D1: no url, title, page facts or answer is left on the run's targets", () => blank!.n === 3 && blank!.remaining === 0);
   await check("D1: the run's usage events stay with their jobs", () => (d1("SELECT count(*) n FROM usage_events WHERE batch_id=? AND job_id IS NOT NULL", batchId)[0]!.n as number) >= 3);
-  const usage = await api.get(`/batches/${batchId}`);
-  await check("API: each job still reports its tokens", () => usage.jobs.every((j: { usage: { input_tokens: number } | null }) => j.usage !== null));
 
   await step("Reload and open the run in Activity: its rows say Deleted tab");
   await page.setViewportSize({ width: 1280, height: 820 });

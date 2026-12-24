@@ -194,12 +194,14 @@ balance is reported as an error; the provider is not switched automatically.
 
 ### Costs, retries and current limits
 
-"Usage" records every provider attempt, reported tokens, model, latency, browser
-time, link, batch and status. USD rates are configured manually per the provider
+D1's `usage_events` records every provider attempt, reported tokens, model, latency,
+browser time, link, batch and status. Only an admin sees tokens and costs, at `/admin`,
+added up per day, feature and user ([ADR 0006](docs/adr/0006-costs-and-tokens-are-for-admins.md));
+Settings › Usage shows a user their runs per feature. USD rates are configured manually per the provider
 contract and stored with each attempt; without measurement or a rate the cost is
 **unknown**, never assumed zero. Estimates do not represent final billing and do
 not include storage infrastructure, Workflows, Queue, minimums, discounts or
-Browser Rendering concurrency. The panel shows the latest 1,000 operations.
+Browser Rendering concurrency.
 Gemma OCR estimates use configured input/output token rates when both counts are
 reported. Images are fetched temporarily from public platform CDNs with an 8 MB
 cap; media are not archived, and remote preview URLs can expire. Extraction uses
@@ -228,18 +230,18 @@ back to how it was otherwise, Needs attention is never touched, a cancelled
 extraction takes the Jev jobs waiting for it along, and the link's next waiting
 job starts. A late write from the terminated job (content, completion, failure,
 preview fallback) is ignored. A Jev job cancelled after sending may still be billed
-("Cancelled after calling Jev"); its Usage row is kept and it is never resent. Paid steps are not silently retried. A Jev failure
-is split by phase: before the request is sent ("Failed before calling Jev (no cost)",
-no Usage row) only a known transient R2 read or D1 conflict/timeout is retried, once;
+("Cancelled after calling Jev"); its usage row is kept and it is never resent. Paid steps are not silently retried. A Jev failure
+is split by phase: before the request is sent ("Failed before calling Jev",
+no usage row) only a known transient R2 read or D1 conflict/timeout is retried, once;
 a job sends at most one Jev request, authorized by an atomic claim (`jobs.jev_call`)
-written with its Usage row, so a late or overlapping attempt never sends again;
+written with its usage row, so a late or overlapping attempt never sends again;
 once the request may have been sent (HTTP error, timeout, network error, invalid
-answer: "may have been billed") it is never retried automatically, and failed
+answer) it is never retried automatically, and failed
 auto-tag and lens jobs can be retried from Activity. If Jev refuses the account
 (401/402/403, insufficient balance, quota), the rest of that batch stops without
 calling. Jev failures never put a link in Needs attention and are logged as
 `jev_step_failed` (phase, reason, provider, HTTP status, attempt). Browser Rendering → Markdown is retried once on a
-transient failure (each attempt is a row in Usage), and Activity shows the current
+transient failure (each attempt is a usage row), and Activity shows the current
 attempt and the reason of the previous one. A failed re-extract keeps the previous
 content. If the Markdown is a short login wall, captcha or block page
 ("Sign in", "Log in to continue", "Just a moment", "Access denied", "Verify you are
