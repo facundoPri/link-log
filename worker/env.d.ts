@@ -15,6 +15,8 @@ interface Env {
   /** The TypeSafe model. Unset: "jev-1.13.0". */
   JEV_MODEL?: string;
   BROWSER_CONCURRENCY?: string;
+  /** How many Browser slots one site may use at once (worker/slots.ts). Unset: all of them. */
+  BROWSER_SITE_CONCURRENCY?: string;
   JEV_CONCURRENCY?: string;
   /** "1" applies each plan's limits (worker/plans.ts). Anything else: there are none. */
   PLAN_LIMITS?: string;

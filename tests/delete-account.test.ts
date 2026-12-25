@@ -96,6 +96,8 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("INSERT INTO tag_evaluations(link_id,tag_id,probability,threshold,tag_version,description,content_version,model,evaluated_at,batch_id) VALUES(?,?,0.9,0.5,1,'d',1,'m',?,?)").run(link.id, tagId, now, batchId);
   db.sqlite.query("INSERT INTO lens_results(link_id,lens_id,answer,lens_version,content_version,model,evaluated_at,batch_id) VALUES(?,?,'{}',1,1,'m',?,?)").run(link.id, lensId, now, batchId);
   db.sqlite.query("INSERT INTO provider_leases(job_id,expires_at,pool) VALUES(?,?,'p')").run(jobId, Date.now() + 60_000);
+  db.sqlite.query("INSERT INTO provider_waiters(job_id,user_id,pool,arrival) VALUES(?,?,'p',1)").run(jobId, who.userId);
+  db.sqlite.query("INSERT INTO provider_turns(user_id,pool,turn) VALUES(?,'p',1)").run(who.userId);
   db.sqlite.query("INSERT INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,created_at,installed_at) VALUES('T0ACME',?,?,'Acme','sealed','UBOT',?,?)").run(`U_${tag}`, who.userId, now, Date.now());
   db.sqlite.query("INSERT INTO slack_imports(team_id,slack_user_id,channel_id,user_id,status,instance_id,started_at,updated_at) VALUES('T0ACME',?,'C0READ1',?,'running','run-0',?,?)").run(`U_${tag}`, who.userId, now, now);
   db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,?,1)").run(`slack-install:${who.userId}`, Math.floor(Date.now() / 1000 / 3600) * 3600);

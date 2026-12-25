@@ -445,7 +445,7 @@ test("a slot acquisition in flight when its job is cancelled leaves no lease; th
   Object.assign(s.env as any, { BROWSER_CONCURRENCY: "1" });
   const first = await save(s, "https://c.example/slot-1");
   const j = s.sent.splice(0)[0]!.body.id;
-  const pause = pauseAt(/^INSERT OR IGNORE INTO provider_leases/);
+  const pause = pauseAt(/^INSERT INTO provider_leases/);
   const running = s.runJob(j);
   await until(() => pause.state.reached);
   expect((await cancel(s, j)).status).toBe(200);
@@ -456,7 +456,7 @@ test("a slot acquisition in flight when its job is cancelled leaves no lease; th
   expect(await s.view(first)).toMatchObject({ processing: false, attention: false, job: "failed/Cancelled" });
   const second = await save(s, "https://c.example/slot-2");
   await s.runQueued();
-  expect(s.steps.some((x) => x.name.startsWith("waiting-for-slot"))).toBe(false);
+  expect(s.steps.some((x) => x.name.startsWith("take-slot-1"))).toBe(false);
   expect(await s.view(second)).toMatchObject({ content: "ready", job: "done/Done" });
 });
 

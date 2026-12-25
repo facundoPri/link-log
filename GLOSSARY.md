@@ -41,6 +41,14 @@ _Avoid_: Run, queue batch
 One batch's action on one link. A link runs one job at a time.
 _Avoid_: Task, request
 
+**Browser slot**:
+One of the two places where a link's page can be opened in Browser Rendering. A job is given one before it opens the page and frees it when it ends.
+_Avoid_: Lease, permit
+
+**Line**:
+The jobs waiting for a Browser slot. Accounts take turns, and an account's jobs go in the order they were created. See [ADR 0015](docs/adr/0015-browser-slots-are-handed-over-and-accounts-take-turns.md).
+_Avoid_: Queue (the Cloudflare queue that starts jobs), waiting list
+
 **Open failure**:
 A failed job that no later batch of the same action on the same link has made up for, and that still has something to do about it. A cancelled job is never one. See [ADR 0009](docs/adr/0009-open-failures-are-computed-on-read.md).
 _Avoid_: Error, unresolved job

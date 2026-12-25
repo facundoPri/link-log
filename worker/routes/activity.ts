@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Job } from "../../src/types";
 import { activeBatches, batchesTouching, json, libraryReply, revalidated } from "../store";
 import { assertSelectionFits, enqueue, NothingToRun, cancelJob, JobFinished, cancelDependents, promoteWaiting, startNext } from "../jobs";
+import { fillSlots, idsOf, leaveSlots, NOT_STARTED, wakeJobs } from "../slots";
 import { restoredContentStateSql } from "../content-state";
 import { badRequest, ownerOf, type AppEnv } from "../http/context";
 import { ownedBatch } from "./shared";
@@ -59,16 +60,20 @@ export const activityRoutes = new Hono<AppEnv>()
   .delete("/batches/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);
     const batch = await ownedBatch(env.DB, userId, c.req.param("id"));
-    // A running extraction waiting for capacity has not called its provider. Cancel it atomically
+    // A running extraction that has not started to use a slot has not called its provider. Cancel it atomically
     // with queued jobs. Slot acquisition and every publication require status='running'.
-    const cancellable = "(status IN ('queued','waiting') OR (status='running' AND step='Waiting for Browser slot' AND NOT EXISTS (SELECT 1 FROM provider_leases WHERE job_id=jobs.id)))";
+    const cancellable = `(status IN ('queued','waiting') OR ${NOT_STARTED})`;
     const now = new Date().toISOString();
     const results = await env.DB.batch([
       env.DB.prepare(`UPDATE jobs SET status='failed',step='Cancelled',error='Cancelled',attempt_started_at=NULL,completed_at=? WHERE batch_id=? AND ${cancellable}`).bind(now, batch.id),
       ...(batch.kind === "extract" ? [cancelDependents(env.DB, "e.batch_id=? AND e.completed_at=?", [batch.id, now], now)] : []),
       env.DB.prepare(`UPDATE links SET content_state=${restoredContentStateSql} WHERE user_id=? AND content_state='queued' AND id IN (SELECT link_id FROM jobs WHERE batch_id=? AND step='Cancelled' AND completed_at=?) AND NOT EXISTS (SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND j.status IN ('queued','running','waiting') AND b.kind='extract')`).bind(userId, batch.id, now),
       promoteWaiting(env.DB),
+      ...leaveSlots(env.DB, "job_id IN (SELECT id FROM jobs WHERE batch_id=? AND step='Cancelled' AND completed_at=?)", [batch.id, now]),
     ]);
+    if (results.at(-2)!.meta.changes) await fillSlots(env);
+    // Their Workflows look, find the job cancelled and end now instead of when their wait runs out.
+    await wakeJobs(env, idsOf(results.at(-1)!));
     const links = await env.DB.prepare("SELECT link_id FROM jobs WHERE batch_id=? AND step='Cancelled' AND completed_at=?").bind(batch.id, now).all<{ link_id: string | null }>();
     await startNext(env, links.results.map(r => r.link_id));
     const linkIds = [...new Set(links.results.flatMap((r) => (r.link_id ? [r.link_id] : [])))];

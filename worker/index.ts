@@ -7,6 +7,7 @@ import { dispatch, recover } from "./jobs";
 import { consumeJevJobs } from "./jev-queue";
 import { isJevQueue } from "./job-routing";
 import { finishCancellations } from "./payments";
+import { tidySlots } from "./slots";
 import { LinkWorkflow } from "./workflow";
 import { SlackImportWorkflow } from "./slack-import";
 export { LinkWorkflow, SlackImportWorkflow };
@@ -17,7 +18,7 @@ export default {
   fetch: app.fetch,
   queue: (batch, env) => (isJevQueue(batch.queue) ? consumeJevJobs(batch, env) : dispatch(batch, env)),
   async scheduled(_event, env, ctx) {
-    const tasks = { recover, cleanupBrowser, forgetDeletedLinkTitles, finishAccountDeletions, finishCancellations, watchAlerts };
+    const tasks = { recover, tidySlots, cleanupBrowser, forgetDeletedLinkTitles, finishAccountDeletions, finishCancellations, watchAlerts };
     for (const [name, task] of Object.entries(tasks))
       ctx.waitUntil(task(env).catch(async (error: unknown) => {
         await reportError(env, { kind: "background", subject: `cron/${name}`, error });

@@ -10,6 +10,7 @@
 // Never log an email, a workspace's name or a token here.
 import { errorDetail } from "./error-detail";
 import { stopWorkflow } from "./jobs";
+import { fillSlots } from "./slots";
 import { parseBatchKind, runsInJevQueue } from "./job-routing";
 import { finishCancellations, forgetPayments } from "./payments";
 import { disconnectSlack, slackConfig, type SlackApp } from "./slack";
@@ -138,6 +139,8 @@ export async function deleteOwnAccount(env: Env, secret: string, user: { id: str
     await finishCancellations(env, Date.now(), 3).catch(() => console.warn(JSON.stringify({ event: "account_delete_cancel_deferred" })));
     try {
       await stopWork(env, jobs, imports);
+      // The rows took the slots of these jobs with them: other accounts' jobs may be waiting for one.
+      if (jobs.length) await fillSlots(env);
       await sweep(env, user.id);
     } catch (error) {
       console.error(JSON.stringify({ event: "account_sweep_deferred", detail: errorDetail(error) }));
