@@ -1,5 +1,5 @@
-// How long requests that read the session take on the local runtime (workerd with local D1): the first request after a start
-// ("cold") apart from the following ones ("warm"). Give it two checkouts, each with its node_modules, to compare them:
+// How long requests that read the session take on the local runtime (workerd with local D1): the first request to a Worker that is ready
+// ("cold", without the time workerd takes to start) apart from the following ones ("warm"). Give it two checkouts, each with its node_modules, to compare them:
 //
 //   bun --preload ./tests/setup.ts scripts/perf/session-latency.ts [checkout ...] [--cold 20] [--warm 300]
 //
@@ -10,7 +10,7 @@
 import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { convertV4MiniflareOptions, Miniflare } from "miniflare";
+import { convertV4MiniflareOptions, Miniflare } from "miniflare"; // installed by Wrangler, at the version it runs
 import { makeEnv } from "../../tests/support/env";
 import { testSession } from "../../tests/support/auth.test-instance";
 import { statements, TestD1 } from "../../tests/support/d1";
@@ -27,7 +27,7 @@ const vars = { APP_ENV: "test", BETTER_AUTH_URL: env.BETTER_AUTH_URL!, BETTER_AU
 const miniflare = (state: string, contents: string) =>
   new Miniflare(convertV4MiniflareOptions({
     // By contents: workerd does not start a module that has an absolute path as its name.
-    modules: [{ type: "ESModule", path: "index.js", contents }], compatibilityDate: "2026-09-21", compatibilityFlags: ["nodejs_compat"],
+    modules: [{ type: "ESModule", path: "index.js", contents }], compatibilityDate: "2026-09-21", compatibilityFlags: ["nodejs_compat"], // as in wrangler.jsonc
     bindings: vars, email: { send_email: [{ name: "EMAIL" }] }, d1Databases: { DB: "linklog" }, r2Buckets: ["CONTENT"],
     queueProducers: { JOBS: "jobs", JEV_JOBS: "jev" }, resourcePersistencePath: state,
   }));
@@ -40,11 +40,13 @@ if (args[0] === "--serve") {
   await mf.dispose();
   process.exit(0);
 }
+const children = new Set<ReturnType<typeof Bun.spawn>>();
 async function start(state: string, script: string) {
   const child = Bun.spawn(["bun", "--preload", "./tests/setup.ts", import.meta.path, "--serve", state, script], { stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  children.add(child);
   const { value } = await child.stdout.getReader().read();
   if (!value) throw new Error(`The Worker did not start: ${script}`);
-  return { url: new TextDecoder().decode(value).trim(), stop: async () => (child.stdin.end(), await child.exited) };
+  return { url: new TextDecoder().decode(value).trim(), stop: async () => (child.stdin.end(), await child.exited, children.delete(child)) };
 }
 
 const root = mkdtempSync(join(tmpdir(), "linklog-latency-"));
@@ -111,6 +113,9 @@ try {
       console.log(`| \`GET ${route}\`${route === SIGNED_OUT ? ", signed out (401)" : ""} | ${builds.flatMap((b) => [50, 95].map((p) => percentile(b[kind].get(route)!, p))).join(" | ")} |`);
   }
 } finally {
+  // Only after an error are there any left.
+  for (const child of children) child.kill();
+  await Promise.all([...children].map((child) => child.exited));
   rmSync(root, { recursive: true, force: true });
 }
 process.exit(0);

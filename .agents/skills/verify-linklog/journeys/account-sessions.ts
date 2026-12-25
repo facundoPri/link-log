@@ -18,7 +18,7 @@ export default (async ({ page, api, apiAs, pageAs, d1, accounts, fixture, step, 
   await check("Demo B gets a 404 for its content", () => foreign === 404);
 
   await step("Demo A signs in on a second browser");
-  const context = await page.context().browser()!.newContext();
+  const context = await page.context().browser()!.newContext({ viewport: page.viewportSize() });
   const second = await context.newPage();
   await second.goto(origin);
   await second.getByLabel("Email").fill(accounts[0]!.email);
@@ -26,6 +26,7 @@ export default (async ({ page, api, apiAs, pageAs, d1, accounts, fixture, step, 
   await second.getByRole("button", { name: "Sign in", exact: true }).click();
   const account = second.getByRole("button", { name: /demo-a@linklog\.test/ }).first();
   await check("The second browser shows Demo A's library", () => account.isVisible());
+  await shot("second-browser", second);
   const cookie = (await context.cookies(origin)).map((c) => `${c.name}=${c.value}`).join("; ");
   const signedIn = await status("/api/library", cookie);
   await check("The new session reads the library", () => signedIn === 200);
@@ -45,6 +46,7 @@ export default (async ({ page, api, apiAs, pageAs, d1, accounts, fixture, step, 
     headers: { "content-type": "application/json", origin },
     body: JSON.stringify({ email: accounts[0]!.email, password: accounts[0]!.password }),
   });
+  await check("The third sign-in is accepted", () => signIn.status === 200); // 429 after 5 in a minute
   const expiring = signIn.headers.getSetCookie().map((c) => c.split(";")[0]!).join("; ");
   const token = decodeURIComponent(expiring.split("session_token=")[1]!).split(".")[0]!;
   const beforeExpiry = await status("/api/library", expiring);

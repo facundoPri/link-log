@@ -10,7 +10,7 @@ import { client, makeEnv, signUpVerified } from "./support/env";
 
 type Row = Record<string, string | number | null>;
 
-/** Everything a write or a lookup depends on, one line each. Index names and column order do not matter. */
+/** Columns, keys, indexes and foreign keys, one line each. Index names and column order do not matter. */
 function shape(db: TestD1, table: string) {
   const rows = (sql: string) => db.sqlite.query(sql).all() as Row[];
   return [
@@ -33,11 +33,11 @@ async function drift(db: TestD1, extra?: Parameters<typeof authSchemaPlan>[1]) {
   const plan = await authSchemaPlan(fresh.d1, extra);
   await plan.runMigrations();
   const tables = plan.toBeCreated.map((t) => t.table);
-  const expected = tables.flatMap((t) => shape(fresh, t)), actual = tables.flatMap((t) => shape(db, t));
+  const expected = [...tables.flatMap((t) => shape(fresh, t)), ...OURS], actual = tables.flatMap((t) => shape(db, t));
   return {
     tables: tables.sort(),
     missing: expected.filter((line) => !actual.includes(line)),
-    unexpected: actual.filter((line) => !expected.includes(line) && !OURS.includes(line)),
+    unexpected: actual.filter((line) => !expected.includes(line)),
   };
 }
 
@@ -70,6 +70,7 @@ describe("the migrated auth tables hold what Better Auth writes", () => {
     ["a changed type", "rateLimit", '"lastRequest" bigint', '"lastRequest" text', ["rateLimit.lastRequest bigint not null"], ["rateLimit.lastRequest text not null"]],
     ["a column that became nullable", "user", '"email" text not null', '"email" text', ["user.email text not null"], ["user.email text"]],
     ["a lost UNIQUE", "session", '"token" text not null unique', '"token" text not null', ["session unique (token)"], []],
+    ["a lost foreign key of our own", "apikey", ' references "user" ("id") on delete cascade', "", OURS, []],
     ["a lost cascade", "session", " on delete cascade", "", ["session.userId references user(id) on delete cascade"], ["session.userId references user(id) on delete no action"]],
   ] as const) {
     test(`${name} is found`, async () => {
