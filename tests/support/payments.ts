@@ -1,0 +1,46 @@
+// A Worker with payments on, behind a transport that answers only as the fake Creem and refuses every other host.
+import { afterEach, expect } from "bun:test";
+import { creemSignature, type CreemEvent } from "../../qa/video/creem-events";
+import { FAKE_CREEM_ENV, fakeCreem, isCreem } from "../../qa/video/fake-creem";
+import { testSession } from "./auth.test-instance";
+import { TestD1 } from "./d1";
+import { client, makeEnv } from "./env";
+
+const realFetch = globalThis.fetch;
+afterEach(() => void (globalThis.fetch = realFetch));
+
+export type CreemCall = { method: string; url: string; body: any };
+/** How each call was made, beside `calls`: a redirect must not take the key elsewhere, and none may hang. */
+export type CreemInit = { redirect?: string; limited: boolean };
+export async function paymentsWorker(overrides: Record<string, unknown> = {}) {
+  const calls: CreemCall[] = [], inits: CreemInit[] = [];
+  const creem = { calls, inits, answer: undefined as (() => Response | Promise<Response>) | undefined };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input as RequestInfo, init), { hostname } = new URL(request.url);
+    if (!isCreem(hostname)) throw new Error(`Sealed: a payments test tried to reach ${hostname}`);
+    calls.push({ method: request.method, url: request.url, body: await request.clone().json() });
+    inits.push({ redirect: init?.redirect, limited: init?.signal instanceof AbortSignal });
+    return creem.answer ? creem.answer() : fakeCreem(request);
+  }) as typeof fetch;
+  const db = await TestD1.migrated();
+  const { env } = makeEnv(db, { ...FAKE_CREEM_ENV, PLAN_LIMITS: "1", ...overrides });
+  const call = client(env);
+  const signIn = (email: string) => testSession(env, email);
+  const send = async (event: CreemEvent | string, signature?: string) => {
+    const rawBody = typeof event === "string" ? event : JSON.stringify(event);
+    return call("/api/payments/events", { rawBody, origin: null, headers: { "creem-signature": signature ?? (await creemSignature(rawBody)) } });
+  };
+  /** Delivers events that must be accepted. */
+  const deliver = async (...events: CreemEvent[]) => {
+    for (const event of events) expect([event.eventType, (await send(event)).status]).toEqual([event.eventType, 200]);
+  };
+  const checkout = async (who: { cookie: string }, plan = "plus") => {
+    const res = await call("/api/payments/checkout", { cookie: who.cookie, body: { plan } });
+    if (!res.ok) throw new Error(`checkout ${res.status} ${await res.text()}`);
+    return ((await res.json()) as { url: string }).url;
+  };
+  const state = async (who: { cookie: string }) => (await (await call("/api/payments/subscription", { cookie: who.cookie })).json()) as { plan: string; endsAt: string | null; subscription: { plan: string; status: string } | null };
+  const rows = (sql: string, ...params: (string | number)[]) => db.sqlite.query(sql).all(...params) as Record<string, unknown>[];
+  const planRow = (userId: string) => (rows("SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=?", userId)[0] ?? null) as { plan: string; started_at: number; ends_at: number | null } | null;
+  return { db, env, call, signIn, send, deliver, checkout, state, rows, planRow, creem };
+}

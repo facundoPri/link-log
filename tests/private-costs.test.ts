@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createApp } from "../worker/http/app";
 import { lensFingerprint } from "@linklog/browser-protocol";
+import { FAKE_CREEM_ENV } from "../qa/video/fake-creem";
 import { fakes, resetClock, setup } from "./worker-harness";
 
 const FORBIDDEN = /token|usd|cost|price|rate_snapshot|browser_?ms|^usage$|^provider_|duration|^jev_/i;
@@ -27,7 +28,7 @@ const EMAIL = "lifecycle@example.test"; // the harness's account
 /** An account whose extraction, auto-tag, lens and browser evaluation were all metered. */
 async function metered() {
   const s = await setup();
-  Object.assign(s.env as object, { JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1" });
+  Object.assign(s.env as object, { JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1", ...FAKE_CREEM_ENV });
   const runAll = async () => { while (s.sent.length || s.jevSent.length) await s.runQueued(); };
   fakes.browser = () => new Response(JSON.stringify({ success: true, result: ARTICLE }), { headers: { "content-type": "application/json", "x-browser-ms-used": "36000" } });
   const link = (await s.api("/links", "POST", { url: "https://93.184.216.34/page" })).data.id as string;
@@ -60,6 +61,7 @@ test("no private read answers with tokens, browser time, prices or costs, and an
     "/open-failures": "/open-failures",
     "/browser/catalog": "/browser/catalog",
     "/usage/summary": "/usage/summary",
+    "/payments/subscription": "/payments/subscription",
     "/sign-in-methods": "/sign-in-methods",
   };
   // Settings differs by design (`admin`), and feedback (404 without an admin) answers only a repository's name; the others read YouTube, Slack or a browser request, never metered calls.

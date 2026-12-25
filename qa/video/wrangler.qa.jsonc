@@ -51,6 +51,11 @@
     "GOOGLE_CLIENT_SECRET": "qa-fake-google-client-secret",
     // The fake GitHub in fake-github.ts (FAKE_GITHUB_ENV there) answers only these.
     "FEEDBACK_GITHUB_REPO": "qa-fake/linklog",
-    "FEEDBACK_GITHUB_TOKEN": "qa-fake-github-token"
+    "FEEDBACK_GITHUB_TOKEN": "qa-fake-github-token",
+    // The fake Creem in fake-creem.ts (FAKE_CREEM_ENV there) answers only these. No run ever reaches the real one.
+    "CREEM_API_KEY": "creem_test_qa-fake-key",
+    "CREEM_WEBHOOK_SECRET": "qa-fake-creem-webhook-secret",
+    "CREEM_PRODUCT_PLUS": "prod_qaFakePlus",
+    "CREEM_PRODUCT_PRO": "prod_qaFakePro"
   }
 }

@@ -3,7 +3,8 @@
 //   1. Slack: Linklog is uninstalled from the workspaces where this account has the last connection. A refusal never
 //      blocks the deletion.
 //   2. D1, one transaction (deleteRows). From here the account is gone: its sessions and API keys answer 401 on their
-//      next request, and no write of a job still running can land, because every one needs its rows.
+//      next request, and no write of a job still running can land, because every one needs its rows. It also notes which
+//      subscriptions to cancel at the payment provider. That is tried at once, and by the cron until it works.
 //   3. The per-user counters and the files under users/<id>/ (sweep). Step 2 leaves the id in `account_deletions`, so
 //      the cron repeats this step until it works and for SETTLE_MS more, for whatever was being stored meanwhile.
 // Never log an email, a workspace's name or a token here.
@@ -11,6 +12,7 @@ import { errorDetail } from "./error-detail";
 import { stopWorkflow } from "./jobs";
 import { fillSlots } from "./slots";
 import { parseBatchKind, runsInJevQueue } from "./job-routing";
+import { finishCancellations, forgetPayments } from "./payments";
 import { disconnectSlack, slackConfig, type SlackApp } from "./slack";
 
 /** The Slack app's credentials and the secret that seals its tokens. */
@@ -75,6 +77,7 @@ export const deleteRows = (db: D1Database, user: { id: string; email: string }, 
     db.prepare("DELETE FROM verification WHERE value=?1 OR CASE WHEN json_valid(value) THEN lower(json_extract(value,'$.email'))=?2 OR json_extract(value,'$.link.userId')=?1 END").bind(user.id, user.email.toLowerCase()),
     // Only for a user who exists. One restored by hand may still be listed: the mark is renewed, so its hour starts again.
     db.prepare('INSERT INTO account_deletions(user_id,deleted_at) SELECT id,? FROM "user" WHERE id=? ON CONFLICT(user_id) DO UPDATE SET deleted_at=excluded.deleted_at').bind(now, user.id),
+    ...forgetPayments(db, user.id, now),
     db.prepare('DELETE FROM "user" WHERE id=?').bind(user.id),
   ]);
 
@@ -132,6 +135,9 @@ export async function deleteOwnAccount(env: Env, secret: string, user: { id: str
   await deleteRows(env.DB, user);
   for (const { error } of left) console.warn(JSON.stringify({ event: "account_delete_slack_left", error }));
   const cleanup = async () => {
+    // At the same time as the rest, so that neither waits for the other. Only a few, this account's among them: the cron
+    // does the others, and reports a failure.
+    const cancelled = finishCancellations(env, Date.now(), 3).catch(() => console.warn(JSON.stringify({ event: "account_delete_cancel_deferred" })));
     try {
       await stopWork(env, jobs, imports);
       // The rows took the slots of these jobs with them: other accounts' jobs may be waiting for one.
@@ -140,6 +146,7 @@ export async function deleteOwnAccount(env: Env, secret: string, user: { id: str
     } catch (error) {
       console.error(JSON.stringify({ event: "account_sweep_deferred", detail: errorDetail(error) }));
     }
+    await cancelled;
   };
   return { slackNotRemoved: [...new Set(left.map((w) => w.teamName))], cleanup: cleanup() };
 }

@@ -4,7 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import wrangler from "../wrangler.jsonc";
 import { judge } from "../worker/ai/jev";
 import { readConfig } from "../worker/config";
-import { guardedFetch, withoutTypeSafe } from "./support/no-provider-network";
+import { guardedFetch, withoutPaidProviders } from "./support/no-provider-network";
 import { resetClock, setup } from "./worker-harness";
 
 const realFetch = globalThis.fetch;
@@ -95,9 +95,9 @@ test("a test that forgets its mock can't reach TypeSafe", async () => {
   // Every test file starts with the guard as its fetch. The guard is tried here over a stub, never over the network.
   expect(realFetch).toBe(guardedFetch);
   const reached: string[] = [];
-  const guarded = withoutTypeSafe((async (input: unknown) => (reached.push(String(input)), new Response())) as unknown as typeof fetch);
+  const guarded = withoutPaidProviders((async (input: unknown) => (reached.push(String(input)), new Response())) as unknown as typeof fetch);
   for (const input of [GLOBAL, US, new URL(GLOBAL), new Request(US), "https://API.typesafe.ai./v1/systemone"])
-    await expect(guarded(input as string)).rejects.toThrow("Tests never call TypeSafe");
+    await expect(guarded(input as string)).rejects.toThrow("Tests never call a paid provider");
   await guarded("https://typesafe.ai.example/");
   expect(reached).toEqual(["https://typesafe.ai.example/"]);
 });

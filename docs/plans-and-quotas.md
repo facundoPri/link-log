@@ -1,6 +1,6 @@
 # Plans and quotas (FAC-176)
 
-Part 1, in this repository and **off by default**: each plan's limits, what an account has used of them, and the refusal when something does not fit. Part 2, not built: payments, first in the provider's test environment. This page has the rules, the contract between both parts, what is still undecided, and how to turn it on and back.
+Part 1, in this repository and **off by default**: each plan's limits, what an account has used of them, and the refusal when something does not fit. Part 2: payments, only in local tests with a fake of the provider. A deployed Worker has none. This page has the rules, the contract between both parts, what is still undecided, and how to turn it on and back.
 
 No price appears here, in the app or on the landing page. FAC-176 stays open until the owner accepts the whole commercial model.
 
@@ -54,7 +54,19 @@ Slack has nobody to answer to. A live message that does not fit is dropped, as t
 - The tags of an account that already has more than its plan allows are kept, but auto-tag refuses to run until there are few enough.
 - Deleting the account deletes its usage, so signing up again starts a new Free month.
 
-## Contract for part 2: payments in the test environment
+## Part 2: payments, in local tests only
+
+Built against a fake of Creem, the provider (FAC-49), and never run against Creem itself: no account, key or call of theirs was used, not even to their test API. [ADR 0016](adr/0016-a-plan-lasts-as-long-as-what-was-paid.md) explains the rules.
+
+**Off unless all of this is true**: a local or test environment (`APP_ENV`), and `CREEM_API_KEY` (one that starts with `creem_test_`), `CREEM_WEBHOOK_SECRET`, `CREEM_PRODUCT_PLUS` and `CREEM_PRODUCT_PRO`. Otherwise every payment route answers `404`. A deployed Worker has no payments whatever its configuration, and the code only knows the address of the test API: opening either is a change of code, on purpose. `PLAN_LIMITS` is separate: payments can give a plan while nothing is limited.
+
+| Route | Who | What it does |
+| --- | --- | --- |
+| `POST /api/payments/checkout` with `{ "plan": "plus" }` or `"pro"` | The signed-in user | `{ url }`, Creem's page. `409 already-subscribed` while a subscription is live or there is paid time left |
+| `GET /api/payments/subscription` | The signed-in user | `{ plan, endsAt, subscription: { plan, status } }`: the plan in force, and the subscription at Creem |
+| `POST /api/payments/events` | Creem, signed | What happened to a subscription. The only thing that gives a plan |
+
+There is no screen for this: what Settings and the landing page say about plans is not decided. After paying, the browser comes back to Settings > Usage, which shows the plan the server has. The address it comes back to is never read.
 
 Quotas read one row per account and nothing else about payments:
 
@@ -62,32 +74,62 @@ Quotas read one row per account and nothing else about payments:
 | --- | --- |
 | no row | Free |
 | `plan` | `plus` or `pro` |
-| `started_at` (Unix ms) | Start of the first paid period. It fixes the day the monthly limits start over, whatever the payment covers |
-| `ends_at` (Unix ms, or NULL) | From then on the account is Free, with no job or cron needed. NULL is only for a plan with no known end, such as one given by hand |
+| `started_at` (Unix ms) | Start of the last stretch paid without a gap. It fixes the day the monthly limits start over, whatever the payment covers |
+| `ends_at` (Unix ms, or NULL) | From then on the account is Free, with no job or cron needed. NULL is only for a plan given by hand with no end, which no payment replaces. Any other date set by hand is worked out again at the next event. To give a subscriber more time, add a period to `payment_periods` that starts no later than the current end, and set `ends_at` to its end: both, because a cancelled subscription may never send another event |
 
-Part 2 is the only writer of that table, and must:
+`worker/payments.ts` is its only writer:
 
-1. **Write the plan only from a verified webhook**, never from the return page of the checkout or from anything the browser sends.
-2. **Always write `ends_at`** as the end of the period already paid, plus whatever grace the owner approves (none is). Each renewal moves it. A lost webhook then ends a plan instead of leaving it free of charge for ever.
-3. **Keep `started_at`** on renewals and on a change between Plus and Pro, so the month and what is used of it go on. Set it again only when the account had no plan in force.
-4. **Process each event once and in any order**: store the event's id under a unique key in the same transaction that writes `user_plans`, and ignore an event older than the last one applied to that subscription.
-5. **Find the account from the provider's customer or subscription id**, stored when the checkout completes. The Linklog user id travels in the checkout's metadata. An event for an account that no longer exists is acknowledged and changes nothing.
-6. **Cancel the subscription when the account is deleted.** `user_plans` goes with the account. The subscription at the provider does not, and it would keep charging.
-7. Keep provider ids and event ids in its own table, with a cascade to `user`, and never a card or an address.
-8. Answer `404` on every payment route when the provider's keys are missing, and refuse a live key until the owner opens live charging.
-
-| Event, in Linklog's terms | `user_plans` |
+| Event | `user_plans` |
 | --- | --- |
-| First payment | `plan`, `started_at` = period start, `ends_at` = period end |
-| Renewal paid | `ends_at` = new period end |
-| Cancellation asked for | no change: it ends at `ends_at` |
-| Payment failed | no change: it ends at `ends_at` |
-| Upgrade or downgrade in force | `plan` |
-| Refund or lost dispute | undecided (item 5). To end the plan at once, `ends_at` = now |
+| `subscription.paid`, first or renewal | The period paid is kept. `started_at` and `ends_at` = the last stretch of paid periods without a gap |
+| Any subscription event with the other plan's product, while `active` or `scheduled_cancel` | `plan`: an upgrade or downgrade |
+| `checkout.completed` | nothing: it ties the subscription to its account |
+| `subscription.scheduled_cancel`, `canceled`, `past_due`, `unpaid`, `expired`, `paused`, `trialing`, `active` | no time given or taken: the plan ends at `ends_at` |
+| `refund.created`, `dispute.created` | nothing until item 5 is decided. The event is kept in `payment_events` |
 
-The provider is Creem (FAC-49). From its documentation, read through search excerpts on 2026-12-25, so part 2 has to check each against the page itself: the signature is an HMAC-SHA256 of the raw body in the [`creem-signature` header](https://docs.creem.io/code/webhooks), the test API is [`test-api.creem.io`](https://docs.creem.io/getting-started/migrate/lemon-squeezy/technical-guide), and a checkout accepts [`metadata` and `request_id`](https://docs.creem.io/api-reference/endpoint/create-checkout). Its pages disagree on which event ends access (`subscription.canceled` or `subscription.expired`). Rule 2 makes that matter less.
+Each event is applied once, in one transaction with its id. One that nothing ties to an account yet answers `503`, so that Creem sends it again, and becomes an alert after 10 minutes. No card, address, email or amount is stored. Creem gets a random reference of the account, not its id or email.
 
-Its tests need a signed event accepted and a forged one refused, the same event twice, a renewal that arrives before the first payment, an event for a deleted account, a refund, and a checkout abandoned.
+### What Creem's documentation says
+
+Read on the pages themselves on 2026-12-25.
+
+| Fact | Page |
+| --- | --- |
+| The `creem-signature` header is the hex HMAC-SHA256 of the raw body, with the webhook's secret | [Webhooks](https://docs.creem.io/code/webhooks) |
+| 5 attempts in all (30 s, 5 min, 30 min and 6 h after), 15 s to answer, any 2xx is delivered. An event can come more than once, with the same `id`. One sent again by hand has a new `id` and `created_at` | [Webhooks](https://docs.creem.io/code/webhooks) |
+| `subscription.paid` is the one to give access with, `subscription.active` only for keeping in step | [Webhooks](https://docs.creem.io/code/webhooks) |
+| `POST /v1/checkouts` with the `x-api-key` header, `product_id`, `request_id`, `success_url` and `metadata`; it answers `checkout_url` | [Create checkout](https://docs.creem.io/api-reference/endpoint/create-checkout) |
+| `POST /v1/subscriptions/{id}/cancel` with `mode`: `immediate` or `scheduled` | [Cancel subscription](https://docs.creem.io/api-reference/endpoint/cancel-subscription) |
+| The test API is `https://test-api.creem.io`, with keys of its own | [Test mode](https://docs.creem.io/getting-started/test-mode) |
+| A test key looks like `creem_test_…`, and the browser comes back with `checkout_id`, `order_id`, `customer_id` and `product_id` | [Quickstart](https://docs.creem.io/getting-started/quickstart) |
+| A payment link takes `metadata[key]` from its address, so a buyer can write it | [Checkout links](https://docs.creem.io/features/checkout/checkout-link) |
+
+### What it doesn't say, to check in Creem's test mode
+
+What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or take the wrong plan, so check them first.
+
+1. **Whether the checkout's metadata reaches the subscription's events.** The samples show it, no page says it. Without it, whatever arrives before `checkout.completed` waits for Creem's next attempt, up to 6 hours.
+2. **The order of delivery.** Nothing depends on it.
+3. **Which events an upgrade or a downgrade sends, and when.** An `active` event with the other product changes the plan at once, paid or not. If Creem announces a downgrade before it is in force, days of Pro are lost. If it announces an upgrade before it charges for it, days of Pro are free. Whether a customer can change plans without Linklog is not said either.
+4. **Whether a refund cancels the subscription.** No text says it does, though the sample shows one that is cancelled. The sample of a partial refund is missing.
+5. **What cancelling answers when it was cancelled before.** An error is tried again every 5 minutes, with an alert, until `subscription.canceled` arrives.
+6. **Whether `updated_at` moves with every change of status.** It decides which news is newer. Without a valid one, the event's own date does. If it doesn't move, two different news tie: the choice is then always the same, but may be the wrong one.
+7. **How the address the browser comes back to is signed**, if it is. It is not read.
+8. **Whether the real names match the samples.** The samples say `"mode": "local"` and the API reference `test`, `prod` or `sandbox`: only `prod` is refused.
+9. **Whether each period starts exactly where the last one ended.** After any gap the monthly limits start over, and a renewal paid early that left a gap would leave the account on Free from that moment until the new period starts.
+10. **The dates of the payment.** The period comes from `last_transaction.period_start` and `period_end`, in milliseconds in the samples. In any other form the subscription's own dates are used. A payment that adds no new time is an alert, never silent.
+
+### Trying it
+
+`bun .agents/skills/verify-linklog/scripts/verify.ts up --var PLAN_LIMITS=1`, then `run .agents/skills/verify-linklog/journeys/payments.ts`: checkout, return, signed events, renewal, cancellation and the deletion of an account, all on this machine. The fake is `qa/video/fake-creem.ts`, and `qa/video/creem-events.ts` signs the events.
+
+### Known limits of this part
+
+- The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
+- Nobody can cancel or change plans from Linklog. Creem's customer portal does it, and two of its pages give different addresses for the call that opens it.
+- A user whose `subscription.canceled` was lost can't buy again until Creem sends it again.
+- Someone who cancelled at once can't buy again until the month they paid ends.
+- Two checkouts open at once can both be paid. The account gets the plan paid for longest, and the other subscription has to be cancelled and refunded by hand.
 
 ## Undecided
 
@@ -100,9 +142,12 @@ Before turning the limits on:
 
 Before charging:
 
-5. Yearly payment, grace period, refunds, and what cancelling early does. None is approved.
+5. Yearly payment, grace period, refunds, disputes, and what cancelling early does. None is approved. Until then the paid month stays whole in every case.
 6. Final prices and currency, the terms, and who reviews them. The privacy policy has to name the payment provider.
 7. The provider's answers about the owner's account and payouts.
+8. What Settings and the landing page say about plans, and whether cancelling and changing plans happens in Linklog or in the provider's portal.
+9. Who hears of a refund, a dispute or a payment for a deleted account, and who gives the money back.
+10. A run against Creem's own test mode, with an account and keys of the owner's, for the list in part 2.
 
 ## Turning it on
 
@@ -113,7 +158,7 @@ It is a separate decision and deploy. Nothing in this part does it.
 3. Set `"PLAN_LIMITS": "1"` in the `vars` of `env.production` in `wrangler.jsonc`, in a PR of its own. Everyone's month starts at zero that day. The library and tag limits count what is already there.
 4. Watch the 403 answers and the reports people send in the first days.
 
-To try a plan locally, before part 2 exists:
+To try a plan locally without paying:
 
 ```sh
 bunx wrangler d1 execute linklog --local --command "INSERT INTO user_plans(user_id,plan,started_at) SELECT id,'plus',unixepoch()*1000 FROM user WHERE email='me@example.test'"
@@ -124,6 +169,8 @@ bunx wrangler d1 execute linklog --local --command "INSERT INTO user_plans(user_
 - **Turn it off**: remove `PLAN_LIMITS` and deploy. Every refusal and the plan in Usage go away at once. What was counted stays, and what is used while it is off is never counted.
 - **Remove it**: turn it off, roll the Worker back, then run `scripts/migrations/rollback/0040_plan_quotas.down.sql`. It loses every account's plan, so export `user_plans` first if anyone pays.
 
+- **Remove payments**: cancel the live subscriptions at the provider, roll the Worker back, then run `scripts/migrations/rollback/0042_payments.down.sql`, whose header lists them. Plans already paid end on their own.
+
 ## Boundary with FAC-167
 
-FAC-167's local pilot has its own migration `0040`, which is not on `main`. This part takes `0040`, so the pilot renumbers its own when it is ready to merge. Neither depends on the other: the pilot changes how a job waits for a Browser slot, and quotas only read whether a job failed.
+FAC-167 is on `main` with migration `0041`. It changes how a job waits for a Browser slot, and quotas only read whether a job failed, so neither depends on the other.
