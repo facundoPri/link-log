@@ -78,12 +78,7 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await page.keyboard.press("Escape");
   await check("Escape closes the link, not Activity", async () => (await page.locator("main + aside").count()) === 0 && (await panel.isVisible()));
 
-  await step("A link opened in a narrow window goes on in the column of a wider one, and closing it there returns to its row");
-  await page.setViewportSize({ width: 1000, height: 820 });
-  if (!(await panel.isVisible())) await openActivity(page);
-  if (!(await panel.getByRole("button", { name: ok.title, exact: true }).isVisible())) { await openRun(page, /^Auto-tag/); await panel.getByRole("button", { name: "Show 1 done" }).click(); }
-  await page.setViewportSize({ width: 1280, height: 820 });
-  await settle(page);
+  await step("A link whose window was made narrow and wide again goes from the sheet to the column, and closing it there keeps the keyboard in Activity");
   await panel.getByRole("button", { name: ok.title, exact: true }).click();
   await page.setViewportSize({ width: 1000, height: 820 });
   await check("Narrow: it is a sheet", () => sheet.isVisible());
