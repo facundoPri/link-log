@@ -306,6 +306,10 @@ describe("repeated, late and out of order", () => {
       events: (s) => [s.completed(at(-9)), s.paid(at(-9), month(-9)), s.is("past_due", at(-5), month(-9), PRO), s.dispute(at(-4))],
       plan: "plus", status: "past_due", start: month(-9).start, end: month(-9).end,
     },
+    "cancelled, and then an event that still calls it active": {
+      events: (s) => [s.completed(at(-9)), s.paid(at(-9), month(-9)), s.is("canceled", at(-2), month(-9)), s.is("expired", at(-1), month(-9))],
+      plan: "plus", status: "canceled", start: month(-9).start, end: month(-9).end,
+    },
     "three months in a row": {
       events: (s) => [s.paid(at(-70), month(-70)), s.paid(at(-40), month(-40)), s.paid(at(-10), month(-10))],
       plan: "plus", status: "active", start: month(-70).start, end: month(-10).end,

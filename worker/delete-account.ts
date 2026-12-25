@@ -135,8 +135,9 @@ export async function deleteOwnAccount(env: Env, secret: string, user: { id: str
   await deleteRows(env.DB, user);
   for (const { error } of left) console.warn(JSON.stringify({ event: "account_delete_slack_left", error }));
   const cleanup = async () => {
-    // First, because it stops charges. Only a few, this account's among them: the cron does the rest, and reports a failure.
-    await finishCancellations(env, Date.now(), 3).catch(() => console.warn(JSON.stringify({ event: "account_delete_cancel_deferred" })));
+    // At the same time as the rest, so that neither waits for the other. Only a few, this account's among them: the cron
+    // does the others, and reports a failure.
+    const cancelled = finishCancellations(env, Date.now(), 3).catch(() => console.warn(JSON.stringify({ event: "account_delete_cancel_deferred" })));
     try {
       await stopWork(env, jobs, imports);
       // The rows took the slots of these jobs with them: other accounts' jobs may be waiting for one.
@@ -145,6 +146,7 @@ export async function deleteOwnAccount(env: Env, secret: string, user: { id: str
     } catch (error) {
       console.error(JSON.stringify({ event: "account_sweep_deferred", detail: errorDetail(error) }));
     }
+    await cancelled;
   };
   return { slackNotRemoved: [...new Set(left.map((w) => w.teamName))], cleanup: cleanup() };
 }
