@@ -18,5 +18,17 @@ export async function fontArgs(url = STYLESHEET, timeout = 3000): Promise<string
   if (answers) return [];
   console.error(`${forced ? "LINKLOG_QA_OFFLINE=1" : `The font host did not answer in ${timeout} ms`}: this browser skips Inter and renders the fallback font.`);
   // A resolver rule rather than a Playwright route: routing turns off the HTTP cache, which journeys measure.
-  return ["--host-resolver-rules=MAP fonts.googleapis.com ~NOTFOUND, MAP fonts.gstatic.com ~NOTFOUND"];
+  return blockHosts([], ["fonts.googleapis.com", "fonts.gstatic.com"]);
+}
+
+const RULES = "--host-resolver-rules=";
+
+/**
+ * `args` for a Chromium that can't resolve `hosts` either, whether a link, a redirect or a script asks for them (behind a
+ * proxy, the proxy resolves them instead). Chromium reads only the last --host-resolver-rules, so the new rules join the
+ * ones `args` already has.
+ */
+export function blockHosts(args: string[], hosts: string[]): string[] {
+  const had = args.filter((a) => a.startsWith(RULES)).map((a) => a.slice(RULES.length));
+  return [...args.filter((a) => !a.startsWith(RULES)), RULES + [...had, ...hosts.map((host) => `MAP ${host} ~NOTFOUND`)].join(", ")];
 }

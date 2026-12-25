@@ -171,6 +171,8 @@ Run a normal QA pass instead when the fix changed what the journey looks at: a n
 - `settle(page)` waits for animations to finish, so a dialog that is closing or a drawer that is sliding in is not in the next capture or measurement. Use it instead of `waitForTimeout`.
 - `installExtensionBridge(page, fakeBridge)` injects a fake extension and answers GitHub's release lookup offline. `connectExtension(page, { protocol: PROTOCOL_VERSION, ... })` checks the page is signed in as Demo A, hands the fake its mode and reloads; `{ openBrowser: true }` also opens the Browser view, and `null` means no extension. Keep importing `PROTOCOL_VERSION` in the journey: CI selects journeys by that import.
 
+`scripts/slack.ts`: call `answerSlackAuthorize(page, identity)` (or `"cancel"`) before a click on **Add to Slack**. It answers `/api/slack/install` itself, because Playwright does not call a route handler for a redirected request: a route on the outside host a redirect leads to never runs, and the browser goes there for real. Every journey's browser also has slack.com blocked (`blockHosts` in `scripts/qa-offline.ts`), so a missing answer fails at once with `ERR_NAME_NOT_RESOLVED`.
+
 ## Cleanup
 
 ```sh
