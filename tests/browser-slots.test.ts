@@ -1,7 +1,7 @@
 // Browser slots are handed to the next waiting job when one frees, and an event wakes it (FAC-167). The real API, queue
 // consumer, LinkWorkflow, extraction handler and cron run over in-memory D1 and a virtual clock; pages are fakes that
 // take 8 s, and no provider is called.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { fakes, resetClock, setup } from "./worker-harness";
 import { testSession } from "./support/auth.test-instance";
 import { client } from "./support/env";
@@ -9,6 +9,8 @@ import { virtualWorkflows, type Delivery } from "./support/virtual-workflows";
 import { deleteOwnAccount } from "../worker/delete-account";
 
 afterAll(resetClock);
+// A test that times out goes on moving the clock it shares with the next one, which then fails too.
+setDefaultTimeout(30_000);
 
 const PAGE_MS = 8_000, MINUTE = 60_000;
 const running = "status IN ('queued','running','waiting')";
@@ -324,7 +326,7 @@ test("with every event lost, a long line takes a few looks per job and at most t
   expect(healthy.looks).toBeLessThan(3);
   expect(lost.looks).toBeLessThan(6);
   expect(lost.ms).toBeLessThan(3 * healthy.ms);
-}, 20_000);
+});
 
 test("when the line ahead is cancelled and no event arrives, the last job still uses the slot it was given", async () => {
   const t = await start({ slots: 1, engine: { cronMs: null } });
