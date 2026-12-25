@@ -476,7 +476,10 @@ test("a slot whose job settled without freeing it goes to the next one when its 
   await t.flow.until(() => t.reads.length === 1 && t.waits(b));
   // The engine drops the first job's instance mid-page: nothing of its code runs again, not even the release.
   t.flow.kill(t.job(a).id);
-  await t.flow.until(() => t.job(b).status === "done", 11 * MINUTE);
+  await t.flow.until(() => t.job(a).status === "failed", 11 * MINUTE);
+  const at = t.flow.now();
+  await t.flow.until(() => t.job(b).status === "done", MINUTE);
+  expect(readOf(t.reads, b)[0]!.from - at).toBeLessThan(1_000);
   await t.finish();
   expect(t.job(a)).toMatchObject({ status: "failed", step: "Interrupted" });
   expect(readOf(t.reads, a)).toHaveLength(1);
@@ -506,6 +509,48 @@ test("a dead job at the head of the line does not keep the slot from the others"
   await t.flow.until(() => t.job(list[2]!).status === "done" && t.job(list[3]!).status === "done", 12 * MINUTE);
   expect(t.job(list[1]!).status).toBe("running");
   expect(readOf(t.reads, list[1]!)).toHaveLength(0);
+});
+
+test("a dead job that waits costs one slot once, not one every time its turn comes", async () => {
+  const t = await start({ slots: 1 });
+  const list = await t.save(t.urls(3));
+  await t.flow.until(() => list.slice(1).every(t.waits));
+  // Its instance is gone and the platform never says so.
+  const dead = list[1]!;
+  t.flow.instances.get(t.job(dead).id)!.run++;
+  for (let i = 0; i < 6; i++) {
+    await t.flow.advance(5 * MINUTE);
+    await t.save([`https://later${i}.example/a`]);
+  }
+  await t.flow.until(() => t.count("jobs WHERE status='done'") === 8, 10 * MINUTE);
+  expect(t.grants().filter((g) => g.url === dead)).toHaveLength(1);
+});
+
+test("a job that looks after its slot ran out, and nobody took it, uses it", async () => {
+  const t = await start({ slots: 1, engine: { cronMs: null } });
+  const [a, b] = await t.save(t.urls(2)) as [string, string];
+  await t.flow.until(() => t.reads.length === 1 && t.waits(b));
+  // The engine is down for this instance while it is given the slot and until after the slot ran out.
+  t.flow.instances.get(t.job(b).id)!.run++;
+  await t.flow.until(() => t.job(a).status === "done");
+  await t.flow.advance(6 * MINUTE);
+  const at = t.flow.now();
+  t.flow.restart(t.job(b).id);
+  await t.flow.until(() => t.job(b).status === "done", MINUTE);
+  expect(readOf(t.reads, b)[0]!.from - at).toBeLessThan(5_000);
+  expect(t.grants().filter((g) => g.url === b)).toHaveLength(1);
+  await t.finish();
+});
+
+test("the cron drops the place of a job the previous Worker cancelled and terminated", async () => {
+  const t = await start({ slots: 1 });
+  t.pages.ms = 10 * MINUTE;
+  const [, b] = await t.save(t.urls(2)) as [string, string];
+  await t.flow.until(() => t.waits(b));
+  t.s.db.query("UPDATE jobs SET status='failed',step='Cancelled' WHERE id=?").run(t.job(b).id);
+  await (await t.s.env.PROCESS_LINK.get(t.job(b).id)).terminate();
+  await t.flow.advance(6 * MINUTE);
+  expect(t.count("provider_waiters")).toBe(0);
 });
 
 test("a page that is retried keeps its slot until it ends, and a failure passes it on", async () => {

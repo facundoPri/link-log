@@ -1,5 +1,6 @@
 // Runs many real LinkWorkflow instances at once on a virtual clock, with the parts of Cloudflare Workflows that slot
 // hand-off depends on: stored step results, retries, sleeps, buffered events, timeouts, terminate and engine restarts.
+// Like the local engine, a restart brings back the events it had already used. Step timeouts are not simulated.
 // The queue consumer and the cron are the Worker's own. Time moves only when every instance is waiting for it.
 import type { setup } from "../worker-harness";
 import { dispatch, tick } from "../worker-harness";
@@ -17,6 +18,8 @@ type Instance = {
   deadlines: Map<string, number>;
   attempts: Map<string, number>;
   events: SentEvent[];
+  /** Every event it ever got. */
+  received: SentEvent[];
   waiter?: { type: string; wake: () => void };
   status: Status;
   /** Each restart starts a new run; the code of an older one never continues. */
@@ -167,7 +170,7 @@ export function virtualWorkflows(s: Harness, options: { stepMs?: number; cronMs?
   const PROCESS_LINK = {
     create: async ({ id }: { id: string }) => {
       if (instances.has(id)) throw new Error("instance.already_exists");
-      const instance: Instance = { id, stored: new Map(), deadlines: new Map(), attempts: new Map(), events: [], status: "running", run: 0 };
+      const instance: Instance = { id, stored: new Map(), deadlines: new Map(), attempts: new Map(), events: [], received: [], status: "running", run: 0 };
       instances.set(id, instance);
       // One after another, so a burst does not run in step: polls that all fall together would look worse than they are.
       nextStart = Math.max(now, nextStart + START_EVERY_MS);
@@ -190,6 +193,7 @@ export function virtualWorkflows(s: Harness, options: { stepMs?: number; cronMs?
           if (delivery === "refused") throw new Error("Network connection lost");
           for (let i = 0; i < { once: 1, twice: 2, late: 1, lost: 0 }[delivery]; i++) at(delivery === "late" ? LATE_MS : EVENT_MS, () => {
             instance.events.push(event);
+            instance.received.push(event);
             if (instance.waiter?.type === event.type) instance.waiter.wake();
           });
         },
@@ -227,7 +231,7 @@ export function virtualWorkflows(s: Harness, options: { stepMs?: number; cronMs?
     /** Runs for this much virtual time. */
     advance: async (ms: number) => { let over = false; at(ms, () => { over = true; }); await until(() => over, ms + 1); },
     /** The engine loses the instance's memory and runs its code again over what it had stored. */
-    restart: (id: string) => { const instance = found(id); if (!ended(instance)) start(instance); },
+    restart: (id: string) => { const instance = found(id); if (!ended(instance)) { instance.events = [...instance.received]; start(instance); } },
     /** The instance ends without running any more of its code, like one that hit a platform limit. */
     kill: (id: string) => { const instance = found(id); instance.run++; instance.status = "errored"; },
   };

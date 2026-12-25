@@ -21,6 +21,6 @@ Now the waiting jobs form a line in D1 (`provider_waiters`). Whoever frees a slo
 - Turns count slots, not time: an account with slow pages uses more browser time than one with fast pages.
 - With two accounts waiting, a large import takes about twice as long while the other one has links in line. No slot is left empty for it.
 - The order is that of the links already in line. When slots are free, a link that reaches the line first starts first, even if it was saved a moment later.
-- If a Workflow dies after it was given a slot, that slot is lost for 5 minutes, as before.
+- A slot given to a Workflow that died, while it read a page or while it waited, is lost for 5 minutes. Before, only the first case cost one. The dead job then leaves the line, so it happens once per job.
 - Jev is not affected: its jobs run in their own queue without slots (ADR 0002).
 - The number of slots (2) and the limit per site (off) did not change.

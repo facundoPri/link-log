@@ -42,7 +42,7 @@ One batch's action on one link. A link runs one job at a time.
 _Avoid_: Task, request
 
 **Browser slot**:
-One of the two places where a link's page can be opened in Browser Rendering. A job keeps its slot until it ends.
+One of the two places where a link's page can be opened in Browser Rendering. A job is given one before it opens the page and frees it when it ends.
 _Avoid_: Lease, permit
 
 **Line**:

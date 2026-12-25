@@ -7,7 +7,7 @@ import type { Pool } from "./handlers";
 
 const POOL_LIMITS = { browser: 2, jev: 16 } as const;
 const positive = (value: string | undefined) => (Number(value) > 0 && Number.isFinite(Number(value)) ? Math.ceil(Number(value)) : null);
-export const poolLimit = (env: Env, pool: Pool) =>
+const poolLimit = (env: Env, pool: Pool) =>
   positive(pool === "browser" ? env.BROWSER_CONCURRENCY : env.JEV_CONCURRENCY) ?? POOL_LIMITS[pool];
 
 /** A slot nobody renewed for this long is free: the job that had it is gone. */
@@ -29,7 +29,7 @@ const sleepFor = (ahead: number, slots: number) => Math.min(MAX_SLEEP_MS, Math.m
 const LAST = "(SELECT 1+max(coalesce((SELECT max(seq) FROM provider_waiters),0),coalesce((SELECT max(turn) FROM provider_turns),0)))";
 /**
  * Frees the slots that ran out and gives every free one to the next job in line that can use it. A job that let its
- * slot run out unused goes to the back, so a dead Workflow can't hold up the line.
+ * slot run out unused leaves the line, so a dead Workflow costs one slot once. A live one joins again when it looks.
  */
 function fill(env: Env, pool: Pool, now: number) {
   const db = env.DB, limit = poolLimit(env, pool);
@@ -58,7 +58,7 @@ function fill(env: Env, pool: Pool, now: number) {
      ORDER BY w.arrival,w.seq LIMIT 1`,
   ).bind(now + LEASE_MS, pool, limit, pool, pool, ...site);
   return [
-    db.prepare(`INSERT OR REPLACE INTO provider_waiters(seq,job_id,user_id,pool,arrival) SELECT ${LAST}+row_number() OVER (ORDER BY seq),job_id,user_id,pool,(SELECT max(rowid) FROM jobs) FROM provider_waiters WHERE job_id IN (SELECT job_id FROM provider_leases WHERE expires_at<?)`).bind(now),
+    db.prepare("DELETE FROM provider_waiters WHERE job_id IN (SELECT job_id FROM provider_leases WHERE expires_at<?)").bind(now),
     db.prepare("DELETE FROM provider_leases WHERE expires_at<?").bind(now),
     // One slot at a time, because each one given changes whose turn it is and which sites are full.
     ...Array.from({ length: limit }, () => [turn, give]).flat(),
@@ -138,7 +138,7 @@ export async function releaseSlot(env: Env, pool: Pool, jobId: string) {
   await wakeJobs(env, await fillAfter(env, pool, leaveSlots(env.DB, "job_id=?", [jobId])));
 }
 
-/** Gives out the Browser slots of jobs that were just ended from outside. It never fails its caller: the next jobs in line do the same when they look. */
+/** Gives out the Browser slots of jobs that were just ended from outside. It never fails its caller: the jobs in line do the same when they look. */
 export async function fillSlots(env: Env) {
   try {
     await wakeJobs(env, await fillAfter(env, "browser"));
@@ -149,7 +149,7 @@ export async function fillSlots(env: Env) {
 
 /**
  * Cron: drops the places of jobs that ended without leaving the line, and the turns of accounts that wait for nothing.
- * It gives no slots: a free one is found by the next jobs in line, which look every few seconds.
+ * It gives no slots: the jobs in line find a free one when they look.
  */
 export async function tidySlots(env: Env) {
   await env.DB.batch([
