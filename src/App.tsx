@@ -1302,7 +1302,8 @@ export function App({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             focusLinkOpener(linkOpener.current);
-            linkOpener.current = null;
+            // A window made wider closes the sheet, not the link: it goes on in the column.
+            if (!activeId) linkOpener.current = null;
           }}
           onOpenAutoFocus={(event) => {
             if (view === "browser") return;

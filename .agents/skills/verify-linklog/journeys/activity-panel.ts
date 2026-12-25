@@ -78,6 +78,22 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await page.keyboard.press("Escape");
   await check("Escape closes the link, not Activity", async () => (await page.locator("main + aside").count()) === 0 && (await panel.isVisible()));
 
+  await step("A link opened in a narrow window goes on in the column of a wider one, and closing it there returns to its row");
+  await page.setViewportSize({ width: 1000, height: 820 });
+  if (!(await panel.isVisible())) await openActivity(page);
+  if (!(await panel.getByRole("button", { name: ok.title, exact: true }).isVisible())) { await openRun(page, /^Auto-tag/); await panel.getByRole("button", { name: "Show 1 done" }).click(); }
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await settle(page);
+  await panel.getByRole("button", { name: ok.title, exact: true }).click();
+  await page.setViewportSize({ width: 1000, height: 820 });
+  await check("Narrow: it is a sheet", () => sheet.isVisible());
+  await settle(page);
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await check("Wide again: it is the column", async () => (await column(ok.title).isVisible()) && (await page.getByRole("dialog").count()) === 0);
+  await settle(page);
+  await column(ok.title).getByRole("button", { name: /^Close/ }).last().click();
+  await check("The keyboard is on Activity, on the row or the title", async () => ["Activity", ok.title].includes(await focused()));
+
   await step("The last link asked for is the one that opens, however slow the read of the first is");
   // The page starts without one of them, as if it was past the rows the list has loaded.
   let asked = 0;

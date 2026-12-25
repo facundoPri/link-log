@@ -28,9 +28,11 @@ const OPEN_FAILURES = `WITH recent AS MATERIALIZED (
   WHERE f.newest=1 AND f.status='failed' AND f.kind<>'query'
     AND (f.kind NOT IN ('extract','preview') OR l.attention_kind IS NOT NULL)
     AND (f.kind NOT IN ('lens','browser-lens') OR EXISTS (SELECT 1 FROM lenses WHERE id=f.lens AND user_id=?1))
+), answered AS MATERIALIZED (
+  SELECT seq,EXISTS (SELECT 1 FROM jobs WHERE batch_id=b.batch_id AND status IN ('queued','running','waiting')) moving
+  FROM (SELECT DISTINCT seq,batch_id FROM open ORDER BY seq DESC LIMIT ${BATCHES_ANSWERED}) b
 )
-SELECT id,batch_id,error,reason,EXISTS (SELECT 1 FROM jobs WHERE batch_id=open.batch_id AND status IN ('queued','running','waiting')) moving
-FROM open WHERE seq IN (SELECT DISTINCT seq FROM open ORDER BY seq DESC LIMIT ${BATCHES_ANSWERED}) ORDER BY seq DESC,job_seq`;
+SELECT o.id,o.batch_id,o.error,o.reason,a.moving FROM answered a JOIN open o ON o.seq=a.seq ORDER BY o.seq DESC,o.job_seq`;
 
 export async function openFailures(env: Env, userId: string): Promise<OpenFailures> {
   const kept = new Date(Date.now() - retentionDays(env) * 86_400_000).toISOString();

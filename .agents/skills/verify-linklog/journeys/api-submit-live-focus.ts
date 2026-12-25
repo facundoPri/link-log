@@ -44,9 +44,9 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   const accepted = await res.json();
   await check("API: 202 with a batchId", () => res.status === 202 && accepted.batchId);
   await note("01-submit", { status: res.status, body: accepted });
+  await note("runs-listed-before", await panel.locator("button[aria-expanded]").count());
   await page.waitForTimeout(3000);
   await check(`While the tab is hidden, Activity doesn't list "${label}" yet, and the page reads nothing`, async () => (await panel.getByText(label).count()) === 0 && reads === 0);
-  await note("runs-listed-before", await panel.locator("button[aria-expanded]").count());
 
   await step("The user comes back to the Linklog tab");
   await setVisibility(page, "visible");
