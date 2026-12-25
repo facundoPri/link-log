@@ -4,10 +4,11 @@
 // event says what the subscription is now, which decides the plan's name and whether another one can be bought. Events
 // come in any order, so each only adds what it knows (a period paid, the newest status, the newest plan) and the plan is
 // worked out again from all of it.
+import type { Payments } from "../src/types";
 import { reportError } from "./alerts";
 import { cancelSubscription, createCheckout, creemConfig, type Creem, type PaidPlan } from "./creem";
 import { HttpError, badRequest } from "./http/context";
-import { planAt, type Period, type PlanId, type PlanRow } from "./plans";
+import { PLANS, planAt, type Period, type PlanRow } from "./plans";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => !!value && typeof value === "object" && !Array.isArray(value);
@@ -189,7 +190,7 @@ export async function startCheckout(env: Env, creem: Creem, userId: string, plan
     .prepare("SELECT 1 FROM payment_subscriptions WHERE user_id=?1 AND status<>'canceled' UNION ALL SELECT 1 FROM user_plans WHERE user_id=?1 AND (ends_at IS NULL OR ends_at>?2) LIMIT 1")
     .bind(userId, now)
     .first();
-  if (taken) throw new HttpError(409, "You already have a plan. You can buy another one when it ends.", "already-subscribed");
+  if (taken) throw new HttpError(409, "You already have a subscription. You can choose a plan again when it ends.", "already-subscribed");
   const ref = await env.DB
     .prepare("INSERT INTO payment_accounts(user_id,ref) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET ref=ref RETURNING ref")
     .bind(userId, crypto.randomUUID())
@@ -197,7 +198,25 @@ export async function startCheckout(env: Env, creem: Creem, userId: string, plan
   return createCheckout(creem, { plan, ref: ref!, successUrl });
 }
 
-export type SubscriptionState = { plan: PlanId; /** ISO. Null on Free, or with no known end. */ endsAt: string | null; subscription: { plan: string | null; status: string } | null };
+/**
+ * Asks Creem to cancel what the account is subscribed to: at the end of the month paid, or now when there is none. Only
+ * Creem's event then changes what Linklog shows, so asking again before it arrives asks Creem again.
+ */
+export async function requestCancellation(env: Env, creem: Creem, userId: string, now = Date.now()) {
+  const { results: live } = await env.DB
+    .prepare("SELECT id,status,EXISTS(SELECT 1 FROM payment_periods WHERE subscription_id=s.id AND ends_at>?2) paid FROM payment_subscriptions s WHERE user_id=?1 AND status<>'canceled'")
+    .bind(userId, now)
+    .all<{ id: string; status: string; paid: number }>();
+  if (!live.length) throw new HttpError(409, "There is no subscription to cancel.", "no-subscription");
+  const pending = live.filter((s) => !(s.paid && s.status === "scheduled_cancel"));
+  const asked = await Promise.allSettled(pending.map((s) => cancelSubscription(creem, s.id, s.paid ? "period-end" : "now")));
+  const failed = asked.find((r) => r.status === "rejected");
+  if (!failed) return;
+  console.error(JSON.stringify({ event: "payment_cancel_failed", error: failed.reason instanceof Error ? failed.reason.message.slice(0, 80) : "unknown" }));
+  throw new HttpError(502, "The subscription wasn't cancelled. Try again.", "payments-unavailable");
+}
+
+export type SubscriptionState = Pick<Payments, "plan" | "endsAt" | "subscription">;
 /** The plan in force, and the subscription it comes from or that is on its way: the live one, else the newest. */
 export async function subscriptionState(db: D1Database, userId: string, now = Date.now()): Promise<SubscriptionState> {
   const [row, subscription] = await Promise.all([
@@ -207,6 +226,14 @@ export async function subscriptionState(db: D1Database, userId: string, now = Da
   const { id } = planAt(row, now);
   return { plan: id, endsAt: id !== "free" && row?.ends_at ? new Date(row.ends_at).toISOString() : null, subscription };
 }
+
+const PAID_PLANS = (["plus", "pro"] as const).map((id) => {
+  const { name, monthly, savedLinks, tags } = PLANS[id];
+  return { id, name, ...monthly, saved: savedLinks, tags };
+});
+/** What Settings > Usage shows about payments. Undefined while they are off, and then it shows nothing. */
+export const paymentsOf = async (env: Env, userId: string): Promise<Payments | undefined> =>
+  creemConfig(env) ? { ...(await subscriptionState(env.DB, userId)), plans: PAID_PLANS } : undefined;
 
 /**
  * For the transaction that deletes a user, before their rows go: notes the subscriptions to cancel at Creem, the ones

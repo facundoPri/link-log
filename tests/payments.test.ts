@@ -6,6 +6,7 @@ import { FAKE_CREEM_ENV } from "../qa/video/fake-creem";
 import { creemConfig } from "../worker/creem";
 import { deleteRows } from "../worker/delete-account";
 import { applyEvent, finishCancellations, readEvent } from "../worker/payments";
+import { testSession } from "./support/auth.test-instance";
 import { makeEnv, client, runCron } from "./support/env";
 import { paymentsWorker } from "./support/payments";
 
@@ -22,10 +23,15 @@ beforeEach(async () => {
   A = await w.signIn("a@example.test");
   B = await w.signIn("b@example.test");
 });
+/** What the two reads every page makes say about payments. */
+async function shown(call: Worker["call"], cookie: string) {
+  const read = async (path: string) => (await (await call(path, { cookie })).json()) as Record<string, unknown>;
+  return { usage: (await read("/api/usage/summary")).payments, settings: (await read("/api/settings")).payments };
+}
 const subscribe = async (who: typeof A, plan = "plus", options = {}) => creemSubscription(await w.checkout(who, plan), options);
 
 describe("off", () => {
-  const paths = [["GET", "/api/payments/subscription"], ["POST", "/api/payments/checkout"], ["POST", "/api/payments/events"]] as const;
+  const paths = [["GET", "/api/payments/subscription"], ["POST", "/api/payments/checkout"], ["POST", "/api/payments/cancel"], ["POST", "/api/payments/events"]] as const;
   const off: Record<string, Record<string, string | undefined>> = {
     "with no configuration": Object.fromEntries(Object.keys(FAKE_CREEM_ENV).map((k) => [k, undefined])),
     ...Object.fromEntries(Object.keys(FAKE_CREEM_ENV).map((k) => [`without ${k}`, { [k]: undefined }])),
@@ -39,17 +45,124 @@ describe("off", () => {
         const res = await s.call(path, { method, cookie: who.cookie, ...(method === "POST" ? { body: { plan: "plus" } } : {}) });
         expect([path, res.status]).toEqual([path, 404]);
       }
+      expect(await shown(s.call, who.cookie)).toEqual({ usage: undefined, settings: undefined });
       expect(s.creem.calls).toEqual([]);
     });
 
   for (const APP_ENV of ["preview", "production"])
-    test(`a deployed Worker (${APP_ENV}) has no payments, even with the whole test configuration`, async () => {
-      const s = await paymentsWorker();
-      const { env } = makeEnv(s.db, { ...FAKE_CREEM_ENV, APP_ENV, BETTER_AUTH_URL: "https://linklog.example", BETTER_AUTH_SECRET: "k".repeat(40), EMAIL_FROM: "Linklog <auth@linklog.example>" });
+    test(`a deployed Worker (${APP_ENV}) shows and does nothing about payments, even with the whole test configuration`, async () => {
+      const s = await paymentsWorker(), origin = "https://linklog.example";
+      const { env } = makeEnv(s.db, { ...FAKE_CREEM_ENV, PLAN_LIMITS: "1", APP_ENV, BETTER_AUTH_URL: origin, BETTER_AUTH_SECRET: "k".repeat(40), EMAIL_FROM: "Linklog <auth@linklog.example>" });
+      const { cookie } = await testSession(env, "a@example.test"), call = client(env, origin);
+      // It is signed in, so a 404 is the payments' own answer.
+      expect((await call("/api/library", { cookie })).status).toBe(200);
       const body = JSON.stringify({ id: "evt_1" });
-      const res = await client(env, "https://linklog.example")("/api/payments/events", { rawBody: body, headers: { "creem-signature": await creemSignature(body) } });
-      expect(res.status).toBe(404);
+      expect((await call("/api/payments/events", { rawBody: body, headers: { "creem-signature": await creemSignature(body) } })).status).toBe(404);
+      expect((await call("/api/payments/subscription", { cookie })).status).toBe(404);
+      expect((await call("/api/payments/checkout", { cookie, origin, body: { plan: "plus" } })).status).toBe(404);
+      expect((await call("/api/payments/cancel", { cookie, origin, body: {} })).status).toBe(404);
+      expect(await shown(call, cookie)).toEqual({ usage: undefined, settings: undefined });
+      expect(s.creem.calls).toEqual([]);
     });
+});
+
+describe("what the page is told", () => {
+  test("the state and what each paid plan gives, with plan limits on or off, and nothing of the provider's", async () => {
+    for (const PLAN_LIMITS of ["1", undefined]) {
+      const s = await paymentsWorker({ PLAN_LIMITS }), who = await s.signIn("a@example.test"), other = await s.signIn("b@example.test");
+      const sub = creemSubscription(await s.checkout(who));
+      await s.deliver(sub.completed(at(-1)), sub.paid(at(-1), month(-1)));
+      const { usage, settings } = await shown(s.call, who.cookie);
+      expect(settings).toBe(true);
+      expect(usage).toEqual({
+        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", status: "active" },
+        plans: [
+          { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30 },
+          { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50 },
+        ],
+      });
+      expect(JSON.stringify(usage)).not.toMatch(/sub_|prod_|price/);
+      expect((await shown(s.call, other.cookie)).usage).toMatchObject({ plan: "free", endsAt: null, subscription: null });
+    }
+  });
+});
+
+describe("cancelling", () => {
+  const cancel = (who = A, body: unknown = {}) => w.call("/api/payments/cancel", { cookie: who.cookie, body });
+  const asked = () => w.creem.calls.filter((c) => c.url.endsWith("/cancel")).map((c) => [c.url.split("/").at(-2), c.body]);
+  const AT_THE_END = { mode: "scheduled", onExecute: "cancel" };
+
+  test("asks Creem to stop at the end of the paid month, and changes nothing until its event says so", async () => {
+    const sub = await subscribe(A);
+    await w.deliver(sub.completed(at(-9)), sub.paid(at(-9), month(-9)));
+    const before = await w.state(A);
+    expect((await cancel()).status).toBe(200);
+    expect(asked()).toEqual([[sub.id, AT_THE_END]]);
+    expect(await w.state(A)).toEqual(before);
+    await w.deliver(sub.is("scheduled_cancel", at(0), month(-9)));
+    expect(await w.state(A)).toEqual({ ...before, subscription: { plan: "plus", status: "scheduled_cancel" } });
+    // Once more, from another tab: it is already done.
+    expect((await cancel()).status).toBe(200);
+    expect(asked()).toHaveLength(1);
+  });
+
+  test("asked twice before the event arrives, it asks Creem for the same thing", async () => {
+    const sub = await subscribe(A);
+    await w.deliver(sub.paid(at(-9), month(-9)));
+    expect([(await cancel()).status, (await cancel()).status]).toEqual([200, 200]);
+    expect(asked()).toEqual([[sub.id, AT_THE_END], [sub.id, AT_THE_END]]);
+  });
+
+  test("with no paid time of its own there is no end to wait for: it stops now, and a payment on its way still counts", async () => {
+    const unpaid = await subscribe(A), lapsed = await subscribe(B, "pro");
+    await w.deliver(unpaid.completed(at(0)), lapsed.paid(at(-40), month(-40)), lapsed.is("past_due", at(-9), month(-10)));
+    expect([(await cancel(A)).status, (await cancel(B)).status]).toEqual([200, 200]);
+    expect(asked()).toEqual([[unpaid.id, { mode: "immediate" }], [lapsed.id, { mode: "immediate" }]]);
+    await w.deliver(unpaid.is("canceled", at(0.1), month(0)), unpaid.paid(at(0), month(0)), lapsed.is("canceled", at(0), month(-10)));
+    expect(await w.state(A)).toMatchObject({ plan: "plus", endsAt: new Date(month(0).end).toISOString(), subscription: { status: "canceled" } });
+    expect(await w.state(B)).toMatchObject({ plan: "free", subscription: { status: "canceled" } });
+    expect((await w.call("/api/payments/checkout", { cookie: B.cookie, body: { plan: "plus" } })).status).toBe(200);
+  });
+
+  test("with two live subscriptions it cancels both, each at the end of what it was paid for", async () => {
+    const urls = [await w.checkout(A), await w.checkout(A, "pro")], [one, two] = urls.map((u) => creemSubscription(u));
+    await w.deliver(one!.paid(at(-9), month(-9)), two!.completed(at(-1)));
+    expect((await cancel()).status).toBe(200);
+    expect(asked().sort()).toEqual([[one!.id, AT_THE_END], [two!.id, { mode: "immediate" }]].sort());
+  });
+
+  test("reaches only the account's own, and takes nothing from the browser", async () => {
+    const sub = await subscribe(A);
+    await w.deliver(sub.paid(at(-9), month(-9)));
+    const refused = await cancel(B);
+    expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual([409, "no-subscription"]);
+    for (const body of [{ id: sub.id }, { subscription: sub.id }, { mode: "immediate" }]) expect([(await cancel(B, body)).status, (await cancel(A, body)).status]).toEqual([400, 400]);
+    expect((await w.call("/api/payments/cancel", { body: {} })).status).toBe(401);
+    expect((await w.call("/api/payments/cancel", { cookie: A.cookie, body: {}, origin: "https://evil.example" })).status).toBe(403);
+    expect(asked()).toEqual([]);
+  });
+
+  test("there is nothing to cancel on Free, once cancelled, or on a plan given by hand", async () => {
+    expect((await cancel()).status).toBe(409);
+    const sub = await subscribe(A);
+    await w.deliver(sub.paid(at(-9), month(-9)), sub.is("canceled", at(-1), month(-9)));
+    expect((await cancel()).status).toBe(409);
+    w.db.sqlite.query("INSERT INTO user_plans(user_id,plan,started_at) VALUES(?,'plus',?)").run(B.userId, at(-3));
+    expect((await cancel(B)).status).toBe(409);
+    expect(asked()).toEqual([]);
+  });
+
+  test("Creem down or refusing is a 502, and the plan and the subscription stay as they were", async () => {
+    const sub = await subscribe(A);
+    await w.deliver(sub.paid(at(-9), month(-9)));
+    const before = await w.state(A);
+    for (const answer of [() => Promise.reject(new Error("down")), () => new Response("no", { status: 500 }), () => new Response("no", { status: 401 })]) {
+      w.creem.answer = answer;
+      const res = await cancel();
+      expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([502, "payments-unavailable"]);
+    }
+    expect(await w.state(A)).toEqual(before);
+  });
 });
 
 describe("checkout", () => {

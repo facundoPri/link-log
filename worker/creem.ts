@@ -47,9 +47,12 @@ export async function createCheckout(creem: Creem, { plan, ref, successUrl }: { 
   }
 }
 
-/** Cancels it now, with no more charges. One Creem doesn't know is as good as cancelled. */
-export async function cancelSubscription(creem: Creem, id: string) {
-  const res = await post(creem, `/subscriptions/${encodeURIComponent(id)}/cancel`, { mode: "immediate" });
+/**
+ * Stops the charges, now or once the period paid ends. One Creem doesn't know is as good as cancelled. Creem can also
+ * pause at the end instead, and doesn't say which it does unasked.
+ */
+export async function cancelSubscription(creem: Creem, id: string, when: "now" | "period-end" = "now") {
+  const res = await post(creem, `/subscriptions/${encodeURIComponent(id)}/cancel`, when === "now" ? { mode: "immediate" } : { mode: "scheduled", onExecute: "cancel" });
   if (!res.ok && res.status !== 404) throw new Error(`Creem answered ${res.status} to a cancellation.`);
 }
 
