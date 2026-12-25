@@ -18,6 +18,7 @@ import { isLocalEnv } from "../config";
 import { HttpError, badRequest, notFound, ownerOf, type AppContext, type AppEnv } from "../http/context";
 import { MAX_BODY_BYTES, readBoundedBytes } from "../http/middleware";
 import { LIMITS, LimitError, chargeOrThrow } from "../limits";
+import { PlanLimitError } from "../quotas";
 import { addLinks } from "../links";
 import { importInstanceId, slackFault, type SlackImportParams } from "../slack-import";
 import { json } from "../store";
@@ -339,7 +340,8 @@ export const slackEventRoutes = new Hono<AppEnv>().post("/slack/events", async (
     await addLinks(c.env, connection.user_id, urls.slice(0, MAX_MESSAGE_LINKS), { source: { source: "slack", teamId: team, teamName: connection.team_name } });
   } catch (error) {
     // Slack would retry a 429 within minutes, long before the hourly links window resets: the message is dropped.
-    if (!(error instanceof LimitError && error.code === "links")) throw error;
+    // A plan's limits don't reset by then either.
+    if (!(error instanceof PlanLimitError || (error instanceof LimitError && error.code === "links"))) throw error;
     log("slack_links_limited");
   }
   return received();

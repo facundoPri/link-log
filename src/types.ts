@@ -224,11 +224,19 @@ export type Settings = {
 };
 /** One quota in its current fixed window. */
 export type QuotaUsage = { used: number; max: number; windowSeconds: number; resetsAt: string };
+/** What a plan limits: new links, auto-tags and lens evaluations a month, and the links and tags kept at once. */
+export type PlanLimitKey = "links" | "saved" | "autotags" | "lenses" | "tags";
+/** A refusal (403, code `plan-limit`): how many still fit and how many were asked for. `resetsAt` is null for what no month gives back. */
+export type PlanLimit = { meter: PlanLimitKey; max: number; left: number; needed: number; resetsAt: string | null };
+/** The plan and what is used of it. `resetsAt`: when the monthly ones start over. */
+export type PlanUsage = { id: string; name: string; resetsAt: string; limits: { meter: PlanLimitKey; used: number; max: number }[] };
 /** How many times one feature ran this month. */
 export type FeatureUsage = { key: string; label: string; runs: number };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */
 export type Usage = {
   quotas: { links: QuotaUsage };
+  /** Only while the server applies plan limits. */
+  plan?: PlanUsage;
   /**
    * `apiKeys` lists keys that added Links this month, under the name stored with those Links (so
    * Revoked and deleted keys stay); absent keys added none.

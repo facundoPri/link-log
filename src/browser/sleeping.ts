@@ -21,6 +21,10 @@ export const LOAD_IN_PROGRESS: LoadState[] = ["queued", "loading", "capturing", 
 export const LOAD_NOTE = "Loading opens each site in the background with your browser session, a few tabs at a time, then puts it back to sleep.";
 export const SLEEP_WARNING = "Frees memory. A page with unsaved changes, such as a half-filled form, may lose them.";
 
+/** A lens can read this tab now. Mirrors the extension's claim. */
+export const lensCanRead = (t: BrowserTab) =>
+  !(t.load && LOAD_IN_PROGRESS.includes(t.load.state)) && (t.content === "available" || (t.content === "sleeping" && !!t.capturedAt));
+
 /** Sleeping with nothing captured, or stuck loading: Load content would help. */
 export const needsLoad = (t: BrowserTab) => (t.content === "sleeping" && !t.capturedAt) || t.content === "stalled";
 export const canLoad = (t: BrowserTab) => t.content === "sleeping" || t.content === "stalled";

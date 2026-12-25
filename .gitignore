@@ -55,6 +55,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 !/docs/agents/domain.md
 !/docs/adr/
 !/docs/perf/
+!/docs/plans-and-quotas.md
 
 # Isolated Chrome profiles and packaged extensions
 /.profiles/

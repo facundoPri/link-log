@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { Tag } from "../../src/types";
 import { libraryReply, text, threshold } from "../store";
 import { badRequest, HttpError, notFound, ownerOf, type AppEnv } from "../http/context";
+import { tagRoom } from "../quotas";
 import { lensFields, tagNames } from "./shared";
 
 /** Tags and lenses: names are unique per owner, never across owners. */
@@ -10,8 +11,8 @@ export const taxonomyRoutes = new Hono<AppEnv>()
     const userId = ownerOf(c);
     const name = tagNames([c.get("body").name])[0];
     if (!name) throw badRequest("Enter a name.");
-    await c.env.DB.prepare("INSERT OR IGNORE INTO tags (id,user_id,name) VALUES (?,?,?)")
-      .bind(crypto.randomUUID(), userId, name).run();
+    const room = await tagRoom(c.env, userId, [name]);
+    await room.save([c.env.DB.prepare("INSERT OR IGNORE INTO tags (id,user_id,name) VALUES (?,?,?)").bind(crypto.randomUUID(), userId, name)]);
     return libraryReply(c, { tags: true });
   })
   .delete("/tags/:id", async (c) => {

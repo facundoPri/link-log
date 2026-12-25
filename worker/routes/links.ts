@@ -6,6 +6,7 @@ import { enqueue, linkIdle } from "../jobs";
 import { settleAttention } from "../attention";
 import { canUsePreview, readPreview, storePreview, usePreviewStatement, dropUnusedPreview } from "../preview-content";
 import { addLinks } from "../links";
+import { tagRoom } from "../quotas";
 import { deleteLinkContent, deleteLinks } from "../delete-links";
 import { badRequest, HttpError, notFound, ownerOf, type AppEnv } from "../http/context";
 import { assertNoActiveJob, createsTags, enrich, setTags, tagLinks, tagNames, urlInput } from "./shared";
@@ -53,12 +54,12 @@ export const linkRoutes = new Hono<AppEnv>()
     // Every URL must be valid; quotas are admitted before anything is saved (see addLinks).
     const urls = [...new Set((body.urls as string[]).map(urlInput))];
     const names = tagNames(body.tags || []);
+    const room = await tagRoom(env, userId, names);
     const results = await addLinks(env, userId, urls);
     // Tags picked while pasting apply to every link, new or already saved.
     const ids = results.flatMap((r) => ("id" in r ? [r.id] : []));
     const newTags = ids.length > 0 && await createsTags(env.DB, userId, names);
-    const statements = tagLinks(env.DB, userId, ids, names);
-    if (statements.length) await env.DB.batch(statements);
+    await room.save(tagLinks(env.DB, userId, ids, names), { linksSaved: true });
     const imported = results.filter((r) => "created" in r && r.created).length;
     const batches = results.flatMap((r) => ("batchId" in r && r.batchId ? [r.batchId] : []));
     return libraryReply(c, { links: ids, tags: newTags, batches }, { imported, duplicates: urls.length - imported });
@@ -67,12 +68,12 @@ export const linkRoutes = new Hono<AppEnv>()
     const env = c.env, userId = ownerOf(c), body = c.get("body");
     if (typeof body.url !== "string") throw badRequest("Missing link.");
     const names = tagNames(body.tags || []);
+    const room = await tagRoom(env, userId, names);
     const [result] = await addLinks(env, userId, [body.url]);
     if (!result || "error" in result) throw badRequest(result?.error ?? "Invalid link.");
     const { id, created } = result;
     const newTags = await createsTags(env.DB, userId, names);
-    const statements = setTags(env.DB, userId, id, names, false);
-    if (statements.length) await env.DB.batch(statements);
+    await room.save(setTags(env.DB, userId, id, names, false), { linksSaved: true });
     return libraryReply(c, { links: [id], tags: newTags, batches: result.batchId ? [result.batchId] : [] }, { id, duplicate: !created }, created ? 201 : 200);
   })
   .post("/links/delete", async (c) => {
@@ -203,7 +204,7 @@ export const linkRoutes = new Hono<AppEnv>()
     await assertNoActiveJob(env.DB, link.id);
     const names = tagNames(c.get("body").tags);
     const newTags = await createsTags(env.DB, userId, names);
-    await env.DB.batch(setTags(env.DB, userId, link.id, names, true));
+    await (await tagRoom(env, userId, names)).save(setTags(env.DB, userId, link.id, names, true));
     return libraryReply(c, { links: [link.id], tags: newTags });
   })
   .delete("/links/:id", async (c) => {

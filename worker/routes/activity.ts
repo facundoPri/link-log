@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Job } from "../../src/types";
 import { activeBatches, batchesTouching, json, libraryReply, revalidated } from "../store";
-import { enqueue, NothingToRun, cancelJob, JobFinished, cancelDependents, promoteWaiting, startNext } from "../jobs";
+import { assertSelectionFits, enqueue, NothingToRun, cancelJob, JobFinished, cancelDependents, promoteWaiting, startNext } from "../jobs";
 import { restoredContentStateSql } from "../content-state";
 import { badRequest, ownerOf, type AppEnv } from "../http/context";
 import { ownedBatch } from "./shared";
@@ -30,6 +30,7 @@ export const activityRoutes = new Hono<AppEnv>()
     if (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== "string")) throw badRequest("Invalid selection.");
     if (!["extract", "autotag", "lens"].includes(String(body.kind))) throw badRequest("Invalid action.");
     if (body.kind === "lens" && typeof body.lensId !== "string") throw badRequest("Pick a lens.");
+    if (body.selection !== undefined && (body.kind === "autotag" || body.kind === "lens")) await assertSelectionFits(env, userId, body.kind, body.selection);
     const { id: batchId, skipped } = await enqueue(env, userId, body.ids as string[], body.kind as "extract" | "autotag" | "lens", body.lensId as string | undefined);
     const queued = (body.ids as string[]).filter((id) => !skipped.includes(id));
     return libraryReply(c, { links: queued, batches: [batchId] }, { batchId, skipped });

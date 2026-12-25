@@ -4,11 +4,18 @@ import type { Batch, LibraryPatch } from "./types";
 
 // Sends a selection to POST /api/batches in chunks of 100. For auto-tag and lenses, a chunk whose links all lack
 // content is refused with the links it skipped; that only leaves those links out and the other chunks still run.
-// Any other error stops, as before.
+// Any other error stops, as before. The first of several chunks also names the whole selection, so a plan with no room
+// for all of it refuses before any chunk runs. A refusal after a chunk ran is marked `started`, so nobody says that
+// nothing did.
 export type BatchReply = { batchId?: string; skipped?: string[] };
+/** A selection this long says enough: no plan runs as many, and the server refuses a request of 2 MB. */
+const SELECTION_SENT = 40_000;
+/** The body of POST /api/batches. Extracting has no monthly limit, so it never names the selection. */
+export const batchBody = (kind: "autotag" | "extract" | "lens", ids: string[], lensId?: string, selection?: string[]) =>
+  ({ kind, ids, lensId, ...(selection && kind !== "extract" && { selection }) });
 export async function submitInChunks<T extends BatchReply>(
   ids: string[],
-  send: (chunk: string[]) => Promise<T>,
+  send: (chunk: string[], selection?: string[]) => Promise<T>,
   onChunk: (reply: T) => void = () => {},
 ) {
   const batchIds: string[] = [],
@@ -16,13 +23,13 @@ export async function submitInChunks<T extends BatchReply>(
   let refused: Error | null = null;
   for (let offset = 0; offset < ids.length; offset += 100) {
     try {
-      const reply = await send(ids.slice(offset, offset + 100));
+      const reply = await send(ids.slice(offset, offset + 100), !offset && ids.length > 100 ? ids.slice(0, SELECTION_SENT) : undefined);
       onChunk(reply);
       if (reply.batchId) batchIds.push(reply.batchId);
       skipped.push(...(reply.skipped ?? []));
     } catch (e) {
       const left = (e as { data?: BatchReply }).data?.skipped;
-      if (!left) throw e;
+      if (!left) throw batchIds.length ? Object.assign(e as Error, { started: true }) : e;
       skipped.push(...left);
       refused = e as Error;
     }

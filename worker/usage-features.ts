@@ -1,8 +1,8 @@
 import type { FeatureUsage } from "../src/types";
 
 // What a user does with each feature, as runs. One definition per feature says which batch kinds and metered
-// services belong to it and how its runs are counted; Settings and the admin report read them, and a later
-// per-plan cap is a limit per feature checked against the same counts. Nothing here is capped.
+// services belong to it and how its runs are counted; Settings and the admin report read them.
+// Nothing here is capped: a plan's limits have their own rules for what counts, in worker/quotas.ts.
 //
 // `jobs` and `batches` give the runs. Usage rows (`usage_events`) carry the tokens, browser time and estimated cost of
 // every provider call; those go to the admin report only (worker/admin-usage.ts, ADR 0006).

@@ -22,7 +22,9 @@ import { tabDomain, type BrowserWorkspace } from "../../browser/useBrowserWorksp
 import { useSavedLookup } from "../../browser/saved";
 import { showsRefreshing } from "../../browser/refresh";
 import type { useBrowserActions } from "../../browser/useBrowserActions";
+import { settingsPath } from "../../lib/settings-route";
 import { cn } from "../../lib/utils";
+import { navigate } from "../../navigation";
 import { usePaintSelection } from "../../lib/usePaintSelection";
 import { GROUP_STYLE, groupTitle } from "./groups";
 import { Banner, Connect, UpdateBanner } from "./BrowserConnect";
@@ -428,12 +430,18 @@ export function BrowserView({
           <Banner
             icon={<CircleAlert className="size-3.5" />}
             action={
-              <Button size="sm" variant="ghost" className="h-7" onClick={() => location.reload()}>
-                Reload
-              </Button>
+              runner.notice.usage ? (
+                <Button size="sm" variant="outline" className="h-7" onClick={() => { runner.dismissNotice(); navigate(settingsPath("usage")); }}>
+                  See usage
+                </Button>
+              ) : (
+                <Button size="sm" variant="ghost" className="h-7" onClick={() => location.reload()}>
+                  Reload
+                </Button>
+              )
             }
           >
-            {runner.notice}
+            {runner.notice.text}
           </Banner>
         )}
         {snapshot && (

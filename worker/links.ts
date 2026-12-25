@@ -1,6 +1,7 @@
 import { domainOf, normalizeUrl } from "../src/url";
 import { LIMITS, chargeOrThrow } from "./limits";
 import { sendJobs } from "./job-routing";
+import { overLimit, quotaKey, quotaOf, refusal } from "./quotas";
 
 /**
  * Where a batch of added links came from, kept in the batch's config. Web calls pass none. A Slack source with a
@@ -30,6 +31,9 @@ export type AddResult = { input: string; id: string; created: boolean; batchId?:
  * After the commit, the Queue send is best effort: the jobs are durable in D1 (the outbox) and
  * cron recovery resends queued jobs if the send fails. Invalid URLs are reported per input and
  * never charged.
+ *
+ * A new link also counts against its owner's plan, by the job that extracts it (worker/quotas.ts). If they don't all
+ * fit, nothing is saved and it throws a PlanLimitError.
  *
  * An exhausted quota throws a LimitError naming it (`links`) and its seconds to reset.
  * An optional `source` is stored in the created batch's config (web calls store none).
@@ -78,6 +82,8 @@ export async function addLinks(
   const fresh = [...known].filter(([, row]) => !row).map(([url]) => ({ url, id: crypto.randomUUID(), jobId: crypto.randomUUID() }));
   const orphans = [...new Set([...known.values()].filter((row) => row?.orphan).map((row) => row!.id))].map((id) => ({ id, jobId: crypto.randomUUID() }));
 
+  // Read before the hourly charge, so a failed read leaves nothing charged.
+  const quota = fresh.length ? await quotaOf(env, userId) : null;
   const linksKey = `links:${userId}`;
   const charged = await chargeOrThrow(env.DB, [{ key: linksKey, limit: LIMITS.linksPerUser, cost: fresh.length, code: "links" }], "Link limit reached. Try again later.");
 
@@ -99,12 +105,12 @@ export async function addLinks(
       ),
       ...(fresh.length || orphans.length ? [
         db.prepare("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'extract',?,?)").bind(batchId, userId, JSON.stringify(source ?? {}), now),
-        ...[...fresh, ...orphans].map((j) =>
+        ...[...fresh.map((f) => ({ ...f, quota: quotaKey(quota, "links") })), ...orphans.map((o) => ({ ...o, quota: null }))].map((j) =>
           db
             .prepare(
-              "INSERT INTO jobs(id,batch_id,link_id,created_at) SELECT ?,?,id,? FROM links WHERE id=? AND user_id=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE link_id=links.id)",
+              "INSERT INTO jobs(id,batch_id,link_id,created_at,quota_key) SELECT ?,?,id,?,? FROM links WHERE id=? AND user_id=? AND NOT EXISTS(SELECT 1 FROM jobs WHERE link_id=links.id)",
             )
-            .bind(j.jobId, batchId, now, j.id, userId),
+            .bind(j.jobId, batchId, now, j.quota, j.id, userId),
         ),
         db
           .prepare(`UPDATE links SET content_state='queued',content_error=NULL WHERE user_id=? AND id IN (SELECT link_id FROM jobs WHERE batch_id=?)`)
@@ -126,6 +132,8 @@ export async function addLinks(
             AND json_extract(b.config,'$.source')='slack' AND json_extract(b.config,'$.teamId')=?4 AND json_extract(b.config,'$.channelId')=?5)`)
           .bind(saved, userId, JSON.stringify([...known.keys()]), source.teamId, source.channelId),
       ] : []),
+      // Last: the results above are read by position.
+      ...(quota ? [overLimit(db, quota, "links", batchId)] : []),
     ];
     let results: D1Result[];
     try {
@@ -133,7 +141,7 @@ export async function addLinks(
     } catch (error) {
       // Rolled back as a whole: nothing was written, nothing stays charged.
       await charged.release();
-      throw error;
+      throw await refusal(env, error, quota, "links", fresh.length);
     }
     fresh.forEach((f, i) => results[i]!.meta.changes > 0 && createdLinks.add(f.id));
     [...fresh, ...orphans].forEach((j, i) => {
