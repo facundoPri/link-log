@@ -5,6 +5,7 @@ import { minutesUntil } from "../../lib/usage-format";
 import type { PlanLimitKey, PlanUsage, Usage } from "../../types";
 import { useApiKeys } from "./ApiKeysSection";
 import { Heading, ReadError, Row } from "./parts";
+import { Subscription } from "./Subscription";
 import { Badge } from "@/components/ui/badge";
 
 const monthName = new Intl.DateTimeFormat("en", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -100,11 +101,12 @@ export function UsageSection() {
   const keys = useApiKeys().data;
   if (!usage.data)
     return usage.error ? <div className="mt-8"><ReadError message={usage.error.message} onRetry={() => void usage.refetch()} /></div> : <p className="mt-10 text-sm text-muted-foreground" aria-busy="true">Loading…</p>;
-  const { quotas: { links: quota }, month, plan } = usage.data;
+  const { quotas: { links: quota }, month, plan, payments } = usage.data;
   const left = Math.max(0, quota.max - quota.used);
   const name = monthName.format(new Date(month.start));
   return (
     <>
+      {payments && <Subscription payments={payments} />}
       {plan && <Plan plan={plan} />}
       <Heading>This hour</Heading>
       <Row id="links-left" label={left ? `${num(left)} ${left === 1 ? "link" : "links"} left` : "No links left"} hint="The web, your API keys and Slack share this limit. Duplicates do not count.">

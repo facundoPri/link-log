@@ -4,6 +4,8 @@ The payment provider (Creem) reports subscriptions with webhooks that can repeat
 
 An event finds its account by a random reference that the account's checkouts carry in their metadata and `request_id`, never by a user id. The provider's payment links let a buyer write that metadata, so an id could name someone else's account. Once a subscription has an account it keeps it.
 
+An account has one payment page at a time, because each page could be paid. Whoever tries again gets the same one until the provider, asked, says that it expired. Neither time passing, nor an error, nor the user saying so proves that nothing was charged. Asking the provider ties a paid checkout's subscription to the account, but gives no plan: that is still only `subscription.paid`.
+
 Deleting an account writes down its live subscriptions in the same transaction, in a table without a user, and they are cancelled at the provider at once or by the cron, until it works. It also writes down the reference, because a checkout still open can be paid later. Only that record proves an account was deleted: an event that nothing explains never cancels anything.
 
 ## Considered Options
@@ -12,6 +14,8 @@ Deleting an account writes down its live subscriptions in the same transaction, 
 - **Ignore any event older than the last one applied.** A late payment would then be lost, and a failed payment that arrives first would hide the upgrade before it. The status and the plan's name each keep the date of their own newest news.
 - **Merge each payment into one row** (a start and an end). It takes one table less, but the start then depends on the order when a middle month comes last.
 - **Ask the provider for the subscription on each event.** It would settle the order, at the cost of a call that can fail inside each webhook, and it needs the provider to be reachable to give what was paid.
+- **Open another page after a while without a confirmation, and warn not to pay twice.** It was the first version. A slow webhook and a user in a hurry are enough for two subscriptions.
+- **Give the plan when the provider, asked, says that the checkout is completed.** It would survive a lost webhook, but it trusts what its documentation doesn't say about that answer's dates and payment, and makes a second way to get a plan.
 - **Cancel before deleting the account.** An outage at the provider would then block a deletion the user has a right to, or, if ignored, go on charging someone with no account.
 
 ## Consequences
@@ -21,5 +25,7 @@ Deleting an account writes down its live subscriptions in the same transaction, 
 - An event that nothing ties to an account yet, a refund included, is refused with a 503, so the provider sends it again. One that still has no account after 10 minutes shows as an alert. That includes every event of a live subscription if these tables are lost or restored to an earlier day.
 - A checkout paid after its account was deleted is cancelled, and an admin gets an alert, because the money was taken and a refund is a person's decision.
 - A checkout is refused while a subscription is live and while there is paid time left, because a new one would charge for those days again. Someone who cancelled at once waits for the paid month to end.
-- With two subscriptions at once, the one paid for longest names the plan, so days of Pro can turn into Plus. It takes two checkouts open at the same time.
+- With two subscriptions at once, the one paid for longest names the plan, so days of Pro can turn into Plus. It takes a page that the provider called expired and was paid all the same.
+- Someone who left a page open for Plus can pay for it at any time, but can't choose Pro until the provider says that the page expired. Its documentation has no way to end a page sooner and doesn't say when it expires.
+- While the provider can't say what became of a page, no other opens.
 - A plan given by hand with no end is never replaced by a payment. An end date changed by hand in `user_plans` doesn't last: the next event works it out again. To give a subscriber more time, add a period to `payment_periods` too (docs/plans-and-quotas.md).

@@ -4,6 +4,7 @@ import { LIMITS, windowUsage } from "../limits";
 import { json, ROWS_HEADER } from "../store";
 import { monthUsage } from "../usage-features";
 import { ownerOf, type AppEnv } from "../http/context";
+import { paymentsOf } from "../payments";
 import { planUsage } from "../quotas";
 
 // A Slack batch's group is its workspace, prefixed so it can never meet an API key id in the join.
@@ -25,6 +26,7 @@ const fromOldTab = (c: Context<AppEnv>) => !!c.req.header(ROWS_HEADER) && !c.req
  * The links window, this calendar month's (UTC) new Links and the month's runs per
  * feature, of the signed-in owner, read live. With PLAN_LIMITS=1, also the plan and what is used of it, which counts
  * differently (worker/quotas.ts): a link deleted since still counts, and a failed run does not.
+ * With payments on (local and test environments only), also the subscription.
  * Duplicates create no Link and no job, so they never count. Links are hard-deleted, so a deleted
  * Link drops out of its month's count.
  * Each of the month's Links counts once, under what created it: addLinks writes a Link and its
@@ -42,9 +44,10 @@ export const usageSummaryRoutes = new Hono<AppEnv>().get("/usage/summary", async
   const db = c.env.DB, userId = ownerOf(c), now = new Date();
   const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
-  const [links, plan, features, groups] = await Promise.all([
+  const [links, plan, payments, features, groups] = await Promise.all([
     windowUsage(db, `links:${userId}`, LIMITS.linksPerUser),
     planUsage(c.env, userId),
+    paymentsOf(c.env, userId),
     monthUsage(db, userId, start, end),
     db
       .prepare(
@@ -72,6 +75,7 @@ export const usageSummaryRoutes = new Hono<AppEnv>().get("/usage/summary", async
   const body: Usage = {
     quotas: { links },
     ...(plan && { plan }),
+    ...(payments && { payments }),
     month: { start, links: groups.results.reduce((sum, r) => sum + r.n, 0), web, apiKeys, slack, features },
   };
   return json(body);

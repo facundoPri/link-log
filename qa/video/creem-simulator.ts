@@ -1,0 +1,155 @@
+// Creem's side of a subscription for the QA Worker (worker-entry.ts), so that a person or a journey can buy a plan,
+// have the card declined, wait for a late confirmation, let the payment page expire, renew and cancel. Nothing here is Creem's: no page looks like
+// theirs and no money moves. It only reaches an account the way Creem does, with signed events (creem-events.ts), and it
+// is never deployed (tests/bundle.test.ts).
+//   GET  /api/__qa/creem/ch_…   the payment page a checkout opens
+//   GET  /api/__qa/creem        the pages open, what was sold, and what can happen to each next
+// A page is paid once: Creem's documentation gives a checkout one order, and a status that ends in completed or expired.
+import { askedOf, creemSubscription, returnUrl, SIMULATOR_PATH, type CreemEvent } from "./creem-events";
+import { addMonths } from "../../worker/plans";
+import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV, type FakeCheckout, type FakeCheckouts } from "./fake-creem";
+
+export { SIMULATOR_PATH };
+
+const MINUTE = 60_000;
+type Sold = { checkout: string; period: { start: number; end: number }; status: string };
+/** `holding`: events wait in `held` until they are sent one by one. */
+type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
+
+/** The address of the payment page, on this instance, of a checkout the fake API opened. */
+export const simulatedCheckout = (checkoutUrl: string, origin: string) => checkoutUrl.replace(FAKE_CHECKOUT_ORIGIN, origin + SIMULATOR_PATH);
+const planName = (productId: string) => (productId === FAKE_CREEM_ENV.CREEM_PRODUCT_PRO ? "Pro" : "Plus");
+
+const page = (title: string, body: string, status = 200) =>
+  new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>
+<style>body{font:16px/1.5 system-ui;max-width:32rem;margin:3rem auto;padding:0 1rem}button{font:inherit;padding:.5rem 1rem}form,li{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}[role=alert]{color:#b00020}</style>
+<h1>${title}</h1>${body}</html>`,
+    { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
+  );
+const button = (action: string, label: string) => `<button name="action" value="${action}">${label}</button>`;
+const goTo = (location: string) => new Response(null, { status: 303, headers: { location } });
+
+export function creemSimulator({ read, write, deliver }: { read: () => Promise<string | null>; write: (text: string) => Promise<unknown>; /** Posts a signed event to Linklog and answers its status. */ deliver: (event: CreemEvent) => Promise<number> }) {
+  let last: Promise<unknown> = Promise.resolve();
+  /** One change at a time: two cancellations at once would lose one. */
+  function change<T>(work: (state: State) => Promise<T>): Promise<T> {
+    const run = last.then(async () => {
+      const state = JSON.parse((await read()) ?? '{"checkouts":{},"sold":{},"holding":false,"held":[]}') as State;
+      const result = await work(state);
+      await write(JSON.stringify(state));
+      return result;
+    });
+    last = run.catch(() => {});
+    return run;
+  }
+  const send = async (state: State, ...events: CreemEvent[]) => {
+    if (state.holding) return void state.held.push(...events);
+    for (const event of events) {
+      const status = await deliver(event);
+      if (status !== 200) throw new Error(`Linklog answered ${status} to a simulated ${event.eventType}`);
+    }
+  };
+  const eventsOf = (id: string, { checkout }: Sold) => creemSubscription(checkout, { subscriptionId: id });
+
+  const checkouts: FakeCheckouts = {
+    get: (id) => change(async (state) => state.checkouts[id]),
+    set: (id, checkout) => change(async (state) => void (state.checkouts[id] = checkout)),
+  };
+
+  async function checkoutPage(request: Request, url: URL) {
+    const checkout = url.origin + url.pathname + url.search;
+    if (!url.searchParams.has("asked")) return page("Not a simulated checkout", "", 404);
+    const { checkoutId, product_id, success_url } = askedOf(checkout), id = checkoutId.replace("ch_", "sub_");
+    const form = request.method === "POST" ? await request.formData() : null, action = form?.get("action");
+    if (action === "pay" || action === "later" || action === "processing" || action === "slow") {
+      await change(async (state) => {
+        const known = state.checkouts[checkoutId];
+        if (known?.status !== "pending" || state.sold[id]) return;
+        const now = Date.now(), end = form!.get("month") === "short" ? now + MINUTE : addMonths(now, 1);
+        const sold: Sold = { checkout, period: { start: end === now + MINUTE ? addMonths(end, -1) : now, end }, status: "active" };
+        state.sold[id] = sold;
+        if (action !== "pay") state.holding = true;
+        const events = eventsOf(id, sold);
+        // Whoever asks is told at once, however late the events are, unless Creem is slow to know it itself.
+        known.status = action === "processing" ? "processing" : action === "slow" ? "pending" : "completed";
+        if (known.status === "completed") known.subscription = events.completed(now).object.subscription;
+        await send(state, events.completed(now), events.paid(now, sold.period));
+      });
+    }
+    const paid = await change(async (state) => !!state.sold[id]);
+    const { status } = (await checkouts.get(checkoutId)) ?? { status: "expired" };
+    if (status === "expired") return page("This payment page expired", `<p>Nothing was charged.</p><p><a href="${new URL(success_url).pathname}">Back to Linklog</a></p>`, 410);
+    if (paid || status !== "pending") return goTo(returnUrl(checkout));
+    return page(
+      "Simulated payment",
+      `<p>Linklog ${planName(product_id)}, every month. This page stands in for the payment provider in local tests. No money moves.</p>
+${action === "decline" ? '<p role="alert">The card was declined. Nothing was charged.</p>' : ""}
+<form method="post"><label>The paid month ends in <select name="month"><option value="full">A month</option><option value="short">1 minute</option></select></label>
+${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("processing", "Pay, and leave it processing")}${button("slow", "Pay, and still say it wasn't")}${button("decline", "Decline the card")}</form>
+<p><a href="${new URL(success_url).pathname}">Leave without paying</a></p>`,
+    );
+  }
+
+  async function controlPage(request: Request) {
+    if (request.method === "POST") {
+      const form = await request.formData(), action = form.get("action"), id = String(form.get("id") ?? "");
+      await change(async (state) => {
+        if (action === "hold") return void (state.holding = true);
+        if (action === "next") {
+          const event = state.held.shift();
+          state.holding = state.held.length > 0;
+          const done = event?.eventType === "checkout.completed" && state.checkouts[event.object.id];
+          if (done) Object.assign(done, { status: "completed", subscription: event.object.subscription });
+          if (event) await send({ ...state, holding: false }, event);
+          return;
+        }
+        const open = state.checkouts[id];
+        if (action === "expire" && open?.status === "pending" && !state.sold[id.replace("ch_", "sub_")]) return void (open.status = "expired");
+        const sold = state.sold[id];
+        if (!sold) return;
+        const events = eventsOf(id, sold), now = Date.now();
+        if (action === "renew") {
+          sold.period = { start: sold.period.end, end: addMonths(sold.period.end, 1) };
+          sold.status = "active";
+          await send(state, events.paid(now, sold.period));
+        } else if (action === "fail" || action === "end") {
+          sold.status = action === "fail" ? "past_due" : "canceled";
+          await send(state, events.is(sold.status as "past_due" | "canceled", now, sold.period));
+        }
+      });
+      return goTo(SIMULATOR_PATH);
+    }
+    const { checkouts, sold, holding, held } = await change(async (state) => state);
+    const pages = Object.values(checkouts).filter((c) => c.status === "pending" && !sold[c.id.replace("ch_", "sub_")]).map(({ id, product }) =>
+      `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
+    const rows = Object.entries(sold).map(([id, { checkout, period, status }]) =>
+      `<li>${planName(askedOf(checkout).product_id)}, ${status}, paid until ${new Date(period.end).toISOString()}
+<form method="post"><input type="hidden" name="id" value="${id}">${button("renew", "Renew")}${button("fail", "Fail the payment")}${button("end", "End it")}</form></li>`);
+    return page(
+      "Simulated subscriptions",
+      `<ul>${[...pages, ...rows].join("") || "<li>None yet</li>"}</ul>
+<p>${held.length === 1 ? "1 event waiting" : `${held.length} events waiting`}</p>
+<form method="post">${button("next", "Send the next event")}${holding ? "" : button("hold", "Hold the next events")}</form><p><a href="/settings/usage">Settings &gt; Usage</a></p>`,
+    );
+  }
+
+  return {
+    /** For the fake API, so that it answers what happened on these pages. */
+    checkouts,
+    /** Null for an address that is not its own. */
+    async handle(request: Request): Promise<Response | null> {
+      const url = new URL(request.url);
+      if (url.pathname === SIMULATOR_PATH) return controlPage(request);
+      return url.pathname.startsWith(`${SIMULATOR_PATH}/`) ? checkoutPage(request, url) : null;
+    },
+    /** Linklog cancelled a subscription. One this didn't sell (a journey made its events by hand) says nothing. */
+    cancelled: (id: string, mode: "immediate" | "scheduled") =>
+      change(async (state) => {
+        const sold = state.sold[id];
+        if (!sold) return;
+        sold.status = mode === "immediate" ? "canceled" : "scheduled_cancel";
+        await send(state, eventsOf(id, sold).is(sold.status as "canceled" | "scheduled_cancel", Date.now(), sold.period));
+      }),
+  };
+}

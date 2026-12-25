@@ -27,7 +27,7 @@ export type PlanRow = { plan: string; started_at: number; ends_at: number | null
 export type Period = { start: number; end: number };
 
 /** `anchor` moved `months` ahead, on the last day of a month that has no such day (UTC). */
-function addMonths(anchor: number, months: number) {
+export function addMonths(anchor: number, months: number) {
   const d = new Date(anchor), day = d.getUTCDate();
   d.setUTCDate(1);
   d.setUTCMonth(d.getUTCMonth() + months);

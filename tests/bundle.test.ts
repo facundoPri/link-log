@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const FORBIDDEN = ["testUtils", "test-utils", "demo-a@linklog.test", "linklog-demo-a-password", "BUN_PUBLIC_LINKLOG_DEV_FIXTURES"];
+/** The payment simulator and the rest of the QA Worker (qa/video), and Creem's live API. */
+const SIMULATOR = ["__qa", "qa-fake", "creem.qa.example", "Simulated payment", "https://api.creem.io"];
 let workerCode = "";
 
 beforeAll(() => {
@@ -24,13 +26,20 @@ test("the Worker bundle has auth but no test helpers or fixtures", () => {
   for (const needle of FORBIDDEN) expect([needle, workerCode.includes(needle)]).toEqual([needle, false]);
 });
 
+test("the payment simulator is not deployed, and no deployed environment has a payment setting", () => {
+  expect(workerCode).toContain("https://test-api.creem.io/v1");
+  for (const needle of SIMULATOR) expect([needle, workerCode.includes(needle)]).toEqual([needle, false]);
+  expect(readFileSync("wrangler.jsonc", "utf8")).not.toMatch(/creem/i);
+  for (const workflow of readdirSync(".github/workflows")) expect([workflow, /creem/i.test(readFileSync(join(".github/workflows", workflow), "utf8"))]).toEqual([workflow, false]);
+});
+
 test("the SPA build refuses demo fixtures and ships none", () => {
   const refused = Bun.spawnSync(["bun", "scripts/build.ts"], { env: { ...process.env, BUN_PUBLIC_LINKLOG_DEV_FIXTURES: "[]" }, stderr: "pipe" });
   expect(refused.exitCode).toBe(1);
   const built = Bun.spawnSync(["bun", "scripts/build.ts"], { env: { ...process.env, BUN_PUBLIC_LINKLOG_DEV_FIXTURES: "" } });
   expect(built.exitCode).toBe(0);
   const assets = readdirSync("dist").filter((f) => f.endsWith(".js")).map((f) => readFileSync(join("dist", f), "utf8")).join("\n");
-  for (const needle of ["demo-a@linklog.test", "linklog-demo-a-password", "testUtils"]) expect([needle, assets.includes(needle)]).toEqual([needle, false]);
+  for (const needle of ["demo-a@linklog.test", "linklog-demo-a-password", "testUtils", ...SIMULATOR, "creem.io"]) expect([needle, assets.includes(needle)]).toEqual([needle, false]);
 }, 120000);
 
 test("the app's page finds its script and styles from any address it opens at", () => {

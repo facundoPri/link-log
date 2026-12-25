@@ -131,7 +131,7 @@ const NAV_ROW = "flex w-full items-center gap-2.5 rounded-md px-2 text-left text
 function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin }: SettingsWindowProps & { route: SettingsRoute }) {
   const chosen = route.section;
   const section = chosen ?? "account";
-  const admin = !!useSettings().data?.admin;
+  const settings = useSettings().data, admin = !!settings?.admin;
   const feedback = useTakesFeedback();
   const connections = useSlackConnections().data;
   const slack = connections === null ? null : (connections?.connections ?? []);
@@ -148,7 +148,7 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin 
   const target = useRef<SettingsOption | null>(null);
   const [jump, setJump] = useState(0);
   const listId = useId();
-  const found = query.trim() ? searchSettings(settingsOptions({ admin, feedback, slack, keys, google: !!signIns }), query) : null;
+  const found = query.trim() ? searchSettings(settingsOptions({ admin, feedback, slack, keys, google: !!signIns, payments: !!settings?.payments }), query) : null;
   const active = found?.[Math.min(picked, found.length - 1)];
   const activeId = active && `${listId}-${active.id}`;
 
