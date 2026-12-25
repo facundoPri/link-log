@@ -17,9 +17,9 @@ let A: User, B: User;
 // Tables with no user column and no foreign key path to `user`. A new table must either reach `user` through
 // a foreign key (then it is covered below) or be listed here on purpose. The deletion handles `verification` (pending
 // sign-in and reset links) and `app_rate_limits` by their own keys; `account_deletions` is its record of the random id
-// whose files are still being swept, so it can't reference the user row, and `payment_cancellations` its list of
-// subscriptions still to cancel at the provider. The rest hold no user data.
-const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits", "alerts", "account_deletions", "payment_cancellations"];
+// whose files are still being swept, so it can't reference the user row, and `payment_cancellations` and
+// `payment_deleted_refs` its lists of random ids whose subscriptions must not go on charging. The rest hold no user data.
+const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits", "alerts", "account_deletions", "payment_cancellations", "payment_deleted_refs"];
 
 type Fk = { id: number; from: string; table: string; to: string };
 const tables = () =>
@@ -103,7 +103,8 @@ async function seed(who: User, tag: string) {
   for (const key of ["feedback", "feedback-issues"]) db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,?,1)").run(`${key}:${who.userId}`, Math.floor(Date.now() / 1000 / 86_400) * 86_400);
   db.sqlite.query("INSERT INTO user_plans(user_id,plan,started_at) VALUES(?,'plus',?)").run(who.userId, Date.now());
   db.sqlite.query("INSERT INTO payment_accounts(user_id,ref) VALUES(?,?)").run(who.userId, `ref-${tag}`);
-  db.sqlite.query("INSERT INTO payment_subscriptions(id,user_id,plan,status,state_at) VALUES(?,?,'plus','active',?)").run(`sub_${tag}`, who.userId, Date.now());
+  db.sqlite.query("INSERT INTO payment_subscriptions(id,user_id,plan,plan_at,status,status_at) VALUES(?,?,'plus',1,'active',1)").run(`sub_${tag}`, who.userId);
+  db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) VALUES(?,1,2)").run(`sub_${tag}`);
   db.sqlite.query("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) VALUES(?,?,?,'subscription.paid',?)").run(`evt_${tag}`, who.userId, `sub_${tag}`, Date.now());
   return { linkId: link.id as string };
 }

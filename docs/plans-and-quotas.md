@@ -62,7 +62,7 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 
 | Route | Who | What it does |
 | --- | --- | --- |
-| `POST /api/payments/checkout` with `{ "plan": "plus" }` or `"pro"` | The signed-in user | `{ url }`, Creem's page. `409 already-subscribed` while a subscription is live |
+| `POST /api/payments/checkout` with `{ "plan": "plus" }` or `"pro"` | The signed-in user | `{ url }`, Creem's page. `409 already-subscribed` while a subscription is live or there is paid time left |
 | `GET /api/payments/subscription` | The signed-in user | `{ plan, endsAt, subscription: { plan, status } }`: the plan in force, and the subscription at Creem |
 | `POST /api/payments/events` | Creem, signed | What happened to a subscription. The only thing that gives a plan |
 
@@ -81,13 +81,13 @@ Quotas read one row per account and nothing else about payments:
 
 | Event | `user_plans` |
 | --- | --- |
-| `subscription.paid`, first or renewal | `ends_at` = the period's end, if later. `started_at` = its start only when it doesn't follow on from time already paid |
-| Any subscription event with the other plan's product, in good standing | `plan`: an upgrade or downgrade |
+| `subscription.paid`, first or renewal | The period paid is kept. `started_at` and `ends_at` = the last stretch of paid periods without a gap |
+| Any subscription event with the other plan's product, while `active` or `scheduled_cancel` | `plan`: an upgrade or downgrade |
 | `checkout.completed` | nothing: it ties the subscription to its account |
 | `subscription.scheduled_cancel`, `canceled`, `past_due`, `unpaid`, `expired`, `paused`, `trialing`, `active` | nothing: the plan ends at `ends_at` |
 | `refund.created`, `dispute.created` | nothing until item 5 is decided. The event is kept in `payment_events` |
 
-Each event is applied once, in one transaction with its id. No card, address, email or amount is stored. Creem gets a random reference of the account, not its id or email.
+Each event is applied once, in one transaction with its id. One that nothing ties to an account yet answers `503`, so that Creem sends it again, and becomes an alert after 10 minutes. No card, address, email or amount is stored. Creem gets a random reference of the account, not its id or email.
 
 ### What Creem's documentation says
 
@@ -106,16 +106,17 @@ Read on the pages themselves on 2026-12-25.
 
 ### What it doesn't say, to check in Creem's test mode
 
-Each has a behaviour here that is safe either way.
+What happens here meanwhile is said in each. Items 3 and 6 can give or take the wrong plan, so check them first.
 
-1. **Whether the checkout's metadata reaches the subscription's events.** The samples show it, no page says it. Without it, a payment that arrives before `checkout.completed` waits for Creem's next attempt.
+1. **Whether the checkout's metadata reaches the subscription's events.** The samples show it, no page says it. Without it, whatever arrives before `checkout.completed` waits for Creem's next attempt, up to 6 hours.
 2. **The order of delivery.** Nothing depends on it.
-3. **Which events an upgrade sends**, and whether it starts a new period.
+3. **Which events an upgrade or a downgrade sends, and when.** An `active` event with the other product changes the plan at once, paid or not. If Creem announces a downgrade before it is in force, days of Pro are lost. If it announces an upgrade before it charges for it, days of Pro are free. Whether a customer can change plans without Linklog is not said either.
 4. **Whether a refund cancels the subscription.** No text says it does, though the sample shows one that is cancelled. The sample of a partial refund is missing.
-5. **What cancelling answers when it was cancelled before.** An error is tried again until `subscription.canceled` arrives.
-6. **Whether `updated_at` moves with every change of status.** It decides which news is newer. Without a valid one, the event's own date does.
+5. **What cancelling answers when it was cancelled before.** An error is tried again every 5 minutes, with an alert, until `subscription.canceled` arrives.
+6. **Whether `updated_at` moves with every change of status.** It decides which news is newer. Without a valid one, the event's own date does. If it doesn't move, two different news tie: the choice is then always the same, but may be the wrong one.
 7. **How the address the browser comes back to is signed**, if it is. It is not read.
 8. **Whether the real names match the samples.** The samples say `"mode": "local"` and the API reference `test`, `prod` or `sandbox`: only `prod` is refused.
+9. **Whether each period starts exactly where the last one ended.** After any gap the monthly limits start over, and a renewal paid early that left a gap would leave the account on Free from that moment until the new period starts.
 
 ### Trying it
 
@@ -123,8 +124,10 @@ Each has a behaviour here that is safe either way.
 
 ### Known limits of this part
 
+- The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
 - Nobody can cancel or change plans from Linklog. Creem's customer portal does it, and two of its pages give different addresses for the call that opens it.
 - A user whose `subscription.canceled` was lost can't buy again until Creem sends it again.
+- Someone who cancelled at once can't buy again until the month they paid ends.
 - Two checkouts open at once can both be paid. The account gets the plan paid for longest, and the other subscription has to be cancelled and refunded by hand.
 
 ## Undecided

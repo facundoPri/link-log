@@ -35,6 +35,6 @@ export const paymentEventRoutes = new Hono<AppEnv>().post("/payments/events", as
     console.warn(JSON.stringify({ event: "payment_event_rejected" }));
     return json({ error: "Invalid signature." }, 401);
   }
-  await applyEvent(c.env, creem, readEvent(new TextDecoder().decode(raw)));
-  return json({ received: true });
+  const applied = await applyEvent(c.env, creem, readEvent(new TextDecoder().decode(raw)));
+  return applied === "unmatched" ? json({ error: "Nothing says yet which account this is for. Send it again later." }, 503) : json({ received: true });
 });

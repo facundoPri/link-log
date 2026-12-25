@@ -15,16 +15,25 @@ CREATE TABLE payment_subscriptions (
   -- The provider's id.
   id TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
-  -- NULL: a product that is not one of the plans.
+  -- NULL: nothing in good standing has named one yet, or its product is not one of the plans.
   plan TEXT,
-  -- The provider's word. It never decides what the account may use: `paid_until` does.
+  -- Unix milliseconds: when `plan` was true at the provider. Older news doesn't change it.
+  plan_at INTEGER NOT NULL,
+  -- The provider's word. It never decides what the account may use: payment_periods does.
   status TEXT NOT NULL,
-  -- Unix milliseconds: when `plan` and `status` were true at the provider. Older news doesn't change them.
-  state_at INTEGER NOT NULL,
-  -- Unix milliseconds: end of the last period paid. NULL: none yet.
-  paid_until INTEGER
+  -- Unix milliseconds: when `status` was true at the provider.
+  status_at INTEGER NOT NULL
 );
 CREATE INDEX payment_subscriptions_user ON payment_subscriptions(user_id);
+
+-- Every period paid. `user_plans` is worked out from all of them, so the order they arrive in doesn't matter.
+CREATE TABLE payment_periods (
+  subscription_id TEXT NOT NULL REFERENCES payment_subscriptions(id) ON DELETE CASCADE,
+  -- Unix milliseconds.
+  starts_at INTEGER NOT NULL,
+  ends_at INTEGER NOT NULL,
+  PRIMARY KEY (subscription_id, starts_at, ends_at)
+);
 
 -- Each event applied, once. Refunds and disputes are only written here until there is a policy for them.
 CREATE TABLE payment_events (
@@ -43,5 +52,11 @@ CREATE TABLE payment_cancellations (
   subscription_id TEXT PRIMARY KEY,
   -- Unix milliseconds.
   requested_at INTEGER NOT NULL,
+  -- The last attempt. The ones waiting longest go first, so any that always fail don't hold up the rest.
+  tried_at INTEGER,
   cancelled_at INTEGER
 );
+
+-- The references of deleted accounts. A checkout can be paid after its account was deleted, and only this tells that
+-- payment from one that nothing explains. Random, and of nobody any more.
+CREATE TABLE payment_deleted_refs (ref TEXT PRIMARY KEY);

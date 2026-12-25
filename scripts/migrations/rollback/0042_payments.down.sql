@@ -4,8 +4,10 @@
 --   SELECT id FROM payment_subscriptions WHERE status<>'canceled'
 --   UNION SELECT subscription_id FROM payment_cancellations WHERE cancelled_at IS NULL;
 --   bunx wrangler d1 execute linklog --local [--persist-to DIR] --file scripts/migrations/rollback/0042_payments.down.sql
+DROP TABLE payment_deleted_refs;
 DROP TABLE payment_cancellations;
 DROP TABLE payment_events;
+DROP TABLE payment_periods;
 DROP TABLE payment_subscriptions;
 DROP TABLE payment_accounts;
 DELETE FROM d1_migrations WHERE name='0042_payments.sql';

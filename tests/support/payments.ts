@@ -10,13 +10,16 @@ const realFetch = globalThis.fetch;
 afterEach(() => void (globalThis.fetch = realFetch));
 
 export type CreemCall = { method: string; url: string; body: any };
+/** How each call was made, beside `calls`: a redirect must not take the key elsewhere, and none may hang. */
+export type CreemInit = { redirect?: string; limited: boolean };
 export async function paymentsWorker(overrides: Record<string, unknown> = {}) {
-  const calls: CreemCall[] = [];
-  const creem = { calls, answer: undefined as (() => Response | Promise<Response>) | undefined };
+  const calls: CreemCall[] = [], inits: CreemInit[] = [];
+  const creem = { calls, inits, answer: undefined as (() => Response | Promise<Response>) | undefined };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input as RequestInfo, init), { hostname } = new URL(request.url);
     if (!isCreem(hostname)) throw new Error(`Sealed: a payments test tried to reach ${hostname}`);
     calls.push({ method: request.method, url: request.url, body: await request.clone().json() });
+    inits.push({ redirect: init?.redirect, limited: init?.signal instanceof AbortSignal });
     return creem.answer ? creem.answer() : fakeCreem(request);
   }) as typeof fetch;
   const db = await TestD1.migrated();

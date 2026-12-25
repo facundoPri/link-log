@@ -1,15 +1,16 @@
 # A plan lasts as long as what was paid for
 
-The payment provider (Creem) reports subscriptions with webhooks that can repeat, arrive late or come in any order. An account's plan ends at the end of the last period that `subscription.paid` says was paid. No other event gives time or takes it away: not the subscription's status, not a checkout completed, not the browser coming back from it. The other events only change the plan's name (an upgrade) and whether another subscription can be bought. Periods add up and older news never replaces newer, so every order of the same events ends in the same plan. This is part 2 of FAC-176, on in local and test environments only.
+The payment provider (Creem) reports subscriptions with webhooks that can repeat, arrive late or come in any order. An account's plan ends at the end of the last period that `subscription.paid` says was paid. No other event gives time or takes it away: not the subscription's status, not a checkout completed, not the browser coming back from it. The other events only change the plan's name (an upgrade) and whether another subscription can be bought. Each event adds the fact it knows: a period paid, the newest status, the newest plan. The plan is worked out from all of them each time, so every order of the same events ends in the same plan. This is part 2 of FAC-176, on in local and test environments only.
 
 An event finds its account by a random reference that the account's checkouts carry in their metadata and `request_id`, never by a user id. The provider's payment links let a buyer write that metadata, so an id could name someone else's account. Once a subscription has an account it keeps it.
 
-Deleting an account writes down its live subscriptions in the same transaction, in a table without a user, and they are cancelled at the provider at once or by the cron, until it works.
+Deleting an account writes down its live subscriptions in the same transaction, in a table without a user, and they are cancelled at the provider at once or by the cron, until it works. It also writes down the reference, because a checkout still open can be paid later. Only that record proves an account was deleted: an event that nothing explains never cancels anything.
 
 ## Considered Options
 
 - **Follow the subscription's status** (`active` gives the plan, `canceled` or `expired` takes it). It is what the provider's examples do. One lost or late event leaves an account paying without a plan, or with a plan for ever, and its pages disagree on which event ends access.
-- **Ignore any event older than the last one applied.** A late payment would then be lost. Only the status and the plan's name follow that rule.
+- **Ignore any event older than the last one applied.** A late payment would then be lost, and a failed payment that arrives first would hide the upgrade before it. The status and the plan's name each keep the date of their own newest news.
+- **Merge each payment into one row** (a start and an end). It takes one table less, but the start then depends on the order when a middle month comes last.
 - **Ask the provider for the subscription on each event.** It would settle the order, at the cost of a call that can fail inside each webhook, and it needs the provider to be reachable to give what was paid.
 - **Cancel before deleting the account.** An outage at the provider would then block a deletion the user has a right to, or, if ignored, go on charging someone with no account.
 
@@ -17,6 +18,8 @@ Deleting an account writes down its live subscriptions in the same transaction, 
 
 - A lost webhook ends a plan early instead of leaving it free of charge. The provider tries 5 times in a day, and an event can be sent again by hand.
 - Cancelling, a failed payment, a refund and a dispute leave the paid month whole. Refunds and disputes are written in `payment_events` and wait for a policy.
-- A payment that nothing ties to an account yet is refused with a 503, so the provider sends it again. One that never finds its account shows as an alert.
+- An event that nothing ties to an account yet, a refund included, is refused with a 503, so the provider sends it again. One that still has no account after 10 minutes shows as an alert. That includes every event of a live subscription if these tables are lost or restored to an earlier day.
 - A checkout paid after its account was deleted is cancelled, and an admin gets an alert, because the money was taken and a refund is a person's decision.
-- With two subscriptions at once, the one paid for longest names the plan. A checkout is refused while one is live, so it takes two checkouts open at the same time.
+- A checkout is refused while a subscription is live and while there is paid time left, because a new one would charge for those days again. Someone who cancelled at once waits for the paid month to end.
+- With two subscriptions at once, the one paid for longest names the plan, so days of Pro can turn into Plus. It takes two checkouts open at the same time.
+- A plan given by hand with no end is never replaced by a payment.

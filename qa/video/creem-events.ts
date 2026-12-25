@@ -50,8 +50,8 @@ export function creemSubscription(checkoutUrl: string, { metadata = true, subscr
     /** Any other event about the subscription: `subscription.<name>`. */
     is: (name: "active" | "update" | "canceled" | "scheduled_cancel" | "past_due" | "unpaid" | "expired" | "paused" | "trialing", at: number, period: Period, over: Over = {}) =>
       event(`subscription.${name}`, at, subscription(name === "update" || name === "expired" ? "active" : name, at, period, over)),
-    refund: (at: number, amount = 121) => event("refund.created", at, { id: id("ref"), object: "refund", status: "succeeded", refund_amount: amount, refund_currency: "USD", reason: "requested_by_customer", transaction: { id: id("tran"), amount_paid: 121, refunded_amount: amount, status: amount < 121 ? "partialRefund" : "refunded" }, subscription: { id: subscriptionId, object: "subscription", status: "canceled" }, customer }),
-    dispute: (at: number) => event("dispute.created", at, { id: id("disp"), object: "dispute", amount: 121, currency: "USD", subscription: { id: subscriptionId, object: "subscription", status: "active" }, customer }),
+    refund: (at: number, amount = 121) => event("refund.created", at, { id: id("ref"), object: "refund", status: "succeeded", refund_amount: amount, refund_currency: "USD", reason: "requested_by_customer", transaction: { id: id("tran"), amount_paid: 121, refunded_amount: amount, status: amount < 121 ? "partialRefund" : "refunded" }, subscription: { id: subscriptionId, object: "subscription", status: "canceled", ...(metadata ? { metadata: asked.metadata } : {}) }, customer }),
+    dispute: (at: number) => event("dispute.created", at, { id: id("disp"), object: "dispute", amount: 121, currency: "USD", subscription: { id: subscriptionId, object: "subscription", status: "active", ...(metadata ? { metadata: asked.metadata } : {}) }, customer }),
   };
 }
 

@@ -36,8 +36,8 @@
 //      The same batch lists the id in account_deletions, so the Worker's cron also repeats steps 3 and 4 for about an
 //      hour, for work in flight. That table is migration 0039: against a database without it the plan fails, and
 //      nothing is deleted
-//      It also lists their live subscriptions in payment_cancellations (migration 0042), and the Worker's cron cancels
-//      them at the payment provider
+//      It also lists their subscriptions in payment_cancellations and the account's reference in payment_deleted_refs
+//      (migration 0042), and the Worker's cron cancels the live ones at the payment provider
 //   3. the per-user app_rate_limits keys (counterKeys in worker/delete-account.ts)
 //      (email:to:<sha256> expires within 2 days on its own)
 //   4. every R2 object under users/<id>/

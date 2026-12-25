@@ -95,5 +95,5 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
   d1("INSERT INTO payment_cancellations(subscription_id,requested_at) VALUES('sub_waiting',?)", Date.now());
   await check("D1: cancelled", () => d1("SELECT cancelled_at FROM payment_cancellations WHERE subscription_id='sub_waiting'")[0]?.cancelled_at, { timeout: 60_000 });
   await check("The browser never asked for a Creem host", () => asked.length === 0);
-  await note("04-rows", { plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), subscriptions: d1("SELECT plan,status,paid_until FROM payment_subscriptions"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type") });
+  await note("04-rows", { plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), subscriptions: d1("SELECT plan,status FROM payment_subscriptions"), periods: d1("SELECT starts_at,ends_at FROM payment_periods"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type") });
 }) satisfies Journey;

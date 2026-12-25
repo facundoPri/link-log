@@ -11,7 +11,7 @@
 import { errorDetail } from "./error-detail";
 import { stopWorkflow } from "./jobs";
 import { parseBatchKind, runsInJevQueue } from "./job-routing";
-import { finishCancellations, queueCancellations } from "./payments";
+import { finishCancellations, forgetPayments } from "./payments";
 import { disconnectSlack, slackConfig, type SlackApp } from "./slack";
 
 /** The Slack app's credentials and the secret that seals its tokens. */
@@ -76,7 +76,7 @@ export const deleteRows = (db: D1Database, user: { id: string; email: string }, 
     db.prepare("DELETE FROM verification WHERE value=?1 OR CASE WHEN json_valid(value) THEN lower(json_extract(value,'$.email'))=?2 OR json_extract(value,'$.link.userId')=?1 END").bind(user.id, user.email.toLowerCase()),
     // Only for a user who exists. One restored by hand may still be listed: the mark is renewed, so its hour starts again.
     db.prepare('INSERT INTO account_deletions(user_id,deleted_at) SELECT id,? FROM "user" WHERE id=? ON CONFLICT(user_id) DO UPDATE SET deleted_at=excluded.deleted_at').bind(now, user.id),
-    queueCancellations(db, user.id, now),
+    ...forgetPayments(db, user.id, now),
     db.prepare('DELETE FROM "user" WHERE id=?').bind(user.id),
   ]);
 
@@ -134,8 +134,8 @@ export async function deleteOwnAccount(env: Env, secret: string, user: { id: str
   await deleteRows(env.DB, user);
   for (const { error } of left) console.warn(JSON.stringify({ event: "account_delete_slack_left", error }));
   const cleanup = async () => {
-    // First, because it stops charges. If it fails, the cron goes on and reports it.
-    await finishCancellations(env).catch(() => console.warn(JSON.stringify({ event: "account_delete_cancel_deferred" })));
+    // First, because it stops charges. Only a few, this account's among them: the cron does the rest, and reports a failure.
+    await finishCancellations(env, Date.now(), 3).catch(() => console.warn(JSON.stringify({ event: "account_delete_cancel_deferred" })));
     try {
       await stopWork(env, jobs, imports);
       await sweep(env, user.id);
