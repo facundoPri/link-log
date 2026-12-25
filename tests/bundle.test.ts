@@ -33,6 +33,18 @@ test("the SPA build refuses demo fixtures and ships none", () => {
   for (const needle of ["demo-a@linklog.test", "linklog-demo-a-password", "testUtils"]) expect([needle, assets.includes(needle)]).toEqual([needle, false]);
 }, 120000);
 
+test("the app's page finds its script and styles from any address it opens at", () => {
+  // The Worker answers index.html at every address without a file, so its links resolve against that address.
+  const links = [...readFileSync("dist/index.html", "utf8").matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
+  expect(links.map((link) => link.split(".").pop()).sort()).toEqual(["css", "js"]);
+  const files = readdirSync("dist").map((f) => `/${f}`);
+  for (const address of ["/", "/settings", "/settings/", "/settings/slack?slack=connected", "/admin/alerts", "/reset-password?token=t"])
+    for (const link of links) {
+      const { pathname } = new URL(link, new URL(address, "https://linklog.test"));
+      expect([address, pathname, files.includes(pathname)]).toEqual([address, pathname, true]);
+    }
+});
+
 test("the build ships the static privacy policy: titled, script-free and without third-party requests", () => {
   const html = readFileSync("dist/privacy.html", "utf8");
   expect(html).toContain("<title>Linklog Privacy Policy</title>");
