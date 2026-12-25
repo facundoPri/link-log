@@ -221,18 +221,20 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   // limit and NonRetryableError. It records each retried step's config and attempts. With
   // `engine.timeoutMs`, a step with a timeout races its callback like the engine does (outside the callback).
   // A wait (retry delay or sleep) takes no real time: it moves the simulated clock and is listed in `waits`.
-  const engine: { timeoutMs?: number } = {};
+  // `engine.restartDuring` names a sleep or a retried step: the engine restarts once while it waits there, and
+  // the workflow runs again from the top with only what the engine stored (results and attempts used).
+  const engine: { timeoutMs?: number; restartDuring?: string } = {};
   const waits: { name: string; ms: number }[] = [];
   const wait = (name: string, ms: number) => { waits.push({ name, ms }); tick(ms); };
   const steps: { name: string; retries?: { limit: number; delay: unknown; backoff?: string }; attempts: number }[] = [];
   const step = {
-    do: async (name: string, a: unknown, b?: unknown) => {
+    do: async (name: string, a: unknown, b?: unknown, used = 0, waited: (attempts: number) => Promise<void> = async () => {}) => {
       const fn = (typeof a === "function" ? a : b) as (ctx: unknown) => Promise<unknown>;
       const config = typeof a === "object" ? (a as any) : {};
       const limit = config.retries?.limit ?? 0;
-      const record = { name, retries: config.retries, attempts: 0 };
+      const record = { name, retries: config.retries, attempts: used };
       steps.push(record);
-      for (let i = 0; ; i++) {
+      for (let i = used; ; i++) {
         record.attempts++;
         try {
           const run = fn({ step: { name, count: 1 }, attempt: i + 1, config });
@@ -243,6 +245,7 @@ export async function setup(options: { placeholder?: boolean } = {}) {
         catch (e) {
           if (i >= limit || (e as Error)?.name === "NonRetryableError") throw e;
           wait(name, durationMs(config.retries.delay) * (config.retries.backoff === "exponential" ? 2 ** i : 1));
+          await waited(i + 1);
         }
       }
     },
@@ -251,17 +254,36 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   const runWorkflow = async (jobId: string) => {
     const wf = new (LinkWorkflow as any)();
     wf.env = env;
+    const results = new Map<string, unknown>(), used = new Map<string, number>();
+    let restart: () => void;
+    // The abandoned run stays suspended, like one whose isolate is gone.
+    const restartIf = async (name: string) => {
+      if (engine.restartDuring !== name) return;
+      engine.restartDuring = undefined;
+      restart();
+      await new Promise(() => {});
+    };
     const ended = () => Object.assign(new Error("Workflow terminated"), { name: "Terminated" });
     const own = {
       do: async (name: string, a: unknown, b?: unknown) => {
         if (stopped.has(jobId)) throw ended();
-        const result = await step.do(name, a, b);
+        if (results.has(name)) return structuredClone(results.get(name));
+        const result = await step.do(name, a, b, used.get(name), (attempts) => (used.set(name, attempts), restartIf(name)));
+        results.set(name, structuredClone(result));
         if (stopped.has(jobId)) throw ended();
         return result;
       },
-      sleep: step.sleep,
+      sleep: async (name: string, duration: string | number) => {
+        if (results.has(name)) return;
+        await step.sleep(name, duration);
+        results.set(name, undefined);
+        await restartIf(name);
+      },
     };
-    try { await wf.run({ payload: { id: jobId } }, own); } catch { /* record-failure already ran */ }
+    for (let restarted = true; restarted;) {
+      const again = new Promise<boolean>((resolve) => (restart = () => resolve(true)));
+      restarted = await Promise.race([again, wf.run({ payload: { id: jobId } }, own).then(() => false, () => false /* record-failure already ran */)]);
+    }
   };
   // One consumer invocation of the Jev queue with these messages, through the Worker's real queue handler.
   // A message neither acknowledged nor retried is acknowledged when the handler returns, and retried when it

@@ -430,8 +430,13 @@ async function realExtraction(site: (url: string) => Response, browser: typeof f
   network = mockNetwork(site);
   return s;
 }
-/** Every wait between attempts, in seconds, under the step it belongs to. */
-const waits = (s: S) => s.waits.map((w) => [w.name.replace(/-(wait-)?\d+$/, ""), w.ms / 1000]);
+/** Every wait of the job, in seconds, under the step it belongs to. */
+const waits = (s: S) => s.waits.map((w) => [w.name, w.ms / 1000]);
+const html503 = () => new Response(null, { status: 503, headers: { "content-type": "text/html" } });
+/** Answers in order, one per request to the site; the last one sticks. */
+const answers = (...list: (() => Response)[]) => () => list[Math.min(network!.requests.length, list.length) - 1]!();
+const PAGE = rendered("# Page\n\nBody");
+const LIMITED_URL = "https://limited.example/page";
 
 test("a Google search sent to the /sorry notice is rate_limited on both steps: 3 + 2 attempts, the notice is never requested", async () => {
   const s = await realExtraction(() => redirect(SORRY), rendered(UNUSUAL_TRAFFIC, { status: 429, finalUrl: SORRY }));
@@ -466,61 +471,117 @@ test("a batch of Google links under one rate limit stays bounded and every link 
   expect(s.sent).toEqual([]);
 });
 
-for (const [label, retryAfter, seconds] of [
-  ["seconds", () => "30", 30],
-  ["an HTTP date", () => new Date(Date.now() + 45_000).toUTCString(), 45],
-  ["the longest accepted wait", () => "60", 60],
-  ["a shorter value than the usual backoff", () => "1", 5],
-  ["a past date", () => new Date(Date.now() - 60_000).toUTCString(), 5],
-  ["a negative number", () => "-30", 5],
-  ["text", () => "soon", 5],
-  ["a fraction", () => "30.5", 5],
+for (const [label, retryAfter] of [
+  ["seconds that fit the usual backoff", () => "5"],
+  ["a shorter value", () => "1"],
+  ["an HTTP date that fits", () => new Date(Date.now() + 4_000).toUTCString()],
+  ["a past date", () => new Date(Date.now() - 60_000).toUTCString()],
+  ["no header", () => undefined],
+  ["a negative number", () => "-30"],
+  ["text", () => "soon"],
+  ["a fraction", () => "30.5"],
 ] as const)
-  test(`preview 429 with Retry-After as ${label}: the next attempt waits ${seconds} s and recovers`, async () => {
-    const s = await realExtraction(() => (network!.requests.length === 1 ? limited(retryAfter()) : html("Recovered")), rendered("# Recovered\n\nBody"));
-    const id = await save(s, "https://limited.example/page");
+  test(`preview 429 with Retry-After as ${label}: the usual 5 s backoff, then it recovers`, async () => {
+    const s = await realExtraction(() => (network!.requests.length === 1 ? limited(retryAfter()) : html("Recovered")), PAGE);
+    const id = await save(s, LIMITED_URL);
     await s.runQueued();
-    expect(waits(s)).toEqual([["resolve-and-preview", seconds]]);
-    expect(network!.requests[1]!.at - network!.requests[0]!.at).toBe(seconds * 1000);
+    expect(waits(s)).toEqual([["resolve-and-preview", 5]]);
     expect(network!.requests).toHaveLength(2);
     expect(await s.view(id)).toMatchObject({ status: "ready", preview_reason: null, content: "ready", content_reason: null, attention: false, job: "done/Done" });
   });
 
-test("Retry-After is what each wait lasts, not a base the backoff multiplies", async () => {
-  const s = await realExtraction(() => (network!.requests.length < 3 ? limited("20") : html("Recovered")), rendered("# Recovered\n\nBody"));
-  await save(s, "https://limited.example/page");
+// What a 429 may add to the queue: never more than the 25 s the usual backoffs already take (5 + 10 + 10).
+for (const [label, site, previews, contents, expected] of [
+  ["6 s does not fit the preview's first backoff: content waits it out", answers(() => limited("6")), 1, 1, [["wait-retry-after", 6]]],
+  ["15 s, all the preview may wait, moves to content", answers(() => limited("15")), 1, 1, [["wait-retry-after", 15]]],
+  ["16 s does not fit: nothing else is requested", answers(() => limited("16")), 1, 0, []],
+  ["an HTTP date an hour away: nothing else is requested", answers(() => limited(new Date(Date.now() + 3_600_000).toUTCString())), 1, 0, []],
+  ["10 s fits the second backoff", answers(html503, () => limited("10"), () => html("Page")), 3, 1, [["resolve-and-preview", 5], ["resolve-and-preview", 10]]],
+  ["11 s after one wait does not fit what is left", answers(html503, () => limited("11")), 2, 0, [["resolve-and-preview", 5]]],
+  ["1 s on the last attempt, with the preview's waits spent", answers(html503, html503, () => limited("1")), 3, 0, [["resolve-and-preview", 5], ["resolve-and-preview", 10]]],
+] as const)
+  test(`preview Retry-After: ${label}`, async () => {
+    const s = await realExtraction(site, PAGE);
+    const id = await save(s, LIMITED_URL);
+    await s.runQueued();
+    expect(network!.requests).toHaveLength(previews);
+    expect(fakes.calls.browser).toBe(contents);
+    expect(waits(s)).toEqual(expected as unknown as [string, number][]);
+    const v = await s.view(id);
+    if (contents) expect(v).toMatchObject({ content: "ready", content_reason: null, processing: false, job: "done/Done" });
+    else expect(v).toMatchObject({ preview_reason: "rate_limited", content: "failed", content_reason: "rate_limited", attention: true, processing: false, job: "failed/Needs attention" });
+    expect(s.db.query("SELECT count(*) n FROM provider_leases").get()).toEqual({ n: 0 });
+  });
+
+test("a Retry-After that does not fit is logged with what the site asked for, for the preview and the content it skips", async () => {
+  const s = await realExtraction(() => limited("3600"), PAGE);
+  await save(s, LIMITED_URL);
   await s.runQueued();
-  expect(waits(s)).toEqual([["resolve-and-preview", 20], ["resolve-and-preview", 20]]);
+  expect(logs.map((l) => [l.step, l.attempt, l.max_attempts, l.final, l.reason, l.retry_after_s])).toEqual([["preview", 1, 3, true, "rate_limited", 3600], ["content", 1, 2, true, "rate_limited", 3600]]);
 });
 
-test("a Retry-After is slept between steps, not as a step's retry delay, and attempts keep counting", async () => {
-  const s = await realExtraction(() => limited("30"), rendered("# Page\n\nBody"));
-  await save(s, "https://limited.example/page");
+test("a batch of links whose site asks for a minute each frees its Browser slots without waiting at all", async () => {
+  const s = await realExtraction(() => limited("60"), PAGE);
+  const ids: string[] = [];
+  for (let i = 0; i < 11; i++) ids.push(await save(s, `${LIMITED_URL}${i}`));
   await s.runQueued();
-  expect(s.waits.map((w) => w.name)).toEqual(["resolve-and-preview-wait-1", "resolve-and-preview-wait-2", "wait-retry-after"]);
-  expect(s.steps.filter((x) => x.name.startsWith("resolve-and-preview")).map((x) => [x.name, x.attempts])).toEqual([["resolve-and-preview", 1], ["resolve-and-preview-2", 1], ["resolve-and-preview-3", 1]]);
-  expect(logs.map((l) => [l.attempt, l.max_attempts, l.final])).toEqual([[1, 3, false], [2, 3, false], [3, 3, true]]);
-});
-
-test("a Retry-After from an earlier attempt does not stretch the wait after a different failure", async () => {
-  const s = await realExtraction(() => [() => limited("40"), () => new Response(null, { status: 503, headers: { "content-type": "text/html" } }), () => html("Recovered")][network!.requests.length - 1]!(), rendered("# Recovered\n\nBody"));
-  await save(s, "https://limited.example/page");
-  await s.runQueued();
-  expect(waits(s)).toEqual([["resolve-and-preview", 40], ["resolve-and-preview", 10]]);
-});
-
-test("a Retry-After longer than a job may wait ends both steps at once, without asking the site again", async () => {
-  const s = await realExtraction(() => limited("3600"), rendered("# Never rendered"));
-  const id = await save(s, "https://limited.example/page");
-  await s.runQueued();
-  expect(network!.requests).toHaveLength(1);
+  expect(network!.requests).toHaveLength(11);
   expect(fakes.calls.browser).toBe(0);
   expect(waits(s)).toEqual([]);
-  expect(logs.map((l) => [l.step, l.attempt, l.final, l.reason, l.retry_after_s])).toEqual([["preview", 1, true, "rate_limited", 3600], ["content", 1, true, "rate_limited", 3600]]);
-  expect(await s.view(id)).toMatchObject({ preview_reason: "rate_limited", content: "failed", content_reason: "rate_limited", attention: true, processing: false, job: "failed/Needs attention" });
+  for (const id of ids) expect(await s.view(id)).toMatchObject({ content_reason: "rate_limited", processing: false });
 });
 
-for (const [label, retryAfter] of [["short", "30"], ["long", "3600"]] as const)
+test("whatever the mix of failures: at most 25 s of waits and 3 + 2 requests per link, and never one before a Retry-After is over", async () => {
+  const previews = [undefined, "4", "9", "15", "503"], contents = [undefined, "9", "11", "503"];
+  const s = await realExtraction(() => html("unused"), undefined);
+  let longest = 0, n = 0;
+  for (const a of previews) for (const b of previews) for (const c of previews) for (const d of contents) {
+    network!.restore();
+    const seen: { at: number; until: number }[] = [];
+    const note = (answer: string | undefined) => void seen.push({ at: Date.now(), until: Date.now() + (answer && answer !== "503" ? Number(answer) * 1000 : 0) });
+    let asked = 0, reads = 0;
+    network = mockNetwork(() => { const answer = [a, b, c][asked++]; note(answer); return answer === "503" ? html503() : limited(answer); });
+    fakes.browser = () => { reads++; note(d); return rendered("", { status: d === "503" ? 503 : 429, headers: d && d !== "503" ? { "retry-after": d } : {} })(); };
+    const from = s.waits.length;
+    await s.runJob(s.db.query<{ id: string }, [string]>("SELECT id FROM jobs WHERE link_id=?").get(await save(s, `${LIMITED_URL}${n++}`))!.id);
+    const mix = [a, b, c, d].join();
+    const total = s.waits.slice(from).reduce((sum, w) => sum + w.ms, 0);
+    longest = Math.max(longest, total);
+    if (total > 25_000) throw new Error(`${mix} waited ${total} ms`);
+    if (asked > 3 || reads > 2) throw new Error(`${mix} made ${asked} + ${reads} requests`);
+    seen.forEach((request, i) => { if (i && request.at < seen[i - 1]!.until) throw new Error(`${mix} asked again too soon`); });
+  }
+  expect(n).toBe(500);
+  expect(longest).toBe(25_000);
+  expect(s.db.query("SELECT count(*) n FROM jobs WHERE status<>'failed'").get()).toEqual({ n: 0 });
+}, 60_000);
+
+test("an engine restart during the wait before content keeps the decision and asks nothing twice", async () => {
+  const s = await realExtraction(() => limited("12"), PAGE);
+  s.engine.restartDuring = "wait-retry-after";
+  const id = await save(s, LIMITED_URL);
+  await s.runQueued();
+  expect(s.engine.restartDuring).toBeUndefined();
+  expect(network!.requests).toHaveLength(1);
+  expect(fakes.calls.browser).toBe(1);
+  expect(waits(s)).toEqual([["wait-retry-after", 12]]);
+  expect(await s.view(id)).toMatchObject({ status: "failed", preview_reason: "rate_limited", content: "ready", job: "done/Done" });
+});
+
+test("an engine restart during a retry wait keeps counting attempts, and a later Retry-After still stops the job", async () => {
+  const s = await realExtraction(answers(() => limited("5"), () => limited("3600")), PAGE);
+  s.engine.restartDuring = "resolve-and-preview";
+  const id = await save(s, LIMITED_URL);
+  await s.runQueued();
+  expect(s.engine.restartDuring).toBeUndefined();
+  expect(network!.requests).toHaveLength(2);
+  expect(fakes.calls.browser).toBe(0);
+  expect(waits(s)).toEqual([["resolve-and-preview", 5]]);
+  expect(logs.map((l) => [l.step, l.attempt, l.final])).toEqual([["preview", 1, false], ["preview", 2, true], ["content", 1, true]]);
+  expect(await s.view(id)).toMatchObject({ content_reason: "rate_limited", processing: false });
+});
+
+for (const [label, retryAfter] of [["short", "12"], ["long", "3600"]] as const)
   test(`a ${label} Retry-After from a link shortener does not hold back the site it leads to`, async () => {
     const s = await realExtraction((url) => (url.startsWith("https://short.example/") ? redirect("https://article.example/p") : html("Article")), rendered("# Article\n\nOne"));
     const id = await save(s, "https://short.example/a");
@@ -532,34 +593,49 @@ for (const [label, retryAfter] of [["short", "30"], ["long", "3600"]] as const)
     await reextract(s, id);
     await s.runQueued();
     expect(fakes.calls.browser).toBe(2);
-    expect(waits(s).slice(before)).toEqual(label === "short" ? [["resolve-and-preview", 30], ["resolve-and-preview", 30]] : []);
+    expect(waits(s).slice(before)).toEqual([]);
     expect(await s.view(id)).toMatchObject({ content: "ready", content_reason: null, job: "done/Done" });
     expect(lastJob(s, id)).toMatchObject({ preview_reason: "rate_limited" });
   });
 
-test("content waits out the Retry-After of the preview's last attempt before asking the same site", async () => {
-  let renderedAt = 0;
-  const s = await realExtraction(() => limited("30"), () => { renderedAt = Date.now(); return rendered("# Page\n\nBody")(); });
-  const id = await save(s, "https://limited.example/page");
-  await s.runQueued();
-  expect(network!.requests).toHaveLength(3);
-  expect(renderedAt - network!.requests[2]!.at).toBe(30_000);
-  expect(await s.view(id)).toMatchObject({ status: "failed", preview_reason: "rate_limited", content: "ready", job: "done/Done" });
-});
-
-for (const [label, answer] of [
-  ["the page's Retry-After", rendered("", { status: 429, headers: { "retry-after": "25" } })],
-  ["the page reader's own Retry-After", () => new Response(JSON.stringify({ success: false, errors: [{ message: "Rate limit exceeded" }] }), { status: 429, headers: { "Retry-After": "25" } })],
+for (const [label, retryAfter, asked, wait] of [
+  ["does not fit", "3600", 0, []],
+  ["fits", "12", 1, [["wait-retry-after", 12]]],
+  ["is missing", undefined, 1, [["resolve-and-preview", 5], ["resolve-and-preview", 10]]],
 ] as const)
-  test(`Markdown 429 waits ${label}, then recovers`, async () => {
-    const s = await realExtraction(() => html("Page"), () => (fakes.calls.browser === 1 ? answer() : rendered("# Page\n\nBody")()));
-    const id = await save(s, "https://limited.example/page");
+  test(`content that is discovered (a social post) follows the preview's Retry-After too: one that ${label}`, async () => {
+    const s = await realExtraction(() => limited(retryAfter), undefined);
+    let discovered = 0;
+    fakes.discover = () => { discovered++; throw new LinkFailure("empty"); };
+    const id = await save(s, LIMITED_URL);
+    await s.runQueued();
+    expect(discovered).toBe(asked);
+    expect(waits(s)).toEqual(wait as unknown as [string, number][]);
+    expect(await s.view(id)).toMatchObject({ content: "failed", content_reason: asked ? "empty" : "rate_limited", processing: false });
+  });
+
+const pageLimit = (retryAfter: string) => rendered("", { status: 429, headers: { "retry-after": retryAfter } });
+const readerLimit = (retryAfter: string) => () => new Response(JSON.stringify({ success: false, errors: [{ message: "Rate limit exceeded" }] }), { status: 429, headers: { "Retry-After": retryAfter } });
+for (const [label, answer] of [["the page's", pageLimit], ["the page reader's own", readerLimit]] as const) {
+  test(`Markdown 429 with ${label} Retry-After within the backoff: waits 10 s and recovers`, async () => {
+    const s = await realExtraction(() => html("Page"), () => (fakes.calls.browser === 1 ? answer("10")() : PAGE()));
+    const id = await save(s, LIMITED_URL);
     await s.runQueued();
     expect(fakes.calls.browser).toBe(2);
-    expect(waits(s)).toEqual([["extract-content", 25]]);
-    expect(logs.map((l) => [l.step, l.reason, l.http_status, l.retry_after_s])).toEqual([["content", "rate_limited", 429, 25]]);
+    expect(waits(s)).toEqual([["extract-content", 10]]);
+    expect(logs.map((l) => [l.step, l.reason, l.http_status, l.retry_after_s])).toEqual([["content", "rate_limited", 429, 10]]);
     expect(await s.view(id)).toMatchObject({ status: "ready", content: "ready", content_reason: null, attention: false, job: "done/Done" });
   });
+  test(`Markdown 429 with ${label} Retry-After over the backoff: rate_limited after one request`, async () => {
+    const s = await realExtraction(() => html("Page"), answer("11"));
+    const id = await save(s, LIMITED_URL);
+    await s.runQueued();
+    expect(fakes.calls.browser).toBe(1);
+    expect(waits(s)).toEqual([]);
+    // The preview worked, so its metadata is used as content while the failure stays recorded.
+    expect(await s.view(id)).toMatchObject({ status: "ready", content: "partial", content_reason: "rate_limited", processing: false, job: "failed/Used the preview" });
+  });
+}
 
 test("a rate limited re-extract keeps the saved content and only Activity records it", async () => {
   const s = await realExtraction(() => html("Results"), rendered("# Results\n\nBody"));
