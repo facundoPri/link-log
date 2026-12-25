@@ -1,12 +1,15 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AppWindow, ChevronLeft, Gauge, Hash, KeyRound, LogOut, MessageSquare, Search, X, type LucideIcon } from "lucide-react";
+import { toast } from "sonner";
 import { useSettings } from "../../entities";
 import { useTakesFeedback } from "../../feedbackData";
+import { showConnectOutcome } from "../../lib/google-sign-in";
 import { focusInSidebar } from "../../lib/sidebar-focus";
 import type { SettingsRoute, SettingsSection } from "../../lib/settings-route";
 import { ApiKeysSection, useApiKeys, useCreateApiKey } from "./ApiKeysSection";
 import { DeleteAccount } from "./DeleteAccount";
 import { FeedbackSection } from "./FeedbackSection";
+import { GoogleSignIn, useSignIns } from "./GoogleSignIn";
 import { LoadSettings } from "./LoadSettings";
 import { searchSettings, SECTIONS, settingsOptions, type SettingsOption } from "./options";
 import { Heading, Row } from "./parts";
@@ -133,6 +136,7 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin 
   const connections = useSlackConnections().data;
   const slack = connections === null ? null : (connections?.connections ?? []);
   const keys = useApiKeys().data ?? [];
+  const signIns = useSignIns().data;
   // Kept while Settings is open: a new key is shown once, whatever section is open when the server answers.
   const newKey = useCreateApiKey();
 
@@ -144,7 +148,7 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin 
   const target = useRef<SettingsOption | null>(null);
   const [jump, setJump] = useState(0);
   const listId = useId();
-  const found = query.trim() ? searchSettings(settingsOptions({ admin, feedback, slack, keys }), query) : null;
+  const found = query.trim() ? searchSettings(settingsOptions({ admin, feedback, slack, keys, google: !!signIns }), query) : null;
   const active = found?.[Math.min(picked, found.length - 1)];
   const activeId = active && `${listId}-${active.id}`;
 
@@ -323,10 +327,13 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin 
 }
 
 export function AccountSection({ account, admin, onSignOut, onAdmin }: Pick<SettingsWindowProps, "account" | "onSignOut" | "onAdmin"> & { admin: boolean }) {
+  // Google and an emailed link come back here with the outcome in the address.
+  useEffect(() => showConnectOutcome(window.location, window.history, toast, account.email), [account.email]);
   return (
     <>
       <Heading>Sign-in</Heading>
       <Row id="email" label="Email" hint={account.email} />
+      <GoogleSignIn email={account.email} />
       <Row id="sign-out" label="Sign out" hint="Ends your session in this browser">
         <Button variant="outline" size="sm" onClick={onSignOut}><LogOut />Sign out</Button>
       </Row>

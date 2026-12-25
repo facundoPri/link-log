@@ -7,7 +7,7 @@ import type { Journey } from "../scripts/journey";
 import { openSection } from "../scripts/helpers";
 import { answerSlackAuthorize } from "../scripts/slack";
 
-export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
+export default (async ({ page, api, ui, accounts, d1, fixture, step, check, shot, note }) => {
   const stamp = Date.now() % 1_000_000;
   const team = `T0QX${stamp}`, teamName = `QA Disconnect UI ${stamp}`;
   const mine = async () => (await api.get("/slack/connections")).connections.find((c: { teamId: string }) => c.teamId === team);
@@ -19,11 +19,19 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   const workspaceButton = (p: typeof page, name: string) => p.getByRole("button", { name: `Disconnect ${name}` });
   const urls = { before: fixture("article", "disconnect-before"), after: fixture("article", "disconnect-after") };
 
+  // Another workspace whose stored token can't be read, as admin-alert-signals leaves one: its row in the list says almost
+  // the same as the toast below.
+  const unreadableTeam = `T0QU${stamp}`, unreadableName = `QA Unreadable ${stamp}`;
+  d1(`INSERT INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,created_at,installed_at)
+      SELECT ?,'U_A1',id,?,'unreadable','UBOT',?,? FROM "user" WHERE email=?`, unreadableTeam, unreadableName, new Date().toISOString(), Date.now(), accounts[0]!.email);
+
   await step("Connect from Settings and pick #read-later");
   await page.goto(`${ui}/settings/slack`);
   await answerSlackAuthorize(page, { team, teamName, user: "U_A1" });
   await slack.getByRole("link", { name: "Add to Slack" }).click();
   await check("the workspace is listed", () => workspace.isVisible());
+  const row = slack.getByRole("listitem").filter({ has: page.getByRole("heading", { name: unreadableName }) });
+  await check("the unreadable workspace says in its row that Linklog can no longer read it", () => row.getByRole("alert").getByText("Linklog can no longer read this Slack connection.").isVisible());
   await workspace.getByRole("checkbox", { name: /read-later/ }).click();
   await check("API: #read-later is saved", async () => (await mine())?.channels.join() === "C0READ1");
 
@@ -51,11 +59,12 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   await page.route("**/api/slack/connections/*/*", (route) => (route.request().method() === "DELETE" ? unreadable(route) : route.fallback()));
   await workspace.getByRole("button", { name: `Disconnect ${teamName}` }).click();
   await dialog.getByRole("button", { name: "Disconnect" }).click();
-  await check("the toast shows the message with a Connect again button", async () =>
-    (await page.getByText("Linklog can no longer read this Slack connection.").isVisible()) && (await page.getByRole("button", { name: "Connect again" }).isVisible()));
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "Linklog can no longer read this Slack connection. Add Linklog to Slack again, then disconnect." });
+  await check("the toast shows the message with a Connect again button", async () => (await toast.isVisible()) && (await toast.getByRole("button", { name: "Connect again" }).isVisible()));
   await check("the connection is still listed and stored", async () => (await workspace.isVisible()) && !!(await mine()));
   await shot("03-connect-again");
   await page.unroute("**/api/slack/connections/*/*");
+  d1("DELETE FROM slack_connections WHERE team_id=?", unreadableTeam);
 
   await step("A stale list: another tab already disconnected it, so this tab says so and refreshes");
   const other = await page.context().newPage();

@@ -102,6 +102,7 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,?,1)").run(`slack-install:${who.userId}`, Math.floor(Date.now() / 1000 / 3600) * 3600);
   db.sqlite.query("INSERT INTO feedback(id,user_id,kind,message,created_at,updated_at,issue_ref) VALUES(?,?,'bug','It jumps',?,?,'ref')").run(`report-${tag}`, who.userId, now, now);
   for (const key of ["feedback", "feedback-issues"]) db.sqlite.query("INSERT INTO app_rate_limits(key,window_start,count) VALUES(?,?,1)").run(`${key}:${who.userId}`, Math.floor(Date.now() / 1000 / 86_400) * 86_400);
+  db.sqlite.query("INSERT INTO user_plans(user_id,plan,started_at) VALUES(?,'plus',?)").run(who.userId, Date.now());
   return { linkId: link.id as string };
 }
 

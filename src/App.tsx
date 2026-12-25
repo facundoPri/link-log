@@ -30,8 +30,8 @@ import { openUnavailable, useOpenLinks } from "./browser/openLinks";
 import { BrowserInspector } from "./components/browser/BrowserInspector";
 import { BrowserDialogs } from "./components/browser/BrowserDialogs";
 import { useBrowserActions } from "./browser/useBrowserActions";
-import { toastLinkLimit } from "./saveLimit";
-import { cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
+import { toastError, toastLinkLimit } from "./saveLimit";
+import { batchBody, cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
 import { actionStates, BULK_ACTIONS, lacksContent, pendingStates, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
@@ -356,7 +356,11 @@ export function App({
         });
       } catch (e) {
         if (!captureActive.current) return;
-        if (toastLinkLimit(e, { saved: added, existing, left: urls.length - confirmed }, id)) return;
+        if (toastLinkLimit(e, { saved: added, existing, left: urls.length - confirmed }, id)) {
+          // A tag refused at the last moment leaves its links saved, and the refusal does not bring them.
+          void invalidateLibrary();
+          return;
+        }
         toast.error(confirmed ? summary(added, existing) : "Couldn't confirm the save", {
           id,
           description: `${(e as Error).message} You can paste again to retry; links won't be duplicated.`,
@@ -366,7 +370,7 @@ export function App({
         setPendingUrls([...pendingSaves.current.keys()]);
       }
     });
-  }, [showRecentLinks, patchLibrary]);
+  }, [showRecentLinks, patchLibrary, invalidateLibrary]);
 
   const mutate = useCallback(async (path: string, method: WriteMethod, body: unknown = {}) => {
     patchLibrary(await api(path, method, body));
@@ -385,7 +389,7 @@ export function App({
       try {
         const { batchIds, skipped } = await submitInChunks<LibraryPatch & BatchReply>(
           ids,
-          (chunk) => api<LibraryPatch & BatchReply>("/batches", "POST", { kind, ids: chunk, lensId }),
+          (chunk, selection) => api<LibraryPatch & BatchReply>("/batches", "POST", batchBody(kind, chunk, lensId, selection)),
           (data) => patchLibrary(data),
         );
         onBatches?.(batchIds);
@@ -398,7 +402,7 @@ export function App({
             description: "Extract the content first.",
           });
       } catch (e) {
-        toast.error((e as Error).message);
+        toastError(e);
         throw e;
       } finally {
         setRunning(false);

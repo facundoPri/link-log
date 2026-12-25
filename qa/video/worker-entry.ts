@@ -4,6 +4,7 @@
 //    the fake TypeSafe Jev endpoint is answered locally, and every other outbound fetch is refused
 //    (QA_ALLOW_NET=1 lifts that), so a run can never reach a real site or a paid API by accident; slack.com is
 //    answered by the fake in fake-slack.ts while SLACK_CLIENT_ID is a qa-fake one;
+//    Google's token endpoint by the one in fake-google.ts while GOOGLE_CLIENT_ID is a qa-fake one;
 //    api.github.com is answered by the one in fake-github.ts while FEEDBACK_GITHUB_TOKEN is a qa-fake one;
 //  - env.BROWSER: a fake Browser Rendering binding whose quickAction answers from the same catalog;
 //  - the YouTube transcript source: two fixture videos (qa/video/youtube.ts) have a transcript and none; other ids fail like an unreachable YouTube;
@@ -17,6 +18,7 @@ import { installQaYoutube } from "./youtube";
 import { shortResponse } from "./youtube-shorts";
 import { xFixture } from "./x-post";
 import { createFakeGithub } from "./fake-github";
+import { fakeGoogleToken } from "./fake-google";
 import { fakeSlack } from "./fake-slack";
 import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
@@ -156,6 +158,7 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
     await hit("slack call incoming-webhook");
     return new Response("ok");
   }
+  if (url.hostname === "oauth2.googleapis.com" && current?.GOOGLE_CLIENT_ID?.startsWith("qa-fake")) return fakeGoogleToken(request, { firstUse: async (code) => (await hit(`google code ${code}`)) === 1 });
   if (url.hostname === "api.github.com" && current?.FEEDBACK_GITHUB_TOKEN?.startsWith("qa-fake")) return github.handle(request);
   if (current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
   console.log(JSON.stringify({ event: "qa_blocked_fetch", host: url.hostname }));

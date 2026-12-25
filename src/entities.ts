@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { keepPreviousData, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, keepPreviousData, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, apiRead } from "./api";
 import { batchJobsKey, heldLinks, isLive, POLL_MS, reloadLinks, usePatchLibrary } from "./library";
@@ -138,8 +138,9 @@ export function useContentVersions(linkId: string, latest: number) {
 export const usageSummaryKey = ["usage-summary"] as const;
 
 /** Settings' usage summary: this hour's quota and this month's links and runs. */
+export const usageSummaryQuery = queryOptions({ queryKey: usageSummaryKey, queryFn: ({ signal }) => apiRead<Usage>("/usage/summary", signal) });
 export function useUsageSummary() {
-  return useQuery({ queryKey: usageSummaryKey, queryFn: ({ signal }) => apiRead<Usage>("/usage/summary", signal) });
+  return useQuery(usageSummaryQuery);
 }
 
 /** The usage summary follows the work: call this once a batch has settled. */

@@ -103,7 +103,7 @@ export async function startApi() {
     workflows: [{ binding: "PROCESS_LINK", name: "linklog-process-link", class_name: "LinkWorkflow" }],
     // Auth email is simulated locally (files under .wrangler/tmp/email); required by the config check.
     send_email: [{ name: "EMAIL" }],
-    vars: { JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1" },
+    vars: { JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1", ...(process.env.LINKLOG_BROWSER_ONLY === "plan" && { PLAN_LIMITS: "1" }) },
   };
   await writeFile(resolve(OUT, "wrangler.jsonc"), JSON.stringify(config, null, 2));
   const proc = Bun.spawn(["bun", "scripts/dev.ts"], {

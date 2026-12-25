@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { toastLinkLimit } from "../saveLimit";
+import { toastError, toastLinkLimit } from "../saveLimit";
 import {
   CircleAlert,
   ChevronDown,
@@ -315,7 +315,7 @@ export function Inspector({
     try {
       onChange(await api(`/links/${link.id}`, "PATCH", { tags: names }));
     } catch (e) {
-      toast.error((e as Error).message);
+      toastError(e);
     }
   }
   const toggleTag = (name: string) =>

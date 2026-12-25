@@ -21,12 +21,13 @@ export const keyOption = (id: string) => `key-${id}`;
 export const workspaceOption = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">) => `workspace-${teamId}-${slackUserId}`;
 
 /** What this account can find, given what it and the server have. `slack` is null where the server has no Slack app. */
-export function settingsOptions({ admin, feedback, slack, keys }: { admin: boolean; feedback: boolean; slack: SlackConnection[] | null; keys: ApiKey[] }): SettingsOption[] {
+export function settingsOptions({ admin, feedback, slack, keys, google }: { admin: boolean; feedback: boolean; slack: SlackConnection[] | null; keys: ApiKey[]; google: boolean }): SettingsOption[] {
   const place = (section: SettingsSection, id: string, title: string, also: string, control?: string): SettingsOption => ({ id, section, title, also, place: true, control });
   const shown = SETTINGS_SECTIONS.filter((s) => (s !== "slack" || slack) && (s !== "feedback" || feedback));
   return [
     ...shown.map((s) => ({ id: s, section: s, title: SECTIONS[s].name, also: SECTIONS[s].intro })),
     place("account", "email", "Email", "address user signed in"),
+    ...(google ? [place("account", "google", "Google", "connect disconnect sign in with oauth social")] : []),
     place("account", "sign-out", "Sign out", "log out leave session"),
     ...(admin ? [place("account", "admin", "Open admin", "server costs alerts everyone")] : []),
     place("account", "delete-account", "Delete account", "erase remove everything permanently data privacy"),

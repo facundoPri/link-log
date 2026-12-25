@@ -18,11 +18,17 @@ interface Env {
   /** How many Browser slots one site may use at once (worker/slots.ts). Unset: all of them. */
   BROWSER_SITE_CONCURRENCY?: string;
   JEV_CONCURRENCY?: string;
+  /** "1" applies each plan's limits (worker/plans.ts). Anything else: there are none. */
+  PLAN_LIMITS?: string;
   // Auth/runtime configuration, validated fail-closed by worker/config.ts.
   BETTER_AUTH_URL?: string;
   BETTER_AUTH_SECRET?: string;
   EMAIL_FROM?: string;
   AUTH_EMAIL_DAILY_LIMIT?: string;
+  // Continue with Google (docs/google-sign-in.md). Optional: without both it is off, on the server and on the page.
+  GOOGLE_CLIENT_ID?: string;
+  /** Secret. */
+  GOOGLE_CLIENT_SECRET?: string;
   /** Secret: who is an admin (worker/admin.ts), as comma-separated emails. Unset: nobody. */
   ADMIN_EMAILS?: string;
   /** "1" emails new alerts to the verified admins (worker/alert-notices.ts). Unset: no email. */

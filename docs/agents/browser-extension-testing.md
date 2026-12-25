@@ -140,6 +140,8 @@ of Settings over the Browser view (about a minute), and `=stop` only the "Stop
 reading tabs" check (about half a minute). When that check fails, its detail is
 the step, the kind of failure and yes/no or number states of the extension and
 both pages (`tests/browser/diagnosis.ts`): never what a page or the storage holds.
+`=plan` turns plan limits on and runs only a lens that reaches one (about two
+minutes); every other run has them off.
 
 The app's CSS imports Inter from Google Fonts, and a page's `load` waits for it.
 When the machine has no route to that host, every `goto` used to time out at
