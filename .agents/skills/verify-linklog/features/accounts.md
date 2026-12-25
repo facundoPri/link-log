@@ -9,6 +9,7 @@ Each library is private to its account. A user signs up with email and password 
 - `auth-sign-up` creates an account, which must be verified from the emailed link before the library opens.
 - `auth-magic` signs in from an emailed `Sign in:` link.
 - `auth-reset` sets a new password from an emailed `Choose a new password:` link and ends other sessions.
+- `auth-consent` shows, on the sign-up and magic-link forms, the consent to the Privacy Policy, which opens at `/privacy` and says in which regions the providers process data.
 - `auth-isolation` keeps Demo B from seeing Demo A's links, tags or lenses.
 
 ## How to get to it (user POV)
@@ -28,6 +29,7 @@ Preconditions:
 - **Sign out.** Click the sidebar footer button named `d demo-a@linklog.test` (its initial and email), then `Sign out`. The auth screen titled `Sign in` appears, and `GET /api/library` without a session answers 401.
 - **Sign in.** Fill `Email` with `demo-a@linklog.test` and `Password` with `linklog-demo-a-password`, then click the submit button `Sign in`. The library appears with Demo A's email in the footer.
 - **Sign up.** Click `Create an account` and fill `Email` (a new `@linklog.test` address) and `Password`, then click `Create account`. A status asks the user to check their email. Open the `verify` link from `waitForMail` in the page. The library opens, signed in, and empty.
+- **Consent and policy.** Run `journeys/privacy-regions.ts`: it reads the consent on the sign-up form, opens `Privacy Policy` from it and checks TypeSafe's regions, at 1280, 390 and 320 px.
 - **Magic link.** Click `Email me a sign-in link`, fill `Email`, and click `Send link`. Open the `magic` link. The library opens signed in.
   A magic link to an email with no account creates one. A magic link to an email with an unverified password account removes that password; the screen says so.
 - **Reset.** Use the forgot-password link, fill `Email`, and click `Send password link`. Open the `reset` link, fill `New password` and `Confirm new password`, and submit. Signing in with the new password works, and a session from before the reset gets 401.
