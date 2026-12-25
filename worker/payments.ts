@@ -32,6 +32,12 @@ const idOf = (value: unknown) => text(isObject(value) ? value.id : value);
 /** The reference of the checkout it came from, if the event carries it. */
 const refOf = (object: Json) => text(isObject(object.metadata) ? object.metadata.linklog_ref : null);
 
+/** Whether it names a product that is not one of the plans. */
+const isForeign = ({ products }: Creem, product: unknown) => {
+  const id = idOf(product);
+  return id !== null && id !== products.plus && id !== products.pro;
+};
+
 /** The plan a product is sold as. Null for any other product, and for one that is not monthly: no other period is approved. */
 function planOf({ products }: Creem, product: unknown): PaidPlan | null {
   if (isObject(product) && product.billing_period !== undefined && product.billing_period !== "every-month") return null;
@@ -39,10 +45,12 @@ function planOf({ products }: Creem, product: unknown): PaidPlan | null {
   return id === products.plus ? "plus" : id === products.pro ? "pro" : null;
 }
 
+/** 2020, in Unix milliseconds: a smaller number is another unit. */
+const REAL_MS = 1_577_836_800_000;
 /** The period a payment was for: the transaction's own, or else the subscription's, which may have moved on since. */
 function paidPeriod({ last_transaction: paid, current_period_start_date, current_period_end_date }: Json): Period {
-  const own = isObject(paid) ? { start: Number(paid.period_start), end: Number(paid.period_end) } : null;
-  const { start, end } = own && own.start < own.end ? own : { start: Date.parse(String(current_period_start_date)), end: Date.parse(String(current_period_end_date)) };
+  const own = isObject(paid) && typeof paid.period_start === "number" && typeof paid.period_end === "number" ? { start: paid.period_start, end: paid.period_end } : null;
+  const { start, end } = own && own.start > REAL_MS && own.start < own.end ? own : { start: Date.parse(String(current_period_start_date)), end: Date.parse(String(current_period_end_date)) };
   if (!(start < end)) throw new HttpError(500, "The payment has no period.", "payment-unreadable");
   return { start, end };
 }
@@ -54,7 +62,7 @@ const IN_GOOD_STANDING = ["active", "scheduled_cancel"];
 type News = {
   subscriptionId: string;
   ref: string | null;
-  /** It is about a product that is not Linklog's: the store may sell others. */
+  /** It names a product that is not one of the plans: the store may sell others. */
   foreign: boolean;
   /** Money was taken. */
   paid: boolean;
@@ -62,13 +70,13 @@ type News = {
   state: { status: string; at: number; plan: PaidPlan | null; period: Period | null } | null;
 };
 function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News | null {
-  const plan = planOf(creem, object.product);
+  const plan = planOf(creem, object.product), foreign = isForeign(creem, object.product);
   if (type === "refund.created" || type === "dispute.created" || type === "checkout.completed") {
     const subscriptionId = idOf(object.subscription), checkout = type === "checkout.completed";
     if (!subscriptionId) return null;
-    const ref = refOf(object) ?? (checkout ? plan && text(object.request_id) : isObject(object.subscription) ? refOf(object.subscription) : null);
+    const ref = refOf(object) ?? (checkout ? !foreign ? text(object.request_id) : null : isObject(object.subscription) ? refOf(object.subscription) : null);
     // A checkout only ties the subscription to the account. Any other event knows more, so it is as old as can be.
-    return { subscriptionId, ref, foreign: checkout && !plan, paid: false, state: checkout ? { status: "active", at: 0, plan, period: null } : null };
+    return { subscriptionId, ref, foreign, paid: false, state: checkout ? { status: "active", at: 0, plan, period: null } : null };
   }
   if (!type.startsWith("subscription.")) return null;
   const subscriptionId = text(object.id), status = text(object.status), paid = type === "subscription.paid";
@@ -76,7 +84,7 @@ function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News |
   // An event sent again by hand has a new date, so the subscription's own says how old the news is.
   const updatedAt = Date.parse(String(object.updated_at)), at = Number.isFinite(updatedAt) ? updatedAt : createdAt;
   return {
-    subscriptionId, ref: refOf(object), foreign: !plan, paid,
+    subscriptionId, ref: refOf(object), foreign, paid,
     state: { status, at, plan: paid || IN_GOOD_STANDING.includes(status) ? plan : null, period: paid && plan ? paidPeriod(object) : null },
   };
 }
@@ -101,7 +109,10 @@ async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, 
   }
   // Its account was deleted.
   if (type === "subscription.canceled")
-    await env.DB.prepare("UPDATE payment_cancellations SET cancelled_at=? WHERE subscription_id=? AND cancelled_at IS NULL").bind(now, subscriptionId).run();
+    await env.DB
+      .prepare("INSERT INTO payment_cancellations(subscription_id,requested_at,cancelled_at) VALUES(?1,?2,?2) ON CONFLICT DO UPDATE SET cancelled_at=coalesce(cancelled_at,excluded.cancelled_at)")
+      .bind(subscriptionId, now)
+      .run();
   else if (paid || type === "checkout.completed") await env.DB.prepare("INSERT INTO payment_cancellations(subscription_id,requested_at) VALUES(?,?) ON CONFLICT DO NOTHING").bind(subscriptionId, now).run();
   if (paid) await paymentAlert(env, "paid", "deleted_account");
   return "applied";
@@ -154,14 +165,15 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
     );
   }
   try {
-    const [recorded] = await db.batch(statements);
+    const [recorded, , periodKept] = await db.batch(statements);
     // The account was deleted since it was read.
     if (!recorded!.meta.changes) return applyWithoutAccount(env, event, news, now);
+    // Money was taken and the account has no more time for it.
+    if (news.paid && !(state?.period && periodKept!.meta.changes)) await paymentAlert(env, "paid", state?.plan ? "no_new_time" : "unknown_product");
   } catch (error) {
     if (/UNIQUE constraint failed: payment_events\.id/.test(String(error))) return "applied";
     throw error;
   }
-  if (news.paid && news.foreign) await paymentAlert(env, "paid", "unknown_product");
   return "applied";
 }
 
@@ -200,8 +212,8 @@ export const forgetPayments = (db: D1Database, userId: string, now: number) => [
   db.prepare("INSERT INTO payment_deleted_refs(ref) SELECT ref FROM payment_accounts WHERE user_id=? ON CONFLICT DO NOTHING").bind(userId),
 ];
 
-/** How long a cancelled one is remembered, so that a late event doesn't ask for it again. Creem retries for a day. */
-const REMEMBER_MS = 7 * 86_400_000;
+/** How long a cancelled one is remembered, so that its late events are known. A refund or a dispute can take months. */
+const REMEMBER_MS = 180 * 86_400_000;
 /**
  * Cancels at Creem the subscriptions of deleted accounts, right after the deletion and from the cron until it works.
  * The ones never tried go first, then the ones tried longest ago, up to `limit`. One that fails doesn't stop the rest;

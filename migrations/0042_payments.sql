@@ -47,7 +47,7 @@ CREATE TABLE payment_events (
 CREATE INDEX payment_events_user ON payment_events(user_id);
 
 -- Subscriptions of deleted accounts, to cancel at the provider: they would go on charging. Written in the transaction
--- that deletes the account, so it has no foreign key. Only the provider's random id, gone a week after it is cancelled.
+-- that deletes the account, so it has no foreign key. Only the provider's random id, gone half a year after it is cancelled.
 CREATE TABLE payment_cancellations (
   subscription_id TEXT PRIMARY KEY,
   -- Unix milliseconds.
@@ -58,5 +58,5 @@ CREATE TABLE payment_cancellations (
 );
 
 -- The references of deleted accounts. A checkout can be paid after its account was deleted, and only this tells that
--- payment from one that nothing explains. Random, and of nobody any more.
+-- payment from one that nothing explains. Random, and nothing here says whose it was. The provider still has it beside the buyer.
 CREATE TABLE payment_deleted_refs (ref TEXT PRIMARY KEY);

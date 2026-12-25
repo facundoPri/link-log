@@ -74,8 +74,8 @@ Quotas read one row per account and nothing else about payments:
 | --- | --- |
 | no row | Free |
 | `plan` | `plus` or `pro` |
-| `started_at` (Unix ms) | Start of the first paid period. It fixes the day the monthly limits start over, whatever the payment covers |
-| `ends_at` (Unix ms, or NULL) | From then on the account is Free, with no job or cron needed. NULL is only for a plan with no known end, such as one given by hand |
+| `started_at` (Unix ms) | Start of the last stretch paid without a gap. It fixes the day the monthly limits start over, whatever the payment covers |
+| `ends_at` (Unix ms, or NULL) | From then on the account is Free, with no job or cron needed. NULL is only for a plan given by hand with no end, which no payment replaces. Any other date set by hand is worked out again at the next event: add a period to `payment_periods` instead |
 
 `worker/payments.ts` is its only writer:
 
@@ -84,7 +84,7 @@ Quotas read one row per account and nothing else about payments:
 | `subscription.paid`, first or renewal | The period paid is kept. `started_at` and `ends_at` = the last stretch of paid periods without a gap |
 | Any subscription event with the other plan's product, while `active` or `scheduled_cancel` | `plan`: an upgrade or downgrade |
 | `checkout.completed` | nothing: it ties the subscription to its account |
-| `subscription.scheduled_cancel`, `canceled`, `past_due`, `unpaid`, `expired`, `paused`, `trialing`, `active` | nothing: the plan ends at `ends_at` |
+| `subscription.scheduled_cancel`, `canceled`, `past_due`, `unpaid`, `expired`, `paused`, `trialing`, `active` | no time given or taken: the plan ends at `ends_at` |
 | `refund.created`, `dispute.created` | nothing until item 5 is decided. The event is kept in `payment_events` |
 
 Each event is applied once, in one transaction with its id. One that nothing ties to an account yet answers `503`, so that Creem sends it again, and becomes an alert after 10 minutes. No card, address, email or amount is stored. Creem gets a random reference of the account, not its id or email.
@@ -106,7 +106,7 @@ Read on the pages themselves on 2026-12-25.
 
 ### What it doesn't say, to check in Creem's test mode
 
-What happens here meanwhile is said in each. Items 3 and 6 can give or take the wrong plan, so check them first.
+What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or take the wrong plan, so check them first.
 
 1. **Whether the checkout's metadata reaches the subscription's events.** The samples show it, no page says it. Without it, whatever arrives before `checkout.completed` waits for Creem's next attempt, up to 6 hours.
 2. **The order of delivery.** Nothing depends on it.
@@ -117,6 +117,7 @@ What happens here meanwhile is said in each. Items 3 and 6 can give or take the 
 7. **How the address the browser comes back to is signed**, if it is. It is not read.
 8. **Whether the real names match the samples.** The samples say `"mode": "local"` and the API reference `test`, `prod` or `sandbox`: only `prod` is refused.
 9. **Whether each period starts exactly where the last one ended.** After any gap the monthly limits start over, and a renewal paid early that left a gap would leave the account on Free from that moment until the new period starts.
+10. **The dates of the payment.** The period comes from `last_transaction.period_start` and `period_end`, in milliseconds in the samples. In any other form the subscription's own dates are used. A payment that adds no new time is an alert, never silent.
 
 ### Trying it
 
@@ -172,4 +173,4 @@ bunx wrangler d1 execute linklog --local --command "INSERT INTO user_plans(user_
 
 ## Boundary with FAC-167
 
-FAC-167's local pilot has its own migration `0040`, which is not on `main`. This part takes `0040`, so the pilot renumbers its own when it is ready to merge. Neither depends on the other: the pilot changes how a job waits for a Browser slot, and quotas only read whether a job failed.
+FAC-167 is on `main` with migration `0041`. It changes how a job waits for a Browser slot, and quotas only read whether a job failed, so neither depends on the other.
