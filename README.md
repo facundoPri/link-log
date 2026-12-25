@@ -259,10 +259,10 @@ no content fails with "Got a login page instead of the content." (Needs attentio
 or the preview as content when that setting is on), while a link with content keeps
 the previous version and the failure stays in Activity. Each detection is logged as
 `login_wall_detected` (domain, matched pattern, text length). HTTP 429, or a redirect to Google's `/sorry` notice
-(which is never requested), is a rate limit instead: it uses the usual attempts, and each wait lasts at least the
+(which the preview never requests), is a rate limit instead: it uses the usual attempts, and each wait lasts at least the
 site's `Retry-After` when that is valid. Above 60 seconds the step fails at once rather than ask again too soon.
-A `Retry-After` on the preview's last attempt also covers the Markdown step, which waits it out or, above 60
-seconds, fails without a request. Each failed attempt is logged as a `link_step_failed` JSON line (step,
+A `Retry-After` on the preview's last attempt also covers the Markdown step of a web page on the same site,
+which waits it out or, above 60 seconds, fails without a request. Each failed attempt is logged as a `link_step_failed` JSON line (step,
 reason, HTTP status, content type, `retry_after_s`, domain, attempt) in Workers Logs. Provider slots are shared through five-minute D1 leases, in two
 pools: Browser Rendering 2 and Jev 16 by default, configurable with
 `BROWSER_CONCURRENCY` and `JEV_CONCURRENCY`. The preview step times out after 30

@@ -125,7 +125,7 @@ const spies: { mockRestore(): void }[] = [];
 export const freezeClock = () => void spies.push(spyOn(Date, "now").mockImplementation(() => clock));
 export const resetClock = () => { for (const s of spies.splice(0)) s.mockRestore(); setSystemTime(); };
 
-const UNIT_MS: Record<string, number> = { second: 1000, minute: 60_000, hour: 3_600_000 };
+const UNIT_MS: Record<string, number> = { second: 1000, minute: 60_000 };
 /** A Workflow duration in ms: a number, or text like "5 seconds". */
 function durationMs(value: string | number): number {
   if (typeof value === "number") return value;
@@ -242,12 +242,7 @@ export async function setup(options: { placeholder?: boolean } = {}) {
         }
         catch (e) {
           if (i >= limit || (e as Error)?.name === "NonRetryableError") throw e;
-          // Like the engine: only an error's name and message are sure to reach a delay function, and the
-          // backoff multiplies what it returns.
-          const { delay, backoff } = config.retries, attempt = i + 1;
-          const base = durationMs(typeof delay !== "function" ? delay
-            : await delay({ ctx: { step: { name, count: 1 }, attempt }, error: Object.assign(new Error((e as Error).message), { name: (e as Error).name }) }));
-          wait(name, base * (backoff === "exponential" ? 2 ** i : backoff === "linear" ? attempt : 1));
+          wait(name, durationMs(config.retries.delay) * (config.retries.backoff === "exponential" ? 2 ** i : 1));
         }
       }
     },

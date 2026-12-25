@@ -3,7 +3,10 @@ export function googleRateLimitNotice(url: URL) {
   return ["google.com", "www.google.com"].includes(url.hostname) && /^\/sorry(?:\/|$)/.test(url.pathname);
 }
 
-/** Recognize destinations used for access checks, not articles that discuss login. */
+/**
+ * Recognize destinations used for access checks, not articles that discuss login. Google's notice is one too:
+ * a link saved to it has no page behind. Being redirected there is a rate limit, so callers check that first.
+ */
 export function accessInterstitial(url: URL) {
   return ["consent.youtube.com", "consent.google.com", "accounts.google.com"].includes(url.hostname) ||
     googleRateLimitNotice(url) ||

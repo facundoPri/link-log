@@ -7,7 +7,7 @@ export class LinkFailure extends Error {
   readonly retryable: boolean;
   constructor(
     readonly reason: FailureReason,
-    readonly detail: { http_status?: number; content_type?: string | null; technical?: string; retryable?: boolean; retry_after_ms?: number } = {},
+    readonly detail: { http_status?: number; content_type?: string | null; technical?: string; retryable?: boolean; retry_after_ms?: number; host?: string } = {},
   ) {
     super(FAILURE_MESSAGES[reason]);
     this.retryable = detail.retryable ?? RETRYABLE.has(reason);
@@ -24,10 +24,10 @@ export function statusReason(status: number): FailureReason {
 }
 
 const HTTP_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
-/** How long a Retry-After header asks to wait, or undefined when there is none or it is not valid. */
+/** How long a 429's Retry-After asks to wait, or undefined when there is none or it is not valid. */
 export function retryAfterMs(value: string | null | undefined): number | undefined {
   const text = value?.trim() ?? "";
-  if (/^\d{1,9}$/.test(text)) return Number(text) * 1000;
+  if (/^\d+$/.test(text)) return Math.min(Number(text) * 1000, Number.MAX_SAFE_INTEGER);
   // Date.parse alone accepts almost anything, "-30" included.
   const until = HTTP_DATE.test(text) ? Date.parse(text) : NaN;
   return Number.isNaN(until) ? undefined : Math.max(0, until - Date.now());
@@ -36,15 +36,13 @@ export function retryAfterMs(value: string | null | undefined): number | undefin
 /** Why a final (non-redirect) preview response can't be used, or null when it is an OK HTML page. */
 export function responseFailure(response: Pick<Response, "ok" | "status" | "headers">): LinkFailure | null {
   const content_type = response.headers.get("content-type");
-  const http = { http_status: response.status, content_type };
+  const retry_after_ms = response.status === 429 ? retryAfterMs(response.headers.get("retry-after")) : undefined;
+  const http = { http_status: response.status, content_type, retry_after_ms };
   // Cloudflare and similar bot walls answer 403 or 503 with a challenge marker.
   if (response.headers.get("cf-mitigated")) return new LinkFailure("blocked", http);
   if (!response.ok) {
     const reason = statusReason(response.status);
-    return new LinkFailure(reason, {
-      ...http, retryable: reason === "unknown" ? false : undefined,
-      retry_after_ms: reason === "rate_limited" ? retryAfterMs(response.headers.get("retry-after")) : undefined,
-    });
+    return new LinkFailure(reason, { ...http, retryable: reason === "unknown" ? false : undefined });
   }
   if (!content_type?.includes("text/html")) return new LinkFailure("not_html", http);
   return null;
@@ -58,7 +56,7 @@ export function responseFailure(response: Pick<Response, "ok" | "status" | "head
 export function browserFailure(status: number, error: { code?: number; message?: string } = {}, retryAfter: string | null = null): LinkFailure {
   const message = error.message ?? "";
   const technical = `Browser Rendering HTTP ${status}${error.code ? ` code ${error.code}` : ""}${message ? `: ${message}` : ""}`;
-  const base = { technical, http_status: status };
+  const base = { technical, http_status: status, retry_after_ms: status === 429 ? retryAfterMs(retryAfter) : undefined };
   // The message may quote the destination (its URL or host): only the service's own words count as auth.
   const own = message.replace(/\b(?:[a-z][\w+.-]*:\/\/)?[\w-]+(?:\.[\w-]+)+\S*/gi, "");
   if (status === 401 || error.code === 10000 || /authenticat|unauthori[sz]ed|not authorized|invalid (api )?token|account/i.test(own))
@@ -68,10 +66,7 @@ export function browserFailure(status: number, error: { code?: number; message?:
   // 422 is how the API reports a page it could not render; like an unexplained 2xx failure, retry it once.
   if ((status >= 200 && status < 300) || status === 422) return new LinkFailure("unknown", base);
   const reason = statusReason(status);
-  return new LinkFailure(reason, {
-    ...base, retryable: reason === "unknown" ? false : undefined,
-    retry_after_ms: reason === "rate_limited" ? retryAfterMs(retryAfter) : undefined,
-  });
+  return new LinkFailure(reason, { ...base, retryable: reason === "unknown" ? false : undefined });
 }
 
 // Content adapters' own messages that are written for users. Anything else is shown as a plain reason.

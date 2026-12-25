@@ -136,11 +136,11 @@ export async function readPublicPage(input: string) {
       const location = response.headers.get("location");
       await response.body?.cancel();
       if (!location) throw new Error("Missing destination");
-      const xId = xPostId(url.href);
+      const xId = xPostId(url.href), from = url.hostname;
       url = new URL(normalizeUrl(new URL(location, url).href));
       // Being sent there is the answer: the notice itself is never requested.
       if (googleRateLimitNotice(url))
-        throw new LinkFailure("rate_limited", { http_status: response.status, technical: "Redirected to Google's rate limit notice", retry_after_ms: retryAfterMs(response.headers.get("retry-after")) });
+        throw new LinkFailure("rate_limited", { http_status: response.status, technical: "Redirected to Google's rate limit notice", retry_after_ms: retryAfterMs(response.headers.get("retry-after")), host: from });
       if (xId && xPostId(url.href) !== xId)
         throw new LinkFailure("blocked", { technical: "Unexpected X post redirect" });
       const next = tiktokTarget(url);
@@ -156,7 +156,7 @@ export async function readPublicPage(input: string) {
   const failure = responseFailure(response);
   if (failure) {
     await response.body?.cancel();
-    throw failure;
+    throw new LinkFailure(failure.reason, { ...failure.detail, host: url.hostname });
   }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Empty page");

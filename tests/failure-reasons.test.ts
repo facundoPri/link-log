@@ -52,6 +52,7 @@ test("Browser Rendering envelopes: service failures are told apart from the dest
   expect(pick(browserFailure(403, { message: "Forbidden" }))).toMatchObject({ reason: "blocked", retryable: false });
   expect(pick(browserFailure(404, { message: "Not found" }))).toMatchObject({ reason: "not_found", retryable: false });
   expect(pick(browserFailure(429, { message: "Rate limit exceeded" }))).toMatchObject({ reason: "rate_limited", retryable: true, http_status: 429 });
+  expect(browserFailure(429, { message: "HTTP 429 Too Many Requests" }, "30")).toMatchObject({ reason: "rate_limited", detail: { retry_after_ms: 30_000 } });
   expect(pick(browserFailure(503, { message: "Service unavailable" }))).toMatchObject({ reason: "site_error", retryable: true });
   expect(pick(browserFailure(400, {}))).toMatchObject({ reason: "unknown", retryable: false });
   expect(pick(browserFailure(200, { message: "Navigation timeout of 30000 ms exceeded" }))).toMatchObject({ reason: "timeout", retryable: true });
