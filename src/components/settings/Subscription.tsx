@@ -39,17 +39,16 @@ export function Subscription({ payments }: { payments: Payments }) {
   }
 
   // A button that did its work goes: the keyboard goes to what replaced it, before the dialog takes it to its own start.
+  // Only from a button of this block: news that nobody asked for moves neither the focus nor the page.
   const block = useRef<HTMLDivElement>(null);
-  const buttons = `${view.cancel} ${view.choose} ${resume?.id} ${waiting} ${late} ${!!failed}`;
-  const had = useRef(buttons);
+  const focused = useRef<Element | null>(null);
   useLayoutEffect(() => {
-    if (had.current !== buttons && document.activeElement === document.body) block.current?.focus();
-    had.current = buttons;
-  }, [buttons]);
+    if (focused.current && !focused.current.isConnected && document.activeElement === document.body) block.current?.focus({ preventScroll: true });
+  });
 
   const status = waiting ? (late ? LATE : WAITING)[waiting] : resume && checking ? "Checking your payment…" : resume && unchanged ? "Nothing new: the payment isn’t confirmed." : null;
   return (
-    <div ref={block} tabIndex={-1} data-option="subscription" className="outline-none">
+    <div ref={block} tabIndex={-1} onFocus={(e) => void (focused.current = e.target)} data-option="subscription" className="outline-none">
       <Heading>Subscription</Heading>
       <Row label={view.name} hint={view.text}>
         {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={cancelled} />}

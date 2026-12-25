@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { searchSettings, settingsOptions } from "../src/components/settings/options";
 import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
+import { backFromPaying, PAYING_MS } from "../src/lib/back-from-paying";
 import { cancelText, subscriptionView, waitingFor } from "../src/lib/subscription";
 import type { Payments, Usage } from "../src/types";
 
@@ -71,6 +72,27 @@ test("just back from paying there is nothing to pay, even if the provider is beh
   expect(text).toMatch(/hasn’t been confirmed yet/);
   // With no page open there is nothing to wait for, whatever the address says.
   expect(subscriptionView(payments("free"), true)).toEqual(subscriptionView(payments("free")));
+});
+
+test("coming back from paying is read from the address once, and lasts a minute whatever the tab does", () => {
+  const kept = new Map<string, string>(), state = { from: "/x" };
+  const tab = (search: string) => {
+    const location = { pathname: "/settings/usage", search };
+    return {
+      location,
+      history: { state, replaceState: (_: unknown, __: string, url?: string | URL | null) => void (location.search = new URL(String(url), "http://x").search) },
+      sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) },
+    };
+  };
+  expect(backFromPaying(tab(""), 1000)).toBe(0);
+  const back = tab("?checkout_id=ch_1&order_id=ord_1&signature=x"), until = 1000 + PAYING_MS;
+  expect([backFromPaying(back, 1000), back.location.search]).toEqual([until, ""]);
+  // Asked again, reloaded or opened again: the same minute, not another.
+  expect([backFromPaying(back, 2000), backFromPaying(tab(""), until - 1), backFromPaying(tab(""), until)]).toEqual([until, until, 0]);
+  // A clock set back doesn't make it longer.
+  expect(backFromPaying(tab(""), -10 * PAYING_MS)).toBe(0);
+  const blocked = { ...tab("?checkout_id=ch_1"), sessionStorage: { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); }, removeItem: () => {} } };
+  expect(backFromPaying(blocked, 1000)).toBe(until);
 });
 
 test("cancelling says what is kept before it is done", () => {

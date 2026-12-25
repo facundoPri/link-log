@@ -143,7 +143,7 @@ export default (async (ctx) => {
   await usage(tab);
   await check("The other tab offers the page with the declined card, once more", () => button(tab, "Continue to payment").isVisible());
   await page.getByRole("button", { name: "Pay, and leave it processing" }).click();
-  await check("Back on Usage, waiting, with nothing to pay", async () => page.url().startsWith(`${ui}/settings/usage?checkout_id=ch_`) && (await says(page, /Waiting for the payment to be confirmed/)) && (await block(page).getByRole("button").count()) === 0);
+  await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await block(page).getByRole("button").count()) === 0);
   await check("API: paying gave nothing by itself", async () => (await state()).plan === "free");
   await settle(page);
   await shot("04-waiting-for-payment");
@@ -246,11 +246,15 @@ export default (async (ctx) => {
   await phone.getByRole("button", { name: "Pay, and still say it wasn't" }).click();
   await check("Back from paying, with Creem still saying that nothing was paid: it waits, and offers nothing to pay", async () => (await says(phone, /Waiting for the payment to be confirmed/)) && (await block(phone).getByRole("button").count()) === 0);
   const before = await sales();
+  await phone.getByRole("button", { name: "Close settings" }).click();
+  await block(phone).waitFor({ state: "detached" });
+  await usage(phone);
+  await check("The same after closing Settings and opening it again", async () => (await says(phone, /Waiting for the payment to be confirmed/)) && (await block(phone).getByRole("button").count()) === 0);
   await check("After a minute it offers the same page", () => button(phone, "Continue to payment").isVisible(), { timeout: 75_000 });
   await settle(phone);
   await shot("16-phone-creem-behind", phone);
   await button(phone, "Continue to payment").click();
-  await check("That page can't be paid again: it comes back, and waits", async () => phone.url().includes("checkout_id=ch_") && (await says(phone, /Waiting for the payment/)) && (await sales()) === before);
+  await check("That page can't be paid again: it comes back, and waits", async () => phone.url() === `${ui}/settings/usage` && (await says(phone, /Waiting for the payment/)) && (await sales()) === before);
   await creem({ action: "next" });
   await creem({ action: "next" });
   await check("The phone says Plus", async () => (await block(phone).getByText("Plus", { exact: true }).isVisible()) && (await says(phone, /^Renews on /)));

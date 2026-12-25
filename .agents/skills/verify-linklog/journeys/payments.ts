@@ -39,7 +39,7 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
   const { url } = await api.send("POST", "/payments/checkout", { plan: "plus" });
   // The payment page and what a person does on it are in subscription.ts. Here the events come by hand, out of order.
   await page.goto(returnUrl(url));
-  await check("The browser is back on Usage with Creem's parameters", () => page.url().startsWith(`${ui}/settings/usage?checkout_id=ch_`));
+  await check("The browser is back on Usage, and Creem's parameters are gone from the address", () => page.url() === `${ui}/settings/usage`);
   await check("Usage says Free", () => usage.getByRole("heading", { name: "Your plan: Free" }).isVisible());
   await check("API: still no subscription", () => free("plus"));
   await settle(page);

@@ -80,7 +80,7 @@ describe("a payment Creem hasn't confirmed", () => {
     expect(created()).toBe(1);
   });
 
-  test("an admin hears of one that stays unconfirmed, though the user never comes back", async () => {
+  test("an admin hears of one that stays unconfirmed, from the cron alone", async () => {
     const url = await w.checkout(A), unpaid = await w.checkout(B);
     w.paidAt(url, creemSubscription(url));
     const alerts = () => w.rows("SELECT cause FROM alerts WHERE subject='payments/event'");

@@ -121,7 +121,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       return goTo(SIMULATOR_PATH);
     }
     const { checkouts, sold, holding, held } = await change(async (state) => state);
-    const pages = Object.values(checkouts).filter((c) => c.status === "pending").map(({ id, product }) =>
+    const pages = Object.values(checkouts).filter((c) => c.status === "pending" && !sold[c.id.replace("ch_", "sub_")]).map(({ id, product }) =>
       `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
     const rows = Object.entries(sold).map(([id, { checkout, period, status }]) =>
       `<li>${planName(askedOf(checkout).product_id)}, ${status}, paid until ${new Date(period.end).toISOString()}

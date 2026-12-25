@@ -74,7 +74,7 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 
 **The screen** is Subscription, in Settings > Usage: choose Plus or Pro, wait for the payment to be confirmed, see the plan and until when, and cancel. `GET /api/usage/summary` carries `payments` and `GET /api/settings` carries `payments: true` only while payments are on. Without them the page shows nothing about payments, the search of Settings doesn't find them, and no payment route is asked for.
 
-- **Only Creem's signed event changes what it says.** After paying or cancelling, the page asks the server every 3 seconds for a minute, then says that it isn't confirmed yet and asks every 30. Nothing in the address the browser comes back to is believed: a `checkout_id` in it only makes the page wait, for a minute at most, and have Creem asked every 10 seconds, instead of offering to go on with a payment that Creem may be slow to know of. For a cancellation, the tab remembers that this account asked for it, and all that does is make the page wait.
+- **Only Creem's signed event changes what it says.** After paying or cancelling, the page asks the server every 3 seconds for a minute, then says that it isn't confirmed yet and asks every 30. Nothing in the address the browser comes back to is believed: a `checkout_id` in it only makes that tab wait, for a minute at most, and have Creem asked every 10 seconds, instead of offering to go on with a payment that Creem may be slow to know of. Everything Creem adds to the address is taken off at once. For a cancellation, the tab remembers that this account asked for it, and all that does is make the page wait.
 - **One payment page per account**, kept in `payment_checkouts`, because each one could be paid. Whoever tries again (after a minute, a reload, from another tab or twice at once) gets the same page while Creem says `pending`, and none while it says `processing` or `completed`. A new one opens only once Creem says `expired`, or once what the last one sold is known to be paid and is over. Time, silence, an error or the user's word are never taken as proof that nothing was charged. A declined card leaves the same page to pay on.
 - **The page asks Creem** (`POST /api/payments/check`) when it shows a page left open, and with "Check again". A completed checkout ties its subscription to the account at once, as `checkout.completed` does. The plan still waits for the signed `subscription.paid`.
 - **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and the paid month ended. Another checkout would be a 409, so the page says why and offers to cancel. With several subscriptions it shows one that may still charge.
@@ -153,16 +153,29 @@ By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated 
 - A user whose `subscription.canceled` was lost can't buy again until Creem sends it again.
 - Someone who cancelled at once can't buy again until the month they paid ends.
 - Someone who left a page open for one plan can't choose the other until Creem says that the page expired, and nobody can say when that is (item 14). They can pay for the first plan at any time.
-- If Creem goes on failing when asked about a page, or no longer knows it, nothing can be bought until it answers: another page could be a second charge. A paid page that stays unconfirmed for 10 minutes is an alert, whether or not the user comes back. See [below](#an-account-that-cant-buy).
+- If Creem goes on failing when asked about a page, or no longer knows it, nothing can be bought until it answers: another page could be a second charge. A page known to be paid that stays unconfirmed for 10 minutes is an alert. If every event is lost and the user never opens Settings > Usage again, nobody knows that it was paid. See [below](#an-account-that-cant-buy).
 - Two subscriptions can still exist if Creem is wrong about a page (items 11 to 13). The account gets the plan paid for longest, cancelling cancels both, and the second payment has to be refunded by hand.
 
 ### An account that can't buy
 
-Alert `payments/event`, `unconfirmed`: Creem says that a checkout was completed, and no `subscription.paid` came. Until it does, the account is told that its payment is on its way and can't buy. The same row holds up an account when Creem no longer knows its page.
+Two things lead here. Alert `payments/event`, `unconfirmed`: Creem says that a page was paid (`completed`), and no `subscription.paid` for a month came. Or the user reports an error each time: Creem doesn't know the page any more, and its row stays as it was last heard of.
 
-1. Find it, and look for its checkout in Creem: `SELECT * FROM payment_checkouts WHERE status='completed'`.
-2. If it was paid, send its events again from Creem. The plan arrives and the row goes on its own.
-3. Only if Creem shows that nothing was charged and that the page can't be paid any more, remove the row: `DELETE FROM payment_checkouts WHERE checkout_id='…'`. The account can then buy.
+1. Find the row, by its age for the alert or by the account for a report, and look for its `checkout_id` in Creem. `subscriptions` and `last_paid_until` are what Linklog knows of the account:
+
+   ```sql
+   SELECT c.*, (SELECT group_concat(id||' '||status) FROM payment_subscriptions s WHERE s.user_id=c.user_id) subscriptions,
+     (SELECT max(ends_at) FROM payment_periods p JOIN payment_subscriptions s ON s.id=p.subscription_id WHERE s.user_id=c.user_id) last_paid_until
+   FROM payment_checkouts c WHERE c.status='completed' OR c.user_id=(SELECT id FROM user WHERE email='…')
+   ```
+
+2. If it was paid for a month, send its events again from Creem, `checkout.completed` too. The plan arrives and the row goes on its own.
+3. Otherwise, remove the row by hand, only when Creem shows that the page can't be paid any more **and** one of these is true: nothing was charged; the charge was given back (a product that isn't monthly, sold by mistake); or the month it paid for is already in `payment_periods` and is over.
+
+   ```sql
+   DELETE FROM payment_checkouts WHERE checkout_id='…'
+   ```
+
+4. If a subscription is still live (a trial, for example), cancel it too, from Settings > Usage or in Creem. Until its `subscription.canceled` arrives the account still can't buy.
 
 ## Undecided
 

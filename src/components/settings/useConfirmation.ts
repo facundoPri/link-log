@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api";
 import { authClient } from "../../auth-client";
 import { usageSummaryKey } from "../../entities";
+import { backFromPaying, forgetPaying } from "../../lib/back-from-paying";
 import { subscriptionView, waitingFor } from "../../lib/subscription";
 import type { Payments } from "../../types";
 
@@ -25,9 +26,6 @@ function keepCancelling(cancelling: boolean, userId: string | undefined) {
   } catch {}
 }
 
-/** The provider sends the browser back with this only after a payment. Anyone can write it: all it does is make the page wait. */
-const cameFromPaying = () => new URLSearchParams(globalThis.location?.search).has("checkout_id");
-
 /** How often to look during the first minute, and after it. `ASK_MS`: how often to have the provider asked in that minute. */
 const SOON_MS = 3000, LATER_MS = 30_000, LATE_MS = 60_000, ASK_MS = 10_000;
 
@@ -41,16 +39,21 @@ export function useConfirmation(payments: Payments) {
   const userId = authClient.useSession().data?.user.id;
   const [cancelling, setCancelling] = useState(() => readCancelling(userId));
   const [late, setLate] = useState(false);
-  const [paying, setPaying] = useState(cameFromPaying);
-  const view = subscriptionView(payments, paying);
+  const [payingUntil, setPayingUntil] = useState(() => backFromPaying());
+  const view = subscriptionView(payments, !!payingUntil);
   /** The provider still says that the page the browser came back from paying can be paid. */
-  const behind = paying && view.confirming && !!payments.checkout?.open;
+  const behind = !!payingUntil && view.confirming && !!payments.checkout?.open;
   const waiting = waitingFor(cancelling, view), unsettled = view.confirming || !!view.resume;
   const [waited, setWaited] = useState(waiting);
   if (waiting !== waited) {
     setWaited(waiting);
     setLate(false);
   }
+  // Nothing is on its way.
+  if (payingUntil && !view.confirming) setPayingUntil(0);
+  useEffect(() => {
+    if (!payingUntil) forgetPaying();
+  }, [payingUntil]);
   // It arrived, whichever way it went.
   if (cancelling && waiting !== "cancel") setCancelling(false);
   useEffect(() => {
@@ -63,13 +66,17 @@ export function useConfirmation(payments: Payments) {
     const soon = waiting && !late;
     // A slow answer is left to arrive: starting over each time would never get one.
     const poll = setInterval(() => void client.invalidateQueries({ queryKey: usageSummaryKey }, { cancelRefetch: false }), soon ? SOON_MS : LATER_MS);
-    // After a minute of the provider saying that nothing was paid, the page can be offered again: it is the same one.
-    const stop = soon ? setTimeout(() => (behind ? setPaying(false) : setLate(true)), LATE_MS) : undefined;
+    // By then the same page can be offered again if it is still open: the server asks the provider before giving it.
+    const over = () => {
+      setPayingUntil(0);
+      setLate(true);
+    };
+    const stop = soon ? setTimeout(over, payingUntil ? payingUntil - Date.now() : LATE_MS) : undefined;
     return () => {
       clearInterval(poll);
       clearTimeout(stop);
     };
-  }, [waiting, unsettled, behind, late, client]);
+  }, [waiting, unsettled, payingUntil, late, client]);
 
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
