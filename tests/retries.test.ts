@@ -491,7 +491,7 @@ test("Retry-After is what each wait lasts, not a base the backoff multiplies", a
   expect(waits(s)).toEqual([["resolve-and-preview", 20], ["resolve-and-preview", 20]]);
 });
 
-test("a Retry-After is a durable sleep between steps: an engine restart can't shorten it, and attempts keep counting", async () => {
+test("a Retry-After is slept between steps, not as a step's retry delay, and attempts keep counting", async () => {
   const s = await realExtraction(() => limited("30"), rendered("# Page\n\nBody"));
   await save(s, "https://limited.example/page");
   await s.runQueued();
