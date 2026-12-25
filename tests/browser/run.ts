@@ -27,8 +27,8 @@ const EVIDENCE = resolve(ROOT, process.env.LINKLOG_BROWSER_EVIDENCE ?? ".cache/b
 // Settings over the Browser view (FAC-648); =stop, only the "Stop reading tabs" check (FAC-361);
 // =plan, only a lens reaching the monthly limit of a plan (FAC-176), the one lane that turns plan limits on;
 // =commands, only the Commands palette and its keys (FAC-649); =queue, only the long Load content queue (FAC-329).
-const LANES = ["sleeping", "settings", "stop", "plan", "commands", "queue"];
-const ONLY = process.env.LINKLOG_BROWSER_ONLY || undefined;
+const LANES = ["sleeping", "settings", "stop", "plan", "commands", "queue"] as const;
+const ONLY = (process.env.LINKLOG_BROWSER_ONLY || undefined) as (typeof LANES)[number] | undefined;
 // Any other value would fall through to the full suite without its setup checks.
 if (ONLY !== undefined && !LANES.includes(ONLY)) throw new Error(`LINKLOG_BROWSER_ONLY must be one of ${LANES.join(", ")} or unset, not "${ONLY}".`);
 type Check = { area: string; name: string; ok: boolean; detail: string; ms: number };
@@ -279,7 +279,7 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
     await waitFor("⌘A selects every row", async () => (await picked()).length === all, 5000);
     await L.keyboard.press("/");
     await waitFor("/ focuses the search", async () => (await focused()) && (await askedFocus()), 5000);
-    // Leaves the two tabs selected and nothing open, as it found them in the full run.
+    // Leaves the two tabs selected and nothing open: in the full run, the check after this one starts from there.
     await search.evaluate((el) => (el as HTMLElement).blur());
     await L.locator("[data-browser-inspector]").getByRole("button", { name: "Close inspector" }).click();
     await clear.click();
@@ -289,16 +289,14 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
   });
 }
 
-/** The Commands palette and the keys that act on selected tabs. Opens its own two tabs when the run hasn't. */
-async function commandKeys(ctx: BrowserContext, L: Page, windowId: number) {
+/** The Commands palette and the keys that act on selected tabs. Needs the tabs /a/11 and /a/12 open. */
+async function commandKeys(ctx: BrowserContext, L: Page) {
   await check("⌘K opens one Commands palette with 0, 1 and 2 tabs selected; G and C run tab actions", async () => {
     await L.bringToFront();
     await L.getByRole("button", { name: "Clear selection" }).click({ timeout: 2000 }).catch(() => {});
     const palette = L.getByRole("dialog", { name: "Commands" });
     const dialogs = () => L.getByRole("dialog").count();
-    const ids: number[] = [];
-    for (const i of [11, 12]) ids.push((await tabOf(ctx, `/a/${i}?`))?.id ?? (await createTabs(ctx, windowId, [art(i, "jev:no")]))[0]!);
-    for (const id of ids) await L.locator(`[data-tab-id="${id}"]`).waitFor({ timeout: 20000 });
+    const ids = [(await tabOf(ctx, "/a/11?"))!.id!, (await tabOf(ctx, "/a/12?"))!.id!];
     const picked = () => L.locator("[data-tab-id] button[role=checkbox][aria-checked=true]").count();
     const seen: string[] = [];
     for (const n of [0, 1, 2]) {
@@ -601,7 +599,9 @@ if (ONLY === "commands") {
   try {
     const L = await openLinklog(ctx, "K");
     home = L;
-    await commandKeys(ctx, L, (await tabOf(ctx, "p=K"))!.windowId);
+    for (const id of await createTabs(ctx, (await tabOf(ctx, "p=K"))!.windowId, [art(11, "jev:no"), art(12, "jev:no")]))
+      await L.locator(`[data-tab-id="${id}"]`).waitFor({ timeout: 20000 });
+    await commandKeys(ctx, L);
   } catch (error) {
     crashed("Commands in Browser", error);
   } finally {
@@ -1683,7 +1683,7 @@ try {
   });
 
   section("Commands and Open links");
-  await commandKeys(ctx, L, W1);
+  await commandKeys(ctx, L);
   await settingsKeys(ctx, L, W1);
   await check("narrow chip and phone drawer are the same surface as All links", async () => {
     try {
