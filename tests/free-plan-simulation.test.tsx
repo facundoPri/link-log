@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FreePlanNotice } from "../src/components/FreePlanNotice";
-import { ACCOUNTS, reached } from "../scripts/free-plan-simulation";
+import { madeUpAccounts, notices, timeline } from "../scripts/free-plan-simulation";
 import { freePlanNotice, noticeOpens, simulatedSwitch } from "../worker/free-plan-simulation";
 import { PLANS } from "../worker/plans";
 import { TestD1 } from "./support/d1";
@@ -33,7 +33,11 @@ describe("the notice on the sign-up form", () => {
   test("has the plan's own limits", () => {
     expect(at(START)!.limits).toEqual({ ...PLANS.free.monthly, savedLinks: PLANS.free.savedLinks, tags: PLANS.free.tags });
   });
-  test("says the date in UTC and every limit, before and after it", () => {
+  test("says the UTC date wherever the reader is", () => {
+    const render = `import { createElement } from "react"; import { renderToStaticMarkup } from "react-dom/server"; import { FreePlanNotice } from "./src/components/FreePlanNotice"; console.log(renderToStaticMarkup(createElement(FreePlanNotice, ${JSON.stringify({ id: "n", ...at(START) })})))`;
+    for (const TZ of ["America/Los_Angeles", "Asia/Tokyo"]) expect(Bun.spawnSync([process.execPath, "-e", render], { env: { ...process.env, TZ } }).stdout.toString()).toContain("March 1, 2031");
+  });
+  test("says the date and every limit, before and after it", () => {
     const text = (now: number) => renderToStaticMarkup(<FreePlanNotice id="n" {...at(now)!} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
     expect(text(START - DAY)).toContain("From March 1, 2031 (UTC), the Free plan has limits");
     expect(text(START)).toContain("Since March 1, 2031 (UTC), the Free plan has limits");
@@ -62,23 +66,33 @@ describe("only in a simulation", () => {
     expect(await methods({}, `/api/sign-in-methods${query}`, { "x-free-plan-simulation": VALUE })).toEqual({ google: false });
   });
   test("no deployed configuration has the value", () => {
-    for (const file of ["wrangler.jsonc", ".github/workflows/deploy-production.yml", ".github/workflows/pr-preview.yml"]) expect(readFileSync(file, "utf8")).not.toContain("FREE_PLAN_SIMULATION");
+    for (const file of ["wrangler.jsonc", ".github/workflows/deploy-production.yml", ".github/workflows/pr-preview.yml", "scripts/preview/model.ts"]) expect(readFileSync(file, "utf8")).not.toContain("FREE_PLAN_SIMULATION");
   });
   test("a value that isn't a first of the month and a clock is off", () => {
     for (const value of [undefined, "", "1", "2031-03-01T00:00:00Z", "2031-03-02T00:00:00Z@2031-03-02T00:00:00Z", "2031-03-01T01:00:00Z@2031-03-02T00:00:00Z", "2031-03-01T00:00:00Z@soon", `${VALUE}@1`]) expect(simulatedSwitch(env(value))).toBeNull();
   });
 });
 
-describe("who each notice reached", () => {
-  const by = (id: string) => reached(ACCOUNTS(START).find((a) => a.id === id)!, START);
-  test("the email reaches the accounts verified when it is due, once", () => {
+describe("which notice each account had", () => {
+  const by = (id: string) => notices(madeUpAccounts(START).find((a) => a.id === id)!, START);
+  test("the email is due exactly 14 days before, once", () => {
+    expect(timeline(START).map((m) => [m.clock, m["limits email"]])).toEqual([
+      ["2031-02-14T23:59:59.999Z", "not yet"],
+      ["2031-02-15T00:00:00.000Z", "due now"],
+      ["2031-02-22T00:00:00.000Z", "was due"],
+      ["2031-02-28T23:59:59.999Z", "was due"],
+      ["2031-03-01T00:00:00.000Z", "was due"],
+      ["2031-04-01T00:00:00.000Z", "was due"],
+    ]);
+  });
+  test("its list is the accounts verified by then", () => {
     expect(by("verified before")).toEqual({ email: true, form: false });
     expect(by("verified at that moment")).toEqual({ email: true, form: false });
   });
   test("verifying later is not a notice", () => {
     for (const id of ["verified in the window", "verified after the 1st", "never verified"]) expect(by(id)).toEqual({ email: false, form: false });
   });
-  test("a form opened before the window didn't show it, even if the account came after", () => {
+  test("a form opened before the window didn't have it, even if the account came after", () => {
     expect(by("form open across the moment")).toEqual({ email: false, form: false });
   });
   test("a form opened from then on did, whenever the address is verified", () => {

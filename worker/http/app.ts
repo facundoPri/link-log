@@ -17,9 +17,9 @@ import { slackConnectRoutes, slackEventRoutes } from "../routes/slack";
 import { taxonomyRoutes } from "../routes/taxonomy";
 import { usageSummaryRoutes } from "../routes/usage-summary";
 import { settingsRoutes } from "../routes/settings";
+import { freePlanNotice } from "../free-plan-simulation";
 import { HttpError, type AppEnv } from "./context";
 import { requireAdmin, requireApiKey, requireSession, sameOriginWrites, withConfig, writeQuotaAndBody } from "./middleware";
-import { freePlanNotice } from "../free-plan-simulation";
 import { protectiveHeaders } from "./protective-headers";
 
 const PUBLIC_API_BASE_PATH = "/api/v1";
@@ -61,7 +61,7 @@ export function createApp() {
     }
   });
   app.all(`${AUTH_BASE_PATH}/*`, () => json({ error: "Method not allowed." }, 405));
-  // What the sign-in screen offers besides email. Public: it is read before anyone signs in.
+  // What the sign-in screen offers besides email, and in a local simulation the Free plan's notice. Public: it is read before anyone signs in.
   app.get("/api/sign-in-methods", (c) => json({ google: !!c.get("config").google, freePlan: freePlanNotice(c.env) ?? undefined }));
 
   // Public API: an API key reaches only these routes, and only these accept one. No cookie or
