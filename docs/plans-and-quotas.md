@@ -184,13 +184,20 @@ Nothing here was sent, and no code sends it. The owner sends it by hand, before 
 **Steps, once that is decided:**
 
 1. Check that what was decided in point 1 is done, and that the new use has started. Until then, send nothing. Then compare the numbers in the text with `PLANS` in `worker/plans.ts`, and write the date in it.
-2. Make a folder outside the repository, and an empty list of who was told in it. `ACTIVATION` is the approved moment in UTC, as `YYYY-MM-DDTHH:MM:SSZ`. In any other form the next step fails, but a wrong day or year in that form doesn't: read it twice. Run this again in each new terminal; it keeps the list.
+2. Make a folder outside the repository, with an empty record of what is sent. `ACTIVATION` is the approved moment in UTC, as `YYYY-MM-DDTHH:MM:SSZ`. In any other form step 3 fails, but a wrong day or year in that form doesn't: read it twice. Run this again in each new terminal; it keeps the record.
 
    ```sh
    NOTICE=~/linklog-notice
    ACTIVATION='YYYY-MM-DDTHH:MM:SSZ'
-   mkdir -p "$NOTICE" && touch "$NOTICE/told.txt"
+   mkdir -p "$NOTICE" && touch "$NOTICE/record.txt"
+   note() {
+     case "$2" in sending|told|failed|retry) ;; *) echo "Not written: $2 is not a state"; return 1;; esac
+     grep -qF "\"id\": \"$1\"" "$NOTICE/accounts.json" || { echo "Not written: no account $1"; return 1; }
+     echo "$1 ${ACTIVATION%%T*} $2 ${3:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" >> "$NOTICE/record.txt"
+   }
    ```
+
+   `note` adds a line with the account's id, the date its notice gives, what happened and the time in UTC, never an address. Lines are only added, and the last one of each account counts.
 
 3. Read every verified account as it will be at that moment. It is read-only, and has no address. `paid` is 1 only for a plan that has started by then and hasn't ended.
 
@@ -205,23 +212,36 @@ Nothing here was sent, and no code sends it. The owner sends it by hand, before 
    jq -nc 'input[0].results[] | select(.paid_until) | {id, paid_until}' "$NOTICE/accounts.json"
    ```
 
-5. List who is on Free at that moment and hasn't been told. An error means that step 3 failed, not that nobody is left.
+5. List who is on Free at that moment and what to do with each. An error means that step 3 failed or the record has a broken line, not that nobody is left.
 
    ```sh
-   jq -nc --rawfile told "$NOTICE/told.txt" '($told | split("\n") | map(split(" ")[0])) as $ids | input[0].results[] | select(.paid==0) | select(.id | IN($ids[]) | not)' "$NOTICE/accounts.json"
+   jq -nc --arg at "$ACTIVATION" --rawfile record "$NOTICE/record.txt" '(reduce ($record | split("\n")[] | select(. != "") | split(" ")) as [$id, $date, $state, $time] ({}; .[$id] |= {date: $date, state: $state, time: $time, heard: (if $state == "told" then $date elif $state == "failed" then null else .heard end)})) as $last | [input[0].results[] | select(.paid == 0) | $last[.id] as $l | {do: (if $l == null or $l.state == "retry" then "send" elif $l.state != "told" then "stop" elif $l.date != $at[:10] then "send" else "done" end), heard: $l.heard, time: $l.time} + . | if .do == "done" then .hours = ((($at | fromdate) - (.time | fromdate)) / 36 | floor / 100) else . end] | sort_by([(.do | {stop: 0, send: 1, done: 2}[.]), .hours])[]' "$NOTICE/accounts.json"
    ```
 
-6. Send it to each account on that list, one message per person, never with the addresses in copy, with the extra paragraphs that `full_library`, `over_tags`, `slack` and `api_key` say. Read its address by its id when sending. Right after each one, write down that it was told, so that a round cut short doesn't tell anyone twice:
+   - `stop`: a message was started and nobody knows how it ended, or it came back. Send nothing to anyone until you have looked into it, as said below the steps.
+   - `send`: it hasn't been told of this date. `heard` is the date it was told before, if any: its message has to say that the date changed. After a message came back `heard` is empty: look in the record for an earlier `told`.
+   - `done`: it was told of this date, `hours` before the limits turn on. The shortest notice comes first.
+
+6. For each `send`, one at a time: write down that you are about to send, read its address by its id, send the message, and write down that it was told only once the sender shows it as sent. If `note` says "Not written", don't send.
 
    ```sh
-   echo "<account id> $(date -u +%F)" >> "$NOTICE/told.txt"
+   note '<account id>' sending
+   note '<account id>' told
    ```
 
-   The addresses are not saved in the repository, a ticket or a chat.
-7. Repeat steps 3 to 6 until the limits are on. A new round finds whoever signed up, verified their email or lost a paid plan since the last one, and skips who was told. `told.txt` says how long before each account was told.
-8. Right before the deploy, repeat steps 3 to 5 once more. If the list isn't empty, or someone was told later than what the owner decided is enough, don't deploy.
-9. [Turn the limits on](#turning-it-on), never before `ACTIVATION`. If the deploy will be later than that, set `ACTIVATION` to the new moment and repeat step 8, because a paid plan can end in between. If the date in the notice changes, `told.txt` has who heard the old one: rename it, tell those accounts of the new date, and start again from step 2 with an empty list. Nobody counts as told until they know the new date.
+   One message per person, never with the addresses in copy, with the extra paragraphs that `full_library`, `over_tags`, `slack` and `api_key` say. If you can't tell whether it was sent, write nothing more and stop there. If it comes back, then or days later, `note '<account id>' failed`. The addresses are not saved in the repository, a ticket or a chat.
+7. Repeat steps 3 to 6 until the limits are on. A new round finds whoever signed up, verified their email or lost a paid plan since the last one, and skips who was told of this date.
+8. Right before the deploy, look for messages that came back, and repeat steps 3 to 5 once more. If any line says `stop` or `send`, or the shortest `hours` are fewer than what the owner decided is enough, don't deploy.
+9. [Turn the limits on](#turning-it-on), never before `ACTIVATION`. If the deploy will be later than that, set `ACTIVATION` to the new moment with step 2 and repeat step 8, because a paid plan can end in between. If that changes the date, keep the same record: step 5 lists everyone as `send` again, once each, and nobody counts as told until they know the new date. The old date can't pass before they do.
 10. Delete the folder when the limits are on.
+
+**Settling a `stop`.** Look for the message among the sent ones and the ones that came back. Never send it again just to be sure.
+
+- It was sent and didn't come back: `note '<account id>' told '<when it was sent, in UTC>'`, in the same form as `ACTIVATION`.
+- It was never sent, or it came back and the cause is solved: `note '<account id>' retry`. Step 5 then lists it as `send`.
+- It isn't clear, or it can't be delivered: leave it, and go on with the others. The account doesn't count as told, so the limits stay off until the owner decides what to do.
+
+If `ACTIVATION` has changed date since that message, give the old value on that line only, because it has to say the date that the message gave: `ACTIVATION='<old value>' note '<account id>' told '<when it was sent, in UTC>'`.
 
 **The text:**
 
