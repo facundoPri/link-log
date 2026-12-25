@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, KeyRound, Link2, Link2Off, Loader2, Mail, MailCheck } from "lucide-react";
 import { authClient, deletedAccount, devFixtures, forgetDeletedAccount } from "../auth-client";
-import { googleOffered } from "../api";
+import { signInMethods, type SignInMethods } from "../api";
 import { afterSignIn, signInNotice } from "../lib/google-sign-in";
+import { FreePlanNotice } from "./FreePlanNotice";
 import { GoogleMark } from "./GoogleMark";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -112,9 +113,9 @@ function Notices({ notice }: { notice: Notice }) {
   );
 }
 
-function Submit({ busy, children }: { busy: boolean; children: string }) {
+function Submit({ busy, describedBy, children }: { busy: boolean; describedBy?: string; children: string }) {
   return (
-    <Button type="submit" disabled={busy} className={cn(action, "mt-5", busy && "cursor-progress disabled:opacity-100")}>
+    <Button type="submit" disabled={busy} aria-describedby={describedBy} className={cn(action, "mt-5", busy && "cursor-progress disabled:opacity-100")}>
       {/* The label stays put while pending; the spinner sits just left of it. */}
       <span className="relative">
         {busy && <Loader2 className="absolute top-1/2 right-full mr-2 size-4 -translate-y-1/2 animate-spin motion-reduce:animate-none" aria-hidden />}
@@ -145,10 +146,10 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
   const [busy, setBusy] = useState<"form" | "google" | null>(null);
   const [notice, setNotice] = useState<Notice>(() => signInNotice(window.location.search) ?? linkErrorNotice() ?? deletedNotice());
   const [next] = useState(() => afterSignIn(window.location.search));
-  const [google, setGoogle] = useState(false);
+  const [{ google, freePlan }, setMethods] = useState<SignInMethods>({ google: false });
   useEffect(() => {
     const asked = new AbortController();
-    void googleOffered(asked.signal).then((offered) => !asked.signal.aborted && setGoogle(offered));
+    void signInMethods(asked.signal).then((methods) => !asked.signal.aborted && setMethods(methods));
     return () => asked.abort();
   }, []);
   useEffect(forgetDeletedAccount, []);
@@ -229,6 +230,9 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
   };
 
   const copy = COPY[mode];
+  // Google signs a newcomer up from the sign-in form too.
+  const newcomers = mode === "sign-up" || mode === "magic" || (google && mode === "sign-in");
+  const plan = newcomers && freePlan ? "auth-free-plan" : undefined;
   const [prompt, switchLabel, switchTo] = SWITCH[mode];
   const alternative = mode === "magic" ? { icon: <KeyRound />, label: "Sign in with a password", to: "sign-in" as const } : { icon: <Mail />, label: "Email me a sign-in link", to: "magic" as const };
 
@@ -282,9 +286,8 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
             Set or reset your password
           </Button>
         )}
-        <Submit busy={busy === "form"}>{copy.submit}</Submit>
-        {/* Google signs a newcomer up from the sign-in form too. */}
-        {(mode === "sign-up" || mode === "magic" || (google && mode === "sign-in")) && (
+        <Submit busy={busy === "form"} describedBy={mode === "sign-in" ? undefined : plan}>{copy.submit}</Submit>
+        {newcomers && (
           <p className="mt-3 text-center text-[13px] leading-5 text-muted-foreground">
             By continuing you agree to the{" "}
             <a href="/privacy" target="_blank" rel="noopener" className="rounded-sm font-medium text-foreground underline underline-offset-2">
@@ -293,6 +296,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
             , including the transfer and processing of your data by our providers outside Argentina, mainly in the United States.
           </p>
         )}
+        {plan && freePlan && <FreePlanNotice id={plan} {...freePlan} />}
       </form>
 
       {mode !== "forgot" && (
@@ -301,7 +305,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
             or
           </div>
           {google && (
-            <Button type="button" variant="outline" aria-disabled={!!busy} className={cn(action, "mb-3 shadow-none aria-disabled:opacity-50")} onClick={() => !busy && void run("google", continueWithGoogle)}>
+            <Button type="button" variant="outline" aria-disabled={!!busy} aria-describedby={plan} className={cn(action, "mb-3 shadow-none aria-disabled:opacity-50")} onClick={() => !busy && void run("google", continueWithGoogle)}>
               {busy === "google" ? <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" /> : <GoogleMark />}
               Continue with Google
             </Button>
