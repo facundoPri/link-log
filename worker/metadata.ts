@@ -71,7 +71,10 @@ function failedPreview(input: string, error = "Preview unavailable. Any previous
   return { url: input, domain: domainOf(input), title: domainOf(input), description: "", image: null, favicon: null, status: "failed", error };
 }
 
-/** oEmbed is independent of watch-page/caption access; a missing transcript must not erase a preview. */
+/**
+ * oEmbed is independent of watch-page/caption access; a missing transcript must not erase a preview. The exception
+ * is a Retry-After: it speaks for the whole site, so it is thrown and holds back the watch page and captions too.
+ */
 async function youtubePreview(input: string, videoId: string): Promise<Metadata | null> {
   try {
     const signal = AbortSignal.timeout(4000);
