@@ -1,10 +1,10 @@
 import { validateDestination } from "../metadata";
 import { onlyPageMetadata } from "../content-state";
 import { measured } from "../usage";
-import { browserFailure, LinkFailure, statusReason } from "../failures";
+import { browserFailure, LinkFailure, retryAfterMs, statusReason } from "../failures";
 import type { ContentAdapter } from "./types";
 import { requireBrowserRun } from "./browser-run";
-import { accessInterstitial, accessPageTitle, mercadoLoginText } from "../access-page";
+import { accessInterstitial, accessPageTitle, googleRateLimitNotice, mercadoLoginText } from "../access-page";
 export const webAdapter: ContentAdapter = {
   name: "web",
   matches: () => true,
@@ -28,11 +28,14 @@ export const webAdapter: ContentAdapter = {
         const data = (await response.json().catch(() => ({}))) as {
           success?: boolean;
           result?: string;
-          meta?: { finalUrl?: string; status?: number; title?: string };
+          meta?: { finalUrl?: string; status?: number; title?: string; headers?: Record<string, string> };
           errors?: { code?: number; message?: string }[];
         };
         if (!response.ok || data.success === false)
-          throw browserFailure(response.status, data.errors?.[0]);
+          throw browserFailure(response.status, data.errors?.[0], response.headers.get("retry-after"));
+        // Before reading the text: a rate limit often has an empty body, or one that reads like a wall.
+        if (data.meta?.status === 429 || (data.meta?.finalUrl && googleRateLimitNotice(new URL(data.meta.finalUrl))))
+          throw new LinkFailure("rate_limited", { http_status: data.meta.status, technical: "The rendered page is a rate limit", retry_after_ms: retryAfterMs(data.meta.headers?.["retry-after"]) });
         if (typeof data.result !== "string" || !data.result.trim())
           throw new LinkFailure("empty");
         // A login wall or block page is not the content: it is discarded (never stored) and not retried.
