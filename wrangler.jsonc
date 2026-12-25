@@ -53,6 +53,7 @@
   // dev and tests never touch these resources. Secrets (wrangler secret put --env production):
   // BETTER_AUTH_SECRET, TYPESAFE_API_KEY, and for the Slack app (FAC-321) SLACK_CLIENT_SECRET and
   // SLACK_SIGNING_SECRET; its SLACK_CLIENT_ID goes in vars once the app exists. Without all three, /api/slack/* is 404.
+  // GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET turn on Continue with Google (docs/google-sign-in.md); without both it is off.
   "env": {
     "production": {
       "name": "linklog",

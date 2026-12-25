@@ -64,13 +64,14 @@ export async function uninstallSlack(db: D1Database, slack: SlackAccess | null, 
 
 /**
  * Step 2. browser_targets is the one foreign key without ON DELETE, so it goes first; the user row cascades to every
- * other table. Sign-in and reset links already emailed go too: a sign-in link would create the account again.
+ * other table. Sign-in and reset links already emailed go too: a sign-in link would create the account again. So does a
+ * trip to Google to connect it.
  */
 export const deleteRows = (db: D1Database, user: { id: string; email: string }, now = Date.now()) =>
   db.batch([
     db.prepare("DELETE FROM browser_targets WHERE request_id IN (SELECT request_id FROM browser_requests WHERE user_id=?)").bind(user.id),
-    // The value is the user id (password reset) or JSON with the address as it was typed (sign-in link).
-    db.prepare("DELETE FROM verification WHERE value=? OR CASE WHEN json_valid(value) THEN lower(json_extract(value,'$.email'))=? END").bind(user.id, user.email.toLowerCase()),
+    // The value is the user id (password reset) or JSON with the address as it was typed (sign-in link) or the user id (connecting Google).
+    db.prepare("DELETE FROM verification WHERE value=?1 OR CASE WHEN json_valid(value) THEN lower(json_extract(value,'$.email'))=?2 OR json_extract(value,'$.link.userId')=?1 END").bind(user.id, user.email.toLowerCase()),
     // Only for a user who exists. One restored by hand may still be listed: the mark is renewed, so its hour starts again.
     db.prepare('INSERT INTO account_deletions(user_id,deleted_at) SELECT id,? FROM "user" WHERE id=? ON CONFLICT(user_id) DO UPDATE SET deleted_at=excluded.deleted_at').bind(now, user.id),
     db.prepare('DELETE FROM "user" WHERE id=?').bind(user.id),

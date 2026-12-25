@@ -93,6 +93,19 @@ export const api = <T = LibraryPatch & { duplicate?: boolean; id?: string }>(pat
 /** The API keys list, read through the auth client. Like `apiRead`, only a `queryFn` calls it, with its signal. */
 export const apiKeysRead = (signal: AbortSignal) => authClient.apiKey.list({ fetchOptions: { signal } });
 
+/** Whether this server offers Continue with Google. The sign-in screen has no query cache, so it asks by itself. Without an answer it isn't offered: email always works. */
+export const googleOffered = (signal: AbortSignal) =>
+  request<{ google: boolean }>("/sign-in-methods", "GET", undefined, signal).then((methods) => methods.google, () => false);
+
+/** The account's ways to sign in, or null where the server has no Google sign-in. Only a `queryFn` calls it, with its signal. */
+export const signInAccountsRead = async (signal: AbortSignal) => {
+  const { data, error } = await authClient.listAccounts({ fetchOptions: { signal } });
+  if (error?.status === 404) return null;
+  if (error?.status === 401) announceUnauthorized();
+  if (!data) throw new Error(error?.message || "Something went wrong.");
+  return data.map(({ id, providerId }) => ({ id, providerId }));
+};
+
 /** Deletes the signed-in account for good, then leaves this browser as a sign-out does. `email` is the confirmation typed. */
 export const deleteAccount = (email: string) => deleteAndReset(() => api<{ slackNotRemoved: string[] }>("/account", "DELETE", { email }));
 

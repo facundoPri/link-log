@@ -21,6 +21,10 @@ interface Env {
   BETTER_AUTH_SECRET?: string;
   EMAIL_FROM?: string;
   AUTH_EMAIL_DAILY_LIMIT?: string;
+  // Continue with Google (docs/google-sign-in.md). Optional: without both it is off, on the server and on the page.
+  GOOGLE_CLIENT_ID?: string;
+  /** Secret. */
+  GOOGLE_CLIENT_SECRET?: string;
   /** Secret: who is an admin (worker/admin.ts), as comma-separated emails. Unset: nobody. */
   ADMIN_EMAILS?: string;
   /** "1" emails new alerts to the verified admins (worker/alert-notices.ts). Unset: no email. */

@@ -38,6 +38,7 @@
 
 <h2>Data we handle and why</h2>
 <p><strong>Your account.</strong> Email address, name, a password hash (if you use a password), whether your email is verified, and account dates. We use them to sign you in and to send sign-in, verification and password-reset emails. Linklog sends no newsletters or marketing email.</p>
+<p>If you use <strong>Continue with Google</strong>, Google tells Linklog your Google account's identifier, its email address and whether Google has verified it. We keep the identifier and the address, and use them only to sign you in. Linklog asks for nothing else in your Google account, and doesn't store its name, its picture or any access to it.</p>
 <p><strong>Sign-in sessions.</strong> Each session records the IP address and browser user agent it was created from. A session ends after 7 days without use; using Linklog extends it. To limit abuse, Linklog counts sign-in and account requests per IP address (kept up to 24 hours) and writes, new links and sign-in emails per account (kept up to 2 days; the email counter stores only a hash of the address).</p>
 <p><strong>Your library.</strong> The links you save or send through the upload API, their titles, descriptions, preview images and favicons, the extracted content (page text, YouTube transcripts, text read from images in social media posts), your tags and lenses with their questions, and the AI answers about your links.</p>
 <p><strong>API keys.</strong> If you create one, we keep a hashed copy, its first nine characters (so you can recognise it), its name and when it was used.</p>
@@ -70,6 +71,7 @@
 <tr><td><strong>TypeSafe</strong> (typesafe.ai, United States; also the European Union and Asia Pacific once the change described in International transfers applies)</td><td>For each AI tag or lens evaluation: the link's or tab's URL, title, site, description and text (up to about 24,000 characters), and your tag or lens questions (for auto-grouping, the names and descriptions of the groups you chose)</td><td>Answering your tags and lenses. TypeSafe states that it does not train models on this input.</td></tr>
 <tr><td><strong>Slack</strong> (Slack Technologies, United States)</td><td>If you add the Linklog app to a Slack workspace: Linklog's requests with that workspace's app token, to list your channels and, if you ask for it, import your past messages. In the other direction, Slack's Events API sends the channel messages to Linklog's servers, and the links you wrote then go through the same extraction as any other link</td><td>Saving the links you post in the Slack channels you chose</td></tr>
 <tr><td><strong>GitHub</strong> (GitHub, Inc., United States)</td><td>For a public issue about feedback: the title and text that you, or the people who run Linklog, reviewed, the kind of feedback and a random reference. Never your name, email or library</td><td>Tracking bugs and ideas in public</td></tr>
+<tr><td><strong>Google</strong> (Google LLC, United States)</td><td>If you use Continue with Google: your browser opens Google's sign-in page, so Google knows you are signing in to Linklog, and Linklog's servers confirm that sign-in with Google. Never your library</td><td>Signing you in with your Google account</td></tr>
 <tr><td><strong>The websites you save</strong> (including YouTube, X and Instagram)</td><td>A request from Linklog's servers (not from your IP) for the page, video page, transcript or media you saved</td><td>Fetching the content you asked for</td></tr>
 </tbody>
 </table>
@@ -88,6 +90,7 @@
 <thead><tr><th>Data</th><th>Kept</th></tr></thead>
 <tbody>
 <tr><td>Account, library, tags, lenses, API keys</td><td>Until you delete them or your account is deleted</td></tr>
+<tr><td>Your Google account's identifier</td><td>Until you disconnect Google in Settings or your account is deleted</td></tr>
 <tr><td>Your account, once you delete it</td><td>Its database rows, sessions and API keys are deleted right away, and its stored files normally within minutes. In our database we keep its random identifier for about an hour, to make sure no file is left. The counters that prevent abuse and the server logs expire as listed below. Backups and the internal records of background jobs that already ran expire within 30 days.</td></tr>
 <tr><td>A link you delete</td><td>Its database rows and stored content are deleted promptly. Its title can stay in Activity until the next 5-minute cleanup after its batch finishes; then it shows "Deleted link". Our usage records keep provider, model and token counts without the link.</td></tr>
 <tr><td>Feedback you send</td><td>Until your account is deleted. A public issue on GitHub stays there after that; ask us if you want it removed</td></tr>
