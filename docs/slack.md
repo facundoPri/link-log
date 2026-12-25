@@ -18,7 +18,7 @@ The design is the accepted decision doc [FAC-170](grills/FAC-170-slack.md) (B1�
 | Slack sends `app_uninstalled`, or `tokens_revoked` with bot tokens | The workspace's connections with `installed_at < (event_time + 1) × 1000` are deleted. The two events come in either order and can be redelivered. A delayed event leaves a newer installation in place. `tokens_revoked` with only user (`oauth`) tokens deletes nothing. |
 | The owner disconnects a connection that is not the workspace's last | The row is deleted. The app stays in the workspace for the others. |
 | The owner disconnects the workspace's last connection | Linklog calls `apps.uninstall` with that workspace's bot token, then deletes the row. Slack then sends `app_uninstalled`, which finds nothing left. |
-| A Linklog account is deleted (`scripts/delete-account.ts`) | Same as disconnecting each of the account's connections, before the account row goes. See [Deleting an account](#deleting-an-account). |
+| A Linklog account is deleted (Settings › Account, or `scripts/delete-account.ts`) | Same as disconnecting each of the account's connections, before the account row goes. See [Deleting an account](#deleting-an-account). |
 
 The disconnect is versioned and race-safe. `DELETE /api/slack/connections/:team/:user` takes the `installedAt` the client listed. One conditional `DELETE … AND installed_at=? AND (team count) > 1` checks for the last connection and deletes in a single statement. When it deletes nothing, one more statement looks at that exact installation:
 
@@ -98,6 +98,8 @@ Someone else's connection answers 404 on the channel routes. On DELETE it answer
 
 ## Deleting an account
 
+A user deletes their own account in Settings › Account (`DELETE /api/account`, FAC-629), and the owner deletes one on an emailed request with `scripts/delete-account.ts`. Both share `worker/delete-account.ts`. In Settings, Slack never blocks the deletion: each uninstall waits at most 10 s, and the sign-in screen then names the workspaces that didn't confirm it, so the user can remove the app there. Workers Logs record only `account_delete_slack_left` with Slack's error name.
+
 `scripts/delete-account.ts` runs the same disconnect for each of the account's Slack connections before it deletes anything else. The plan it prints lists the workspaces where the account has the last connection: Linklog is uninstalled from those. Shared workspaces keep the app for their other users.
 
 It needs the production values on the operator's machine, as environment variables:
@@ -110,7 +112,7 @@ SLACK_CLIENT_ID=… SLACK_CLIENT_SECRET=… BETTER_AUTH_SECRET=… bun scripts/d
 
 ## Testing
 
-- Worker tests: `tests/slack-connect.test.ts`, `tests/slack-events.test.ts`, `tests/slack-disconnect.test.ts`, and the Slack cases in `tests/delete-account.test.ts` and `tests/usage-summary.test.ts`.
+- Worker tests: `tests/slack-connect.test.ts`, `tests/slack-events.test.ts`, `tests/slack-disconnect.test.ts`, and the Slack cases in `tests/delete-account.test.ts`, `tests/delete-own-account.test.ts` and `tests/usage-summary.test.ts`.
 - The QA Worker (`qa/video/worker-entry.ts`, which `verify-linklog` starts) answers `slack.com` with the fake in `qa/video/fake-slack.ts`. It covers `oauth.v2.access` (single-use `FAKE.<team>.<name>.<user>.<nonce>` codes), `users.conversations`, `conversations.list` and `apps.uninstall`. On `apps.uninstall`, a team id containing `REVOKED` answers `token_revoked`, and one containing `RATELIMITED` answers `ratelimited`. The Worker log line `qa_fake_slack` names each method called.
 - `qa/video/slack-events.ts` signs and sends events to a running instance: messages, and `--uninstalled` / `--tokens-revoked` for a workspace.
 - `verify-linklog` journeys: `slack-connect.ts`, `slack-messages.ts` and `slack-disconnect.ts`.
