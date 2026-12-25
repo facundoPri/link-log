@@ -77,7 +77,7 @@ export function jobFailureAlert(db: D1Database, job: { id: string; from: ("queue
 }
 
 const MINUTE_MS = 60_000;
-/** A job alert recovers once this long passes without another failure and the same work has succeeded since. */
+/** A job alert, or one of calls without a price, recovers once this long passes without another and the same work has succeeded since. */
 const QUIET_MS = 60 * MINUTE_MS;
 const STALLED = "stalled:jobs:no_progress";
 
@@ -114,12 +114,14 @@ const DAY_MS = 86_400_000;
 /** The UTC day `ago` days before `now`, as the start of the ISO times stored in it. */
 const dayOf = (now: number, ago = 0) => new Date(now - ago * DAY_MS).toISOString().slice(0, 10);
 
+/** A finished provider call whose cost is unknown. */
+const NO_ESTIMATE = "status IN ('done','failed') AND estimated_usd IS NULL";
 /**
- * Finished provider calls without an estimate that no alert has counted yet. The check below marks each one it counts
- * in `rate_snapshot`, the row's note of what was known about its price: a call cut short is settled long after it
- * started, so no time or total can tell which ones are new.
+ * One of those that no alert has counted yet. The check below marks each one it counts in `rate_snapshot`, the row's
+ * note of what was known about its price: a call cut short is settled long after it started, so no time or total can
+ * tell which ones are new.
  */
-const UNPRICED = `created_at>=? AND status IN ('done','failed') AND estimated_usd IS NULL
+const UNPRICED = `created_at>=? AND ${NO_ESTIMATE}
   AND provider NOT IN (${UNBILLED_PROVIDERS.map((p) => `'${p}'`).join(",")}) AND json_extract(rate_snapshot,'$.unpriced_alerted') IS NULL`;
 const UNPRICED_CAUSE = `CASE WHEN status='done' THEN 'done' WHEN error='${INTERRUPTED_ERROR}' THEN 'interrupted' ELSE 'failed' END`;
 
@@ -144,9 +146,13 @@ async function checkUnpriced(env: Env, now: number) {
       env.DB.prepare(`UPDATE usage_events SET rate_snapshot=json_set(rate_snapshot,'$.unpriced_alerted',1) WHERE ${group}`).bind(since, provider, service, cause),
     ]);
   }
-  await closeRecovered(env, now, `a.kind='unpriced' AND a.last_seen_at<? AND EXISTS (
-    SELECT 1 FROM usage_events u WHERE u.created_at>=? AND u.created_at>a.last_seen_at AND u.provider||'/'||u.service=a.subject AND u.status='done' AND u.estimated_usd IS NOT NULL)`,
-    new Date(now - QUIET_MS).toISOString(), since,
+  // The alert's last time is when a check counted the call. The service may have worked again before that, so the calls
+  // themselves say which came last.
+  const ofSubject = "created_at>=? AND provider||'/'||service=a.subject";
+  await closeRecovered(env, now, `a.kind='unpriced' AND a.last_seen_at<?
+    AND (SELECT max(created_at) FROM usage_events WHERE ${ofSubject} AND status='done' AND estimated_usd IS NOT NULL)
+      >coalesce((SELECT max(created_at) FROM usage_events WHERE ${ofSubject} AND ${NO_ESTIMATE} AND ${UNPRICED_CAUSE}=a.cause),'')`,
+    new Date(now - QUIET_MS).toISOString(), since, since,
   );
 }
 
@@ -194,14 +200,14 @@ async function checkDays(env: Env, now: number) {
 }
 
 /**
- * Opens an alert once a daily limit is used up to `NEAR_LIMIT`. `now` is when it was charged, so the read is of the
- * same day. Like reportError, it never throws.
+ * Opens an alert once the day's sign-in emails reach `NEAR_LIMIT` of their quota. `now` is when one was charged, so the
+ * read is of the same day. Like reportError, it never throws.
  */
-export async function reportNearLimit(env: Env, { subject, key, limit, now }: { subject: string; key: string; limit: Limit; now: number }) {
+export async function reportEmailUse(env: Env, { key, limit }: { key: string; limit: Limit }, now: number) {
   try {
     const { used, max } = await windowUsage(env.DB, key, limit, now);
     if (used < NEAR_LIMIT * max) return;
-    const recorded = await recordDay(env.DB, { kind: "limit", subject, cause: "near_daily_limit", at: new Date(now).toISOString() });
+    const recorded = await recordDay(env.DB, { kind: "limit", subject: "auth_email", cause: "near_daily_limit", at: new Date(now).toISOString() });
     if (recorded.meta.changes) await sendNotices(env);
   } catch (failure) {
     console.error(JSON.stringify({ event: "alert_record_failed", kind: "limit", errorType: errorType(failure) }));
@@ -218,7 +224,10 @@ export async function watchAlerts(env: Env) {
   const failures: unknown[] = [];
   for (const check of [checkJobs, checkUnpriced, checkDays]) await check(env, now).catch((error: unknown) => failures.push(error));
   await sendNotices(env);
-  if (failures.length) throw failures[0];
+  // The cron reports the one thrown here (worker/index.ts).
+  const [first, ...others] = failures;
+  for (const error of others) await reportError(env, { kind: "background", subject: "cron/watchAlerts", error });
+  if (first) throw first;
 }
 
 const COLUMNS =

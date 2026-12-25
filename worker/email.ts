@@ -1,4 +1,4 @@
-import { reportError, reportNearLimit } from "./alerts";
+import { reportEmailUse, reportError } from "./alerts";
 import type { AppConfig } from "./config";
 import { charge, emailsPerDay, LIMITS, sha256 } from "./limits";
 
@@ -76,7 +76,7 @@ export function createMailer(env: Env, config: AppConfig, waitUntil: (p: Promise
         deliver(email, now)
           .catch(() => console.error(JSON.stringify({ event: "auth_email", kind: email.kind, outcome: "error" })))
           // After the email, so it neither delays nor stops it.
-          .then(() => reportNearLimit(env, { subject: "auth_email", ...daily, now })),
+          .then(() => reportEmailUse(env, daily, now)),
       );
     },
   };

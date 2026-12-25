@@ -232,6 +232,27 @@ describe("provider calls without a price", () => {
     expect(await states()).toEqual([[DONE, "open", null, 2, 1]]);
   });
 
+  test("a service that had worked again before the check found the failure closes after an hour, not before", async () => {
+    meter("2026-12-20T11:55:10.000Z", { usd: null, status: "failed" });
+    meter("2026-12-20T11:56:00.000Z", { usd: 0.01 });
+    await cron(); // 12:00
+    at("2026-12-20T12:55:00.000Z");
+    await cron();
+    expect(await states()).toEqual([[FAILED, "open", null, 1, 1]]);
+    at("2026-12-20T13:01:00.000Z");
+    await cron();
+    expect(await states()).toEqual([[FAILED, "resolved", "recovered", 1, 1]]);
+  });
+
+  test("a priced call from before the last one without a price proves nothing", async () => {
+    meter("2026-12-20T11:54:00.000Z", { usd: 0.01 });
+    meter("2026-12-20T11:55:00.000Z", { usd: null });
+    await cron();
+    at("2026-12-20T14:00:00.000Z");
+    await cron();
+    expect(await states()).toEqual([[DONE, "open", null, 1, 1]]);
+  });
+
   test("the mark that counts a call once leaves the rest of its row as it was", async () => {
     const id = meter("2026-12-20T11:00:00.000Z", { usd: null });
     db.sqlite.query(`UPDATE usage_events SET rate_snapshot='{"input_usd_per_million":0.1}' WHERE id=?`).run(id);
@@ -346,6 +367,17 @@ describe("sign-in emails near their daily limit", () => {
     await ask();
     expect(outbox).toHaveLength(8);
   });
+});
+
+test("two checks that fail for different reasons are both alerts", async () => {
+  const prepare = env.DB.prepare.bind(env.DB);
+  Object.assign(env.DB, { prepare: (sql: string) => {
+    if (sql.includes("j.status IN ('queued','running') AND j.created_at<?")) throw new TypeError("jobs");
+    if (sql.startsWith("SELECT substr(created_at,1,10) day")) throw new RangeError("days");
+    return prepare(sql);
+  } });
+  await runCron(env);
+  expect((await feed()).alerts.map((a) => a.id).sort()).toEqual(["background:cron/watchAlerts:RangeError", "background:cron/watchAlerts:TypeError"]);
 });
 
 test("a check that fails is an alert, and the others still run", async () => {

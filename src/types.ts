@@ -294,14 +294,14 @@ export type Alert = {
   kind: "request" | "job" | "background" | "stalled" | "spend" | "unpriced" | "limit";
   /** What it is about: a route (`GET /api/library`), a kind of job (`extract/youtube`), a background task, a provider's service (`typesafe/jev`) or a limit. */
   subject: string;
-  /** Why: an error's type or a job's failure reason. */
+  /** Why: an error's type, a job's failure reason or a label of ours (`over_limit`). */
   cause: string;
   status: "open" | "resolved";
   /** Who closed it: an admin, or the service working again. */
   resolution: "admin" | "recovered" | null;
   episode: number;
   count: number;
-  /** The last job that failed this way, to look it up. */
+  /** The last job it happened to, to look it up. */
   jobId: string | null;
   firstSeenAt: string;
   openedAt: string;

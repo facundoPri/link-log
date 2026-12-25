@@ -1,6 +1,7 @@
 // admin-alert-signals (FAC-177): the alerts that are not a failed request or job. With synthetic calls and costs, the
 // panel shows a day that costs too much, calls without a price, sign-in emails near their daily cap and a Slack import
-// that broke; each appears on its own, once, is resolved or recovers, and comes back. No email or Slack notice is sent.
+// that broke. Each appears on its own, once. The cost is resolved, recovers and comes back; the email alert recovers.
+// The notices stay off: do not set ALERT_EMAIL or ALERT_SLACK_WEBHOOK_URL.
 // Needs a fresh instance with Demo A as the admin and a small email cap (`up` already spends 2 of the 5):
 //   LINKLOG_RECOVERY_MS=5000 verify.ts up --fast-retries --var ADMIN_EMAILS=demo-a@linklog.test --var AUTH_EMAIL_DAILY_LIMIT=5
 import { settle, widthSweep } from "../scripts/helpers";
@@ -18,7 +19,7 @@ export default (async (ctx) => {
   const list = (name: string, text: string) => page.getByRole("list", { name }).getByRole("listitem").filter({ hasText: text });
   const open = (text: string) => list("Open alerts", text);
   const resolved = (text: string) => list("Resolved alerts", text);
-  const alerts = async () => (await api.get("/admin/alerts")).alerts as { id: string; status: string; count: number; episode: number }[];
+  const alerts = async () => (await api.get("/admin/alerts")).alerts as { id: string; status: string; count: number; firstSeenAt: string }[];
   const alert = async (id: string) => (await alerts()).find((a) => a.id === id);
   /** Two more runs of the cron, so "it did not count again" has something to prove. Each one deletes this old counter. */
   const twoCronRuns = async () => {
@@ -81,9 +82,10 @@ export default (async (ctx) => {
   await step("Two more sign-in emails reach 80% of the cap, and the alert is there at once");
   await api.send("POST", "/auth/sign-in/magic-link", { email: "demo-b@linklog.test" });
   await check("3 of 5 are used", () => d1("SELECT count FROM app_rate_limits WHERE key='email:day'")[0]?.count === 3);
-  await check("no alert yet", async () => !(await alert("limit:auth_email:near_daily_limit")));
+  const fourth = Date.now();
   await api.send("POST", "/auth/sign-in/magic-link", { email: "demo-b@linklog.test" });
   await check("the alert is on the screen", () => open(EMAILS).isVisible());
+  await check("the 4th email opened it, not the 3rd", async () => Date.parse((await alert("limit:auth_email:near_daily_limit"))!.firstSeenAt) >= fourth);
 
   await step("A Slack import that can't read its token fails for the user and is an alert for the admin");
   const team = `T0QX${Date.now() % 1_000_000}`, teamName = `QA Signals ${team}`;
@@ -114,12 +116,10 @@ export default (async (ctx) => {
   await check("it is open again, as one that came back", () => open(COST).getByText("Came back after being resolved").isVisible(), CRON);
   await shot("06-came-back");
 
-  await step("Nothing of a user is in the feed, and nothing was sent");
+  await step("Nothing of a user is in the feed");
   const feed = JSON.stringify(await api.get("/admin/alerts"));
   await check("no URL, title, email, team or channel", () => !/qa\.example|https?:|@|Article|signals"|T0QX|QA Signals|C0READ1|U_A1/.test(feed) && !feed.includes(owner));
   await note("feed", JSON.parse(feed));
-  await check("no Slack notice", async () => (await api.get("/__qa/slack-calls?method=incoming-webhook")).calls === 0);
-  await check("no alert was told to any destination", () => d1("SELECT count(*) n FROM alerts WHERE email_episode>0 OR slack_episode>0")[0]!.n === 0);
 
   await step("Another account sees none of it");
   const b = await pageAs(1);

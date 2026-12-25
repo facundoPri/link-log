@@ -134,7 +134,7 @@ async function runImport(env: Env, params: SlackImportParams, step: WorkflowStep
           if (!(error instanceof SlackApiError) || TRANSIENT.has(error.error)) throw error;
           log("slack_import_failed", { error: error.error });
           // A bot taken out of the channel or a workspace that removed the app is the user's to solve, not a fault.
-          await failImport(env, params, refusal(error.error), Object.hasOwn(REFUSALS, error.error) ? undefined : { cause: slackFault(error.error) });
+          await failImport(env, params, refusal(error.error), Object.hasOwn(REFUSALS, error.error) ? undefined : { cause: "slack-refused" });
           return { stop: true };
         }
         if ("retryAfter" in result) return result;

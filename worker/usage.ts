@@ -17,7 +17,9 @@ const recentAverage = (owner: string) =>
   `(SELECT avg(e) FROM (SELECT p.estimated_usd e FROM usage_events p WHERE ${owner}p.service=usage_events.service AND p.status='done' AND p.estimated_usd IS NOT NULL ORDER BY p.created_at DESC LIMIT 50))`;
 export const INTERRUPTED_ERROR = "Provider call interrupted before completion";
 export const INTERRUPTED_USAGE = `status='failed',error='${INTERRUPTED_ERROR}',estimated_usd=coalesce(${recentAverage("p.user_id=usage_events.user_id AND ")},${recentAverage("")})`;
-/** Providers with nothing to price: the test provider, and images fetched from public CDNs. Their calls have no estimate. */
+/**
+ * Providers with nothing to price: the test provider, and images fetched from public CDNs. Their calls
+ * have no estimate, which is not a gap: no alert and no log. */
 export const UNBILLED_PROVIDERS = ["fixture", "public-cdn"];
 /** A stored row keeps the price known when it finished: adding a rate needs a backfill migration (0027). */
 export function priceUsage(u: {
