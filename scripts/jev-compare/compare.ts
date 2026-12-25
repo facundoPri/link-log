@@ -8,8 +8,8 @@ import { CASES, THRESHOLDS, type Case } from "./dataset";
 export const MODELS = ["jev-1.13.0", "jev-1.16.0"] as const;
 export type Model = (typeof MODELS)[number];
 export type Call = { answers: Record<string, Answer>; latency_ms: number; input_tokens: number };
-/** One model's answer to every case, by case id. */
-export type Run = { model: Model; calls: Record<string, Call> };
+/** One model's answer to every case, by case id. `simulated` marks invented answers, which are never a recording. */
+export type Run = { model: Model; simulated?: true; calls: Record<string, Call> };
 /** `accuracy` counts every question. The rest exist only for yes/no questions, which are the ones with a threshold. */
 export type Quality = { questions: number; accuracy: number; precision?: number; recall?: number; f1?: number; best?: { threshold: number; f1: number } };
 
@@ -48,7 +48,8 @@ function summarize(run: Run) {
   const calls = CASES.map((c) => run.calls[c.id]!);
   const latencies = calls.map((c) => c.latency_ms).sort((a, b) => a - b);
   return {
-    model: run.model,
+    // Figures copied out of the result still say where they come from.
+    model: run.simulated ? `${run.model} (simulated)` : run.model,
     groups: Object.fromEntries([...new Set(CASES.map((c) => c.kind))].map((kind) => [kind, quality(run, kind)])),
     latency_ms: { p50: percentile(latencies, 0.5), p95: percentile(latencies, 0.95) },
     input_tokens: calls.reduce((sum, c) => sum + c.input_tokens, 0),
@@ -82,6 +83,7 @@ export function parseRecording(value: unknown): { measured_at: string; runs: [Ru
   const [before, after] = MODELS.map((model) => {
     const run = runs?.find((r) => r.model === model);
     if (!run) throw new Error(`The recording has no run of ${model}.`);
+    if (run.simulated) throw new Error(`The run of ${model} is simulated, not a recording.`);
     for (const c of CASES) {
       const call = run.calls?.[c.id];
       if (!call || !Number.isFinite(call.latency_ms) || !Number.isFinite(call.input_tokens)) throw new Error(`${model} has no complete call for ${c.id}.`);

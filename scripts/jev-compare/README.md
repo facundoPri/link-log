@@ -8,7 +8,7 @@ Source: [the Jev 1.16 announcement](https://typesafe.ai/blog/jev-1-16), read on 
 
 | Topic | What it says |
 | --- | --- |
-| Global endpoint, `api.typesafe.ai` | It will also process in the EU and Asia Pacific, in addition to the US, in mid-January 2027 and not before January 16. |
+| Global endpoint, `api.typesafe.ai` | It will also process in the EU and Asia Pacific, in addition to the US, in mid-January 2027 and not before January 16. TypeSafe will confirm the timeline in the new year. |
 | US-only endpoint, `api.us.typesafe.ai` | Live now. Processing stays in the US for a 10% premium on token costs. |
 | `jev-1.16.0` | A guaranteed lifespan of 24 months. Better in almost every use, except those with thresholds highly tuned for an older model. 50% off until the end of 2026. |
 | 1.13 and 1.14 | Deprecation notices expected "in the next month". There is no shutdown date yet. |
@@ -19,7 +19,8 @@ It gives no latency figures, no regular price for 1.16, no EU or Asia Pacific en
 
 On 2026-12-25 the owner chose Global: keep today's global endpoint and today's model as the defaults. The alternative was the US-only endpoint, which would have left the policy as it was, for 10% more per token.
 
-- The privacy policy and the sign-up consent cover the three regions, and say that the EU and Asia Pacific come no earlier than January 16, 2027. They stay true before and after the change.
+- The privacy policy names the three regions and says that the EU and Asia Pacific come no earlier than January 16, 2027. The sign-up consent no longer names only the United States: it covers providers outside Argentina and links to the policy.
+- When TypeSafe confirms the change, update the policy to say it happened. Until then its text stays correct.
 - `JEV_REGION=us` is ready if the owner changes their mind. It is not set anywhere.
 
 ## Configuration

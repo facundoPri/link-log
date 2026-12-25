@@ -44,5 +44,5 @@ export function simulate(model: Model, scenario: Scenario): Run {
       input_tokens: Math.ceil(JSON.stringify([c.state, c.questions]).length / 4),
     };
   }
-  return { model, calls };
+  return { model, simulated: true, calls };
 }

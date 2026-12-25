@@ -97,25 +97,38 @@ test("recorded answers replace the simulation, and an incomplete or mislabelled 
       await Bun.write(join(dir, name), JSON.stringify(value));
       return join(dir, name);
     };
-    const after = simulate("jev-1.16.0", "lower");
-    const missing = structuredClone(after);
+    // Recorded runs carry no `simulated` mark. These stand in for them.
+    const [before, after] = [base, simulate("jev-1.16.0", "lower")].map(({ model, calls }) => ({ model, calls }));
+    const missing = structuredClone(after!);
     delete missing.calls[CASES[0]!.id];
-    const [ok, incomplete, wrongModel, undated] = await Promise.all([
-      cli("--answers", await file("ok.json", { measured_at: "2027-01-05", runs: [base, after] })),
-      cli("--answers", await file("missing.json", { measured_at: "2027-01-05", runs: [base, missing] })),
-      cli("--answers", await file("model.json", { measured_at: "2027-01-05", runs: [base, { ...after, model: "jev-latest" }] })),
-      cli("--answers", await file("undated.json", { runs: [base, after] })),
+    const [ok, incomplete, wrongModel, undated, simulated] = await Promise.all([
+      cli("--answers", await file("ok.json", { measured_at: "2027-01-05", runs: [before, after] })),
+      cli("--answers", await file("missing.json", { measured_at: "2027-01-05", runs: [before, missing] })),
+      cli("--answers", await file("model.json", { measured_at: "2027-01-05", runs: [before, { ...after, model: "jev-latest" }] })),
+      cli("--answers", await file("undated.json", { runs: [before, after] })),
+      cli("--answers", await file("simulated.json", { measured_at: "2027-01-05", runs: [before, { ...after, simulated: true }] })),
     ]);
     expect(ok.code).toBe(0);
     expect(ok.out).toContain("RECORDED 2027-01-05");
-    expect(ok.out).not.toContain("SIMULATED");
-    expect([incomplete.code, wrongModel.code, undated.code]).toEqual([1, 1, 1]);
+    expect(ok.out).not.toMatch(/simulated/i);
+    expect([incomplete, wrongModel, undated, simulated].map((r) => r.code)).toEqual([1, 1, 1, 1]);
     expect(incomplete.err).toContain(CASES[0]!.id);
     expect(wrongModel.err).toContain("jev-1.16.0");
     expect(undated.err).toContain("measured_at");
+    expect(simulated.err).toContain("simulated");
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test("--json labels every model as simulated and says what is pending", async () => {
+  const { out } = await cli("--json");
+  expect(JSON.parse(out)).toMatchObject({
+    source: "simulated",
+    pending_measurement: expect.stringContaining("latency"),
+    before: { model: "jev-1.13.0 (simulated)" },
+    after: { model: "jev-1.16.0 (simulated)" },
+  });
 });
 
 test("--requests prints each request once per model and sends none", async () => {

@@ -12,6 +12,7 @@ import { compare, MODELS, parseRecording, type Quality } from "./compare";
 import { CASES } from "./dataset";
 import { SCENARIOS, simulate, type Scenario } from "./simulate";
 
+const PENDING = "quality, thresholds, latency and token counts with real calls, once the owner approves the cost; the regular price of jev-1.16.0";
 const percent = (n?: number) => (n === undefined ? "-" : `${(n * 100).toFixed(1)}%`);
 const table = (rows: string[][]) => {
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
@@ -32,29 +33,27 @@ async function main() {
   const [before, after] = recording?.runs ?? [simulate("jev-1.13.0", "same"), simulate("jev-1.16.0", scenario)];
   const result = compare(before, after);
   if (values.json) {
-    console.log(JSON.stringify({ source: recording ? "recorded" : "simulated", ...(recording ? { measured_at: recording.measured_at } : { scenario }), ...result }, null, 2));
+    console.log(JSON.stringify({ source: recording ? "recorded" : "simulated", ...(recording ? { measured_at: recording.measured_at } : { scenario, pending_measurement: PENDING }), ...result }, null, 2));
     return;
   }
 
   console.log(recording
     ? `RECORDED ${recording.measured_at}: ${CASES.length} synthetic cases per model.`
     : `SIMULATED: ${CASES.length} synthetic cases per model with invented answers. No figure below describes the real models.\nScenario "${scenario}": ${SCENARIOS[scenario]}.`);
-  // A table copied out of here still says where its figures come from.
-  const name = (model: string) => (recording ? model : `${model} (simulated)`);
   const row = (kind: string, model: string, q: Quality) =>
     [kind, model, String(q.questions), percent(q.accuracy), percent(q.precision), percent(q.recall), percent(q.f1), q.best ? `${q.best.threshold.toFixed(2)} (${percent(q.best.f1)})` : "-"];
   console.log(`\nQuality at today's thresholds\n${table([
     ["group", "model", "questions", "accuracy", "precision", "recall", "F1", "best threshold (F1)"],
-    ...Object.keys(result.before.groups).flatMap((kind) => [result.before, result.after].map((s) => row(kind, name(s.model), s.groups[kind]!))),
+    ...Object.keys(result.before.groups).flatMap((kind) => [result.before, result.after].map((s) => row(kind, s.model, s.groups[kind]!))),
   ])}`);
   console.log(`\nLatency and size\n${table([
     ["model", "p50 ms", "p95 ms", "input tokens"],
-    ...[result.before, result.after].map((s) => [name(s.model), String(s.latency_ms.p50), String(s.latency_ms.p95), String(s.input_tokens)]),
+    ...[result.before, result.after].map((s) => [s.model, String(s.latency_ms.p50), String(s.latency_ms.p95), String(s.input_tokens)]),
   ])}`);
   console.log(`\nDecisions that change: ${result.changes.length} of ${CASES.length}`);
-  if (result.changes.length) console.log(table([["case", ...MODELS.map(name)], ...result.changes.map((c) => [c.case, c.before, c.after])]));
+  if (result.changes.length) console.log(table([["case", result.before.model, result.after.model], ...result.changes.map((c) => [c.case, c.before, c.after])]));
   console.log(`\nRollback: remove JEV_MODEL. Answers already stored stay; undoing the changed ones takes ${result.rollback.calls} new calls (${result.rollback.input_tokens} input tokens, $${result.rollback.usd.toFixed(6)} at jev-1.13.0's list price).`);
-  if (!recording) console.log("\nPending measurement with real calls, once the owner approves the cost: quality, thresholds, latency and token counts. The regular price of jev-1.16.0 is not confirmed either.");
+  if (!recording) console.log(`\nPending measurement: ${PENDING}.`);
 }
 
 main().catch((e: Error) => {

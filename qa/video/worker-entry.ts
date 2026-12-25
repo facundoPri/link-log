@@ -143,7 +143,8 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   }
   const fixture = fixtureFor(url.hostname);
   if (fixture) return previewResponse(fixture.preview, url, init?.signal ?? request.signal);
-  if (url.hostname === "api.typesafe.ai" && current?.TYPESAFE_API_KEY?.startsWith("qa-fake")) return fakeTypesafe(request);
+  // Every TypeSafe endpoint, whatever the key and even with QA_ALLOW_NET: a QA run never makes a paid call.
+  if (/(^|\.)typesafe\.ai$/.test(url.hostname)) return fakeTypesafe(request);
   if (url.hostname === "slack.com" && current?.SLACK_CLIENT_ID?.startsWith("qa-fake")) {
     const method = url.pathname.replace(/^\/api\//, "");
     console.log(JSON.stringify({ event: "qa_fake_slack", method }));
