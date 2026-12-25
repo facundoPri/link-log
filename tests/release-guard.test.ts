@@ -18,23 +18,25 @@ function unpinned({ jobs }: Workflow): string[] {
 }
 
 const GUARD = "bun scripts/check-private-paths.ts --tracked";
-const PUBLISH = /\bwrangler (deploy|d1 migrations apply)\b/;
-const always = (x: Step | Job) => x.if === undefined && x["continue-on-error"] === undefined;
+const PUBLISH = /\bwrangler\b.*\b(deploy|d1 migrations apply)\b/;
+/** Always runs, and stops what follows when it fails. */
+const mustPass = (x: Step | Job) => x.if === undefined && x["continue-on-error"] === undefined;
 
 /** Jobs that publish without the private paths check having passed first, in the same job or in one it needs. */
 function unguarded({ jobs }: Workflow): string[] {
-  const guardAt = (job: Job) => (job.steps ?? []).findIndex((step) => step.run?.trim() === GUARD && always(step));
+  const guardAt = (job: Job) => (job.steps ?? []).findIndex((step) => step.run?.trim() === GUARD && mustPass(step));
   const passed = (name: string): boolean => {
     const job = jobs[name]!;
-    return always(job) && (guardAt(job) >= 0 || needs(job).some(passed));
+    return mustPass(job) && (guardAt(job) >= 0 || needs(job).some(passed));
   };
   const needs = (job: Job) => [job.needs ?? []].flat();
   return Object.entries(jobs).filter(([, job]) => {
     const publishAt = (job.steps ?? []).findIndex((step) => PUBLISH.test(step.run ?? ""));
     if (publishAt < 0) return false;
     const guard = guardAt(job);
-    // An `if` on the job (always(), failure()) could run it although the job it needs failed.
-    return !(guard >= 0 && guard < publishAt) && !(job.if === undefined && needs(job).some(passed));
+    // An `if` (always(), failure()) on the publishing step or job could run it although the check failed.
+    const inJob = guard >= 0 && guard < publishAt && job.steps!.every((step) => !PUBLISH.test(step.run ?? "") || step.if === undefined);
+    return !inJob && !(job.if === undefined && needs(job).some(passed));
   }).map(([name]) => name);
 }
 
@@ -63,6 +65,8 @@ describe("a deploy checks for private paths before it publishes", () => {
     expect(one({ ...guard, if: "github.event_name == 'push'" }, deploy)).toEqual(["deploy"]);
     expect(one({ ...guard, "continue-on-error": true }, deploy)).toEqual(["deploy"]);
     expect(one({ run: `${GUARD} || true` }, deploy)).toEqual(["deploy"]);
+    expect(one(guard, { ...deploy, if: "always()" })).toEqual(["deploy"]);
+    for (const run of ["wrangler versions deploy", "wrangler --env production deploy", '"$BIN/wrangler" deploy']) expect(one({ run })).toEqual(["deploy"]);
 
     const check: Job = { steps: [guard] };
     expect(unguarded({ jobs: { check, deploy: { needs: "check", steps: [deploy] } } })).toEqual([]);
@@ -76,12 +80,18 @@ describe("a deploy checks for private paths before it publishes", () => {
     expect(publishing).toEqual(["deploy-landing.yml", "deploy-production.yml"]);
   });
   test.each(files)("%s", (file) => expect(unguarded(workflows[file]!)).toEqual([]));
+
+  test("a PR is checked too, before the merge puts the file in a public main", () => {
+    const { check } = workflows["check.yml"]!.jobs;
+    expect(mustPass(check!)).toBe(true);
+    expect(check!.steps!.filter((step) => step.run === "bun scripts/check-private-paths.ts HEAD^1" && mustPass(step))).toHaveLength(1);
+  });
 });
 
 describe("production configuration (wrangler.jsonc → env.production)", () => {
   const { production } = wrangler.env;
 
-  test("production is only reachable on its own domain", () => {
+  test("production has no workers.dev address and no preview URLs", () => {
     expect(production.workers_dev).toBe(false);
     expect(production.preview_urls).toBe(false);
   });
@@ -106,5 +116,5 @@ test("SECURITY.md gives the contact the privacy policy publishes, and asks for p
   expect(contact).toBe("linklog@facundopri.com");
   const security = await Bun.file("SECURITY.md").text();
   expect(security.match(/[^\s@<(:]+@[a-z0-9.-]+\.[a-z]+/g)).toEqual([contact!]);
-  expect(security).toMatch(/do not open a public (GitHub )?issue/i);
+  expect(security).toMatch(/do not open a public issue/i);
 });
