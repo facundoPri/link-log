@@ -23,6 +23,22 @@ export const isLocalEnv = (env: AppEnv) => env === "local" || env === "test";
  */
 export const fixtureJevAllowed = (env: Env) =>
   env.JEV_PROVIDER === "fixture" && env.ALLOW_FIXTURE_JEV === "1" && isLocalEnv(String(env.APP_ENV ?? "") as AppEnv);
+/**
+ * TypeSafe's official endpoints, by JEV_REGION (https://typesafe.ai/blog/jev-1-16, read 2026-12-25). `global` is the
+ * default. `us` keeps processing in the United States and multiplies the token price. The announcement gives only its
+ * host: the path is assumed to be the global one until a call confirms it. The list is closed so that a configuration
+ * value can never point the documents Jev reads at another host.
+ */
+const JEV_ENDPOINTS = {
+  global: { url: "https://api.typesafe.ai/v1/systemone", price: 1 },
+  us: { url: "https://api.us.typesafe.ai/v1/systemone", price: 1.1 },
+};
+export type JevRegion = keyof typeof JEV_ENDPOINTS;
+/** The endpoint JEV_REGION names, or null for anything that is not on the list. */
+export function jevEndpoint(env: Pick<Env, "JEV_REGION">) {
+  const region = env.JEV_REGION || "global";
+  return Object.hasOwn(JEV_ENDPOINTS, region) ? JEV_ENDPOINTS[region] : null;
+}
 export const isLoopbackHost = (hostname: string) => LOOPBACK.includes(hostname);
 
 export function readConfig(env: Env): AppConfig {
@@ -58,6 +74,8 @@ export function readConfig(env: Env): AppConfig {
   // explicit "off" (unset, "", "0", "false") passes; "1" or anything ambiguous fails closed.
   if (!local && (env.JEV_PROVIDER === "fixture" || !["", "0", "false"].includes(String(env.ALLOW_FIXTURE_JEV ?? "").trim().toLowerCase())))
     throw new ConfigError("The fixture Jev provider is only available in local and test environments.");
+
+  if (!jevEndpoint(env)) throw new ConfigError("JEV_REGION must be global or us.");
 
   const limit = Number(env.AUTH_EMAIL_DAILY_LIMIT ?? 200);
   if (!Number.isInteger(limit) || limit < 1) throw new ConfigError("AUTH_EMAIL_DAILY_LIMIT must be a positive integer.");
