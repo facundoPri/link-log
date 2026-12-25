@@ -15,7 +15,7 @@ What production (`https://linklog.facundopri.com`, `wrangler.jsonc` → `env.pro
 | Workers Traces | One trace per invocation (fetch, cron, queue, Workflow step) with automatic spans for D1, R2, subrequests and their durations. Every invocation is sampled (`head_sampling_rate: 1`); kept 7 days. | Dashboard → Workers → linklog → Observability → Traces. |
 | `wrangler tail` | Live invocations: URL, outcome, wall/CPU time, logs, exceptions. Only while connected. | `bunx wrangler tail linklog --format json` |
 | Queues `linklog-jobs-production`, `linklog-jev-production` | Producers and consumers. Lens, auto-tag, query, and Browser lens and auto-group jobs run in the Jev queue's consumer with no Workflow instance; their D1 `jobs` row (`started_at`, `jev_call`, `jev_outcome`) is the record. | `wrangler queues info` |
-| Deployments | Which version is live, and its tag/message. | `wrangler deployments list --env production` |
+| Deployments | Which version is live, and the commit it came from: `deploy-production.yml` sets the tag to the short SHA and the message to the commit's first line (the ref name on a manual run). A deploy by hand must pass both (README → Cloudflare: production). | `wrangler deployments list --env production` |
 
 ### Jev timing events (Workers Logs)
 
@@ -63,7 +63,6 @@ Each entry: what could not be measured, the triage that hit it, and the cheapest
 - **Dispatch is invisible.** Nothing logs the Queue consumer (`dispatch`, `worker/jobs.ts`): how long saving → Workflow `create()` takes, per job, is reconstructed by joining D1 times with each instance's "Queued" time. Hit by the 2026-10-30 Browser lens slowness (21 tabs; `create()` ran up to 12 s after the jobs were saved). Fix: a `queue_dispatch` event with counts and duration.
 - **No job lifecycle event for non-Jev jobs.** Jev jobs log `jev_job_started` and batch events, but extraction and preview jobs log nothing about how long they waited and ran; their timeline comes from D1 plus Workflows. Fix: the same helpers for those kinds.
 - **Stored logs need the dashboard.** The Workers Observability query API returns 403 to Wrangler's OAuth token. Fix: a read-only API token with Workers Observability read, kept out of the repo.
-- **Deploys don't name their commit.** The 2026-10-30 deploy has no tag or message, so the live code can't be tied to a commit. Fix: deploy with `--tag`/`--message` (see README → Cloudflare: production).
 - **Client interactions are invisible.** Nothing records which UI command a key press, paste or click ran, so a keyboard or palette bug (FAC-184, 2026-11-04) can only be reproduced locally, never measured. Fix: none for now; reproduction with `verify-linklog` is cheaper than collecting UI events.
 - **Nothing outside watches the service.** Alerts are written to D1 by the Worker, so they can't tell that D1, the Worker or the cron is down. Fix: an external check of the public page (a scheduled GitHub Action, or Cloudflare Health Checks on a Pro zone).
 - **Spend and email limits don't alert.** Usage and costs are in `/admin`, but no alert opens on a day that costs too much, on `usage_unpriced`, or near the sign-in email cap. Fix: more conditions in `watchAlerts` (`worker/alerts.ts`), once there is data to set the thresholds.
