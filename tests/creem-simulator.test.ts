@@ -1,12 +1,13 @@
 // The payment page and the subscriptions of the simulated Creem (qa/video/creem-simulator.ts), against the real payment
 // routes: everything it does to an account goes in as a signed event.
-import { beforeEach, expect, setSystemTime, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { askedOf } from "../qa/video/creem-events";
 import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/creem-simulator";
-import { paymentsWorker } from "./support/payments";
+import { paymentsWorker, unseal } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000";
 let w: Awaited<ReturnType<typeof paymentsWorker>>, A: Awaited<ReturnType<typeof w.signIn>>, simulator: ReturnType<typeof creemSimulator>;
+afterEach(unseal);
 beforeEach(async () => {
   w = await paymentsWorker();
   A = await w.signIn("a@example.test");

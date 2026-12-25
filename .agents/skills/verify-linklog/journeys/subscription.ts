@@ -189,7 +189,10 @@ export default (async (ctx) => {
 
   await step("A plan chosen on a page left behind: another tab subscribed first, and its payment is not confirmed");
   await creem({ action: "end", id: subscriptionOf("demo-b@linklog.test") });
-  d1("UPDATE user_plans SET ends_at=? WHERE user_id=(SELECT id FROM \"user\" WHERE email='demo-b@linklog.test')", Date.now() - 1000);
+  // The paid month ends now: the plan is worked out from the periods paid at each event, so both move.
+  const over = Date.now() - 1000, theirsToo = "(SELECT id FROM \"user\" WHERE email='demo-b@linklog.test')";
+  d1(`UPDATE payment_periods SET ends_at=? WHERE ends_at>? AND subscription_id IN (SELECT id FROM payment_subscriptions WHERE user_id=${theirsToo})`, over, over);
+  d1(`UPDATE user_plans SET ends_at=? WHERE user_id=${theirsToo}`, over);
   await phone.reload();
   await button(phone, "Choose Plus").waitFor();
   const other = creemSubscription((await apiB.send("POST", "/payments/checkout", { plan: "pro" })).url), started = Date.now();

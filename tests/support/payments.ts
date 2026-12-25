@@ -1,13 +1,14 @@
 // A Worker with payments on, behind a transport that answers only as the fake Creem and refuses every other host.
-import { afterEach, expect } from "bun:test";
+import { expect } from "bun:test";
 import { creemSignature, type CreemEvent } from "../../qa/video/creem-events";
 import { FAKE_CREEM_ENV, fakeCreem, isCreem } from "../../qa/video/fake-creem";
 import { testSession } from "./auth.test-instance";
 import { TestD1 } from "./d1";
 import { client, makeEnv } from "./env";
+import { guardedFetch } from "./no-provider-network";
 
-const realFetch = globalThis.fetch;
-afterEach(() => void (globalThis.fetch = realFetch));
+/** Every file that calls `paymentsWorker` runs this after each test. A hook here would only reach the first of them. */
+export const unseal = () => void (globalThis.fetch = guardedFetch);
 
 export type CreemCall = { method: string; url: string; body: any };
 /** How each call was made, beside `calls`: a redirect must not take the key elsewhere, and none may hang. */

@@ -1,6 +1,6 @@
 // FAC-176, part 2: payments against a fake Creem, from the checkout to the signed webhook and the plan it gives
 // (ADR 0016). No test here can reach a network: tests/support/payments.ts refuses every host but the fake's.
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { creemSignature, creemSubscription, returnUrl, askedOf, type CreemEvent } from "../qa/video/creem-events";
 import { FAKE_CREEM_ENV } from "../qa/video/fake-creem";
 import { creemConfig } from "../worker/creem";
@@ -8,7 +8,7 @@ import { deleteRows } from "../worker/delete-account";
 import { applyEvent, finishCancellations, readEvent } from "../worker/payments";
 import { testSession } from "./support/auth.test-instance";
 import { makeEnv, client, runCron } from "./support/env";
-import { paymentsWorker } from "./support/payments";
+import { paymentsWorker, unseal } from "./support/payments";
 
 const DAY = 86_400_000;
 /** A monthly period that starts `days` from now. */
@@ -18,6 +18,7 @@ const at = (days: number) => now + days * DAY;
 
 type Worker = Awaited<ReturnType<typeof paymentsWorker>>;
 let w: Worker, A: Awaited<ReturnType<Worker["signIn"]>>, B: typeof A;
+afterEach(unseal);
 beforeEach(async () => {
   w = await paymentsWorker();
   A = await w.signIn("a@example.test");
