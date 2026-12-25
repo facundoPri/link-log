@@ -31,3 +31,4 @@ if (!result.success) {
 }
 
 await Bun.write("dist/privacy.html", Bun.file("src/privacy.html"));
+await Bun.write("dist/_headers", Bun.file("src/_headers"));

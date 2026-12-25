@@ -1,5 +1,6 @@
 import type { Link } from "../src/types";
 import { metadataText } from "../src/metadata-text";
+import { errorDetail } from "./error-detail";
 
 // FAC-56: when the content can't be extracted for good, the preview (title + description) can stand in for
 // it, so Jev has something to work with. Only that text is stored: the "from preview" label is derived from
@@ -20,7 +21,7 @@ export async function storePreview(env: Env, key: string, link: Preview, where: 
       await env.CONTENT.put(key, previewText(link), { httpMetadata: { contentType: "text/markdown; charset=utf-8" } });
       return true;
     } catch (error) {
-      console.error(JSON.stringify({ event: "preview_fallback_store_failed", ...where, attempt, final: attempt >= attempts, detail: String(error) }));
+      console.error(JSON.stringify({ event: "preview_fallback_store_failed", ...where, attempt, final: attempt >= attempts, detail: errorDetail(error) }));
       if (attempt >= attempts) return false;
     }
   }
@@ -32,7 +33,7 @@ export async function dropUnusedPreview(env: Env, linkId: string, key: string) {
     if (await env.DB.prepare("SELECT 1 FROM links WHERE id=? AND content_key=?").bind(linkId, key).first()) return;
     await env.CONTENT.delete(key);
   } catch (error) {
-    console.error(JSON.stringify({ event: "preview_fallback_cleanup_failed", link_id: linkId, key, detail: String(error).slice(0, 300) }));
+    console.error(JSON.stringify({ event: "preview_fallback_cleanup_failed", link_id: linkId, key, detail: errorDetail(error) }));
   }
 }
 
