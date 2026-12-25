@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
 import { cancelText, offerText, type Waiting } from "../../lib/subscription";
@@ -39,15 +39,19 @@ export function Subscription({ payments }: { payments: Payments }) {
   }
 
   // A button that did its work goes: the keyboard goes to what replaced it, before the dialog takes it to its own start.
-  // Only from a button of this block: news that nobody asked for moves neither the focus nor the page.
+  // Only from a button of this block that had it: news that nobody asked for moves neither the focus nor the page.
   const block = useRef<HTMLDivElement>(null);
   const focused = useRef<Element | null>(null);
   useLayoutEffect(() => {
     if (focused.current && !focused.current.isConnected && document.activeElement === document.body) block.current?.focus({ preventScroll: true });
   });
 
+  // A button that goes blurs too, and so does the whole window: only the keyboard or the pointer going on counts.
+  const left = ({ target }: FocusEvent) => queueMicrotask(() => {
+    if (target.isConnected && document.activeElement !== target && focused.current === target) focused.current = null;
+  });
   return (
-    <div ref={block} tabIndex={-1} onFocus={(e) => void (focused.current = e.target)} data-option="subscription" className="outline-none">
+    <div ref={block} tabIndex={-1} onFocus={(e) => void (focused.current = e.target)} onBlur={left} data-option="subscription" className="outline-none">
       <Heading>Subscription</Heading>
       <Row label={view.name} hint={view.text}>
         {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={cancelled} />}

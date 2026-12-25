@@ -176,8 +176,11 @@ export default (async (ctx) => {
   await widthSweep(ctx, "07-free-with-subscription");
 
   await step("The payment is confirmed: Plus, with the day it renews");
+  await button(page, "Cancel subscription").focus();
+  await page.getByRole("combobox", { name: "Search settings" }).focus();
   await creem({ action: "next" });
   await check("Usage says Plus, without a reload", () => says(page, /^Renews on /));
+  await check("The keyboard stays where the user left it", () => page.getByRole("combobox", { name: "Search settings" }).evaluate((el) => el === document.activeElement));
   await check("A screen reader hears it", async () => /^Plus\. Renews on /.test(await block(page).getByRole("status").first().innerText()));
   await planIs(page, "Plus", "1,000");
   await check("API: Plus for a month", async () => { const s = await state(), left = Date.parse(s.endsAt) - Date.now(); return s.plan === "plus" && left > 27 * DAY && left <= 31 * DAY; });

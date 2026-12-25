@@ -104,6 +104,8 @@ export function useConfirmation(payments: Payments) {
   const cancelled = () => {
     keepCancelling(true, userId);
     setCancelling(true);
+    // It gets a minute of its own.
+    setPayingUntil(0);
     setLate(false);
     void refresh();
   };

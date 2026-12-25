@@ -168,14 +168,13 @@ Two things lead here. Alert `payments/event`, `unconfirmed`: Creem says that a p
    FROM payment_checkouts c WHERE c.status='completed' OR c.user_id=(SELECT id FROM user WHERE email='…')
    ```
 
-2. If it was paid for a month, send its events again from Creem, `checkout.completed` too. The plan arrives and the row goes on its own.
-3. Otherwise, remove the row by hand, only when Creem shows that the page can't be paid any more **and** one of these is true: nothing was charged; the charge was given back (a product that isn't monthly, sold by mistake); or the month it paid for is already in `payment_periods` and is over.
+2. If it was paid for a month, send its events again from Creem, `checkout.completed` too. The plan arrives and the row goes on its own. That Creem doesn't know the page is no proof that it wasn't paid: look for a payment by the customer, or by the account's `ref` in `payment_accounts`.
+3. If that page sold a subscription that is still live **in Creem** (a trial, for example), cancel it there first, whether or not Linklog knows it. If Linklog does, the account can't buy until its `subscription.canceled` arrives.
+4. Only then, remove the row by hand, and only when Creem shows that the page can't be paid any more **and** one of these is true of this page, not of an older one: nothing was charged; the charge was given back (a product that isn't monthly, sold by mistake); or the month it paid for is over and is in `payment_periods` under the subscription this page sold. `last_paid_until` alone doesn't say that: it can be from an earlier purchase.
 
    ```sql
    DELETE FROM payment_checkouts WHERE checkout_id='…'
    ```
-
-4. If a subscription is still live (a trial, for example), cancel it too, from Settings > Usage or in Creem. Until its `subscription.canceled` arrives the account still can't buy.
 
 ## Undecided
 
