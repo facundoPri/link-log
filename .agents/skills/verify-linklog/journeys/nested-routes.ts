@@ -95,7 +95,8 @@ export default (async ({ page, worker, step, check, shot, note }) => {
   const install = await fetch(`${worker}/api/slack/install`, { headers: { Cookie: cookies }, redirect: "manual" });
   const state = new URL(install.headers.get("location")!).searchParams.get("state")!;
   const [name, value] = install.headers.get("set-cookie")!.split(";")[0]!.split(/=(.*)/s) as [string, string];
-  await page.context().addCookies([{ name, value, url: `${worker}/api/slack/callback` }]);
+  // With the Worker's own domain and path, so the callback can delete it.
+  await page.context().addCookies([{ name, value, domain: new URL(worker).hostname, path: "/api/slack" }]);
   await page.goto(`${worker}/api/slack/callback?error=access_denied&state=${state}`);
   await check("Cancelled at Slack: the toast says so over Settings › Slack", async () => (await page.getByText("Linklog wasn't added to Slack.").isVisible()) && (await region("Slack")(page).isVisible()));
   await check("The outcome left the address", () => page.url() === `${worker}/settings/slack`);
