@@ -12,12 +12,13 @@ const ACTIVE = ["active", "trialing"], FAILED = ["past_due", "unpaid"], ENDING =
 /**
  * An account can be on Free and still have a subscription: its payment is not confirmed yet, or failed. Another can't be
  * bought then (the server refuses it), so it says why and offers to cancel the one there is. A payment page left open
- * is the same: a second one could be paid too, so it offers the first.
+ * is the same: a second one could be paid too, so it offers the first. `paying`: the browser just came back from paying
+ * there. The provider's word may be behind, so for a while there is nothing to pay.
  */
-export function subscriptionView({ plan, endsAt, subscription, checkout, plans }: Payments): SubscriptionView {
+export function subscriptionView({ plan, endsAt, subscription, checkout, plans }: Payments, paying = false): SubscriptionView {
   const status = subscription?.status ?? "canceled", live = status !== "canceled";
   if (plan === "free") {
-    const resume = (!live && checkout?.open && plans.find((p) => p.id === checkout.plan)) || null;
+    const resume = (!live && !paying && checkout?.open && plans.find((p) => p.id === checkout.plan)) || null;
     const confirming = live ? ACTIVE.includes(status) : !!checkout && !resume;
     const text = resume
       ? `You started a payment for ${resume.name} that isn’t confirmed. Continue it, or check again if you already paid. You can choose another plan once that payment page expires.`

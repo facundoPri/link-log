@@ -65,6 +65,14 @@ test("the page waits for the payment the server knows of, or for the cancellatio
   for (const state of [payments("free"), payments("free", undefined, page(true)), payments("plus", "active"), payments("free", "past_due")]) expect(waits(false, state)).toBeNull();
 });
 
+test("just back from paying there is nothing to pay, even if the provider is behind", () => {
+  const { resume, confirming, choose, text } = subscriptionView(payments("free", undefined, page(true)), true);
+  expect([resume, confirming, choose]).toEqual([null, true, false]);
+  expect(text).toMatch(/hasn’t been confirmed yet/);
+  // With no page open there is nothing to wait for, whatever the address says.
+  expect(subscriptionView(payments("free"), true)).toEqual(subscriptionView(payments("free")));
+});
+
 test("cancelling says what is kept before it is done", () => {
   expect(cancelText(payments("pro", "active"))).toBe(`You won’t be charged again. You keep Pro until ${until}, and then your account is on Free. Nothing you saved is deleted.`);
   expect(cancelText(payments("free", "active"))).toContain("If a payment already went through, you keep the month it paid for.");

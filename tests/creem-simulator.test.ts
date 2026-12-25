@@ -66,6 +66,17 @@ test("a payment left processing is completed with its first event", async () => 
   expect(await w.state(A)).toMatchObject({ plan: "plus", checkout: null });
 });
 
+test("Creem slow to know of a payment: the same page is given back, and it can't be paid again", async () => {
+  const address = await open();
+  await post(address, { action: "slow" });
+  expect(await open()).toBe(address);
+  expect((await simulator.handle(new Request(address)))!.status).toBe(303);
+  await post(address, { action: "pay" });
+  for (let i = 0; i < 2; i++) await control({ action: "next" });
+  expect(await w.state(A)).toMatchObject({ plan: "plus", checkout: null });
+  expect(w.rows("SELECT * FROM payment_periods")).toHaveLength(1);
+});
+
 test("an expired page can't be paid, and one that was paid can't expire", async () => {
   const address = await open(), id = askedOf(address).checkoutId;
   await control({ action: "expire", id });

@@ -74,7 +74,7 @@ export default (async (ctx) => {
   await widthSweep(ctx, "03-payment-left-open");
   await button(page, "Check again").focus();
   await page.keyboard.press("Enter");
-  await check("Checking again changes nothing, and the keyboard stays on the button", async () => (await button(page, "Check again").getAttribute("aria-disabled")) === "false" && (await button(page, "Check again").evaluate((el) => el === document.activeElement)));
+  await check("Checking again says that there is nothing new, and the keyboard stays on the button", async () => (await says(page, /^Nothing new/)) && (await button(page, "Check again").getAttribute("aria-disabled")) === "false" && (await button(page, "Check again").evaluate((el) => el === document.activeElement)));
   await resume(page);
   await check("Continuing opens the same page", () => pageId(page.url()) === first);
 
@@ -102,7 +102,30 @@ export default (async (ctx) => {
   await answered;
   await page.unroute("**/api/payments/checkout");
   await usage(page);
+  await page.waitForTimeout(1000);
   await check("Still in Linklog", async () => page.url().startsWith(ui) && (await button(page, "Continue to payment").isVisible()));
+
+  await step("The same after closing Settings and opening it again before the answer");
+  let answerAgain = () => {};
+  const heldAgain = new Promise<void>((go) => (answerAgain = go));
+  await page.route("**/api/payments/checkout", async (route) => { await heldAgain; await route.continue(); });
+  await button(page, "Continue to payment").click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await block(page).waitFor({ state: "detached" });
+  await page.goBack();
+  await block(page).waitFor();
+  const answeredAgain = page.waitForResponse("**/api/payments/checkout");
+  answerAgain();
+  await answeredAgain;
+  await page.unroute("**/api/payments/checkout");
+  await page.waitForTimeout(1000);
+  await check("Still on Usage", async () => page.url().startsWith(`${ui}/settings/usage`) && (await button(page, "Continue to payment").isVisible()));
+
+  await step("Creem can't be asked: it says so, with a way to try again");
+  await page.route("**/api/payments/check", (route) => route.fulfill({ status: 502, json: { error: "The payment couldn't be checked. Try again.", code: "payments-unavailable" } }));
+  await button(page, "Check again").click();
+  await check("The error, and the button", async () => (await block(page).getByRole("alert").filter({ hasText: "couldn't be checked" }).isVisible()) && (await button(page, "Check again").getAttribute("aria-disabled")) === "false");
+  await page.unroute("**/api/payments/check");
 
   await step("Creem says that the page expired: a plan can be chosen again");
   await creem({ action: "expire", id: first });
@@ -220,7 +243,16 @@ export default (async (ctx) => {
 
   await step("Demo B chooses a plan again");
   await choose(phone, "Plus");
-  await phone.getByRole("button", { name: "Pay", exact: true }).click();
+  await phone.getByRole("button", { name: "Pay, and still say it wasn't" }).click();
+  await check("Back from paying, with Creem still saying that nothing was paid: it waits, and offers nothing to pay", async () => (await says(phone, /Waiting for the payment to be confirmed/)) && (await block(phone).getByRole("button").count()) === 0);
+  const before = await sales();
+  await check("After a minute it offers the same page", () => button(phone, "Continue to payment").isVisible(), { timeout: 75_000 });
+  await settle(phone);
+  await shot("16-phone-creem-behind", phone);
+  await button(phone, "Continue to payment").click();
+  await check("That page can't be paid again: it comes back, and waits", async () => phone.url().includes("checkout_id=ch_") && (await says(phone, /Waiting for the payment/)) && (await sales()) === before);
+  await creem({ action: "next" });
+  await creem({ action: "next" });
   await check("The phone says Plus", async () => (await block(phone).getByText("Plus", { exact: true }).isVisible()) && (await says(phone, /^Renews on /)));
 
   await step("A plan chosen on a page left behind: another tab paid first, and its payment is not confirmed");
@@ -236,7 +268,7 @@ export default (async (ctx) => {
   await button(phone, "Choose Plus").click();
   await check("It stays, and shows the subscription there is", async () => (await says(phone, /^The payment for your subscription hasn’t been confirmed yet/)) && (await button(phone, "Cancel subscription").isVisible()) && (await button(phone, "Choose Plus").count()) === 0);
   await settle(phone);
-  await shot("16-phone-already-subscribed", phone);
+  await shot("17-phone-already-subscribed", phone);
 
   await step("Cancelled before its payment arrives: it says that it is cancelling, also after a reload");
   await button(phone, "Cancel subscription").click();
@@ -245,7 +277,7 @@ export default (async (ctx) => {
   await phone.reload();
   await check("Still", () => says(phone, /Waiting for the cancellation/));
   await settle(phone);
-  await shot("17-phone-cancelling-unpaid", phone);
+  await shot("18-phone-cancelling-unpaid", phone);
   await button(phone, "Cancelling…").focus();
   // Creem's news come in the worst order: the end first, then the checkout, and the payment last.
   const sold = creemSubscription(theirPage, { subscriptionId: pageId(theirPage).replace("ch_", "sub_") }), started = Date.now();
@@ -259,5 +291,5 @@ export default (async (ctx) => {
   await step("Demo A was not touched, and no page asked for a Creem host");
   await check("API: Demo A is still on Plus, ending the same day", async () => { const s = await state(); return s.plan === "plus" && s.endsAt === endsAt && s.subscription.status === "scheduled_cancel"; });
   await check("No Creem host", () => asked.length === 0);
-  await note("18-rows", { limits, plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), subscriptions: d1("SELECT plan,status FROM payment_subscriptions"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type") });
+  await note("19-rows", { limits, plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), subscriptions: d1("SELECT plan,status FROM payment_subscriptions"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type") });
 }) satisfies Journey;

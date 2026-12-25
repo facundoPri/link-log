@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { askedOf, creemSubscription } from "../qa/video/creem-events";
 import { fakeCreem } from "../qa/video/fake-creem";
+import { runCron } from "./support/env";
 import { paymentsWorker, unseal } from "./support/payments";
 
 const DAY = 86_400_000;
@@ -79,15 +80,38 @@ describe("a payment Creem hasn't confirmed", () => {
     expect(created()).toBe(1);
   });
 
-  test("an admin hears of one that stays unconfirmed", async () => {
-    const url = await w.checkout(A);
+  test("an admin hears of one that stays unconfirmed, though the user never comes back", async () => {
+    const url = await w.checkout(A), unpaid = await w.checkout(B);
     w.paidAt(url, creemSubscription(url));
-    const alerts = () => w.rows("SELECT 1 FROM alerts WHERE subject='payments/event' AND cause='unconfirmed'").length;
+    const alerts = () => w.rows("SELECT cause FROM alerts WHERE subject='payments/event'");
     await check();
-    expect(alerts()).toBe(0);
+    await runCron(w.env);
+    expect(alerts()).toEqual([]);
     setSystemTime(new Date(Date.now() + 11 * 60_000));
+    await runCron(w.env);
+    expect(alerts()).toEqual([{ cause: "unconfirmed" }]);
+    expect(w.creem.checkouts.get(askedOf(unpaid).checkoutId)!.status).toBe("pending");
+  });
+
+  test("news that comes while Creem is being asked is not undone by its older answer", async () => {
+    for (const [who, stale] of [[A, "pending"], [B, "expired"]] as const) {
+      const url = await w.checkout(who), sub = creemSubscription(url);
+      w.creem.answer = async () => {
+        await w.deliver(sub.completed(Date.now()));
+        return Response.json({ ...w.creem.checkouts.get(askedOf(url).checkoutId)!, status: stale });
+      };
+      expect(await check(who)).toBe(200);
+      w.creem.answer = undefined;
+      expect(await w.state(who)).toMatchObject({ subscription: { status: "active" }, checkout: { open: false } });
+    }
+  });
+
+  test("the account is the one whose page it is, even if Creem's answer carries no reference", async () => {
+    const url = await w.checkout(A), sub = creemSubscription(url);
+    w.paidAt(url, sub);
+    w.becomes(url, "completed", { metadata: undefined, request_id: undefined });
     await check();
-    expect(alerts()).toBe(1);
+    expect(await w.state(A)).toMatchObject({ subscription: { status: "active" } });
   });
 });
 
@@ -110,6 +134,13 @@ describe("a payment page left behind", () => {
     const next = await choose("pro");
     expect([next.status, askedOf(next.url!).checkoutId === askedOf(url).checkoutId]).toEqual([200, false]);
     expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "pro", open: true } });
+  });
+
+  test("Creem doesn't have to say its address again", async () => {
+    const url = await w.checkout(A);
+    w.becomes(url, "pending", { checkout_url: undefined });
+    expect(await check()).toBe(200);
+    expect(await choose()).toEqual({ status: 200, url });
   });
 
   test("checking one that expired forgets it", async () => {

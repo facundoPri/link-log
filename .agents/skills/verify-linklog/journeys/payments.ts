@@ -27,27 +27,28 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
     await check(`Usage says ${plan}`, () => usage.getByRole("heading", { name: `Your plan: ${plan}` }).isVisible());
     await settle(page);
   };
-  const FREE = JSON.stringify({ plan: "free", endsAt: null, subscription: null });
+  /** Free, with no subscription, and with a payment page open only for the plan given. */
+  const free = async (open: string | null, who = api) => JSON.stringify(await state(who)) === JSON.stringify({ plan: "free", endsAt: null, subscription: null, checkout: open && { plan: open, open: true } });
 
   // Creem's real hosts are never asked.
   const asked: string[] = [];
   await page.context().route((url) => isCreem(url.hostname), (route) => (asked.push(route.request().url()), route.abort()));
 
   await step("Demo A opens a checkout for Plus and comes back from it: still Free, whatever the address says");
-  await check("API: no subscription", async () => JSON.stringify(await state()) === FREE);
+  await check("API: no subscription", () => free(null));
   const { url } = await api.send("POST", "/payments/checkout", { plan: "plus" });
   // The payment page and what a person does on it are in subscription.ts. Here the events come by hand, out of order.
   await page.goto(returnUrl(url));
   await check("The browser is back on Usage with Creem's parameters", () => page.url().startsWith(`${ui}/settings/usage?checkout_id=ch_`));
   await check("Usage says Free", () => usage.getByRole("heading", { name: "Your plan: Free" }).isVisible());
-  await check("API: still no subscription", async () => JSON.stringify(await state()) === FREE);
+  await check("API: still no subscription", () => free("plus"));
   await settle(page);
   await shot("01-back-from-checkout-free");
 
   await step("A forged event is refused; the signed one gives Plus until the end of the paid month");
   const sub = creemSubscription(url), first = sub.paid(at(-30), month(-30));
   await check("Signed with another secret: 401", async () => (await send(first, "not the secret")) === 401);
-  await check("API: still Free", async () => JSON.stringify(await state()) === FREE);
+  await check("API: still Free", () => free("plus"));
   // The renewal comes before the first payment, and both before the checkout's own event.
   await deliver("Out of order", sub.paid(at(0), month(0)), first, sub.completed(at(-30)));
   await check("API: Plus until the renewed month ends", async () => { const s = await state(); return s.plan === "plus" && s.endsAt === new Date(at(30)).toISOString() && s.subscription.status === "active"; });
@@ -69,7 +70,7 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
   await check("D1: the refund and the dispute are written down", () => d1("SELECT 1 FROM payment_events WHERE type IN ('refund.created','dispute.created')").length === 2);
   await shows("Pro");
   await shot("03-usage-pro");
-  await check("API: Demo B has nothing", async () => JSON.stringify(await state(apiAs(1))) === FREE);
+  await check("API: Demo B has nothing", () => free(null, apiAs(1)));
 
   await step("Deleting an account cancels its subscription at Creem, and late events bring nothing back");
   const email = `payer-${Date.now() % 1_000_000}@linklog.test`, since = Date.now();
@@ -88,7 +89,7 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
   await as("DELETE", "/account", { email });
   await check("D1: the subscription was cancelled at the fake Creem", () => d1("SELECT cancelled_at FROM payment_cancellations WHERE subscription_id=?", theirs.id)[0]?.cancelled_at);
   await deliver("Late", theirs.is("canceled", at(0.1), month(0)), theirs.refund(at(0.2)));
-  await check("D1: nothing of that account", () => ["payment_subscriptions", "payment_events"].every((t) => !d1(`SELECT 1 FROM ${t} WHERE ${t === "payment_events" ? "subscription_id" : "id"}=?`, theirs.id).length));
+  await check("D1: nothing of that account", () => ["payment_subscriptions", "payment_events"].every((t) => !d1(`SELECT 1 FROM ${t} WHERE ${t === "payment_events" ? "subscription_id" : "id"}=?`, theirs.id).length) && !d1("SELECT 1 FROM payment_checkouts WHERE plan='pro'").length);
   await check("API: Demo A is still on Pro", async () => (await state()).plan === "pro");
 
   await step("A cancellation that waits is done by the cron");

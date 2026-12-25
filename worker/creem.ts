@@ -46,27 +46,24 @@ export async function createCheckout(creem: Creem, { plan, ref, successUrl }: { 
     if (!res.ok) throw new Error(`Creem answered ${res.status}`);
     const { id, checkout_url } = (await res.json()) as { id: string; checkout_url: string };
     if (!id || typeof id !== "string") throw new Error("Creem answered without a checkout");
-    return { id, url: pageOf(checkout_url) };
+    if (new URL(checkout_url).protocol !== "https:") throw new Error("Creem answered without a page");
+    return { id, url: checkout_url };
   } catch (error) {
     throw unavailable("payment_checkout_failed", "The payment page didn't open. Try again.", error);
   }
-}
-function pageOf(url: unknown) {
-  if (new URL(String(url)).protocol !== "https:") throw new Error("Creem answered without a page");
-  return String(url);
 }
 
 /** `pending`: its page can still be paid. `expired`: it never was and can't be any more. */
 export type CheckoutStatus = "pending" | "processing" | "completed" | "expired";
 const STATUSES: unknown[] = ["pending", "processing", "completed", "expired"] satisfies CheckoutStatus[];
 /** What Creem says now of a checkout, whole in `object`. Any answer that isn't clearly about it is a failure, never a "not paid". */
-export async function retrieveCheckout(creem: Creem, id: string): Promise<{ status: CheckoutStatus; url: string | null; object: Record<string, unknown> }> {
+export async function retrieveCheckout(creem: Creem, id: string): Promise<{ status: CheckoutStatus; object: Record<string, unknown> }> {
   try {
     const res = await call(creem, `/checkouts?checkout_id=${encodeURIComponent(id)}`, { method: "GET" });
     if (!res.ok) throw new Error(`Creem answered ${res.status}`);
     const object = (await res.json()) as Record<string, unknown>, status = object.status as CheckoutStatus;
     if (object.id !== id || !STATUSES.includes(status)) throw new Error("Creem answered about something else");
-    return { status, url: status === "pending" ? pageOf(object.checkout_url) : null, object };
+    return { status, object };
   } catch (error) {
     throw unavailable("payment_check_failed", "The payment couldn't be checked. Try again.", error);
   }

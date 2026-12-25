@@ -8,6 +8,8 @@ CREATE TABLE payment_checkouts (
   user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
   -- The provider's id.
   checkout_id TEXT NOT NULL UNIQUE,
+  -- The page itself: the provider doesn't promise to say it again.
+  url TEXT NOT NULL,
   plan TEXT NOT NULL,
   -- The provider's last word: pending (it can be paid), processing or completed.
   status TEXT NOT NULL,

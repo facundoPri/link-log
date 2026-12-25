@@ -200,15 +200,21 @@ export async function checkCheckout(env: Env, creem: Creem, userId: string, now 
     .bind(userId)
     .first<{ id: string; ref: string }>();
   if (!open) return null;
-  const { status, url, object } = await retrieveCheckout(creem, open.id);
+  const { status, object } = await retrieveCheckout(creem, open.id);
   // An event may have completed it meanwhile, and nothing undoes that.
   if (status === "expired") await env.DB.prepare("DELETE FROM payment_checkouts WHERE checkout_id=? AND status<>'completed'").bind(open.id).run();
   else await env.DB.prepare("UPDATE payment_checkouts SET status=?1,status_at=?2 WHERE checkout_id=?3 AND status NOT IN ('completed',?1)").bind(status, now, open.id).run();
   // The same thing `checkout.completed` says, read instead of waited for. That event changes nothing when it comes.
   if (status === "completed") await applyEvent(env, creem, { id: `checked:${open.id}`, type: "checkout.completed", createdAt: now, object: { ...object, metadata: { linklog_ref: open.ref } } }, now);
-  const left = await env.DB.prepare("SELECT plan,status,status_at FROM payment_checkouts WHERE checkout_id=?").bind(open.id).first<Omit<OpenCheckout, "url"> & { status_at: number }>();
-  if (left?.status === "completed" && now - left.status_at > UNMATCHED_ALERT_MS) await paymentAlert(env, "event", "unconfirmed");
-  return left && { plan: left.plan, status: left.status, url: left.status === "pending" ? url : null };
+  const left = await env.DB.prepare("SELECT plan,status,url FROM payment_checkouts WHERE checkout_id=?").bind(open.id).first<OpenCheckout>();
+  return left && { ...left, url: left.status === "pending" ? left.url : null };
+}
+
+/** From the cron: money was taken and nothing says for what. Its events have to be sent again from Creem, or the row removed by hand. */
+export async function watchCheckouts(env: Env, now = Date.now()) {
+  if (!creemConfig(env)) return;
+  const stuck = await env.DB.prepare("SELECT 1 FROM payment_checkouts WHERE status='completed' AND status_at<? LIMIT 1").bind(now - UNMATCHED_ALERT_MS).first();
+  if (stuck) await paymentAlert(env, "event", "unconfirmed");
 }
 
 /** One cancelled with paid time left counts too: a new one would charge for those days again. */
@@ -232,8 +238,8 @@ export async function startCheckout(env: Env, creem: Creem, userId: string, plan
     const { id, url } = await createCheckout(creem, { plan, ref: ref!, successUrl });
     // The page is given out only once it is the account's: one that nobody was given can't be paid.
     const { meta } = await env.DB
-      .prepare(`INSERT INTO payment_checkouts(user_id,checkout_id,plan,status,status_at) SELECT ?1,?3,?4,'pending',?2 WHERE NOT EXISTS (${SUBSCRIBED}) ON CONFLICT DO NOTHING`)
-      .bind(userId, now, id, plan)
+      .prepare(`INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) SELECT ?1,?3,?4,?5,'pending',?2 WHERE NOT EXISTS (${SUBSCRIBED}) ON CONFLICT DO NOTHING`)
+      .bind(userId, now, id, url, plan)
       .run();
     if (meta.changes) return url;
   }
@@ -255,7 +261,9 @@ export async function requestCancellation(env: Env, creem: Creem, userId: string
     // Asking again won't help, and no event will come about it.
     if (!(await cancelSubscription(creem, s.id, s.paid ? "period-end" : "now"))) throw new HttpError(502, "This subscription can't be cancelled here: the payment provider doesn't know it.", "subscription-unknown");
   }));
-  const failed = asked.find((r) => r.status === "rejected");
+  const failures = asked.filter((r) => r.status === "rejected");
+  // One that asking again can solve goes before one that it can't: it may still charge.
+  const failed = failures.find((r) => !(r.reason instanceof HttpError)) ?? failures[0];
   if (!failed) return;
   console.error(JSON.stringify({ event: "payment_cancel_failed", error: failed.reason instanceof Error ? failed.reason.message.slice(0, 80) : "unknown" }));
   throw failed.reason instanceof HttpError ? failed.reason : new HttpError(502, "The subscription wasn't cancelled. Try again.", "payments-unavailable");

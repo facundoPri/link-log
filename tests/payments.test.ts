@@ -76,7 +76,7 @@ describe("off", () => {
       expect((await call("/api/payments/check", { cookie, origin, body: {} })).status).toBe(404);
       expect((await call("/api/payments/cancel", { cookie, origin, body: {} })).status).toBe(404);
       // The same with a payment page left open.
-      s.db.sqlite.exec("INSERT INTO payment_checkouts(user_id,checkout_id,plan,status,status_at) SELECT id,'ch_1','plus','pending',1 FROM user");
+      s.db.sqlite.exec("INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) SELECT id,'ch_1','https://x','plus','pending',1 FROM user");
       expect((await call("/api/payments/check", { cookie, origin, body: {} })).status).toBe(404);
       expect(await shown(call, cookie)).toEqual({ usage: undefined, settings: undefined });
       expect(s.creem.calls).toEqual([]);
@@ -163,6 +163,18 @@ describe("cancelling", () => {
     expect(asked().slice(before)).toEqual([[two!.id, AT_THE_END]]);
     await w.deliver(two!.is("canceled", at(0.1), month(-8)));
     expect((await w.state(A)).subscription?.status).toBe("scheduled_cancel");
+  });
+
+  test("with one that can be tried again and one that can't, it says to try again, in either order", async () => {
+    for (const who of [A, B]) {
+      const [one, two] = (await twoPages(who)).map((u) => creemSubscription(u));
+      await w.deliver(one!.completed(at(-2)), two!.completed(at(-1)));
+      const down = who === A ? one!.id : two!.id;
+      w.creem.answer = (request) => new Response("{}", { status: request.url.includes(down) ? 500 : 404 });
+      const res = await cancel(who);
+      expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([502, "payments-unavailable"]);
+      w.creem.answer = undefined;
+    }
   });
 
   test("reaches only the account's own, and takes nothing from the browser", async () => {
@@ -521,7 +533,7 @@ describe("repeated, late and out of order", () => {
           for (const order of orders([...Array(count).keys()])) {
             const sub = creemSubscription(url, { metadata }), all = events(sub);
             for (const table of ["user_plans", "payment_subscriptions", "payment_events", "payment_checkouts"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
-            w.db.sqlite.query("INSERT INTO payment_checkouts(user_id,checkout_id,plan,status,status_at) VALUES(?,?,'plus','pending',1)").run(A.userId, askedOf(url).checkoutId);
+            w.db.sqlite.query("INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) VALUES(?,?,'https://x','plus','pending',1)").run(A.userId, askedOf(url).checkoutId);
             // Creem sends again what was not accepted.
             let waiting = order.map((i) => all[i]!);
             for (let attempt = 0; waiting.length && attempt < 5; attempt++) {

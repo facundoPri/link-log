@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
-import { cancelText, offerText, subscriptionView, type Waiting } from "../../lib/subscription";
+import { cancelText, offerText, type Waiting } from "../../lib/subscription";
 import { settingsRoute } from "../../lib/settings-route";
 import type { PaidPlanOffer, Payments } from "../../types";
 import { Heading, Row } from "./parts";
@@ -23,8 +23,13 @@ const LATE: Record<Waiting, string> = {
 
 /** Settings › Usage, only where the server has payments: the plan, choosing one, and cancelling. */
 export function Subscription({ payments }: { payments: Payments }) {
-  const view = subscriptionView(payments), { resume } = view;
-  const { waiting, late, checking, failed, cancelled, refresh, checkAgain } = useConfirmation(view);
+  const { view, waiting, late, checking, failed, unchanged, cancelled, refresh, checkAgain } = useConfirmation(payments);
+  const { resume } = view;
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
   // A screen reader hears what changed, whoever changed it.
   const [shown, setShown] = useState(view.text);
   const [news, setNews] = useState("");
@@ -35,13 +40,14 @@ export function Subscription({ payments }: { payments: Payments }) {
 
   // A button that did its work goes: the keyboard goes to what replaced it, before the dialog takes it to its own start.
   const block = useRef<HTMLDivElement>(null);
-  const buttons = `${view.cancel} ${view.choose} ${resume?.id} ${waiting} ${late}`;
+  const buttons = `${view.cancel} ${view.choose} ${resume?.id} ${waiting} ${late} ${!!failed}`;
   const had = useRef(buttons);
   useLayoutEffect(() => {
     if (had.current !== buttons && document.activeElement === document.body) block.current?.focus();
     had.current = buttons;
   }, [buttons]);
 
+  const status = waiting ? (late ? LATE : WAITING)[waiting] : resume && checking ? "Checking your payment…" : resume && unchanged ? "Nothing new: the payment isn’t confirmed." : null;
   return (
     <div ref={block} tabIndex={-1} data-option="subscription" className="outline-none">
       <Heading>Subscription</Heading>
@@ -49,12 +55,12 @@ export function Subscription({ payments }: { payments: Payments }) {
         {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={cancelled} />}
       </Row>
       <p role="status" className="sr-only">{news}</p>
-      <Progress text={waiting ? (late ? LATE[waiting] : WAITING[waiting]) : resume && checking ? "Checking your payment…" : null} busy={!late} />
-      {resume && <Resume offer={resume} checking={checking} onCheck={checkAgain} onAnswered={refresh} />}
-      {waiting && late && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
-      <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{resume || waiting === "payment" ? failed : null}</p>
+      <Progress text={status} busy={waiting ? !late : checking} />
+      {resume && <Resume offer={resume} checking={checking} onCheck={checkAgain} here={here} onAnswered={refresh} />}
+      {waiting && (late || failed) && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
+      <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{failed}</p>
       {/* What it says is about these plans on offer: it goes with them. */}
-      {view.choose && <Plans plans={payments.plans} onAnswered={refresh} />}
+      {view.choose && <Plans plans={payments.plans} here={here} onAnswered={refresh} />}
     </div>
   );
 }
@@ -66,8 +72,9 @@ const Progress = ({ text, busy }: { text: string | null; busy: boolean }) => (
   </div>
 );
 
+type PaymentPage = { /** Whether the block that asked is still there. */ here: RefObject<boolean>; onAnswered: () => void };
 /** Opens the payment page of a plan: the one the account has open, or else a new one. The server decides. */
-function usePaymentPage(onAnswered: () => void) {
+function usePaymentPage({ here, onAnswered }: PaymentPage) {
   const [opening, setOpening] = useState<PaidPlanOffer["id"] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const open = async (plan: PaidPlanOffer["id"]) => {
@@ -76,8 +83,9 @@ function usePaymentPage(onAnswered: () => void) {
     setError(null);
     try {
       const { url } = await api<{ url: string }>("/payments/checkout", "POST", { plan });
-      // Whoever closed Settings, or went to another section, while the payment page was on its way stays.
-      if (settingsRoute(window.location)?.section === "usage") window.location.assign(url);
+      // Whoever closed Settings, or went to another section, while the payment page was on its way stays, also if they came
+      // back. The block outlives the address while Settings fades out, so both count.
+      if (here.current && settingsRoute(window.location)?.section === "usage") window.location.assign(url);
     } catch (e) {
       setError(message(e));
     }
@@ -88,9 +96,9 @@ function usePaymentPage(onAnswered: () => void) {
   return { opening, error, open };
 }
 
-/** The payment page left open. It is the only one that can be paid, so going on is always safe. */
-function Resume({ offer, checking, onCheck, onAnswered }: { offer: PaidPlanOffer; checking: boolean; onCheck: () => void; onAnswered: () => void }) {
-  const { opening, error, open } = usePaymentPage(onAnswered);
+/** The payment page left open. The server asks the provider before giving it, and never gives another one meanwhile. */
+function Resume({ offer, checking, onCheck, ...page }: PaymentPage & { offer: PaidPlanOffer; checking: boolean; onCheck: () => void }) {
+  const { opening, error, open } = usePaymentPage(page);
   return (
     <>
       <div className="flex flex-wrap gap-2 py-2">
@@ -103,8 +111,8 @@ function Resume({ offer, checking, onCheck, onAnswered }: { offer: PaidPlanOffer
 }
 
 /** The plans on offer. Choosing one opens the payment page. */
-function Plans({ plans, onAnswered }: { plans: PaidPlanOffer[]; onAnswered: () => void }) {
-  const { opening, error, open } = usePaymentPage(onAnswered);
+function Plans({ plans, ...page }: PaymentPage & { plans: PaidPlanOffer[] }) {
+  const { opening, error, open } = usePaymentPage(page);
   return (
     <>
       {plans.map((offer) => (
