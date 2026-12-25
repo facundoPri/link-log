@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { compare, type Run } from "../scripts/jev-compare/compare";
+import { compare, parseRecording, type Run } from "../scripts/jev-compare/compare";
 import { CASES } from "../scripts/jev-compare/dataset";
 import { simulate } from "../scripts/jev-compare/simulate";
 import { MAX_JEV_TEXT_CHARS, validateAnswers } from "../worker/ai/jev";
@@ -116,6 +116,11 @@ test("recorded answers replace the simulation, and an incomplete or mislabelled 
     expect(wrongModel.err).toContain("jev-1.16.0");
     expect(undated.err).toContain("measured_at");
     expect(simulated.err).toContain("simulated");
+
+    const zeros = { ...after!, calls: { ...after!.calls, [CASES[3]!.id]: { ...after!.calls[CASES[3]!.id]!, latency_ms: 0 } } };
+    expect(() => parseRecording({ measured_at: "2027-01-05", runs: [before, zeros] })).toThrow(CASES[3]!.id);
+    expect(() => parseRecording({ measured_at: "1", runs: [before, after] })).toThrow("measured_at");
+    expect(() => parseRecording({ measured_at: "2027-01-05", runs: [before, after, after] })).toThrow("has 2");
   } finally {
     rmSync(dir, { recursive: true });
   }

@@ -30,7 +30,7 @@ On 2026-12-25 the owner chose Global: keep today's global endpoint and today's m
 | `JEV_REGION` | `global`, `us` | `global` |
 | `JEV_MODEL` | a TypeSafe model, such as `jev-1.16.0` | `jev-1.13.0` |
 
-No variable takes a URL. An unknown region makes the API answer 503, and a job already in the queue fails before it sends anything or records a cost. With `us`, Usage adds the 10% to each call's estimate.
+No variable takes a URL. `us` works only with `JEV_PROVIDER=typesafe`. A region that is unknown, or that the provider cannot honour, makes the API answer 503, and a job already in the queue fails before it sends anything or records a cost. With `us`, Usage adds the 10% to each call's estimate.
 
 Before using `us`, confirm with one approved call that the host takes the same path (`/v1/systemone`) and the same key: the announcement gives only the host.
 

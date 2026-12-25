@@ -34,9 +34,10 @@ const JEV_ENDPOINTS = {
   us: { url: "https://api.us.typesafe.ai/v1/systemone", price: 1.1 },
 };
 export type JevRegion = keyof typeof JEV_ENDPOINTS;
-/** The endpoint JEV_REGION names, or null for anything that is not on the list. */
-export function jevEndpoint(env: Pick<Env, "JEV_REGION">) {
+/** The endpoint JEV_REGION names. Null when it is not on the list, or when the provider can't honour it. */
+export function jevEndpoint(env: Pick<Env, "JEV_REGION" | "JEV_PROVIDER">) {
   const region = env.JEV_REGION || "global";
+  if (region !== "global" && env.JEV_PROVIDER !== "typesafe") return null;
   return Object.hasOwn(JEV_ENDPOINTS, region) ? JEV_ENDPOINTS[region] : null;
 }
 export const isLoopbackHost = (hostname: string) => LOOPBACK.includes(hostname);
@@ -75,7 +76,7 @@ export function readConfig(env: Env): AppConfig {
   if (!local && (env.JEV_PROVIDER === "fixture" || !["", "0", "false"].includes(String(env.ALLOW_FIXTURE_JEV ?? "").trim().toLowerCase())))
     throw new ConfigError("The fixture Jev provider is only available in local and test environments.");
 
-  if (!jevEndpoint(env)) throw new ConfigError("JEV_REGION must be global or us.");
+  if (!jevEndpoint(env)) throw new ConfigError("JEV_REGION must be global, or us with JEV_PROVIDER=typesafe.");
 
   const limit = Number(env.AUTH_EMAIL_DAILY_LIMIT ?? 200);
   if (!Number.isInteger(limit) || limit < 1) throw new ConfigError("AUTH_EMAIL_DAILY_LIMIT must be a positive integer.");

@@ -79,14 +79,14 @@ export function compare(before: Run, after: Run) {
 /** Reads a recording of real calls. Throws on anything that would make the comparison look complete when it is not. */
 export function parseRecording(value: unknown): { measured_at: string; runs: [Run, Run] } {
   const { measured_at, runs } = value as { measured_at?: unknown; runs?: Run[] };
-  if (typeof measured_at !== "string" || Number.isNaN(Date.parse(measured_at))) throw new Error("The recording needs measured_at, the date of the calls.");
+  if (typeof measured_at !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(measured_at) || Number.isNaN(Date.parse(measured_at))) throw new Error("The recording needs measured_at, the date of the calls (YYYY-MM-DD).");
   const [before, after] = MODELS.map((model) => {
-    const run = runs?.find((r) => r.model === model);
-    if (!run) throw new Error(`The recording has no run of ${model}.`);
+    const [run, ...others] = runs?.filter((r) => r.model === model) ?? [];
+    if (!run || others.length) throw new Error(`The recording needs one run of ${model}, and has ${run ? others.length + 1 : 0}.`);
     if (run.simulated) throw new Error(`The run of ${model} is simulated, not a recording.`);
     for (const c of CASES) {
       const call = run.calls?.[c.id];
-      if (!call || !Number.isFinite(call.latency_ms) || !Number.isFinite(call.input_tokens)) throw new Error(`${model} has no complete call for ${c.id}.`);
+      if (!call || !(call.latency_ms > 0) || !(call.input_tokens > 0)) throw new Error(`${model} has no complete call for ${c.id}.`);
       try {
         validateAnswers(call.answers, c.questions);
       } catch (e) {

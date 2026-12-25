@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import wrangler from "../wrangler.jsonc";
 import { judge } from "../worker/ai/jev";
 import { readConfig } from "../worker/config";
+import { guardedFetch, withoutTypeSafe } from "./support/no-provider-network";
 import { resetClock, setup } from "./worker-harness";
 
 const realFetch = globalThis.fetch;
@@ -81,7 +82,22 @@ for (const region of ["eu", "https://evil.example/v1/systemone", "api.us.typesaf
     expect(sent).toEqual([]);
   });
 
+test("JEV_REGION=us is refused on a provider that can't honour it", async () => {
+  const { s, job } = await classify({ JEV_PROVIDER: "typesafe" });
+  let ran = false;
+  const env = { ...s.env, JEV_PROVIDER: "cloudflare", JEV_REGION: "us", AI: { run: async () => ((ran = true), {}) } } as unknown as Env;
+  expect(() => readConfig(env)).toThrow(/JEV_REGION/);
+  await expect(judge(env, { title: "x" }, { q: { type: "noul", instructions: "?", criteria: {} } }, job!)).rejects.toMatchObject({ reason: "not_configured" });
+  expect(ran).toBe(false);
+});
+
 test("a test that forgets its mock can't reach TypeSafe", async () => {
-  for (const url of [GLOBAL, US, new URL(GLOBAL), new Request(US)])
-    await expect(fetch(url as string)).rejects.toThrow("Tests never call TypeSafe");
+  // Every test file starts with the guard as its fetch. The guard is tried here over a stub, never over the network.
+  expect(realFetch).toBe(guardedFetch);
+  const reached: string[] = [];
+  const guarded = withoutTypeSafe((async (input: unknown) => (reached.push(String(input)), new Response())) as unknown as typeof fetch);
+  for (const input of [GLOBAL, US, new URL(GLOBAL), new Request(US), "https://API.typesafe.ai./v1/systemone"])
+    await expect(guarded(input as string)).rejects.toThrow("Tests never call TypeSafe");
+  await guarded("https://typesafe.ai.example/");
+  expect(reached).toEqual(["https://typesafe.ai.example/"]);
 });

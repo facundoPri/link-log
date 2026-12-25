@@ -301,7 +301,10 @@ export async function judge(
     throw new JevFailure("before_call", "not_configured", unavailable);
   }
   const endpoint = jevEndpoint(env);
-  if (!endpoint) throw new JevFailure("before_call", "not_configured", "Jev is not configured: unknown region.");
+  if (!endpoint) {
+    console.error(JSON.stringify({ event: "jev_not_configured", provider, region: env.JEV_REGION, job: job.id }));
+    throw new JevFailure("before_call", "not_configured", "Jev is not configured: its region is not available.");
+  }
   // The usage row is written with the claim, right before sending: only calls that may have been sent have one.
   const usageId = crypto.randomUUID(), started = Date.now(), meter: Meter = {};
   await claimCall(env, job, usageId, provider);
