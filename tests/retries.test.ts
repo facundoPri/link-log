@@ -422,7 +422,9 @@ const rendered = (result: string, meta: Record<string, unknown> = {}) => envelop
 const UNUSUAL_TRAFFIC = "Our systems have detected unusual traffic from your computer network. This page checks to see if it's really you sending the requests, and not a robot.";
 async function realExtraction(site: (url: string) => Response, browser: typeof fakes.browser) {
   const s = await setup();
+  // An HTTP date has whole seconds, and tests in other files share this clock and can leave it between two.
   freezeClock();
+  tick(1000 - (Date.now() % 1000));
   fakes.realMeta = true;
   fakes.browser = browser;
   network = mockNetwork(site);
