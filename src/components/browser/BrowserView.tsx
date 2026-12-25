@@ -241,8 +241,9 @@ export function BrowserView({
     } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "a" && !typing) {
       e.preventDefault();
       selectAllVisible();
-    } else if (e.key === "Escape" && !typing && !document.querySelector("[role=dialog],[role=menu],[role=alertdialog]")) {
-      // Not overlayOpen(): the Escape that closes the palette has already marked it closed by now, and must keep the selection.
+    } else if (e.key === "Escape" && !typing && !e.defaultPrevented && !document.querySelector("[role=dialog],[role=menu],[role=alertdialog]")) {
+      // The Escape that closes an overlay arrives default-prevented, and must keep the selection. The overlay may be gone
+      // from the page by now (the palette closes without an animation), so looking for one is not enough.
       if (ws.activeTabId) ws.setActiveTabId(null);
       else setPicked(() => []);
     } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && ws.activeTabId && !typing) {
