@@ -121,6 +121,8 @@ function d1(db: Database) {
 let clock = Date.parse("2026-09-29T12:00:00.000Z");
 export const tick = (ms: number) => setSystemTime(new Date((clock += ms)));
 const spies: { mockRestore(): void }[] = [];
+/** setSystemTime lets real time run on. This stops Date.now() between ticks, until the next setup or resetClock. */
+export const freezeClock = () => void spies.push(spyOn(Date, "now").mockImplementation(() => clock));
 export const resetClock = () => { for (const s of spies.splice(0)) s.mockRestore(); setSystemTime(); };
 
 const UNIT_MS: Record<string, number> = { second: 1000, minute: 60_000, hour: 3_600_000 };

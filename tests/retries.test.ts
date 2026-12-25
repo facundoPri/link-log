@@ -1,6 +1,6 @@
 // FAC-48 S3: classified failure reasons, bounded retries with backoff, visible attempts and telemetry.
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { fakes, resetClock, setup, tick } from "./worker-harness";
+import { fakes, freezeClock, resetClock, setup, tick } from "./worker-harness";
 import { FAILURE_MESSAGES, jobProgress } from "../src/failures";
 import { ADAPTER_MESSAGES, LinkFailure } from "../worker/failures";
 import { ATTEMPT_BUDGET_MS } from "../worker/handlers/extract";
@@ -423,6 +423,7 @@ const rendered = (result: string, meta: Record<string, unknown> = {}) => envelop
 const UNUSUAL_TRAFFIC = "Our systems have detected unusual traffic from your computer network. This page checks to see if it's really you sending the requests, and not a robot.";
 async function realExtraction(site: (url: string) => Response, browser: typeof fakes.browser) {
   const s = await setup();
+  freezeClock();
   fakes.realMeta = true;
   fakes.browser = browser;
   network = mockNetwork(site);
