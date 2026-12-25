@@ -14,16 +14,21 @@ People can sign up and sign in with Google, and connect Google to the account th
 
 | | After Disconnect Google | After resetting the password |
 | --- | --- | --- |
-| Google | No, until it is connected again | **Yes** (provisional) |
+| Google | No, until it is connected again | **Yes**, until it is disconnected in Settings |
 | Password | Yes, if there is one | Only the new one |
 | Email link | Yes | Yes |
 | Sessions already open, also those Google opened | Yes, until they expire or sign out | No, they all end |
 | API keys | Yes | Yes |
 
-Two of these rules are provisional, until the owner decides:
+Google can be disconnected even when nothing else is connected, because an email link always opens the account.
 
-- **Google can be disconnected even when nothing else is connected**, because an email link always opens the account.
-- **Resetting the password leaves Google connected.** An address can lose its inbox while Google still counts it as verified for its old holder, who can then make a Linklog account with it. The inbox's owner gets in later with an email link or a reset, but that Google account still opens it. To close every other way in, in this order: disconnect Google in Settings › Account, delete the API keys they didn't create, and reset the password, which ends the sessions.
+**To take away someone else's access**, in this order:
+
+1. Settings › Account › **Disconnect Google**. Resetting the password doesn't do it.
+2. Settings › API keys: delete the ones you didn't create.
+3. Sign out, and reset the password from the sign-in screen. That ends every open session.
+
+This matters most when the account was made with Google by someone else: an address can lose its inbox while Google still counts it as verified for its old holder. The inbox's owner gets in with an email link and then does the three steps.
 
 `tests/google-sign-in.test.ts` tries all of this ("what still opens the account" and "Disconnect Google").
 

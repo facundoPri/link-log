@@ -388,7 +388,7 @@ describe("Disconnect Google", () => {
   });
 });
 
-// What docs/google-sign-in.md › "What still opens the account" says. Two of its rules are provisional (ADR 0014).
+// What docs/google-sign-in.md › "What still opens the account" says (ADR 0014).
 describe("what still opens the account", () => {
   const NEW_PASSWORD = "a brand new password";
   const reset = async (email: string) => {
