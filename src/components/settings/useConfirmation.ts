@@ -1,25 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { api } from "../../api";
 import { authClient } from "../../auth-client";
 import { usageSummaryKey } from "../../entities";
-import { waitingFor, type Asked, type SubscriptionView } from "../../lib/subscription";
+import { waitingFor, type SubscriptionView } from "../../lib/subscription";
 
 /**
- * What this tab asked for, and for which account, kept across the visit to the payment page and a reload. It only makes
- * the page wait: the address the payment page comes back to is never read, and nothing here is sent to the server.
+ * That this tab asked to cancel, and for which account, kept across a reload. It only makes the page wait: nothing here
+ * is sent to the server. A payment needs no such mark: the server knows which page the account has open.
  */
 const ASKED = "linklog.subscription-asked";
-function readAsked(userId: string | undefined): Asked | null {
+function readCancelling(userId: string | undefined) {
   try {
-    const [asked, owner] = (sessionStorage.getItem(ASKED) ?? "").split(":");
-    return userId && owner === userId && (asked === "payment" || asked === "cancel") ? asked : null;
+    return !!userId && sessionStorage.getItem(ASKED) === `cancel:${userId}`;
   } catch {
-    return null;
+    return false;
   }
 }
-function keepAsked(asked: Asked | null, userId: string | undefined) {
+function keepCancelling(cancelling: boolean, userId: string | undefined) {
   try {
-    if (asked && userId) sessionStorage.setItem(ASKED, `${asked}:${userId}`);
+    if (cancelling && userId) sessionStorage.setItem(ASKED, `cancel:${userId}`);
     else sessionStorage.removeItem(ASKED);
   } catch {}
 }
@@ -27,45 +27,67 @@ function keepAsked(asked: Asked | null, userId: string | undefined) {
 /** How often to look during the first minute, and after it. */
 const SOON_MS = 3000, LATER_MS = 30_000, LATE_MS = 60_000;
 
-/** Waits for the signed event that confirms a payment or a cancellation. `late`: a minute went by without it. */
+/**
+ * Waits for the signed event that confirms a payment or a cancellation. `late`: a minute went by without it. It also asks
+ * the server to look at the payment page left open, when the block shows and when the user wants: `checking`, `failed`.
+ */
 export function useConfirmation(view: SubscriptionView) {
   const client = useQueryClient();
   const userId = authClient.useSession().data?.user.id;
-  const [asked, setAsked] = useState(() => readAsked(userId));
+  const [cancelling, setCancelling] = useState(() => readCancelling(userId));
   const [late, setLate] = useState(false);
-  const waiting = waitingFor(asked, view);
+  const waiting = waitingFor(cancelling, view), unsettled = view.confirming || !!view.resume;
   const [waited, setWaited] = useState(waiting);
   if (waiting !== waited) {
     setWaited(waiting);
     setLate(false);
   }
   // It arrived, whichever way it went.
-  if (asked && !waiting) setAsked(null);
+  if (cancelling && waiting !== "cancel") setCancelling(false);
   useEffect(() => {
-    if (!asked) keepAsked(null, userId);
-  }, [asked, userId]);
+    if (!cancelling) keepCancelling(false, userId);
+  }, [cancelling, userId]);
 
-  const refresh = useCallback(() => void client.invalidateQueries({ queryKey: usageSummaryKey }), [client]);
+  const refresh = useCallback(() => client.invalidateQueries({ queryKey: usageSummaryKey }), [client]);
   useEffect(() => {
-    if (!waiting) return;
+    if (!waiting && !unsettled) return;
+    const soon = waiting && !late;
     // A slow answer is left to arrive: starting over each time would never get one.
-    const poll = setInterval(() => void client.invalidateQueries({ queryKey: usageSummaryKey }, { cancelRefetch: false }), late ? LATER_MS : SOON_MS);
-    const stop = late ? undefined : setTimeout(() => setLate(true), LATE_MS);
+    const poll = setInterval(() => void client.invalidateQueries({ queryKey: usageSummaryKey }, { cancelRefetch: false }), soon ? SOON_MS : LATER_MS);
+    const stop = soon ? setTimeout(() => setLate(true), LATE_MS) : undefined;
     return () => {
       clearInterval(poll);
       clearTimeout(stop);
     };
-  }, [waiting, late, client]);
+  }, [waiting, unsettled, late, client]);
 
-  /** Starts to wait for `next`, or stops waiting. */
-  const ask = (next: Asked | null) => {
-    keepAsked(next, userId);
-    setAsked(next);
+  const [checking, setChecking] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const check = useCallback(async () => {
+    setChecking(true);
+    setFailed(null);
+    try {
+      await api("/payments/check", "POST", {});
+    } catch (e) {
+      setFailed((e as Error).message);
+    }
+    await refresh();
+    setChecking(false);
+  }, [refresh]);
+  useEffect(() => {
+    if (unsettled) void check();
+  }, [unsettled, check]);
+
+  /** Starts to wait for the cancellation just asked for. */
+  const cancelled = () => {
+    keepCancelling(true, userId);
+    setCancelling(true);
     setLate(false);
+    void refresh();
   };
   const checkAgain = () => {
     setLate(false);
-    refresh();
+    void (unsettled ? check() : refresh());
   };
-  return { waiting, late, ask, refresh, checkAgain };
+  return { waiting, late, checking, failed, cancelled, refresh, checkAgain };
 }

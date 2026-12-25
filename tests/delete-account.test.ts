@@ -106,6 +106,7 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("INSERT INTO user_plans(user_id,plan,started_at) VALUES(?,'plus',?)").run(who.userId, Date.now());
   db.sqlite.query("INSERT INTO payment_accounts(user_id,ref) VALUES(?,?)").run(who.userId, `ref-${tag}`);
   db.sqlite.query("INSERT INTO payment_subscriptions(id,user_id,plan,plan_at,status,status_at) VALUES(?,?,'plus',1,'active',1)").run(`sub_${tag}`, who.userId);
+  db.sqlite.query("INSERT INTO payment_checkouts(user_id,checkout_id,plan,status,status_at) VALUES(?,?,'plus','pending',1)").run(who.userId, `ch_${tag}`);
   db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) VALUES(?,1,2)").run(`sub_${tag}`);
   db.sqlite.query("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) VALUES(?,?,?,'subscription.paid',?)").run(`evt_${tag}`, who.userId, `sub_${tag}`, Date.now());
   return { linkId: link.id as string };

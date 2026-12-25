@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { askedOf } from "../qa/video/creem-events";
 import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/creem-simulator";
+import { fakeCreem } from "../qa/video/fake-creem";
 import { paymentsWorker, unseal } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000";
@@ -13,6 +14,7 @@ beforeEach(async () => {
   A = await w.signIn("a@example.test");
   let stored: string | null = null;
   simulator = creemSimulator({ read: async () => stored, write: async (text) => void (stored = text), deliver: async (event) => (await w.send(event)).status });
+  w.creem.answer = (request) => fakeCreem(request, simulator.checkouts);
 });
 const post = async (address: string, fields: Record<string, string>) => (await simulator.handle(new Request(address, { method: "POST", body: new URLSearchParams(fields) })))!;
 const open = async (plan = "plus") => simulatedCheckout(await w.checkout(A, plan), ORIGIN);
@@ -36,17 +38,46 @@ test("paying sends the signed events and goes back to where the checkout said", 
 test("a declined card or leaving gives nothing", async () => {
   const address = await open(), declined = await post(address, { action: "decline" });
   expect([declined.status, (await declined.text()).includes("The card was declined")]).toEqual([200, true]);
-  expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null });
+  expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "plus", open: true } });
   expect(w.rows("SELECT * FROM payment_events")).toEqual([]);
+  // It can still be paid, and it is the page that choosing again gives.
+  expect(await open()).toBe(address);
+  await post(address, { action: "pay" });
+  expect(await w.state(A)).toMatchObject({ plan: "plus" });
 });
 
 test("a payment confirmed later arrives one event at a time", async () => {
   await post(await open(), { action: "later" });
-  expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null });
+  expect(await w.state(A)).toMatchObject({ plan: "free", subscription: null });
+  await expect(open()).rejects.toThrow("409");
   await control({ action: "next" });
   expect(await w.state(A)).toMatchObject({ plan: "free", subscription: { status: "active" } });
   await control({ action: "next" });
   expect(await w.state(A)).toMatchObject({ plan: "plus" });
+});
+
+test("a payment left processing is completed with its first event", async () => {
+  const address = await open();
+  await post(address, { action: "processing" });
+  await expect(open("pro")).rejects.toThrow("payment-pending");
+  expect(await w.state(A)).toMatchObject({ subscription: null, checkout: { plan: "plus", open: false } });
+  await control({ action: "next" });
+  await control({ action: "next" });
+  expect(await w.state(A)).toMatchObject({ plan: "plus", checkout: null });
+});
+
+test("an expired page can't be paid, and one that was paid can't expire", async () => {
+  const address = await open(), id = askedOf(address).checkoutId;
+  await control({ action: "expire", id });
+  const late = await post(address, { action: "pay" });
+  expect([late.status, (await late.text()).includes("Nothing was charged")]).toEqual([410, true]);
+  expect(w.rows("SELECT * FROM payment_events")).toEqual([]);
+  const next = await open("pro");
+  await post(next, { action: "pay" });
+  await control({ action: "expire", id: askedOf(next).checkoutId });
+  expect(await w.state(A)).toMatchObject({ plan: "pro" });
+  expect((await post(next, { action: "pay" })).status).toBe(303);
+  expect(w.rows("SELECT * FROM payment_periods")).toHaveLength(1);
 });
 
 test("a subscription renews, fails, is cancelled by Linklog and ends", async () => {

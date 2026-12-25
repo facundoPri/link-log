@@ -1,7 +1,7 @@
-// A fake of Creem's API for the Worker tests and the QA Worker (worker-entry.ts): the two calls worker/creem.ts makes,
-// answered as its documentation describes them (docs/plans-and-quotas.md lists the pages). It keeps no state. `checkout_url`
-// carries what the checkout asked for: a test reads it to build the events that buying would send (creem-events.ts), and
-// the QA Worker opens a page of its own from it (creem-simulator.ts).
+// A fake of Creem's API for the Worker tests and the QA Worker (worker-entry.ts): the calls worker/creem.ts makes,
+// answered as its documentation describes them (docs/plans-and-quotas.md lists the pages). `checkout_url` carries what
+// the checkout asked for: a test reads it to build the events that buying would send (creem-events.ts), and the QA Worker
+// opens a page of its own from it (creem-simulator.ts). What became of each checkout is kept by whoever runs it.
 export const FAKE_CREEM_ENV = {
   CREEM_API_KEY: "creem_test_qa-fake-key",
   CREEM_WEBHOOK_SECRET: "qa-fake-creem-webhook-secret",
@@ -15,9 +15,14 @@ export const FAKE_CHECKOUT_ORIGIN = "https://checkout.creem.qa.example";
 /** Creem's hosts, the live one included: a fake that ignored it would let a call to it out. */
 export const isCreem = (hostname: string) => /(^|\.)creem\.io$/.test(hostname);
 
+/** A checkout as Creem returns it. `subscription`: once it is completed. */
+export type FakeCheckout = Record<string, any> & { id: string; status: "pending" | "processing" | "completed" | "expired"; checkout_url: string };
+type Awaitable<T> = T | Promise<T>;
+export type FakeCheckouts = { get(id: string): Awaitable<FakeCheckout | undefined>; set(id: string, checkout: FakeCheckout): unknown };
+
 const refuse = (status: number, message: string) => Response.json({ trace_id: "qa", status, error: "Error", message: [message] }, { status });
 
-export async function fakeCreem(request: Request): Promise<Response> {
+export async function fakeCreem(request: Request, checkouts: FakeCheckouts): Promise<Response> {
   const url = new URL(request.url);
   if (url.host !== "test-api.creem.io") return refuse(403, "The fake only plays the test API.");
   if (request.headers.get("x-api-key") !== FAKE_CREEM_ENV.CREEM_API_KEY) return refuse(401, "Invalid API key.");
@@ -27,7 +32,13 @@ export async function fakeCreem(request: Request): Promise<Response> {
     const id = `ch_${crypto.randomUUID().replaceAll("-", "")}`;
     const page = new URL(`${FAKE_CHECKOUT_ORIGIN}/${id}`);
     page.searchParams.set("asked", JSON.stringify(body));
-    return Response.json({ id, object: "checkout", mode: "test", status: "pending", product: body.product_id, request_id: body.request_id, metadata: body.metadata, success_url: body.success_url, checkout_url: page.href });
+    const checkout: FakeCheckout = { id, object: "checkout", mode: "test", status: "pending", product: body.product_id, request_id: body.request_id, metadata: body.metadata, success_url: body.success_url, checkout_url: page.href };
+    await checkouts.set(id, checkout);
+    return Response.json(checkout);
+  }
+  if (request.method === "GET" && url.pathname === "/v1/checkouts") {
+    const checkout = await checkouts.get(url.searchParams.get("checkout_id") ?? "");
+    return checkout ? Response.json(checkout) : refuse(404, "Checkout not found.");
   }
   const cancel = /^\/v1\/subscriptions\/([^/]+)\/cancel$/.exec(url.pathname);
   if (request.method === "POST" && cancel) {

@@ -17,6 +17,8 @@ const month = (from: number) => ({ start: now + from * DAY, end: now + (from + 3
 const at = (days: number) => now + days * DAY;
 
 type Worker = Awaited<ReturnType<typeof paymentsWorker>>;
+type Asked = ReturnType<typeof askedOf>;
+type Sub = ReturnType<typeof creemSubscription>;
 let w: Worker, A: Awaited<ReturnType<Worker["signIn"]>>, B: typeof A;
 afterEach(unseal);
 beforeEach(async () => {
@@ -29,10 +31,20 @@ async function shown(call: Worker["call"], cookie: string) {
   const read = async (path: string) => (await (await call(path, { cookie })).json()) as Record<string, unknown>;
   return { usage: (await read("/api/usage/summary")).payments, settings: (await read("/api/settings")).payments };
 }
-const subscribe = async (who: typeof A, plan = "plus", options = {}) => creemSubscription(await w.checkout(who, plan), options);
+const subscribe = async (who: typeof A, plan = "plus", options = {}) => {
+  const url = await w.checkout(who, plan), sub = creemSubscription(url, options);
+  w.paidAt(url, sub);
+  return sub;
+};
+/** Two pages of one account that can both be paid, which takes Creem being wrong about the first one. */
+const twoPages = async (who: typeof A) => {
+  const plus = await w.checkout(who);
+  w.becomes(plus, "expired");
+  return [plus, await w.checkout(who, "pro")] as const;
+};
 
 describe("off", () => {
-  const paths = [["GET", "/api/payments/subscription"], ["POST", "/api/payments/checkout"], ["POST", "/api/payments/cancel"], ["POST", "/api/payments/events"]] as const;
+  const paths = [["GET", "/api/payments/subscription"], ["POST", "/api/payments/checkout"], ["POST", "/api/payments/check"], ["POST", "/api/payments/cancel"], ["POST", "/api/payments/events"]] as const;
   const off: Record<string, Record<string, string | undefined>> = {
     "with no configuration": Object.fromEntries(Object.keys(FAKE_CREEM_ENV).map((k) => [k, undefined])),
     ...Object.fromEntries(Object.keys(FAKE_CREEM_ENV).map((k) => [`without ${k}`, { [k]: undefined }])),
@@ -61,7 +73,11 @@ describe("off", () => {
       expect((await call("/api/payments/events", { rawBody: body, headers: { "creem-signature": await creemSignature(body) } })).status).toBe(404);
       expect((await call("/api/payments/subscription", { cookie })).status).toBe(404);
       expect((await call("/api/payments/checkout", { cookie, origin, body: { plan: "plus" } })).status).toBe(404);
+      expect((await call("/api/payments/check", { cookie, origin, body: {} })).status).toBe(404);
       expect((await call("/api/payments/cancel", { cookie, origin, body: {} })).status).toBe(404);
+      // The same with a payment page left open.
+      s.db.sqlite.exec("INSERT INTO payment_checkouts(user_id,checkout_id,plan,status,status_at) SELECT id,'ch_1','plus','pending',1 FROM user");
+      expect((await call("/api/payments/check", { cookie, origin, body: {} })).status).toBe(404);
       expect(await shown(call, cookie)).toEqual({ usage: undefined, settings: undefined });
       expect(s.creem.calls).toEqual([]);
     });
@@ -76,13 +92,13 @@ describe("what the page is told", () => {
       const { usage, settings } = await shown(s.call, who.cookie);
       expect(settings).toBe(true);
       expect(usage).toEqual({
-        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", status: "active" },
+        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", status: "active" }, checkout: null,
         plans: [
           { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30 },
           { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50 },
         ],
       });
-      expect(JSON.stringify(usage)).not.toMatch(/sub_|prod_|price/);
+      expect(JSON.stringify(usage)).not.toMatch(/sub_|prod_|ch_|price/);
       expect((await shown(s.call, other.cookie)).usage).toMatchObject({ plan: "free", endsAt: null, subscription: null });
     }
   });
@@ -126,14 +142,14 @@ describe("cancelling", () => {
   });
 
   test("with two live subscriptions it cancels both, each at the end of what it was paid for", async () => {
-    const urls = [await w.checkout(A), await w.checkout(A, "pro")], [one, two] = urls.map((u) => creemSubscription(u));
+    const [one, two] = (await twoPages(A)).map((u) => creemSubscription(u));
     await w.deliver(one!.paid(at(-9), month(-9)), two!.completed(at(-1)));
     expect((await cancel()).status).toBe(200);
     expect(asked().sort()).toEqual([[one!.id, AT_THE_END], [two!.id, { mode: "immediate" }]].sort());
   });
 
   test("while one of two subscriptions still charges, that is the one shown, however new the other's news is", async () => {
-    const urls = [await w.checkout(A), await w.checkout(A, "pro")], [one, two] = urls.map((u) => creemSubscription(u));
+    const [one, two] = (await twoPages(A)).map((u) => creemSubscription(u));
     await w.deliver(one!.paid(at(-9), month(-9)), two!.paid(at(-8), month(-8)));
     let calls = 0;
     w.creem.answer = () => (calls++ ? new Response("no", { status: 500 }) : Response.json({}));
@@ -200,7 +216,7 @@ describe("checkout", () => {
   });
 
   test("the reference is the account's own, and stays the same in its next checkouts", async () => {
-    const [first, again, other] = [askedOf(await w.checkout(A)), askedOf(await w.checkout(A, "pro")), askedOf(await w.checkout(B))];
+    const [first, again, other] = [...(await twoPages(A)), await w.checkout(B)].map(askedOf) as [Asked, Asked, Asked];
     expect(again.request_id).toBe(first.request_id);
     expect(other.request_id).not.toBe(first.request_id);
   });
@@ -218,19 +234,19 @@ describe("checkout", () => {
   });
 
   test("Creem down, refusing or answering without a page is a 502, with nothing given", async () => {
-    for (const answer of [() => Promise.reject(new Error("down")), () => new Response("no", { status: 401 }), () => new Response("<html>"), () => Response.json({ id: "ch_1" }), () => Response.json({ checkout_url: "javascript:alert(1)" })]) {
+    for (const answer of [() => Promise.reject(new Error("down")), () => new Response("no", { status: 401 }), () => new Response("<html>"), () => Response.json({ id: "ch_1" }), () => Response.json({ checkout_url: "https://creem.qa.example" }), () => Response.json({ id: "ch_1", checkout_url: "javascript:alert(1)" })]) {
       w.creem.answer = answer;
       const res = await w.call("/api/payments/checkout", { cookie: A.cookie, body: { plan: "plus" } });
       expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([502, "payments-unavailable"]);
     }
-    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null });
+    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: null });
   });
 
   test("coming back from the checkout gives nothing: an abandoned or unpaid one stays Free", async () => {
     const back = new URL(returnUrl(await w.checkout(A)));
     expect(back.searchParams.get("checkout_id")).toStartWith("ch_");
     for (const path of [back.pathname + back.search, `/api/payments/subscription${back.search}`]) expect((await w.call(path, { cookie: A.cookie })).status).toBe(200);
-    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null });
+    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "plus", open: true } });
     expect(w.rows("SELECT * FROM user_plans")).toEqual([]);
   });
 
@@ -302,11 +318,11 @@ describe("the life of a subscription", () => {
   test("the first payment gives the plan it bought until the end of the paid month, and Usage applies it", async () => {
     const sub = await subscribe(A, "pro");
     await w.deliver(sub.completed(at(0)));
-    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: { plan: "pro", status: "active" } });
+    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: { plan: "pro", status: "active" }, checkout: { plan: "pro", open: false } });
     await w.deliver(sub.is("active", at(0), month(0)));
     expect((await w.state(A)).plan).toBe("free");
     await w.deliver(sub.paid(at(0), month(0)));
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: new Date(month(0).end).toISOString(), subscription: { plan: "pro", status: "active" } });
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: new Date(month(0).end).toISOString(), subscription: { plan: "pro", status: "active" }, checkout: null });
     expect(w.planRow(A.userId)).toEqual({ plan: "pro", started_at: month(0).start, ends_at: month(0).end });
     const usage = (await (await w.call("/api/usage/summary", { cookie: A.cookie })).json()) as { plan: { id: string } };
     expect(usage.plan.id).toBe("pro");
@@ -504,7 +520,8 @@ describe("repeated, late and out of order", () => {
           const url = await w.checkout(A), count = events(creemSubscription(url)).length;
           for (const order of orders([...Array(count).keys()])) {
             const sub = creemSubscription(url, { metadata }), all = events(sub);
-            for (const table of ["user_plans", "payment_subscriptions", "payment_events"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
+            for (const table of ["user_plans", "payment_subscriptions", "payment_events", "payment_checkouts"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
+            w.db.sqlite.query("INSERT INTO payment_checkouts(user_id,checkout_id,plan,status,status_at) VALUES(?,?,'plus','pending',1)").run(A.userId, askedOf(url).checkoutId);
             // Creem sends again what was not accepted.
             let waiting = order.map((i) => all[i]!);
             for (let attempt = 0; waiting.length && attempt < 5; attempt++) {
@@ -517,6 +534,8 @@ describe("repeated, late and out of order", () => {
             }
             expect([order, w.planRow(A.userId)]).toEqual([order, { plan, started_at: start, ends_at: end }]);
             expect([order, w.rows("SELECT status FROM payment_subscriptions"), w.rows("SELECT id FROM payment_events").length]).toEqual([order, [{ status }], count]);
+            // Paid and known by its checkout, there is nothing left to pay or to wait for.
+            if (all.some((e) => e.eventType === "checkout.completed")) expect([order, w.rows("SELECT * FROM payment_checkouts")]).toEqual([order, []]);
           }
           expect(w.rows("SELECT * FROM payment_cancellations")).toEqual([]);
         }, 60_000);
@@ -547,7 +566,7 @@ describe("repeated, late and out of order", () => {
   });
 
   test("with two subscriptions, the one paid for longest decides, whichever event comes last", async () => {
-    const [plus, pro] = [creemSubscription(await w.checkout(A, "plus")), creemSubscription(await w.checkout(A, "pro"))];
+    const [plus, pro] = (await twoPages(A)).map((u) => creemSubscription(u)) as [Sub, Sub];
     await w.deliver(plus.paid(at(-9), month(-9)), pro.paid(at(-2), month(-2)), plus.is("canceled", at(-1), month(-9)));
     expect(w.planRow(A.userId)).toEqual({ plan: "pro", started_at: month(-9).start, ends_at: month(-2).end });
     // Both cancelled: the state shows the newest.
@@ -556,7 +575,7 @@ describe("repeated, late and out of order", () => {
   });
 
   test("with two paid for equally long, it is Pro", async () => {
-    const [plus, pro] = [creemSubscription(await w.checkout(A, "plus")), creemSubscription(await w.checkout(A, "pro"))];
+    const [plus, pro] = (await twoPages(A)).map((u) => creemSubscription(u)) as [Sub, Sub];
     await w.deliver(pro.paid(at(-2), month(-2)), plus.paid(at(-1), month(-2)));
     expect(w.planRow(A.userId)!.plan).toBe("pro");
   });
@@ -566,7 +585,7 @@ describe("whose subscription it is", () => {
   test("a payment changes only the account whose checkout it was", async () => {
     const [a, b] = [await subscribe(A), await subscribe(B, "pro")];
     await w.deliver(a.paid(at(0), month(0)));
-    expect(await w.state(B)).toEqual({ plan: "free", endsAt: null, subscription: null });
+    expect(await w.state(B)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "pro", open: true } });
     await w.deliver(b.paid(at(0), month(0)), a.is("canceled", at(1), month(0)));
     expect(await w.state(B)).toMatchObject({ plan: "pro", subscription: { status: "active" } });
   });

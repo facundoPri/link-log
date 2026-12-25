@@ -1,19 +1,20 @@
 // Creem's side of a subscription for the QA Worker (worker-entry.ts), so that a person or a journey can buy a plan,
-// have the card declined, wait for a late confirmation, renew and cancel. Nothing here is Creem's: no page looks like
+// have the card declined, wait for a late confirmation, let the payment page expire, renew and cancel. Nothing here is Creem's: no page looks like
 // theirs and no money moves. It only reaches an account the way Creem does, with signed events (creem-events.ts), and it
 // is never deployed (tests/bundle.test.ts).
 //   GET  /api/__qa/creem/ch_…   the payment page a checkout opens
-//   GET  /api/__qa/creem        what was sold, and what can happen to it next
+//   GET  /api/__qa/creem        the pages open, what was sold, and what can happen to each next
+// A page is paid once: Creem's documentation gives a checkout one order, and a status that ends in completed or expired.
 import { askedOf, creemSubscription, returnUrl, SIMULATOR_PATH, type CreemEvent } from "./creem-events";
 import { addMonths } from "../../worker/plans";
-import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV } from "./fake-creem";
+import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV, type FakeCheckout, type FakeCheckouts } from "./fake-creem";
 
 export { SIMULATOR_PATH };
 
 const MINUTE = 60_000;
 type Sold = { checkout: string; period: { start: number; end: number }; status: string };
 /** `holding`: events wait in `held` until they are sent one by one. */
-type State = { sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
+type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
 
 /** The address of the payment page, on this instance, of a checkout the fake API opened. */
 export const simulatedCheckout = (checkoutUrl: string, origin: string) => checkoutUrl.replace(FAKE_CHECKOUT_ORIGIN, origin + SIMULATOR_PATH);
@@ -34,7 +35,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
   /** One change at a time: two cancellations at once would lose one. */
   function change<T>(work: (state: State) => Promise<T>): Promise<T> {
     const run = last.then(async () => {
-      const state = JSON.parse((await read()) ?? '{"sold":{},"holding":false,"held":[]}') as State;
+      const state = JSON.parse((await read()) ?? '{"checkouts":{},"sold":{},"holding":false,"held":[]}') as State;
       const result = await work(state);
       await write(JSON.stringify(state));
       return result;
@@ -51,29 +52,40 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
   };
   const eventsOf = (id: string, { checkout }: Sold) => creemSubscription(checkout, { subscriptionId: id });
 
+  const checkouts: FakeCheckouts = {
+    get: (id) => change(async (state) => state.checkouts[id]),
+    set: (id, checkout) => change(async (state) => void (state.checkouts[id] = checkout)),
+  };
+
   async function checkoutPage(request: Request, url: URL) {
     const checkout = url.origin + url.pathname + url.search;
     if (!url.searchParams.has("asked")) return page("Not a simulated checkout", "", 404);
     const { checkoutId, product_id, success_url } = askedOf(checkout), id = checkoutId.replace("ch_", "sub_");
     const form = request.method === "POST" ? await request.formData() : null, action = form?.get("action");
-    if (action === "pay" || action === "later") {
+    if (action === "pay" || action === "later" || action === "processing") {
       await change(async (state) => {
-        if (state.sold[id]) return;
+        const known = state.checkouts[checkoutId];
+        if (known?.status !== "pending") return;
         const now = Date.now(), end = form!.get("month") === "short" ? now + MINUTE : addMonths(now, 1);
         const sold: Sold = { checkout, period: { start: end === now + MINUTE ? addMonths(end, -1) : now, end }, status: "active" };
         state.sold[id] = sold;
-        if (action === "later") state.holding = true;
+        if (action !== "pay") state.holding = true;
         const events = eventsOf(id, sold);
+        // Whoever asks is told at once, however late the events are.
+        known.status = action === "processing" ? "processing" : "completed";
+        if (known.status === "completed") known.subscription = events.completed(now).object.subscription;
         await send(state, events.completed(now), events.paid(now, sold.period));
       });
-      return goTo(returnUrl(checkout));
     }
+    const { status } = (await checkouts.get(checkoutId)) ?? { status: "expired" };
+    if (status === "expired") return page("This payment page expired", `<p>Nothing was charged.</p><p><a href="${new URL(success_url).pathname}">Back to Linklog</a></p>`, 410);
+    if (status !== "pending") return goTo(returnUrl(checkout));
     return page(
       "Simulated payment",
       `<p>Linklog ${planName(product_id)}, every month. This page stands in for the payment provider in local tests. No money moves.</p>
 ${action === "decline" ? '<p role="alert">The card was declined. Nothing was charged.</p>' : ""}
 <form method="post"><label>The paid month ends in <select name="month"><option value="full">A month</option><option value="short">1 minute</option></select></label>
-${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("decline", "Decline the card")}</form>
+${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("processing", "Pay, and leave it processing")}${button("decline", "Decline the card")}</form>
 <p><a href="${new URL(success_url).pathname}">Leave without paying</a></p>`,
     );
   }
@@ -86,9 +98,13 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("dec
         if (action === "next") {
           const event = state.held.shift();
           state.holding = state.held.length > 0;
+          const done = event?.eventType === "checkout.completed" && state.checkouts[event.object.id];
+          if (done) Object.assign(done, { status: "completed", subscription: event.object.subscription });
           if (event) await send({ ...state, holding: false }, event);
           return;
         }
+        const open = state.checkouts[id];
+        if (action === "expire" && open?.status === "pending") return void (open.status = "expired");
         const sold = state.sold[id];
         if (!sold) return;
         const events = eventsOf(id, sold), now = Date.now();
@@ -103,19 +119,23 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("dec
       });
       return goTo(SIMULATOR_PATH);
     }
-    const { sold, holding, held } = await change(async (state) => state);
+    const { checkouts, sold, holding, held } = await change(async (state) => state);
+    const pages = Object.values(checkouts).filter((c) => c.status === "pending").map(({ id, product }) =>
+      `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
     const rows = Object.entries(sold).map(([id, { checkout, period, status }]) =>
       `<li>${planName(askedOf(checkout).product_id)}, ${status}, paid until ${new Date(period.end).toISOString()}
 <form method="post"><input type="hidden" name="id" value="${id}">${button("renew", "Renew")}${button("fail", "Fail the payment")}${button("end", "End it")}</form></li>`);
     return page(
       "Simulated subscriptions",
-      `<ul>${rows.join("") || "<li>None yet</li>"}</ul>
+      `<ul>${[...pages, ...rows].join("") || "<li>None yet</li>"}</ul>
 <p>${held.length === 1 ? "1 event waiting" : `${held.length} events waiting`}</p>
 <form method="post">${button("next", "Send the next event")}${holding ? "" : button("hold", "Hold the next events")}</form><p><a href="/settings/usage">Settings &gt; Usage</a></p>`,
     );
   }
 
   return {
+    /** For the fake API, so that it answers what happened on these pages. */
+    checkouts,
     /** Null for an address that is not its own. */
     async handle(request: Request): Promise<Response | null> {
       const url = new URL(request.url);

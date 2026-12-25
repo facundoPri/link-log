@@ -161,7 +161,7 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   if (isCreem(url.hostname)) {
     console.log(JSON.stringify({ event: "qa_fake_creem", path: url.pathname.replace(/sub_\w+/, "sub") }));
     const cancel = /\/subscriptions\/([^/]+)\/cancel$/.exec(url.pathname), asked = cancel && ((await request.clone().json()) as { mode: "immediate" | "scheduled" });
-    const answer = await fakeCreem(request);
+    const answer = await fakeCreem(request, creem.checkouts);
     if (cancel && asked && answer.ok) await creem.cancelled(cancel[1]!, asked.mode);
     return answer;
   }

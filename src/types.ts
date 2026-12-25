@@ -237,8 +237,9 @@ export type PaidPlanOffer = { id: "plus" | "pro"; name: string } & Record<PlanLi
 /**
  * The plan in force and the subscription behind it, if any. `endsAt` is null on Free, or for a plan with no known end.
  * The subscription's status is the provider's own word: it says what will happen next, never what the account may use.
+ * `checkout` is the one payment page the account has. `open`: it can still be paid. If not, a payment is on its way.
  */
-export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; subscription: { plan: string | null; status: string } | null; plans: PaidPlanOffer[] };
+export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; subscription: { plan: string | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; open: boolean } | null; plans: PaidPlanOffer[] };
 /** How many times one feature ran this month. */
 export type FeatureUsage = { key: string; label: string; runs: number };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */
