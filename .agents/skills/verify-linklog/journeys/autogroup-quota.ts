@@ -84,6 +84,37 @@ export default (async (ctx) => {
   const limited = !!(await usage());
   await note("plan-limits", { limited });
 
+  const closing = async () => {
+    await step("Closing the dialog while it reads the tabs starts nothing");
+    const before = runs();
+    const captureMs = (ms: number) => page.evaluate((n) => void ((window as unknown as { __captureMs: number }).__captureMs = n), ms);
+    await captureMs(1500);
+    await autogroup([18, 19]);
+    await check("It is reading", () => dialog.getByText("Reading tabs and asking Jev…").isVisible());
+    await page.keyboard.press("Escape");
+    await check("The dialog closes", async () => (await dialog.count()) === 0);
+    await page.waitForTimeout(3000); // past the capture, when the request would have been sent
+    await check("D1: no run was created", () => runs() === before);
+    await captureMs(0);
+
+    await step("Closing it while a request is on its way cancels that request's run when it arrives");
+    let arrived = false;
+    const cancelled: string[] = [];
+    page.on("request", (r) => void (r.method() === "DELETE" && cancelled.push(new URL(r.url()).pathname)));
+    await page.route("**/api/browser/evaluations", async (route) => {
+      const response = await route.fetch();
+      arrived = true;
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.fulfill({ response });
+    });
+    await autogroup([18]);
+    await check("The server has the request", () => arrived);
+    await page.keyboard.press("Escape");
+    await check("The page cancels the run", () => cancelled.length === 1 && d1("SELECT id FROM batches WHERE kind='browser-autogroup' ORDER BY rowid DESC LIMIT 1")[0]!.id === cancelled[0]!.split("/").at(-1));
+    await page.unroute("**/api/browser/evaluations");
+    await check("No toast is left turning", async () => (await page.locator('[data-sonner-toast][data-type="loading"]').count()) === 0);
+  };
+
   if (!limited) {
     await step("With plan limits off Autogroup counts and refuses nothing");
     await autogroup([18, 19]);
@@ -91,6 +122,7 @@ export default (async (ctx) => {
     await check("D1: no job carries a limit", () => d1("SELECT count(*) n FROM jobs WHERE quota_key IS NOT NULL")[0]!.n === 0);
     await dialog.getByRole("button", { name: /^Apply 2/ }).click();
     await check("The two tabs moved", async () => (await page.evaluate(() => (window as unknown as { __moved: number[] }).__moved)).join() === "18,19");
+    await closing();
     return;
   }
 
@@ -158,15 +190,7 @@ export default (async (ctx) => {
   await page.unroute("**/api/browser/evaluations");
   await dialog.getByRole("button", { name: "Cancel" }).click();
 
-  await step("Closing the dialog while it reads the tabs starts nothing");
-  const before = runs();
-  await page.evaluate(() => void ((window as unknown as { __captureMs: number }).__captureMs = 1500));
-  await autogroup([18, 19]);
-  await check("It is reading", () => dialog.getByText("Reading tabs and asking Jev…").isVisible());
-  await page.keyboard.press("Escape");
-  await check("The dialog closes", async () => (await dialog.count()) === 0);
-  await page.waitForTimeout(3000); // past the capture, when the request would have been sent
-  await check("D1: no run was created", () => runs() === before);
-  await check("API: still two", async () => (await lenses()) === 2);
-  await check("No toast is left turning", async () => (await page.locator('[data-sonner-toast][data-type="loading"]').count()) === 0);
+  await closing();
+  // The one tab of the last run had started or not when it was cancelled: it counts only if it had.
+  await check("API: two, or three", async () => [2, 3].includes(await lenses()));
 }) satisfies Journey;

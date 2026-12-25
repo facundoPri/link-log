@@ -14,19 +14,20 @@ const parts = () => [part("r1", ["a", "b"]), part("r2", ["c", "d"]), part("r3", 
 
 /** A server with `room` lens evaluations left. `lose`: accepted requests whose answer gets lost, by how many times. */
 function server(room: number, { lose = {}, down = false, settle = (key: string): Partial<TargetStatus> => ({ state: "done", answer: { type: "choice", choice: key === "b" ? "none" : "g1", confidence: 0.9, probabilities: {} } as never }) } = {}) {
-  const accepted = new Map<string, string[]>(), sent: string[] = [], acked: string[] = [], waits: number[] = [], cancelled: string[][] = [];
+  const accepted = new Map<string, string[]>(), abandoned: string[] = [], sent: string[] = [], acked: string[] = [], waits: number[] = [], cancelled: string[][] = [];
   const lost: Record<string, number> = { ...lose };
   let used = 0, plansRead = 0;
   const { run, session } = createRun({ cancelBatches: (ids) => cancelled.push(ids), changed: () => {} });
   const reply = (id: string) => ({ status: 200, data: { requestId: id, batchId: `batch-${id}`, kind: "autogroup" as const, targets: accepted.get(id)!.map((k) => ({ targetKey: k, jobId: k, state: "queued" as const, ...settle(k) })) } });
   return {
-    accepted, sent, acked, waits, cancelled, run, session,
+    accepted, abandoned, sent, acked, waits, cancelled, run, session,
     get used() { return used; },
     get plansRead() { return plansRead; },
     deps: {
       run: session,
       plan: async () => (plansRead++, plan(200 - room)),
       wait: async (ms: number) => void waits.push(ms),
+      abandon: async (id: string) => void abandoned.push(id),
       ack: async (id: string) => void acked.push(id),
       status: async (id: string) => reply(id),
       post: async (body: EvaluationRequest) => {
@@ -102,6 +103,16 @@ describe("the network", () => {
     const s = server(5, { down: true });
     expect(whyStopped(await failure(askForGroups([part("r1", ["a"])], s.deps)))).toEqual({ text: "The local Linklog API is unreachable.", usage: false });
     expect([s.sent.length, s.run.open]).toEqual([4, false]);
+    // It may have been accepted all the same: its tabs are cancelled, so they don't count without anybody seeing them.
+    expect(s.abandoned).toEqual(["r1"]);
+  });
+
+  test("a later request nobody confirmed is not said to be unasked, and is cancelled", async () => {
+    const s = server(5, { lose: { r2: 9 } });
+    const { suggestions, stopped } = await askForGroups(parts(), s.deps);
+    expect(stopped).toBe("3 tabs have no answer. The local Linklog API is unreachable.");
+    expect(["c", "d", "e"].map((k) => suggestions.get(k)!.error)).toEqual(["No answer", "No answer", "No answer"]);
+    expect([suggestions.get("a")!.key, s.abandoned]).toEqual(["g1", ["r2"]]);
   });
 
   test("a status that can't be read for a moment doesn't lose the answers", async () => {
@@ -126,6 +137,15 @@ describe("ending early", () => {
     const post = async (body: EvaluationRequest) => { const r = await s.deps.post(body); s.session.cancel(); return r; };
     await askForGroups(parts(), { ...s.deps, post });
     expect([s.sent, s.cancelled]).toEqual([["r1"], [["batch-r1"]]]);
+  });
+
+  test("cancelled while its answer is lost: the request is cancelled by its id and not sent again", async () => {
+    for (const when of ["before", "during"] as const) {
+      const s = server(5, { lose: { r1: 9 } });
+      const post = async (body: EvaluationRequest) => { if (when === "before") s.session.cancel(); return s.deps.post(body); };
+      await failure(askForGroups(parts(), { ...s.deps, post, wait: async () => s.session.cancel() }));
+      expect([when, s.sent, s.abandoned]).toEqual([when, ["r1"], ["r1"]]);
+    }
   });
 
   test("tabs that don't answer in time are cancelled, and the others keep their suggestion", async () => {

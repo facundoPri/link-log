@@ -23,7 +23,7 @@ import { useInvalidateLibrary, usePatchLibrary } from "../library";
 import type { SessionRun, StartRun } from "../sessionRuns";
 import { plural } from "../lib/format";
 import { toastLinkLimit } from "../saveLimit";
-import { ackTargets, call, evaluationStatusQuery, planRoomQuery, postEvaluation } from "./api";
+import { ackTargets, call, cancelTargets, evaluationStatusQuery, planRoomQuery, postEvaluation } from "./api";
 import { askForGroups, type Suggestion } from "./autogroupRun";
 import { summarizeOpen } from "./openLinks";
 import type { BrowserWorkspace, Destination } from "./useBrowserWorkspace";
@@ -156,6 +156,7 @@ export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clea
       },
       status: (requestId) => queryClient.fetchQuery(evaluationStatusQuery(requestId)),
       ack: ackTargets,
+      abandon: (requestId, keys) => cancelTargets(requestId, keys).catch(() => {}),
       plan: () => queryClient.fetchQuery(planRoomQuery).then((usage) => usage.plan, () => undefined),
       run,
     });

@@ -53,7 +53,7 @@ Slack has nobody to answer to. A live message that does not fit is dropped, as t
 - A lens turned on in Browser fills the window 20 tabs at a time, with no total to check first. The requests that fit run, and the message says that nothing else was started. The tabs that got no answer in time are tried again when the tabs of the window change, up to 20 marked as failed each time while there is no room.
 - An Autogroup goes in several requests when it has more than 100 tabs or their text passes 1.8 MB (about 11 long pages). Its check holds nothing either. If something else takes that room meanwhile, the tabs already asked about keep their suggestions, and the dialog says how many were not asked about and why.
 - Cancelling an Autogroup, which closing its dialog also does, gives back the tabs that had not started. One already sent to the provider counts, as with a lens.
-- An Autogroup request whose answer is lost is sent again under the same id for about 7 seconds, and counts once. If the server is still out of reach after that, the page can't tell whether it was accepted. If it was, its tabs count and their suggestions are not shown.
+- An Autogroup request whose answer is lost is sent again under the same id for about 7 seconds, and counts once. If the server is still out of reach after that, the page can't tell whether it was accepted: it tries once to cancel it, and says that its tabs have no answer. If it was accepted and that didn't arrive either, they count.
 - The first request of a long selection checks the whole of it but holds nothing, and neither does the check before a re-evaluation. If something else uses that room meanwhile, a later request is refused, and the message says so too.
 - The tags of an account that already has more than its plan allows are kept, but auto-tag refuses to run until there are few enough.
 - Deleting the account deletes its usage, so signing up again starts a new Free month.
@@ -182,11 +182,11 @@ Nothing here was sent, and no code sends it. The owner sends it by hand, once, b
 1. Count the accounts by group, read-only. It shows no address:
 
    ```sh
-   bunx wrangler d1 execute linklog --remote --env production --command "SELECT paid, links>1000 over_links, tags>10 over_tags, count(*) accounts FROM (SELECT EXISTS(SELECT 1 FROM user_plans p WHERE p.user_id=u.id AND p.plan IN ('plus','pro') AND p.started_at<=unixepoch()*1000 AND (p.ends_at IS NULL OR p.ends_at>unixepoch()*1000)) paid, (SELECT count(*) FROM links l WHERE l.user_id=u.id) links, (SELECT count(*) FROM tags t WHERE t.user_id=u.id) tags FROM \"user\" u WHERE u.emailVerified=1) GROUP BY 1,2,3"
+   bunx wrangler d1 execute DB --remote --env production --command "SELECT paid, links>1000 over_links, tags>10 over_tags, count(*) accounts FROM (SELECT EXISTS(SELECT 1 FROM user_plans p WHERE p.user_id=u.id AND p.plan IN ('plus','pro') AND p.started_at<=unixepoch()*1000 AND (p.ends_at IS NULL OR p.ends_at>unixepoch()*1000)) paid, (SELECT count(*) FROM links l WHERE l.user_id=u.id) links, (SELECT count(*) FROM tags t WHERE t.user_id=u.id) tags FROM \"user\" u WHERE u.emailVerified=1) GROUP BY 1,2,3"
    ```
 
 2. Compare the numbers in the text with `PLANS` in `worker/plans.ts`, and write the date in it.
-3. Send it to every verified account not on a paid plan, one message per person, never with the addresses in copy. An account over a limit also gets its extra paragraph. The list of addresses is not saved in the repository, a ticket or a chat.
+3. Send it to every verified account not on a paid plan, one message per person, never with the addresses in copy. An account over a limit, or with Slack or an API key, also gets its extra paragraphs. The list of addresses is not saved in the repository, a ticket or a chat.
 4. Accounts created after the notice and before the date get it too, the day before.
 5. On the date, [turn the limits on](#turning-it-on). If it is delayed, say so to the same people first: the limits never start before the date they were told.
 
@@ -200,7 +200,7 @@ Nothing here was sent, and no code sends it. The owner sends it by hand, once, b
 >
 > Each month you will be able to:
 >
-> - save 100 new links, also when you import them
+> - save 100 new links, counting the ones you import, post in Slack or send with an API key
 > - auto-tag 100 links
 > - run 200 lens evaluations: one per link or open tab, also with Autogroup
 >
@@ -221,6 +221,14 @@ Extra paragraph for an account with more than 1,000 links:
 And for one with more than 10 tags:
 
 > You have more than 10 tags today. They all stay on your links, and you can still add them by hand. Auto-tag will run again once you have 10 or fewer.
+
+For one with Slack connected, because Slack can't answer them:
+
+> You have Slack connected. Once you reach a limit, new links you post there are not saved and Slack doesn't tell you. Settings > Usage shows how many you have left, and importing the channel in Settings > Slack brings in what was missed once there is room.
+
+And for one with an API key:
+
+> You have an API key. Once you reach a limit, sending new links with it answers 403 with the reason, and saves nothing.
 
 "Reply to this email" needs a sender that someone reads: `auth@linklog.facundopri.com` sends the sign-in emails, and the privacy policy gives `linklog@facundopri.com` as the contact.
 

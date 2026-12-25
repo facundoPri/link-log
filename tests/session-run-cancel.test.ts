@@ -23,3 +23,15 @@ test("a batch added to a run nobody cancelled is not cancelled", () => {
   session.add("b2");
   expect(cancelledBatches).toEqual([]);
 });
+
+test("ending or cancelling a run again does nothing more", () => {
+  const cancelledBatches: string[][] = [];
+  let refreshed = 0;
+  const { session } = createRun({ cancelBatches: (ids) => cancelledBatches.push(ids), changed: () => {}, invalidateLibrary: () => refreshed++ });
+  session.add("b1");
+  session.end();
+  session.end();
+  session.cancel();
+  session.cancel();
+  expect([refreshed, cancelledBatches]).toEqual([1, [["b1"]]]);
+});

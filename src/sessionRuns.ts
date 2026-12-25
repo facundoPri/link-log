@@ -149,12 +149,15 @@ export function createRun({
       changed();
     },
     end: () => {
+      if (!run.open) return;
       run.open = false;
       run.listedAfter = Date.now();
       if (run.batchIds.length) void invalidateLibrary();
       changed();
     },
-    cancel: () => run.cancel(),
+    cancel: () => {
+      if (!run.cancelled) run.cancel();
+    },
     get cancelled() {
       return run.cancelled;
     },

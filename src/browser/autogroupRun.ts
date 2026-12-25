@@ -31,10 +31,12 @@ const none = (error: string): Suggestion => ({ key: null, confidence: null, erro
  */
 export async function askForGroups(
   parts: EvaluationRequest[],
-  { post, status, ack, plan, run, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: {
+  { post, status, ack, abandon, plan, run, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }: {
     post: (body: EvaluationRequest) => Promise<Reply>;
     status: (requestId: string) => Promise<Reply>;
     ack: (requestId: string, targetKeys: string[]) => Promise<unknown>;
+    /** Cancels what it can of a request that nobody confirmed. Never fails. */
+    abandon: (requestId: string, targetKeys: string[]) => Promise<unknown>;
     /** The plan as it is now, or undefined when it has no limits or can't be read: the server decides then. */
     plan: () => Promise<PlanUsage | undefined>;
     run: SessionRun;
@@ -52,8 +54,14 @@ export async function askForGroups(
       try {
         return await post(body);
       } catch (error) {
-        if (!(error instanceof OfflineError) || attempt === 3 || run.cancelled) throw error;
-        await wait(1000 * 2 ** attempt);
+        if (!(error instanceof OfflineError)) throw error;
+        if (attempt < 3 && !run.cancelled) {
+          await wait(1000 * 2 ** attempt);
+          if (!run.cancelled) continue;
+        }
+        // It may have been accepted all the same, and nobody would see its answers.
+        await abandon(body.requestId, body.targets.map((t) => t.targetKey));
+        throw error;
       }
     }
   };
@@ -80,8 +88,10 @@ export async function askForGroups(
         // The refusal is about one request: what is left of the run is what didn't fit.
         const limit = (error as { data?: { limit?: PlanLimit } }).data?.limit;
         if (limit) limit.needed = rest.length;
-        stopped = `${plural(rest.length, "tab")} ${rest.length === 1 ? "was" : "were"} not asked about. ${whyStopped(Object.assign(error as Error, { started: true })).text}`;
-        for (const key of rest) suggestions.set(key, none("Not asked"));
+        const lost = error instanceof OfflineError;
+        const verb = lost ? (rest.length === 1 ? "has no answer" : "have no answer") : rest.length === 1 ? "was not asked about" : "were not asked about";
+        stopped = `${plural(rest.length, "tab")} ${verb}. ${whyStopped(Object.assign(error as Error, { started: true })).text}`;
+        for (const key of rest) suggestions.set(key, none(lost ? "No answer" : "Not asked"));
         break;
       }
     }
