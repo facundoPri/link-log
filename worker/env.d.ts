@@ -20,6 +20,8 @@ interface Env {
   JEV_CONCURRENCY?: string;
   /** "1" applies each plan's limits (worker/plans.ts). Anything else: there are none. */
   PLAN_LIMITS?: string;
+  /** Local and test only: a made-up date and clock for the Free plan's notice (worker/free-plan-simulation.ts). Ignored anywhere else. */
+  FREE_PLAN_SIMULATION?: string;
   // Payments with Creem (worker/creem.ts). Optional: without all four, or outside a local or test environment, they are off.
   /** Secret: a test key. */
   CREEM_API_KEY?: string;

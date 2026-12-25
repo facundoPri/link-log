@@ -93,9 +93,12 @@ export const api = <T = LibraryPatch & { duplicate?: boolean; id?: string }>(pat
 /** The API keys list, read through the auth client. Like `apiRead`, only a `queryFn` calls it, with its signal. */
 export const apiKeysRead = (signal: AbortSignal) => authClient.apiKey.list({ fetchOptions: { signal } });
 
-/** Whether this server offers Continue with Google. The sign-in screen has no query cache, so it asks by itself. Without an answer it isn't offered: email always works. */
-export const googleOffered = (signal: AbortSignal) =>
-  request<{ google: boolean }>("/sign-in-methods", "GET", undefined, signal).then((methods) => methods.google, () => false);
+/** The Free plan's limits and when they start, on a server that simulates them. */
+export type FreePlan = { startsAt: string; started: boolean; limits: Record<"links" | "autotags" | "lenses" | "savedLinks" | "tags", number> };
+export type SignInMethods = { google: boolean; freePlan?: FreePlan };
+/** Whether this server offers Continue with Google, and what a newcomer should know. The sign-in screen has no query cache, so it asks by itself. Without an answer it isn't offered: email always works. */
+export const signInMethods = (signal: AbortSignal) =>
+  request<SignInMethods>("/sign-in-methods", "GET", undefined, signal).catch((): SignInMethods => ({ google: false }));
 
 /** The account's ways to sign in, or null where the server has no Google sign-in. Only a `queryFn` calls it, with its signal. */
 export const signInAccountsRead = async (signal: AbortSignal) => {
