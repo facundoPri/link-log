@@ -33,6 +33,18 @@ Only Jev kinds log them (`autotag`, `lens`, `query`, `browser-lens`, `browser-au
 
 Jev queue failures log `job_id` and `detail`: `jev_settle_failed` means the job's settlement did not commit (it stays running until a later delivery settles it); `jev_start_next_failed` means it settled but the link's next queued job was not sent (the cron's `recover()` resends it). `recover_unknown_kind` (`job_id`, `kind`) is a queued or running job that recovery skipped because this deploy does not know its batch kind.
 
+### When a queue message is lost
+
+Queues retry a failed delivery 3 times, 15 seconds apart, and then delete the message. There is no dead-letter queue to look in: the job is still in D1 (ADR 0012).
+
+| State | What happens | What to do |
+| --- | --- | --- |
+| `queued`, or `running` in the Jev queue with its runner gone for 15 minutes | The cron sends it again every 5 minutes, up to 100 jobs per run, taking turns between kinds and between queued and running. | Nothing. A `queue/dispatch`, `queue/jev_consume_failed` or `queue/jev_settle_failed` alert says why deliveries fail. |
+| The same, 24 hours after its turn on its link came | The cron ends it as `failed` / `Interrupted`, up to 50 per run, logs `job_given_up` (`job_id`, `kind`, `from`) and counts it in a `job` alert. | Fix the cause first. Then its owner runs it again: Retry in Activity for auto-tag and lenses, Extract context on the link for an extraction, the same action again for a browser tab. |
+| `running` in a Workflow | Its Workflow decides. If it ended without settling the job, the next delivery ends it as `Interrupted`. | `wrangler workflows instances describe` with the job id. |
+
+Never set a failed job back to `queued` by hand. If its Jev call was already claimed it can't be sent again, and a Workflow with that id already exists. Running the work again makes a new job. A `cron/give-up` alert means a job could not be ended; the next run tries again.
+
 `feedback_issue_not_published` (`state`, `reason`) is a feedback report whose GitHub issue was not made, or not confirmed. The report is in `/admin/feedback` with the same reason; the line never carries its text.
 
 `invocation_logs` stay off on purpose: auth links carry tokens in the URL. Traces still record each request's `url.full` and `url.path`, and Cloudflare's docs don't say whether `redact_query_string` applies to them, so verify, magic-link and reset tokens may appear in traces of `/api/auth/*` requests for up to 7 days. Only account members can read them; lower `head_sampling_rate` or turn traces off if that is not acceptable.

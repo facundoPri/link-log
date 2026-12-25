@@ -2,8 +2,12 @@
 // queue's max_batch_size × max_concurrency caps simultaneous Jev calls, delivery is at-least-once, and the
 // `jev_call` claim keeps every job to one call and one usage row.
 import { afterEach, expect, spyOn, test } from "bun:test";
-import { dispatch, jevConsumer, resetClock, setup } from "./worker-harness";
-import { recover } from "../worker/jobs";
+import { dispatch, fakes, jevConsumer, resetClock, setup, tick } from "./worker-harness";
+import { runCron } from "./support/env";
+import { GIVE_UP_MS, recover } from "../worker/jobs";
+import { ABANDONED_MS } from "../worker/jev-queue";
+import { JEV_FAILURE_MESSAGES } from "../src/failures";
+import type { OpenFailures } from "../src/types";
 
 afterEach(resetClock);
 const realFetch = globalThis.fetch;
@@ -252,4 +256,128 @@ test("a Jev job running inside a Workflow that died before the deploy is settled
   expect(s.db.query("SELECT status,step FROM jobs WHERE batch_id=?").get(tag)).toEqual({ status: "failed", step: "Interrupted" });
   expect(statuses(s, ask)).toEqual(["done"]);
   expect(calls.n).toBe(1);
+});
+
+// FAC-646 (ADR 0012): what happens once a Jev message is out of retries, driven through the Worker's own cron.
+const CRON_MS = 5 * 60_000;
+const jobRow = (s: S, batch: string) =>
+  s.db.query("SELECT id,status,step,error,reason FROM jobs WHERE batch_id=?").get(batch) as { id: string; status: string; step: string; error: string | null; reason: string | null };
+const openFailures = async (s: S) => ((await s.api("/open-failures")).data as OpenFailures).failures.map((f) => [f.id, f.error]);
+const jobAlerts = (s: S) => s.db.query("SELECT subject,cause,count FROM alerts WHERE kind='job'").all();
+/** The consumer's read of its job, which happens before anything is started. */
+const READ_JOB = /^SELECT j\.id,j\.batch_id/;
+
+test("a Jev job whose message ran out of retries is sent again by the cron: one call, one usage row", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+  fakes.failSql = READ_JOB;
+  await s.drainJev();
+  // Four deliveries, 15 seconds apart, and Cloudflare deletes the message. The job is still queued in D1.
+  expect(s.deliveries.map((d) => [d.attempts, d.outcome, d.delaySeconds])).toEqual([1, 2, 3, 4].map((n) => [n, "retry", 15]));
+  expect(s.dropped).toHaveLength(1);
+  expect(statuses(s, batch)).toEqual(["queued"]);
+  fakes.failSql = undefined;
+  tick(CRON_MS);
+  await runCron(s.env);
+  // The lost message turns up late, together with the new one.
+  await s.deliver([...s.dropped, ...s.jevSent.splice(0)]);
+  expect(statuses(s, batch)).toEqual(["done"]);
+  expect([calls.n, usage(s, batch)]).toEqual([1, 1]);
+});
+
+test("a Jev job that can't start for a day ends as an open failure with a retry, and its late message calls nothing", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+  const late = s.jevSent[0]!;
+  fakes.failSql = READ_JOB;
+  for (let waited = 0; waited < GIVE_UP_MS; waited += 60 * 60_000) {
+    await s.drainJev();
+    expect(jobRow(s, batch).status).toBe("queued");
+    tick(60 * 60_000);
+    await runCron(s.env);
+  }
+  await s.drainJev();
+  fakes.failSql = undefined;
+  tick(CRON_MS);
+  await runCron(s.env);
+  const { id } = jobRow(s, batch);
+  const error = "This could not start for 24 hours. Try again.";
+  expect(jobRow(s, batch)).toEqual({ id, status: "failed", step: "Interrupted", error, reason: "before_call" });
+  expect(await openFailures(s)).toEqual([[id, error]]);
+  expect(await s.view(ids[0]!)).toMatchObject({ processing: false, attention: false });
+  expect(jobAlerts(s)).toEqual([{ subject: "autotag", cause: "before_call", count: 1 }]);
+  await s.deliver([late]);
+  expect([calls.n, usage(s)]).toEqual([0, 0]);
+  // Retrying from Activity runs it once and closes the failure.
+  expect((await s.api(`/batches/${batch}/retry`, "POST")).status).toBe(200);
+  await s.runQueued();
+  expect([calls.n, usage(s)]).toEqual([1, 1]);
+  expect(await openFailures(s)).toEqual([]);
+});
+
+test("a paid answer that can't be saved is saved later without a second call, or given up after a day", async () => {
+  const { s, ids } = await ready(2);
+  const calls = provider();
+  const saved = (await s.api("/batches", "POST", { kind: "autotag", ids: [ids[0]] })).data.batchId as string;
+  const never = (await s.api("/batches", "POST", { kind: "autotag", ids: [ids[1]] })).data.batchId as string;
+  const pass = async () => { await runCron(s.env); await s.drainJev(); };
+  fakes.failSql = /INTO tag_evaluations/;
+  await s.drainJev();
+  expect([jobRow(s, saved).status, jobRow(s, never).status]).toEqual(["running", "running"]);
+  // The first link's save works again once its run counts as abandoned.
+  const [, blocked] = s.jevSent.splice(0), started = Date.now();
+  expect(blocked).toBeUndefined();
+  tick(ABANDONED_MS + 1);
+  fakes.failSql = undefined;
+  await s.deliver([{ id: "again", body: { id: jobRow(s, saved).id }, attempts: 1 }]);
+  expect(jobRow(s, saved).status).toBe("done");
+  // The second link's never does.
+  fakes.failSql = /INTO tag_evaluations/;
+  while (Date.now() - started <= GIVE_UP_MS) {
+    await pass();
+    expect(jobRow(s, never).status).toBe("running");
+    tick(ABANDONED_MS + 1);
+  }
+  await pass();
+  expect(jobRow(s, never)).toMatchObject({ status: "failed", step: "Interrupted", error: JEV_FAILURE_MESSAGES.interrupted, reason: "interrupted" });
+  expect(await openFailures(s)).toEqual([[jobRow(s, never).id, JEV_FAILURE_MESSAGES.interrupted]]);
+  // One call and one usage row each, however many times the save was tried.
+  expect([calls.n, usage(s, saved), usage(s, never)]).toEqual([2, 1, 1]);
+  expect(s.db.query("SELECT count(*) n FROM usage_events WHERE status='started'").get()).toEqual({ n: 0 });
+});
+
+test("a Jev job that has just started is not given up for its age", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+  tick(GIVE_UP_MS + 1);
+  // The cron runs while the call is on its way.
+  let cron: Promise<number> | undefined;
+  fakes.onSql = async (sql) => {
+    if (cron || !sql.startsWith("UPDATE jobs SET jev_call=")) return;
+    await (cron = runCron(s.env));
+  };
+  await s.drainJev();
+  expect(cron).toBeDefined();
+  expect(statuses(s, batch)).toEqual(["done"]);
+  expect([calls.n, usage(s)]).toEqual([1, 1]);
+});
+
+test("a job that can't even be given up is an alert, and the cron still recovers the others", async () => {
+  const { s, ids } = await ready(2);
+  provider();
+  const old = (await s.api("/batches", "POST", { kind: "autotag", ids: [ids[0]] })).data.batchId as string;
+  tick(GIVE_UP_MS + 1);
+  const recent = (await s.api("/batches", "POST", { kind: "autotag", ids: [ids[1]] })).data.batchId as string;
+  s.jevSent.splice(0);
+  fakes.failSqlOnce = /step='Interrupted'/;
+  await runCron(s.env);
+  expect(s.db.query("SELECT subject,cause FROM alerts WHERE kind='background'").all()).toEqual([{ subject: "cron/give-up", cause: "Error D1_ERROR" }]);
+  expect(s.jevSent.map((m) => m.body.id).toSorted()).toEqual([jobRow(s, old).id, jobRow(s, recent).id].toSorted());
+  // The next run gives it up.
+  s.jevSent.splice(0);
+  await runCron(s.env);
+  expect([jobRow(s, old).status, jobRow(s, recent).status]).toEqual(["failed", "queued"]);
 });

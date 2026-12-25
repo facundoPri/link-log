@@ -263,7 +263,9 @@ reason, HTTP status, content type, domain, attempt) in Workers Logs. Provider sl
 pools: Browser Rendering 2 and Jev 16 by default, configurable with
 `BROWSER_CONCURRENCY` and `JEV_CONCURRENCY`. The preview step times out after 30
 seconds (each attempt gives up after 20) and the Markdown step after two minutes
-(each attempt gives up after 100 seconds). Cron recovers pending jobs;
+(each attempt gives up after 100 seconds). Cron recovers pending jobs, and ends
+as failed the ones that could not start for 24 hours
+([ADR 0012](docs/adr/0012-lost-queue-messages-are-recovered-from-d1.md));
 `scripts/dev.ts` simulates this cron every 30 seconds because Wrangler does not
 run cron automatically in local dev.
 

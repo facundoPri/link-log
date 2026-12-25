@@ -2,8 +2,10 @@
 // for it (status 'waiting', outside the Queue) and starts when it settles, without blocking other links or batches.
 // Extraction runs from the jobs queue; Jev jobs from the Jev queue (FAC-193).
 import { afterEach, expect, test } from "bun:test";
-import { dispatch, fakes, resetClock, setup } from "./worker-harness";
-import { recover } from "../worker/jobs";
+import { dispatch, fakes, resetClock, setup, tick } from "./worker-harness";
+import { runCron } from "./support/env";
+import { GIVE_UP_MS, recover } from "../worker/jobs";
+import wrangler from "../wrangler.jsonc";
 
 afterEach(resetClock);
 
@@ -375,4 +377,175 @@ test("Use preview loses to a waiting job that appears between its check and its 
   expect((await s.api(`/links/${id}/use-preview`, "POST")).data.error).toBe("The link changed meanwhile. Try again.");
   expect(await s.view(id)).toMatchObject({ attention_kind: "content", content: "failed", processing: true });
   expect(s.db.query("SELECT content_key FROM links WHERE id=?").get(id)).toEqual({ content_key: null });
+});
+
+// FAC-646 (ADR 0012): D1 is the outbox. A message Cloudflare deletes after its last retry costs nothing, because the
+// cron sends the job again, and a job that still can't start after GIVE_UP_MS ends as a failure its owner can see.
+const CRON_MS = 5 * 60_000;
+const jobsConsumer = wrangler.queues.consumers.find((c: { queue: string }) => c.queue === "linklog-jobs")!;
+/** Delivers what is in the jobs queue as Cloudflare does: each message until it is acknowledged or out of retries, and then it is gone. */
+async function deliverJobs(s: S) {
+  const lost: string[] = [];
+  for (const { body } of s.sent.splice(0)) {
+    let acked = false;
+    for (let attempt = 1; attempt <= 1 + jobsConsumer.max_retries && !acked; attempt++)
+      await dispatch({ messages: [{ body, attempts: attempt, ack: () => void (acked = true), retry() {} }] } as never, s.env);
+    if (!acked) lost.push(body.id);
+  }
+  return lost;
+}
+/** Cloudflare Workflows as dispatch sees it. While `down`, nothing can be started or read. */
+function workflowApi(s: S) {
+  const api = { down: false, created: [] as string[], status: "running" };
+  Object.assign(s.env.PROCESS_LINK, {
+    create: async ({ id }: { id: string }) => {
+      if (api.down) throw new Error("Workflows unavailable");
+      if (api.created.includes(id)) throw new Error("instance already exists");
+      api.created.push(id);
+    },
+    get: async () => {
+      if (api.down) throw new Error("Workflows unavailable");
+      return { status: async () => ({ status: api.status }), terminate: async () => {} };
+    },
+  });
+  return api;
+}
+const alertRows = (s: S) => s.db.query("SELECT kind,subject,cause,count FROM alerts WHERE kind='job'").all();
+
+test("an extraction whose message ran out of retries is sent again by the cron, and is extracted once", async () => {
+  const s = await start();
+  const api = workflowApi(s);
+  const id = await save(s, "https://q.example/lost");
+  const job = sentIds(s)[0]!;
+  api.down = true;
+  expect(await deliverJobs(s)).toEqual([job]);
+  expect(await s.view(id)).toMatchObject({ processing: true, job: "queued/En cola" });
+  // The outage ends. Two cron runs send it twice; the instance is made once.
+  api.down = false;
+  tick(CRON_MS);
+  await runCron(s.env);
+  await runCron(s.env);
+  expect(sentIds(s)).toEqual([job, job]);
+  expect(await deliverJobs(s)).toEqual([]);
+  expect(api.created).toEqual([job]);
+  await s.runWorkflow(job);
+  expect(await s.view(id)).toMatchObject({ processing: false, content: "ready", job: "done/Done" });
+  expect(fakes.calls.content).toBe(1);
+});
+
+test("an extraction that can't start for a day ends as a failure the owner sees, and a late start runs nothing", async () => {
+  const s = await start();
+  const api = workflowApi(s);
+  const id = await save(s, "https://q.example/never-starts");
+  const job = sentIds(s)[0]!;
+  api.down = true;
+  await deliverJobs(s);
+  // Every cron run sends it again and loses it again, without giving up early.
+  for (let waited = CRON_MS; waited <= GIVE_UP_MS; waited += CRON_MS) {
+    tick(CRON_MS);
+    await runCron(s.env);
+    expect(await deliverJobs(s)).toEqual([job]);
+  }
+  expect((await s.view(id)).processing).toBe(true);
+  tick(CRON_MS);
+  await runCron(s.env);
+  expect(s.sent).toEqual([]);
+  // Neutral, like any interrupted extraction: the link is free and not in Needs attention, and its run says what happened.
+  expect(await s.view(id)).toMatchObject({ processing: false, content: "missing", attention: false, job: "failed/Interrupted" });
+  const batch = batchOf(s, "link_id", id);
+  expect((await s.api(`/batches/${batch}`)).data.jobs).toMatchObject([{ status: "failed", error: "This could not start for 24 hours. Try again." }]);
+  expect(alertRows(s)).toEqual([{ kind: "job", subject: "extract", cause: "interrupted", count: 1 }]);
+  // Its message or its Workflow turning up afterwards does nothing, and neither does another cron.
+  api.down = false;
+  await dispatch({ messages: [{ body: { id: job }, ack() {}, retry() {} }] } as never, s.env);
+  await s.runWorkflow(job);
+  await runCron(s.env);
+  expect([api.created, s.sent, fakes.calls.content]).toEqual([[], [], 0]);
+  expect(alertRows(s)).toMatchObject([{ count: 1 }]);
+  // The owner runs it again.
+  expect((await s.api("/batches", "POST", { kind: "extract", ids: [id] })).status).toBe(200);
+  await s.runQueued();
+  expect(await s.view(id)).toMatchObject({ processing: false, content: "ready" });
+  expect(fakes.calls.content).toBe(1);
+});
+
+test("a re-extraction that was given up keeps the previous content", async () => {
+  const s = await start();
+  const id = await save(s, "https://q.example/kept");
+  await s.runQueued();
+  await s.api("/batches", "POST", { kind: "extract", ids: [id] });
+  s.sent.splice(0);
+  tick(GIVE_UP_MS + 1);
+  await runCron(s.env);
+  expect(await s.view(id)).toMatchObject({ processing: false, content: "ready", attention: false, job: "failed/Interrupted", err: "This could not start for 24 hours. Try again." });
+});
+
+test("giving up on a job hands its link to the next one, which gets a day of its own", async () => {
+  const s = await start();
+  const id = await save(s, "https://q.example/next-turn");
+  await s.runQueued();
+  const extract = (await s.api("/batches", "POST", { kind: "extract", ids: [id] })).data.batchId as string;
+  const tag = (await s.api("/batches", "POST", { kind: "autotag", ids: [id] })).data.batchId as string;
+  s.sent.splice(0);
+  tick(GIVE_UP_MS + 1);
+  await runCron(s.env);
+  expect([extract, tag].map((b) => jobOf(s, b, id).status)).toEqual(["failed", "queued"]);
+  expect(jevIds(s)).toEqual([jobOf(s, tag, id).id]);
+  // As old as the first, but its turn has just come: its lost message is sent again.
+  s.jevSent.splice(0);
+  tick(CRON_MS);
+  await runCron(s.env);
+  await s.runQueued();
+  expect(jobOf(s, tag, id).status).toBe("done");
+  expect(usage(s)).toBe(1);
+});
+
+test("an extraction still running in its Workflow is never given up, however long it takes", async () => {
+  const s = await start();
+  const api = workflowApi(s);
+  const id = await save(s, "https://q.example/slow");
+  await deliverJobs(s);
+  s.db.run("UPDATE jobs SET status='running',step='Waiting for Browser slot'");
+  tick(2 * GIVE_UP_MS);
+  await runCron(s.env);
+  await deliverJobs(s);
+  expect(await s.view(id)).toMatchObject({ processing: true, job: "running/Waiting for Browser slot" });
+  // Once its Workflow is known to be dead, it ends.
+  api.status = "errored";
+  await runCron(s.env);
+  await deliverJobs(s);
+  expect(await s.view(id)).toMatchObject({ processing: false, job: "failed/Interrupted" });
+});
+
+test("a lost job is sent again even behind a full recovery window of older running extractions", async () => {
+  const s = await start();
+  const ready = await save(s, "https://q.example/behind");
+  await s.runQueued();
+  for (const half of ["a", "b"])
+    expect((await s.api("/import", "POST", { urls: Array.from({ length: 60 }, (_, i) => `https://long.example/${half}${i}`) })).status).toBe(200);
+  s.db.run("UPDATE jobs SET status='running',step='Waiting for Browser slot' WHERE status='queued'");
+  s.sent.splice(0);
+  tick(1000);
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids: [ready] })).data.batchId as string;
+  s.jevSent.splice(0);
+  tick(CRON_MS);
+  await runCron(s.env);
+  expect(jevIds(s)).toEqual([jobOf(s, batch, ready).id]);
+  // The window is still 100 jobs per run, and the running ones keep being checked.
+  expect(s.sent).toHaveLength(99);
+});
+
+test("a queue that refuses messages does not keep the other queue's jobs from being recovered", async () => {
+  const s = await start();
+  const ready = await save(s, "https://q.example/other-queue");
+  await s.runQueued();
+  await save(s, "https://q.example/refused");
+  s.sent.splice(0);
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids: [ready] })).data.batchId as string;
+  s.jevSent.splice(0);
+  Object.assign(s.env.JOBS, { sendBatch: async () => { throw new Error("Queue send failed"); } });
+  tick(CRON_MS);
+  // The cron still reports the refusal.
+  expect(await runCron(s.env)).toBe(1);
+  expect(jevIds(s)).toEqual([jobOf(s, batch, ready).id]);
 });
