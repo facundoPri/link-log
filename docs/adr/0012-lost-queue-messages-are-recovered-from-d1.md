@@ -2,7 +2,7 @@
 
 Neither queue has a dead-letter queue. A message carries only a job id, and the job is a row in D1 before its message is sent, so a message that Cloudflare deletes after its last retry loses nothing. Every 5 minutes the cron's `recover()` sends the queued and running jobs again, up to 100 at a time, and a repeated or late message does nothing: a job starts only from `queued`, a Workflow's id is its job's id, and `jev_call` allows one Jev call per job (ADR 0002).
 
-What was missing was an end. A job that could never start was sent again for ever, and so was a Jev job whose paid answer could not be saved. The link showed as processing and nobody was told which job it was. Now the cron gives up on a job after 24 hours in which nothing happened to it (FAC-646, 2026-12). The day starts over when the job ahead of it on its link ends, when it starts, and when its Jev call is sent, so an answer already paid for has a whole day to be saved. The job fails with a reason, its link is free, the next job on the link starts, and an alert counts it (ADR 0008). A day lets a daily quota or a long outage pass first. Giving up needs only D1, so it works while the queues or Workflows are down.
+What was missing was an end. A job that could never start was sent again for ever, and so was a Jev job whose paid answer could not be saved. The link showed as processing and nobody was told which job it was. Now the cron gives up on a job 24 hours after its turn came: when it was created, or when the job ahead of it on its link ended (FAC-646, 2026-12). The day starts over when its Jev call is sent, so an answer already paid for has a whole day to be saved, and when a job goes back to the queue for its second attempt. The job fails with a reason, its link is free, the next job on the link starts, and an alert counts it (ADR 0008). A day lets a daily quota or a long outage pass first. Giving up needs only D1, so it works while the queues or Workflows are down.
 
 An extraction already running in its Workflow is not judged by age. It can wait hours for a browser slot, and the Workflow itself says whether it is alive. If it ended without settling its job, the next delivery marks the job as interrupted.
 
@@ -15,6 +15,6 @@ An extraction already running in its Workflow is not judged by age. It can wait 
 
 ## Consequences
 
-- After an outage of more than a day, including one of the cron itself, the oldest jobs fail without another try. Their owners run them again.
+- After an outage of more than a day, including one of the cron itself, the oldest jobs fail without another try. Their owners run them again. If one of them had a Jev answer that was paid for but not saved, running it again pays for a second call.
 - A given-up extraction leaves its link neutral, like any interrupted one: it is a failed run in Activity, but not in Needs attention (ADR 0009).
 - If Cloudflare can't say how a running Workflow is, its job stays running until it can. A request that fails opens a `queue/dispatch` alert. A Workflow reported as `unknown` opens none.

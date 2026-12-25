@@ -364,6 +364,23 @@ test("a paid answer from a job that started late is saved, not given up for the 
   expect([calls.n, usage(s)]).toEqual([1, 1]);
 });
 
+test("a Jev job that fails before its call, and whose failure can't be saved, ends after a day too", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+  s.db.query("UPDATE batches SET config='[]' WHERE id=?").run(batch);
+  fakes.failSql = /step='Failed'/;
+  const started = Date.now();
+  while (Date.now() - started <= GIVE_UP_MS) {
+    await s.drainJev();
+    expect(jobRow(s, batch).status).toBe("running");
+    tick(ABANDONED_MS + 1);
+    await runCron(s.env);
+  }
+  expect(jobRow(s, batch)).toMatchObject({ status: "failed", step: "Interrupted", reason: "before_call" });
+  expect([calls.n, usage(s)]).toEqual([0, 0]);
+});
+
 for (const [name, state] of [["starts", "queued"], ["takes over", "running"]] as const) {
   test(`a delivery that ${name} an old job while the cron is giving it up keeps it, and its answer`, async () => {
     const { s, ids } = await ready(1);
