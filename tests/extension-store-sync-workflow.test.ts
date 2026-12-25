@@ -64,17 +64,20 @@ describe("the sync submits the latest release", () => {
 
 describe("the sync has nothing to do: green, and nothing sent to the store", () => {
   test.each([
-    ["the latest release is in review", { published: live("0.3.5"), submitted: inReview("0.3.6") }],
-    ["it is approved, waiting to be published by hand", { published: live("0.3.5"), submitted: { state: "STAGED", crxVersion: "0.3.6" } }],
-    ["it is published", { published: live("0.3.6") }],
-    ["the store has a newer version", { published: live("0.3.7") }],
-    ["another version is in review", { published: live("0.3.4"), submitted: inReview("0.3.5") }],
-    ["another version is approved and not published yet", { published: live("0.3.4"), submitted: { state: "STAGED", crxVersion: "0.3.5" } }],
-    ["its submission was cancelled", { published: live("0.3.5"), submitted: { state: "CANCELLED", crxVersion: "0.3.6" } }],
-  ])("%s", async (_, state) => {
+    ["the latest release is in review", false, { published: live("0.3.5"), submitted: inReview("0.3.6") }],
+    ["it is approved, waiting to be published by hand", true, { published: live("0.3.5"), submitted: { state: "STAGED", crxVersion: "0.3.6" } }],
+    ["it is published", false, { published: live("0.3.6") }],
+    ["the store has a newer version", false, { published: live("0.3.7") }],
+    ["another version is in review", true, { published: live("0.3.4"), submitted: inReview("0.3.5") }],
+    ["another version is approved and not published yet", true, { published: live("0.3.4"), submitted: { state: "STAGED", crxVersion: "0.3.5" } }],
+    ["its submission was cancelled", true, { published: live("0.3.5"), submitted: { state: "CANCELLED", crxVersion: "0.3.6" } }],
+  ] as const)("%s", async (_, warns, state) => {
     const w = await world({ releases: RELEASES, store: state });
-    expect(w.run(sync).ok).toBe(true);
+    const result = w.run(sync);
+    expect(result.ok).toBe(true);
     expect(w.store().requests).toEqual(["token", "fetchStatus"]);
+    // The store stays behind until someone or a review acts: said on the run, not only in its log.
+    expect(result.log.includes("::warning")).toBe(warns);
   });
 
   test("no store secrets: only the check runs, GitHub and the store are not asked", async () => {
@@ -126,6 +129,17 @@ describe("the sync fails, with nothing submitted", () => {
     expect(result.log).toContain("HTTP 503: Backend error");
     expect(sent(w.store().requests)).toEqual(["upload"]);
   });
+
+  // The store shows no draft version, so publishing it unseen could submit another one: a person does it.
+  test("an upload whose publish failed is not published by a later run", async () => {
+    const w = await world({ releases: RELEASES, store: { ...BEHIND, fail: { publish: { status: 503, message: "Backend error" } } } });
+    expect(w.run(sync).ok).toBe(false);
+    w.setStore({ fail: undefined });
+    const again = w.run(sync);
+    expect(again.ok).toBe(false);
+    expect(again.log).toContain("Version 0.3.6 is not higher than");
+    expect(sent(w.store().requests)).toEqual(["upload", "publish", "upload"]);
+  });
 });
 
 describe("together with the release workflow's store job", () => {
@@ -153,7 +167,9 @@ describe("together with the release workflow's store job", () => {
     expect(workflow.concurrency).toBeUndefined();
   });
 
-  test("they check the secrets and set up the same way", () => {
+  test("they set up, check the secrets and download the ZIP the same way", () => {
+    const download = (steps: Step[]) => steps.find((s) => s.run?.includes("gh release download"))?.run;
+    expect(download(sync.steps)).toBe(download(store.steps)!);
     const setup = (steps: Step[]) => steps.slice(0, 3).map(({ uses, with: w, id, env, run }) => ({ uses, with: w, id, env, run }));
     expect(setup(sync.steps)).toEqual(setup(store.steps));
   });

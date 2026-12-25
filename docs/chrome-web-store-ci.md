@@ -12,11 +12,11 @@ Every extension release (`extension-release.yml`, FAC-319) also submits its ZIP 
 
 | The store already has this version | Result |
 | --- | --- |
-| in review or approved (`PENDING_REVIEW`, `STAGED`) | nothing to do |
+| in review (`PENDING_REVIEW`) | nothing to do |
 | published | nothing to do |
 | a newer version than this one | not uploaded (a rerun of an old commit) |
 | another version in review | not uploaded, run annotated with a warning (see below) |
-| another version approved, waiting to be published (`STAGED`) | not uploaded, warning: `publish` would put that one live |
+| this version or an older one approved, waiting to be published (`STAGED`) | not uploaded, warning: someone publishes it in the dashboard |
 | this version `CANCELLED` | not sent again, warning |
 | this version `REJECTED` | job fails: raise the extension version |
 | item taken down | job fails |
@@ -31,9 +31,9 @@ A failed upload or publish fails the `store` job with the step, the HTTP status 
 Every 3 hours, and by hand from `main` (Actions → Extension store sync → Run workflow), it takes the highest version among the stable `extension-v*` releases (no drafts or pre-releases), downloads the ZIP attached to that release and runs the same script. The table above decides, so when there is nothing to send it ends green. No secrets: nothing runs after the check.
 
 - **Approval does not publish it.** The sync submits with `STAGED_PUBLISH`: once approved, someone publishes it in the Developer Dashboard. The store gives [30 days](https://developer.chrome.com/docs/webstore/update#deferred-publishing-option) before it goes back to a draft. The `store` job of a release still submits with the store's default, which publishes on approval.
-- **It shares the `extension-store` concurrency group with the `store` job**, so they never submit at the same time. The group is on the jobs, not the workflows: GitHub cancels the older pending run in a group, and a sync must not cancel a release that is waiting.
-- **It fails on every run** while the latest release is rejected, has no ZIP, or the store refuses its upload. Raise the extension version, or pause the sync.
-- **To pause it:** Actions → Extension store sync → Disable workflow. To keep one release out of the store, mark it as a pre-release on GitHub.
+- **It shares the `extension-store` concurrency group with the `store` job**, so they never submit at the same time. The group is on the jobs, not the workflows: GitHub cancels the older pending run in a group, and a sync must not cancel a release that is waiting. It can still cancel a `store` job that is waiting behind another submission; the sync then submits that version itself, with `STAGED_PUBLISH`.
+- **It fails on every run** while the latest release is rejected, has no ZIP, or the store refuses its upload. Raise the extension version, submit the draft from the dashboard if only `publish` failed, or pause the sync.
+- **To pause it:** Actions → Extension store sync → Disable workflow. Pause it before unpublishing the item, or it submits the next release anyway. To make it ignore one release, mark that release as a pre-release on GitHub (the `store` job submits a new release right away, so this only stops the sync).
 - GitHub can start scheduled runs late, and disables them in a public repository after 60 days without activity.
 
 ## The store lags GitHub

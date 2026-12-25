@@ -4,6 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { throwawayServiceAccountKey } from "../../scripts/lib/fake-webstore";
 import type { StoreState } from "./fake-webstore-preload";
 
 export type Step = { id?: string; name?: string; uses?: string; if?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> };
@@ -31,7 +32,13 @@ echo "$*" >> "$FAKE_GH/calls"
 [ -n "$GH_TOKEN" ] || { echo "gh: set GH_TOKEN" >&2; exit 4; }
 [ ! -e "$FAKE_GH/down" ] || { echo "HTTP 502" >&2; exit 1; }
 case "$1 $2" in
-  "release list") cat "$FAKE_GH/releases.json" ;;
+  "release list")
+    shift 2; limit=30
+    while [ $# -gt 0 ]; do case "$1" in
+      --repo) shift 2 ;; --limit) limit="$2"; shift 2 ;; --json) fields="$2"; shift 2 ;;
+      *) echo "fake gh: unknown flag $1" >&2; exit 1 ;;
+    esac; done
+    jq --argjson limit "$limit" --arg fields "$fields" '($fields | split(",")) as $f | .[:$limit] | map(with_entries(select(.key | IN($f[]))))' "$FAKE_GH/releases.json" ;;
   "release download")
     tag="$3"; shift 3
     while [ $# -gt 0 ]; do case "$1" in
@@ -44,16 +51,7 @@ case "$1 $2" in
 esac
 `;
 
-let throwaway: Promise<Record<string, string>> | undefined;
-async function createSecrets(): Promise<Record<string, string>> {
-  const pair = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign"])) as CryptoKeyPair;
-  const der = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
-  return {
-    CWS_SERVICE_ACCOUNT_KEY: JSON.stringify({ client_email: "ci@example.invalid", private_key: `-----BEGIN PRIVATE KEY-----\n${der}\n-----END PRIVATE KEY-----\n` }),
-    CWS_PUBLISHER_ID: "fake-publisher",
-    CWS_ITEM_ID: "fake-item",
-  };
-}
+let key: Promise<string> | undefined;
 
 /** A GitHub repository with these extension releases and a Chrome Web Store in this state. */
 export async function storeWorld(options: { releases: Release[]; store: StoreState; secrets?: Record<string, string>; githubDown?: boolean }) {
@@ -82,7 +80,7 @@ export async function storeWorld(options: { releases: Release[]; store: StoreSta
   writeFileSync(join(gh, "releases.json"), JSON.stringify(options.releases.map((r) => ({ tagName: r.tagName ?? `extension-v${r.version}`, isDraft: r.isDraft ?? false, isPrerelease: r.isPrerelease ?? false }))));
   if (options.githubDown) writeFileSync(join(gh, "down"), "");
   writeFileSync(statePath, JSON.stringify(options.store));
-  const secrets = options.secrets ?? (await (throwaway ??= createSecrets()));
+  const secrets = options.secrets ?? { CWS_SERVICE_ACCOUNT_KEY: await (key ??= throwawayServiceAccountKey()), CWS_PUBLISHER_ID: "fake-publisher", CWS_ITEM_ID: "fake-item" };
 
   const store = () => JSON.parse(readFileSync(statePath, "utf8")) as StoreState;
   return {

@@ -175,7 +175,8 @@ describe("submitToStore: running again for the same version", () => {
 
   test("a version approved and staged by the store is left alone", async () => {
     const s = await setup({ published: { state: "PUBLISHED", crxVersion: "0.3.4" }, submitted: { state: "STAGED", crxVersion: "0.3.5" } });
-    expect(await s.run("0.3.5")).toBe("already-submitted");
+    expect(await s.run("0.3.5")).toBe("approved-not-published");
+    expect(s.logs.join("\n")).toContain("Publish it in the Developer Dashboard");
     expect(s.uploads() + s.publishes()).toBe(0);
   });
 

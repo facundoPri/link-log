@@ -2,10 +2,10 @@ name: Extension store sync
 
 # Submits the latest extension-v* release to the Chrome Web Store for review when the store doesn't have it
 # (FAC-615): extension-release.yml skips a version while another one is in review, and this catches up once
-# that review ends. It does nothing without the CWS_* secrets, or when that version is already submitted,
-# approved or published, or another one is in review. An approved version is not published by itself: someone
-# publishes it in the Developer Dashboard. To pause it, disable this workflow in Actions.
-# docs/chrome-web-store-ci.md
+# that review ends. It does nothing without the CWS_* secrets, or while the store has that version or a newer
+# one, or any version in review or approved and not published yet. What it submits is not published on
+# approval: someone does it in the Developer Dashboard. To pause it, disable this workflow in Actions.
+# All the cases: docs/chrome-web-store-ci.md
 on:
   schedule:
     - cron: "17 */3 * * *" # every 3 hours, off the busy start of the hour
