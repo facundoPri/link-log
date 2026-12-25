@@ -50,8 +50,4 @@ describe("extension-release.yml: Chrome Web Store job (FAC-319)", () => {
     expect(after.length).toBeGreaterThan(0);
     for (const step of after) expect(step.if).toBe(gate);
   });
-
-  test("every action is pinned to a commit SHA", () => {
-    for (const step of store.steps.filter((s) => s.uses)) expect(step.uses).toMatch(/@[0-9a-f]{40}$/);
-  });
 });

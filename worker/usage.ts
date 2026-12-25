@@ -15,7 +15,12 @@ export const BROWSER_USD_PER_HOUR = 0.09;
  */
 const recentAverage = (owner: string) =>
   `(SELECT avg(e) FROM (SELECT p.estimated_usd e FROM usage_events p WHERE ${owner}p.service=usage_events.service AND p.status='done' AND p.estimated_usd IS NOT NULL ORDER BY p.created_at DESC LIMIT 50))`;
-export const INTERRUPTED_USAGE = `status='failed',error='Provider call interrupted before completion',estimated_usd=coalesce(${recentAverage("p.user_id=usage_events.user_id AND ")},${recentAverage("")})`;
+export const INTERRUPTED_ERROR = "Provider call interrupted before completion";
+export const INTERRUPTED_USAGE = `status='failed',error='${INTERRUPTED_ERROR}',estimated_usd=coalesce(${recentAverage("p.user_id=usage_events.user_id AND ")},${recentAverage("")})`;
+/**
+ * Providers with nothing to price: the test provider, and images fetched from public CDNs. Their calls
+ * have no estimate, which is not a gap: no alert and no log. */
+export const UNBILLED_PROVIDERS = ["fixture", "public-cdn"];
 /** A stored row keeps the price known when it finished: adding a rate needs a backfill migration (0027). */
 export function priceUsage(u: {
   provider: string;
@@ -65,8 +70,9 @@ export async function finishUsage(env: Env, id: string, started: number, provide
     model: meter.model ?? null,
     browser_ms: meter.browser_ms ?? null,
   });
-  // An unpriced call is a pricing gap (a missing rate, a failure without units) to fix.
-  if (cost === null) console.error(JSON.stringify({ event: "usage_unpriced", usage_id: id, provider, model: meter.model ?? null, status: error ? "failed" : "done" }));
+  // An unpriced call is a pricing gap (a missing rate, a failure without units) to fix. Its alert comes from the stored
+  // row (checkUnpriced in worker/alerts.ts), as does that of a call cut short, which never gets here.
+  if (cost === null && !UNBILLED_PROVIDERS.includes(provider)) console.error(JSON.stringify({ event: "usage_unpriced", usage_id: id, provider, model: meter.model ?? null, status: error ? "failed" : "done" }));
   try {
     await env.DB.prepare(
       "UPDATE usage_events SET status=?,model=?,input_tokens=?,output_tokens=?,browser_ms=?,estimated_usd=?,duration_ms=?,error=? WHERE id=?",

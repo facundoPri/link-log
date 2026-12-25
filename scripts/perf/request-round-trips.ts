@@ -5,8 +5,8 @@
 //
 // It calls the real Worker handler (router, Better Auth, routes) over the tests' in-memory D1, for an account with one tagged
 // link and one lens. A call's depth is one more than the deepest call that had finished when it started, so calls made in
-// parallel count once. The last column repeats the request with Better Auth's schema introspection left out of the depth.
-// Nothing here touches a real database, and no product code changes.
+// parallel count once. Statements about the schema itself are counted apart: since FAC-643 there should be none.
+// Nothing here touches a real database. scripts/perf/session-latency.ts times the same requests on the local runtime.
 import { TestD1 } from "../../tests/support/d1";
 import { client, makeEnv } from "../../tests/support/env";
 import { testSession } from "../../tests/support/auth.test-instance";
@@ -16,14 +16,12 @@ const INTROSPECTION = /sqlite_master|pragma/i;
 
 const db = await TestD1.migrated();
 const real = db.d1 as any;
-let calls = 0, statements = 0, introspection = 0, finished = 0, skipIntrospection = false;
+let calls = 0, statements = 0, introspection = 0, finished = 0;
 
 async function call<T>(sql: string[], run: () => Promise<T>) {
-  const schema = sql.every((s) => INTROSPECTION.test(s));
   calls++;
   statements += sql.length;
-  if (schema) introspection += sql.length;
-  if (schema && skipIntrospection) return run();
+  introspection += sql.filter((s) => INTROSPECTION.test(s)).length;
   const depth = finished + 1;
   await Bun.sleep(CALL_MS);
   const result = await run();
@@ -52,22 +50,21 @@ for (const sql of [
 await real.prepare("INSERT INTO link_tags(link_id,tag_id,origin) VALUES('l','t','manual')").run();
 const measured = client({ ...env, DB } as unknown as Env);
 
-async function measure(path: string, cookie: string | undefined, skip: boolean) {
+async function measure(path: string, cookie: string | undefined) {
   calls = statements = introspection = finished = 0;
-  skipIntrospection = skip;
   const response = await measured(path, { cookie });
   if (response.status !== (cookie ? 200 : 401)) throw new Error(`${path} → ${response.status}`);
   return { calls, statements, introspection, inSequence: finished };
 }
 
-console.log("| Request | D1 calls | Statements | of them introspection | Calls in sequence | Without the schema check |");
-console.log("|---|---:|---:|---:|---:|---:|");
+console.log("| Request | D1 calls | Statements | of them introspection | Calls in sequence |");
+console.log("|---|---:|---:|---:|---:|");
 for (const [path, cookie, note] of [
   ["/api/library?links=0", who.cookie], ["/api/links", who.cookie], ["/api/counts", who.cookie], ["/api/domains", who.cookie], ["/api/batches?active", who.cookie],
   // Signed out: the answer is a 401, so a probe of production with no session measures this path.
   ["/api/library", undefined, ", signed out (401)"],
 ] as [string, string | undefined, string?][]) {
-  const now = await measure(path, cookie, false), without = await measure(path, cookie, true);
-  console.log(`| \`GET ${path}\`${note ?? ""} | ${now.calls} | ${now.statements} | ${now.introspection} | ${now.inSequence} | ${without.inSequence} |`);
+  const now = await measure(path, cookie);
+  console.log(`| \`GET ${path}\`${note ?? ""} | ${now.calls} | ${now.statements} | ${now.introspection} | ${now.inSequence} |`);
 }
 process.exit(0);

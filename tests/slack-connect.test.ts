@@ -204,6 +204,27 @@ describe("GET /api/slack/callback", () => {
     expect(rows()).toEqual([]);
   });
 
+  test("an install Slack could not complete is an alert; a code used twice, an Enterprise Grid workspace and a cancel are none (FAC-177)", async () => {
+    const alerts = () => db.sqlite.query("SELECT kind,subject,cause,count FROM alerts ORDER BY cause").all();
+    const { state, cookie } = await install(A);
+    await callback(A, { error: "access_denied", state }, cookie);
+    await connect(A, "E0GRID", "Grid", "U_A1");
+    slackOverride = () => Response.json({ ok: false, error: "code_already_used" });
+    await connect(A, "T0ACME", "Acme", "U_A1");
+    expect(alerts()).toEqual([]);
+
+    slackOverride = () => Response.json({ ok: false, error: "bad_client_secret" });
+    await connect(A, "T0ACME", "Acme", "U_A1");
+    slackOverride = () => { throw new TypeError("network down"); };
+    await connect(A, "T0ACME", "Acme", "U_A1");
+    await connect(A, "T0ACME", "Acme", "U_A1");
+    expect(alerts()).toEqual([
+      { kind: "background", subject: "slack/install", cause: "slack-refused", count: 1 },
+      { kind: "background", subject: "slack/install", cause: "slack-unavailable", count: 2 },
+    ]);
+    expect(JSON.stringify(db.sqlite.query("SELECT * FROM alerts").all())).not.toMatch(/T0ACME|Acme|U_A1|bad_client_secret|network/);
+  });
+
   test("a user who cancels on Slack's page comes back with ?slack=denied and no row", async () => {
     const { state, cookie } = await install(A);
     const res = await callback(A, { error: "access_denied", state }, cookie);

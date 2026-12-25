@@ -24,6 +24,10 @@ const ATTEMPT_BUDGET_MS = 120_000;
 /** Longer than a consumer invocation can live (the Queues 15-minute wall-clock limit): its runner is gone. */
 export const ABANDONED_MS = 15 * 60_000;
 
+/** Claims a running job from the runner that abandoned it. Only one of several callers that read the same start gets it. */
+export const takeOver = async (db: D1Database, job: { id: string; started_at: number | null }, now: number) =>
+  (await db.prepare("UPDATE jobs SET started_at=? WHERE id=? AND status='running' AND started_at=?").bind(now, job.id, job.started_at).run()).meta.changes > 0;
+
 /** A job as the consumer reads it, with its batch's kind, config and owner. */
 type Job = JobRow & {
   created_at: string;
@@ -71,11 +75,10 @@ async function consume(env: Env, message: Message<JobMessage>) {
     const abandoned = job.status === "running" && job.started_at !== null && now - job.started_at > ABANDONED_MS;
     // Only a queued job starts. A running one belongs to another delivery, unless its runner is long gone.
     if (job.status !== "queued" && !abandoned) return message.ack();
-    const started = await (abandoned
-      ? env.DB.prepare("UPDATE jobs SET started_at=? WHERE id=? AND status='running' AND started_at=?").bind(now, job.id, job.started_at)
-      : env.DB.prepare("UPDATE jobs SET status='running',step='Preparing content',started_at=? WHERE id=? AND status='queued'").bind(now, job.id)
-    ).run();
-    if (!started.meta.changes) return message.ack();
+    const started = abandoned
+      ? await takeOver(env.DB, job, now)
+      : (await env.DB.prepare("UPDATE jobs SET status='running',step='Preparing content',started_at=? WHERE id=? AND status='queued'").bind(now, job.id).run()).meta.changes > 0;
+    if (!started) return message.ack();
     // started_at survives a retry: only the job's first start is logged.
     if (job.started_at === null) logJevJobStarted(job);
     if ((await execute(env, job, abandoned)) === "retry") return message.retry({ delaySeconds: RETRY_DELAY_S });

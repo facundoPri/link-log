@@ -22,12 +22,17 @@ export const LIMITS = {
   youtubeTranscriptsPerUser: { window: 3600, max: 60 },
   /** Times a user may start adding Linklog to Slack per hour. */
   slackInstallsPerUser: { window: 3600, max: 20 },
+  /** Attempts to delete one's own account per minute, instead of the write quota: a busy integration never blocks it. */
+  accountDeletesPerUser: { window: 60, max: 10 },
   /** Feedback reports a user may send per hour. */
   feedbackPerUser: { window: 3600, max: 5 },
   /** Public issues authors may open from their feedback per day: each user, and everyone together. An admin's don't count. */
   feedbackIssuesPerUser: { window: 86_400, max: 3 },
   feedbackIssues: { window: 86_400, max: 20 },
 } satisfies Record<string, Limit>;
+
+/** Auth emails to everyone per UTC day. The maximum is configuration (`AUTH_EMAIL_DAILY_LIMIT`). */
+export const emailsPerDay = (max: number) => ({ key: "email:day", limit: { window: 86_400, max } satisfies Limit });
 
 export async function consume(db: D1Database, key: string, limit: Limit, cost = 1, now = Date.now()) {
   if (cost > limit.max) return false;

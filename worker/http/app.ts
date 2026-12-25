@@ -4,6 +4,7 @@ import { AUTH_BASE_PATH } from "../auth";
 import { NothingToRun } from "../jobs";
 import { LimitError } from "../limits";
 import { json } from "../store";
+import { accountRoutes } from "../routes/account";
 import { activityRoutes } from "../routes/activity";
 import { adminRoutes } from "../routes/admin";
 import { browserRoutes } from "../routes/browser";
@@ -76,6 +77,7 @@ export function createApp() {
   privateApi.route("/", browserRoutes);
   privateApi.route("/", usageSummaryRoutes);
   privateApi.route("/", settingsRoutes);
+  privateApi.route("/", accountRoutes);
   privateApi.route("/", feedbackRoutes);
   privateApi.route("/", slackConnectRoutes);
   privateApi.notFound(() => json({ error: "Not found." }, 404));

@@ -163,6 +163,25 @@ describe("/admin/alerts", () => {
     expect(html).toContain("Live");
   });
 
+  test("says in words what a daily cost, a call without a price, the email limit and a Slack fault mean (FAC-177)", () => {
+    const signal = (kind: Alert["kind"], subject: string, cause: string, seq: number) => alert({ id: `${kind}:${subject}:${cause}`, kind, subject, cause, seq, jobId: null });
+    const html = page({
+      alerts: [
+        signal("spend", "daily", "over_limit", 1), signal("spend", "daily", "over_usual", 2),
+        signal("unpriced", "typesafe/jev", "done", 3), signal("unpriced", "typesafe/jev", "failed", 4), signal("unpriced", "typesafe/jev", "interrupted", 5),
+        signal("limit", "auth_email", "near_daily_limit", 6), signal("background", "slack/import", "slack-token-unreadable", 7),
+      ],
+      cursor: 7,
+    }).replaceAll("&#x27;", "'");
+    for (const text of [
+      "A day's estimated cost is too high", "more than $5 in one UTC day", "more than $1 in one UTC day, and over 3 times the median of the 7 days before",
+      "Calls without a price (typesafe/jev)", "there is no rate or no usage", "without saying what it used", "was cut short",
+      "Sign-in emails are close to their daily limit", "At least 80% of the UTC day's emails are used",
+      "Linklog can't read a stored Slack token",
+    ]) expect(html).toContain(text);
+    expect(html).not.toMatch(/over_limit|over_usual|interrupted<|near_daily_limit/);
+  });
+
   test("tells an alert that recovered from one an admin closed, and offers neither again", () => {
     const at = { status: "resolved" as const, resolvedAt: "2026-12-24T11:00:00.000Z" };
     const html = page({ alerts: [alert({ ...at, resolution: "recovered" }), { ...other, ...at, resolution: "admin" }], cursor: 2 });

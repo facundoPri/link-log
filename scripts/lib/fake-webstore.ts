@@ -1,5 +1,5 @@
 // An in-memory stand-in for the Chrome Web Store v2 API and Google's token endpoint, behind a `fetch`
-// function. Used by tests/webstore-publish.test.ts and by `webstore-publish.ts --dry-run`; nothing here
+// function. Used by the store tests (tests/support/ too) and by `webstore-publish.ts --dry-run`; nothing here
 // reaches the network. The "ZIP" it accepts is the UTF-8 text of the version it claims (zipFor("0.3.6")).
 // Mirrors only what scripts/webstore-publish.ts relies on, from developer.chrome.com/docs/webstore/api.
 import { isOlderVersion } from "../../src/browser/extensionVersion";
@@ -7,7 +7,14 @@ import { isOlderVersion } from "../../src/browser/extensionVersion";
 export const FAKE_TOKEN = "fake-access-token";
 export const zipFor = (version: string) => new TextEncoder().encode(version);
 
-type Revision = { state: string; crxVersion: string };
+/** A service account key nobody issued: it signs, and only the fake token endpoint accepts it. */
+export async function throwawayServiceAccountKey(): Promise<string> {
+  const pair = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign"])) as CryptoKeyPair;
+  const der = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
+  return JSON.stringify({ client_email: "nobody@example.invalid", private_key: `-----BEGIN PRIVATE KEY-----\n${der}\n-----END PRIVATE KEY-----\n` });
+}
+
+type Revision = { state: string; crxVersion: string; publishType?: string };
 
 export type FakeStoreOptions = {
   published?: Revision;
@@ -77,8 +84,16 @@ export function fakeWebStore(publisherId: string, itemId: string, options: FakeS
     }
     if (url === `${base}/v2/${name}:publish` && method === "POST") {
       if (store.fail?.publish) return error(store.fail.publish.status, store.fail.publish.message);
+      // Publishing while an approved version waits (staged) puts that one live; it doesn't submit the draft.
+      if (store.submitted?.state === "STAGED") {
+        store.published = { state: "PUBLISHED", crxVersion: store.submitted.crxVersion };
+        store.submitted = undefined;
+        return json({ name, itemId, state: "PUBLISHED" });
+      }
       if (!store.draft) return error(400, "No uploaded package to publish.");
-      store.submitted = { state: "PENDING_REVIEW", crxVersion: store.draft };
+      // Without a publishType the store publishes the version by itself once approved (DEFAULT_PUBLISH).
+      const { publishType = "DEFAULT_PUBLISH" } = (init?.body ? JSON.parse(String(init.body)) : {}) as { publishType?: string };
+      store.submitted = { state: "PENDING_REVIEW", crxVersion: store.draft, publishType };
       return json({ name, itemId, state: "PENDING_REVIEW" });
     }
     if (url === `${base}/v2/${name}:cancelSubmission` && method === "POST") {

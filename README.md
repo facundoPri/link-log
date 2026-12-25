@@ -13,7 +13,7 @@ Open http://127.0.0.1:3000 (localhost redirects there: cookies and the trusted o
 
 ### Accounts and privacy
 
-Every library is private to its account (Better Auth on D1). Sign up with email + password (an emailed link verifies the address), or ask for a one-time magic link (5 minutes). "Forgot password" sends a reset link; resetting ends the other sessions. Locally, emails are **simulated**: Wrangler writes them under `.wrangler/tmp/email/` (they contain live sign-in links for that local state).
+Every library is private to its account (Better Auth on D1). Sign up with email + password (an emailed link verifies the address), or ask for a one-time magic link (5 minutes). "Forgot password" sends a reset link; resetting ends the other sessions. **Delete account**, in Settings › Account, deletes the account and everything stored for it, for good. Locally, emails are **simulated**: Wrangler writes them under `.wrangler/tmp/email/` (they contain live sign-in links for that local state).
 
 - `bun run demo` → isolated A/B demo at http://127.0.0.1:3100 (API 8800, state `.wrangler/demo-state`, local-only bindings). It creates `demo-a@linklog.test` and `demo-b@linklog.test` through the real sign-up flow and offers them on the sign-in screen. Never available in a built/deployed bundle.
 - `bun run demo:connected` → the same local accounts and storage, with real Cloudflare Browser Run/AI bindings. Requires `wrangler login` and may incur cloud usage charges. Use this to test automatic page extraction: `quickAction` is not supported by Wrangler's local Browser simulator. Stop the other demo first; keep the same `LINKLOG_PERSIST_TO` to preserve its data. Email remains locally simulated in both modes; real delivery requires the hosted preview.
@@ -268,7 +268,9 @@ reason, HTTP status, content type, `retry_after_s`, domain, attempt) in Workers 
 pools: Browser Rendering 2 and Jev 16 by default, configurable with
 `BROWSER_CONCURRENCY` and `JEV_CONCURRENCY`. The preview step times out after 30
 seconds (each attempt gives up after 20) and the Markdown step after two minutes
-(each attempt gives up after 100 seconds). Cron recovers pending jobs;
+(each attempt gives up after 100 seconds). Cron recovers pending jobs, and ends
+as failed the ones that could not start for 24 hours
+([ADR 0012](docs/adr/0012-lost-queue-messages-are-recovered-from-d1.md));
 `scripts/dev.ts` simulates this cron every 30 seconds because Wrangler does not
 run cron automatically in local dev.
 

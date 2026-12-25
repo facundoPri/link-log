@@ -42,7 +42,7 @@ export function AlertsSection() {
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div>
           <h2 id={TITLE_ID} tabIndex={-1} className="text-sm font-semibold">Alerts</h2>
-          <p className="text-xs text-muted-foreground">Faults of the service, grouped. New ones appear here on their own.</p>
+          <p className="text-xs text-muted-foreground">Faults, unusual costs and limits of the service, grouped. New ones appear here on their own.</p>
         </div>
         {data && (
           <span role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">

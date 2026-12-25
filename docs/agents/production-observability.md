@@ -8,14 +8,14 @@ What production (`https://linklog.facundopri.com`, `wrangler.jsonc` → `env.pro
 | --- | --- | --- |
 | D1 `jobs` + `batches` | Outcome of every job (`status`, `step`, `error`, `reason`), when it was saved and settled. The source of truth for success or failure. | `prod.ts sql` / `prod.ts timeline` |
 | D1 `usage_events` | Each provider call: `provider`, `service`, `status`, `duration_ms`, tokens, `estimated_usd`. | `prod.ts sql` |
-| D1 `alerts` | Our faults, grouped by what failed and why, with counts, first and last time and the last job's id. Live in `/admin/alerts`. See "Alerts" below. | `/admin/alerts` / `prod.ts sql` |
+| D1 `alerts` | Our faults, unusual costs and nearly spent limits, grouped by what and why, with counts, first and last time and the last job's id. Live in `/admin/alerts`. See "Alerts" below. | `/admin/alerts` / `prod.ts sql` |
 | Workflow instances (`linklog-process-link-production`, id = job id) | When `create()` ran ("Queued"), when it started, each step's start, end, output and error. | `wrangler workflows instances describe` |
 | Workers Logs | `console.log` JSON events, mostly failures (`grep -rhoE 'event: "[a-z_]+"' worker` lists them). | Dashboard → Workers → linklog → Logs. The Observability API answers 403 to Wrangler's OAuth token. |
 | Workers Issues | Errors grouped by cause: uncaught exceptions, failed invocations, 5xx responses and `console.error` lines, with counts, first/last seen and source-mapped stack traces. Only traffic since FAC-219's deploy. | Dashboard → Workers → linklog → Issues. |
 | Workers Traces | One trace per invocation (fetch, cron, queue, Workflow step) with automatic spans for D1, R2, subrequests and their durations. Every invocation is sampled (`head_sampling_rate: 1`); kept 7 days. | Dashboard → Workers → linklog → Observability → Traces. |
 | `wrangler tail` | Live invocations: URL, outcome, wall/CPU time, logs, exceptions. Only while connected. | `bunx wrangler tail linklog --format json` |
 | Queues `linklog-jobs-production`, `linklog-jev-production` | Producers and consumers. Lens, auto-tag, query, and Browser lens and auto-group jobs run in the Jev queue's consumer with no Workflow instance; their D1 `jobs` row (`started_at`, `jev_call`, `jev_outcome`) is the record. | `wrangler queues info` |
-| Deployments | Which version is live, and its tag/message. | `wrangler deployments list --env production` |
+| Deployments | Which version is live, and the commit it came from: `deploy-production.yml` sets the tag to the short SHA and the message to the commit's first line (the ref name on a manual run). A deploy by hand must pass both (README → Cloudflare: production). | `wrangler deployments list --env production` |
 
 ### Jev timing events (Workers Logs)
 
@@ -33,6 +33,18 @@ Only Jev kinds log them (`autotag`, `lens`, `query`, `browser-lens`, `browser-au
 
 Jev queue failures log `job_id` and `detail`: `jev_settle_failed` means the job's settlement did not commit (it stays running until a later delivery settles it); `jev_start_next_failed` means it settled but the link's next queued job was not sent (the cron's `recover()` resends it). `recover_unknown_kind` (`job_id`, `kind`) is a queued or running job that recovery skipped because this deploy does not know its batch kind.
 
+### When a queue message is lost
+
+Queues retry a failed delivery 3 times, 15 seconds apart, and then delete the message. There is no dead-letter queue to look in: the job is still in D1 (ADR 0012).
+
+| State | What happens | What to do |
+| --- | --- | --- |
+| `queued`, or `running` in the Jev queue with its runner gone for 15 minutes | The cron sends it again every 5 minutes, up to 100 jobs per run, taking turns between kinds and between queued and running. | Nothing. A `queue/dispatch`, `queue/jev_consume_failed` or `queue/jev_settle_failed` alert says why deliveries fail. |
+| The same, 24 hours after its turn came on its link (or after its Jev call was sent, if there was one) | The cron ends it as `failed` / `Interrupted`, up to 50 per run, logs `job_given_up` (`job_id`, `kind`, `from`) and counts it in a `job` alert. | Fix the cause first. Then its owner runs it again: Retry in Activity for auto-tag and lenses, Extract context on the link for an extraction, the same action again for a browser tab. |
+| `running` in a Workflow | Its Workflow decides. If it ended without settling the job, the next delivery ends it as `Interrupted`. | `wrangler workflows instances describe` with the job id. |
+
+Never set a failed job back to `queued` by hand. If its Jev call was already claimed it can't be sent again, and a Workflow with that id already exists. Running the work again makes a new job. A `cron/give-up` alert means a job could not be ended; the next run tries again.
+
 `feedback_issue_not_published` (`state`, `reason`) is a feedback report whose GitHub issue was not made, or not confirmed. The report is in `/admin/feedback` with the same reason; the line never carries its text.
 
 `invocation_logs` stay off on purpose: auth links carry tokens in the URL. Traces still record each request's `url.full` and `url.path`, and Cloudflare's docs don't say whether `redact_query_string` applies to them, so verify, magic-link and reset tokens may appear in traces of `/api/auth/*` requests for up to 7 days. Only account members can read them; lower `head_sampling_rate` or turn traces off if that is not acceptable.
@@ -46,11 +58,23 @@ Issues, traces and source maps are set in `wrangler.jsonc` (top level and `env.p
 | Kind | Opens when | Closes when |
 | --- | --- | --- |
 | `request` | An API request ends in an unexpected 500, or in a 502 because Slack did not answer. | An admin resolves it. |
-| `background` | A cron task, a queue delivery, a session check or a sign-in email fails. | An admin resolves it. |
+| `background` | A cron task, a queue delivery, a session check, a sign-in email, a Slack import or a Slack install fails. | An admin resolves it. |
 | `job` | A job fails for a reason that is ours or a provider's (`OUR_REASONS`). Counted in the transaction that settles the job, so once per job. | The same kind of job has worked since, from the same source (from any, if the job died before it chose one), and an hour passed with no such failure. |
-| `stalled` | A job has waited or run for over 20 minutes and none finished in the last 10. Checked by the cron. | A job finishes, or none has waited that long. |
+| `stalled` | A job has waited or run for over 20 minutes and none finished in the last 10. Checked by the cron. | A job finishes, or none has waited that long. An interrupted, given-up or cancelled job did not finish. |
+| `spend` | The estimated cost of a UTC day goes over $5 (`over_limit`), or over $1 and over 3 times the median of the 7 days before (`over_usual`). Checked by the cron. | A full UTC day passed without it. |
+| `unpriced` | A finished provider call has no estimated cost, from the first one: `done` (no rate or no usage), `failed` (no usage) or `interrupted` (cut short, with no earlier call to average). One alert per provider, service and reason. Checked by the cron. | The same service has had a priced call since, and an hour passed with no other. |
+| `limit` | Sign-in emails reach 80% of `AUTH_EMAIL_DAILY_LIMIT` in a UTC day. Checked after each email. | A full UTC day passed without it. |
 
-A row holds labels from the code (route pattern, error type, job kind, adapter, reason) and the last job's id. Never put a message, URL, title, email or user id in one: `reportError` takes the error and stores only its type or our own error code.
+A row holds labels from the code (route pattern, error type, job kind, adapter, provider and service, reason) and the last job's id. Never put a message, URL, title, email or user id in one: `reportError` takes the error and stores only its type or our own error code, or takes a `cause` that must be a label written in the code.
+
+How to read the daily and price alerts (the thresholds are proposals, in `src/alerts.ts`):
+
+- **Days are UTC**, as in Usage and costs, and a call belongs to the day it started. The cron also checks yesterday, so what was spent after its last run of the day still counts. The count is the number of days, not of checks.
+- **Incomplete history.** The 3x rule needs 7 full days since the first call ever stored. Before that only the $5 rule applies. After that, a day without calls counts as $0, so on a quiet service any day over $1 is unusual.
+- **The sum is an estimate, and may be low.** It is list price, not the bill (ADR 0001), and calls without a price add nothing to it. An open `unpriced` alert means the day may have cost more.
+- **Resolving a `spend` or `limit` alert holds for the rest of that day.** The next day over the threshold opens a new episode. A day already told as `over_usual` that then passes $5 opens `over_limit` too.
+- **`unpriced` recovering does not repair the past.** Calls without a price stay out of Usage and costs until a backfill migration prices them. It reads calls that started since yesterday 00:00 UTC, so if the cron is down for longer, older ones are not told. A provider outage opens it next to the `job` alert, since a failed call reports no usage. For the same reason a page that Browser Rendering could not load may open `cloudflare/browser-markdown`, if Cloudflare's answer leaves out the browser time (not checked in production). With notices on, `unpriced` is told from its first call, without the five-failure wait of a job alert. A call cut short writes no `usage_unpriced` log line: its row and the alert are the record. The `fixture` provider and image downloads have nothing to price and never open one.
+- **Slack.** `slack/import` and `slack/install` give the cause as `slack-unavailable`, `slack-refused` (Slack's own error name is in the logs, `slack_import_failed` and `slack_install_failed`), `slack-token-unreadable`, `interrupted` or our error's type. A bot removed from a channel, a revoked app, a code used twice and an Enterprise Grid workspace are not faults. A failure in the events route or in listing channels is a `request` alert. An import whose instance died is only noticed when its owner opens Settings or starts it again. Events with a wrong signature open none, because anyone can send them, so a wrong `SLACK_SIGNING_SECRET` shows only as `slack_event_rejected` in the logs.
 
 The panel follows changes over a stream that looks at D1 about once a second, so an alert shows about a second after it is recorded. In 15 synthetic faults the median was 738 ms and the slowest 952 ms, on local workerd and not on Cloudflare (2026-12-24). Email (`ALERT_EMAIL=1`) and Slack (`ALERT_SLACK_WEBHOOK_URL`) are off unless set. Each is told once per episode, from the fifth failure for a job alert (at once for a refused Jev account), and at most 20 a day. A notice that failed, or whose run died, is sent again by the cron or the next fault, once 4 minutes have passed and if the alert is still open. A send that worked but could not be noted may repeat.
 
@@ -63,8 +87,5 @@ Each entry: what could not be measured, the triage that hit it, and the cheapest
 - **Dispatch is invisible.** Nothing logs the Queue consumer (`dispatch`, `worker/jobs.ts`): how long saving → Workflow `create()` takes, per job, is reconstructed by joining D1 times with each instance's "Queued" time. Hit by the 2026-10-30 Browser lens slowness (21 tabs; `create()` ran up to 12 s after the jobs were saved). Fix: a `queue_dispatch` event with counts and duration.
 - **No job lifecycle event for non-Jev jobs.** Jev jobs log `jev_job_started` and batch events, but extraction and preview jobs log nothing about how long they waited and ran; their timeline comes from D1 plus Workflows. Fix: the same helpers for those kinds.
 - **Stored logs need the dashboard.** The Workers Observability query API returns 403 to Wrangler's OAuth token. Fix: a read-only API token with Workers Observability read, kept out of the repo.
-- **Deploys don't name their commit.** The 2026-10-30 deploy has no tag or message, so the live code can't be tied to a commit. Fix: deploy with `--tag`/`--message` (see README → Cloudflare: production).
 - **Client interactions are invisible.** Nothing records which UI command a key press, paste or click ran, so a keyboard or palette bug (FAC-184, 2026-11-04) can only be reproduced locally, never measured. Fix: none for now; reproduction with `verify-linklog` is cheaper than collecting UI events.
 - **Nothing outside watches the service.** Alerts are written to D1 by the Worker, so they can't tell that D1, the Worker or the cron is down. Fix: an external check of the public page (a scheduled GitHub Action, or Cloudflare Health Checks on a Pro zone).
-- **Spend and email limits don't alert.** Usage and costs are in `/admin`, but no alert opens on a day that costs too much, on `usage_unpriced`, or near the sign-in email cap. Fix: more conditions in `watchAlerts` (`worker/alerts.ts`), once there is data to set the thresholds.
-- **Slack import and Slack event faults don't alert.** Work done after the answer in `worker/slack-import.ts` and `worker/routes/slack.ts` only logs them. Fix: `reportError` at those places.
