@@ -100,7 +100,7 @@ Assertion rules: assertions are mandatory. A scenario passes only if it made at 
 | Markdown | `env.BROWSER.quickAction("markdown" \| "content")` | A fake binding answers the fixture's `browser`: `markdown` (text, `delayMs`, `browserMs`), `error` (HTTP status plus `{code, message}` envelope), `flaky`, or `hang`. |
 | Jev | fixture provider, or TypeSafe `api.typesafe.ai` | `jev: "fixture"` (default) uses the product's fixture Jev; markers in the content steer it (`jev:yes`, `jev:fail`, `jev:slow=<ms>`… see `worker/ai/fixture.ts`). `jev: "fake-typesafe"` runs the real TypeSafe code path against a local fake: a `qa:jev-http=<status>` marker in the content answers that status (401, 402 → `account`; 5xx → `provider_error`), and anything else gets the fixture answers. |
 
-Every other outbound `fetch` is refused (logged as `qa_blocked_fetch`). Neither Browser Rendering nor Workers AI is bound. A run therefore cannot reach a real site or a paid API, even by mistake. `QA_ALLOW_NET=1` in the Worker vars lifts the fetch block for non-fixture hosts; nothing uses it.
+Every other outbound `fetch` is refused (logged as `qa_blocked_fetch`). Neither Browser Rendering nor Workers AI is bound. A run therefore cannot reach a real site or a paid API, even by mistake. `QA_ALLOW_NET=1` in the Worker vars lifts the fetch block for non-fixture hosts, except TypeSafe, which is always answered by the fake; nothing uses it.
 
 Retry counters for `flaky` are stored per full URL in the run's R2, under `qa/counters/`. Give each scenario its own path, which `fixture()` already does.
 

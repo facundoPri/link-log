@@ -270,7 +270,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
             <a href="/privacy" target="_blank" rel="noopener" className="rounded-sm font-medium text-foreground underline underline-offset-2">
               Privacy Policy
             </a>
-            , including the transfer and processing of your data by our providers in the United States.
+            , including the transfer and processing of your data by our providers outside Argentina, mainly in the United States.
           </p>
         )}
       </form>

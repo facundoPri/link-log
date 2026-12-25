@@ -3,6 +3,7 @@ import { BATCH_KINDS, parseBatchKind, runsInJevQueue, sendJobs, type BatchKind }
 import { ABANDONED_MS, takeOver } from "./jev-queue";
 import { sendNotices } from "./alert-notices";
 import { jobFailureAlert, reportError } from "./alerts";
+import { errorDetail } from "./error-detail";
 import { badRequest } from "./http/context";
 import { batchesTouching, capabilities, parseLensDefinition } from "./store";
 import { jevUnavailable } from "../src/attention";
@@ -106,7 +107,7 @@ export async function stopWorkflow(env: Env, id: string) {
     await (await env.PROCESS_LINK.get(id)).terminate();
   } catch (error) {
     const status = await env.PROCESS_LINK.get(id).then((i) => i.status()).catch((e: unknown) => (/not.?found/i.test(String(e)) ? null : undefined));
-    console.log(JSON.stringify({ event: "job_terminate_failed", job_id: id, instance: status === undefined ? "unknown" : status?.status ?? "missing", detail: String(error).slice(0, 300) }));
+    console.log(JSON.stringify({ event: "job_terminate_failed", job_id: id, instance: status === undefined ? "unknown" : status?.status ?? "missing", detail: errorDetail(error) }));
     if (status === undefined || (status && !["complete", "errored", "terminated"].includes(status.status)))
       throw badRequest("Could not stop this job. Try again.");
   }

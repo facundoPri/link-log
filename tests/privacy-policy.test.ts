@@ -39,3 +39,14 @@ test("it says what feedback keeps, who reads it and what can become public (FAC-
   expect(rows.some((r) => r.startsWith("GitHub"))).toBe(true);
   expect(rows.some((r) => r.startsWith("Feedback you send"))).toBe(true);
 });
+
+test("it says where TypeSafe processes data, and that the EU and Asia Pacific come later (FAC-641)", () => {
+  const row = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => text(m[1]!)).find((r) => r.startsWith("TypeSafe"))!;
+  for (const region of ["United States", "European Union", "Asia Pacific"]) expect(row).toContain(region);
+  const transfers = text(html.split("<h2>International transfers</h2>")[1]!.split("<h2>")[0]!);
+  for (const claim of ["in the United States", "European Union and Asia Pacific", "not before January 16, 2027", "Until TypeSafe makes that change"]) expect(transfers).toContain(claim);
+  // The consent on the sign-up form covers the same places as the policy it links to.
+  const consent = readFileSync("src/components/AuthScreen.tsx", "utf8").replace(/\s+/g, " ");
+  expect(consent).toContain("outside Argentina, mainly in the United States.");
+  expect(consent).not.toContain("our providers in the United States");
+});

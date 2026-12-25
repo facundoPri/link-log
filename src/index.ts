@@ -8,6 +8,8 @@ const server = serve({
   hostname: HOST,
   routes: {
     "/api/*": (request) => proxyApi(request as unknown as Request, apiPort()),
+    // The build copies this file into dist/, where the Worker's assets answer /privacy.
+    "/privacy": () => new Response(Bun.file("src/privacy.html")),
     "/*": index,
   },
   development: process.env.LINKLOG_NO_HMR ? false : { hmr: true, console: true },

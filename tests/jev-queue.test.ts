@@ -186,7 +186,7 @@ test("a failure after the settlement commits is logged as such, not as a failed 
   (s.env.DB as any).prepare = (sql: string) => {
     if (broken && sql.startsWith("SELECT j.id,b.kind FROM jobs j")) {
       broken = false;
-      throw new Error("D1 read failed");
+      throw new Error("D1_ERROR: read failed for https://private.example.test/?token=s3cr3t-synthetic");
     }
     return prepare(sql);
   };
@@ -204,7 +204,8 @@ test("a failure after the settlement commits is logged as such, not as a failed 
   expect(statuses(s, ask)).toEqual(["queued"]);
   const job = (s.db.query("SELECT id FROM jobs WHERE batch_id=?").get(tag) as { id: string }).id;
   expect(lines.map((e) => e.event)).toEqual(["jev_start_next_failed"]);
-  expect(lines[0]).toMatchObject({ job_id: job });
+  // The line says what failed, never what the error quotes.
+  expect(lines[0]).toEqual({ event: "jev_start_next_failed", job_id: job, detail: "Error: D1_ERROR" });
   await recover(s.env);
   await s.runQueued();
   expect(statuses(s, ask)).toEqual(["done"]);

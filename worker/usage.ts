@@ -1,3 +1,6 @@
+import { jevEndpoint } from "./config";
+import { errorDetail } from "./error-detail";
+
 export const TYPESAFE_USD_PER_M_INPUT = 0.042;
 export const GEMMA_USD_PER_M_INPUT = 0.10;
 export const GEMMA_USD_PER_M_OUTPUT = 0.30;
@@ -28,6 +31,8 @@ export function priceUsage(u: {
   output_tokens?: number | null;
   model?: string | null;
   browser_ms?: number | null;
+  /** What the endpoint multiplies TypeSafe's token price by. */
+  endpoint_price?: number;
 }): number | null {
   if (u.provider === "cloudflare" && u.model === "@cf/google/gemma-4-26b-a4b-it")
     return u.input_tokens !== null && u.output_tokens != null
@@ -36,7 +41,7 @@ export function priceUsage(u: {
   // A Browser Rendering call is billed by the time it kept the browser, not by tokens.
   if (u.provider === "cloudflare" && !u.model && u.browser_ms != null) return (u.browser_ms / 3_600_000) * BROWSER_USD_PER_HOUR;
   return u.provider === "typesafe" && u.input_tokens !== null
-    ? (u.input_tokens * TYPESAFE_USD_PER_M_INPUT) / 1e6
+    ? (u.input_tokens * TYPESAFE_USD_PER_M_INPUT * (u.endpoint_price ?? 1)) / 1e6
     : null;
 }
 export type Meter = {
@@ -69,6 +74,7 @@ export async function finishUsage(env: Env, id: string, started: number, provide
     output_tokens: meter.output_tokens ?? null,
     model: meter.model ?? null,
     browser_ms: meter.browser_ms ?? null,
+    endpoint_price: jevEndpoint(env)?.price,
   });
   // An unpriced call is a pricing gap (a missing rate, a failure without units) to fix. Its alert comes from the stored
   // row (checkUnpriced in worker/alerts.ts), as does that of a call cut short, which never gets here.
@@ -90,7 +96,7 @@ export async function finishUsage(env: Env, id: string, started: number, provide
       )
       .run();
   } catch (e) {
-    console.error(JSON.stringify({ event: "usage_finalize_failed", usage_id: id, provider, status: error ? "failed" : "done", input_tokens: meter.input_tokens ?? null, output_tokens: meter.output_tokens ?? null, detail: e instanceof Error ? e.message.slice(0, 300) : String(e) }));
+    console.error(JSON.stringify({ event: "usage_finalize_failed", usage_id: id, provider, status: error ? "failed" : "done", input_tokens: meter.input_tokens ?? null, output_tokens: meter.output_tokens ?? null, detail: errorDetail(e) }));
   }
 }
 export async function measured<T>(

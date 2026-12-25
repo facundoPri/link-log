@@ -4,7 +4,8 @@ import { capabilities } from "../store";
 import { jevUnavailable } from "../../src/attention";
 import { exceedsFixtureWindow, fixtureJev } from "./fixture";
 import { JEV_FAILURE_MESSAGES, type JevReason } from "../../src/failures";
-import { fixtureJevAllowed } from "../config";
+import { fixtureJevAllowed, jevEndpoint } from "../config";
+import { errorDetail } from "../error-detail";
 import { logJevCall, logJevRateLimited } from "../jev-metrics";
 export type { Answer, Question } from "../../src/types";
 export function probability(n: unknown): n is number {
@@ -300,6 +301,11 @@ export async function judge(
     console.error(JSON.stringify({ event: "jev_not_configured", provider, job: job.id }));
     throw new JevFailure("before_call", "not_configured", unavailable);
   }
+  const endpoint = jevEndpoint(env);
+  if (!endpoint) {
+    console.error(JSON.stringify({ event: "jev_not_configured", provider, region: env.JEV_REGION, job: job.id }));
+    throw new JevFailure("before_call", "not_configured", "Jev is not configured: its region is not available.");
+  }
   // The usage row is written with the claim, right before sending: only calls that may have been sent have one.
   const usageId = crypto.randomUUID(), started = Date.now(), meter: Meter = {};
   await claimCall(env, job, usageId, provider);
@@ -314,7 +320,7 @@ export async function judge(
         throw new JevFailure("sent", "too_long", undefined, { technical: "Fixture Jev window exceeded" });
       raw = await fixtureJev(input);
     } else if (provider === "typesafe") {
-      const response = await fetch("https://api.typesafe.ai/v1/systemone", {
+      const response = await fetch(endpoint.url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${env.TYPESAFE_API_KEY}`,
@@ -379,7 +385,7 @@ export async function judge(
     ? { ok: false, reason: failure.reason, message: failure.message, http_status: failure.detail.http_status ?? null }
     : { ok: true, result: result! };
   await env.DB.prepare("UPDATE jobs SET jev_outcome=? WHERE id=? AND jev_call=?").bind(JSON.stringify(outcome), job.id, usageId).run()
-    .catch((e: unknown) => console.error(JSON.stringify({ event: "jev_outcome_unsaved", job_id: job.id, ok: outcome.ok, reason: failure?.reason ?? null, detail: e instanceof Error ? e.message.slice(0, 300) : String(e) })));
+    .catch((e: unknown) => console.error(JSON.stringify({ event: "jev_outcome_unsaved", job_id: job.id, ok: outcome.ok, reason: failure?.reason ?? null, detail: errorDetail(e) })));
   await finishUsage(env, usageId, started, provider, meter, failure?.message ?? null);
   if (failure) throw failure;
   return result!;

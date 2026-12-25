@@ -10,6 +10,9 @@ interface Env {
   LOCAL_SERVICES_ONLY?: string;
   /** Days an unconfirmed browser result is kept before it expires (default 7). */
   BROWSER_RESULT_TTL_DAYS?: string;
+  /** Which official TypeSafe endpoint to use (worker/config.ts). Unset: "global". */
+  JEV_REGION?: import("./config").JevRegion;
+  /** The TypeSafe model. Unset: "jev-1.13.0". */
   JEV_MODEL?: string;
   BROWSER_CONCURRENCY?: string;
   JEV_CONCURRENCY?: string;

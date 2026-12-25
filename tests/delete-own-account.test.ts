@@ -350,10 +350,12 @@ describe("a failure part way", () => {
     await saveWithContent(A, "mine");
     await saveWithContent(B, "theirs");
     const works = r2.delete.bind(r2);
-    r2.delete = async () => { throw new Error("R2 unavailable"); };
+    r2.delete = async () => { throw new Error(`delete: internal error for users/${A.userId}/`); };
     const error = spyOn(console, "error").mockImplementation(() => {});
     try {
       expect((await remove(A.cookie)).status).toBe(200);
+      // The log says what failed, never whose files.
+      expect(error.mock.calls).toEqual([[JSON.stringify({ event: "account_sweep_deferred", detail: "Error: internal error" })]]);
       expect([exists(A.userId), (await call("/api/library", { cookie: A.cookie })).status]).toEqual([false, 401]);
       expect(keysOf(A.userId)).toHaveLength(1);
       // Past its hour and still failing: it stays on the list and the failure reaches the admins' alerts.
