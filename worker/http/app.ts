@@ -25,7 +25,7 @@ const PUBLIC_API_BASE_PATH = "/api/v1";
  * HTTP layer. Every /api answer gets the protective headers, a refusal below included. Order matters:
  *  1. /api/* validates config (fail closed) and the host, and binds a per-request auth instance.
  *  2. Better Auth gets the untouched Request for /api/auth/* (its own methods, bodies, callbacks
- *     and CSRF/origin checks) before any app middleware or body parsing.
+ *     and CSRF/origin checks) before any app middleware or body parsing. /api/sign-in-methods is public too.
  *  3. /api/v1/* is the public API: a verified Bearer API key, the same per-user write quota as the
  *     private API and a bounded JSON body, then its routes; anything else under it is 404, never
  *     the private group.
@@ -57,6 +57,8 @@ export function createApp() {
     }
   });
   app.all(`${AUTH_BASE_PATH}/*`, () => json({ error: "Method not allowed." }, 405));
+  // What the sign-in screen offers besides email. Public: it is read before anyone signs in.
+  app.get("/api/sign-in-methods", (c) => json({ google: !!c.get("config").google }));
 
   // Public API: an API key reaches only these routes, and only these accept one. No cookie or
   // same-origin checks and no CORS headers (pages on other sites cannot read the responses).

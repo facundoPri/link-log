@@ -60,6 +60,7 @@ test("no private read answers with tokens, browser time, prices or costs, and an
     "/open-failures": "/open-failures",
     "/browser/catalog": "/browser/catalog",
     "/usage/summary": "/usage/summary",
+    "/sign-in-methods": "/sign-in-methods",
   };
   // Settings differs by design (`admin`), and feedback (404 without an admin) answers only a repository's name; the others read YouTube, Slack or a browser request, never metered calls.
   const elsewhere = ["/settings", "/feedback", "/browser/youtube/:videoId/transcript", "/browser/evaluations/:requestId{[A-Za-z0-9_-]{1,80}}"];

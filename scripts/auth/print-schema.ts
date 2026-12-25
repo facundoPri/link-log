@@ -14,6 +14,7 @@ const config = {
   secret: "schema-generation-only-secret-0000000000",
   emailFrom: "Linklog <no-reply@linklog.localhost>",
   emailDailyLimit: 1,
+  google: null,
 };
 
 /** What Better Auth would run on `database` to hold everything the Worker's options write. */

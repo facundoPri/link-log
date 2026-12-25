@@ -17,6 +17,14 @@ test("Slack is in the list of where data goes", () => {
   expect(rows.some((r) => r.startsWith("Slack"))).toBe(true);
 });
 
+test("it says what Continue with Google sends, what is kept and for how long (FAC-628)", () => {
+  const rows = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => text(m[1]!));
+  const account = text(html).split("Your account.")[1]!.split("Sign-in sessions.")[0]!;
+  for (const claim of ["Continue with Google", "email address", "identifier", "nothing else in your Google account"]) expect(account).toContain(claim);
+  expect(rows.find((r) => r.startsWith("Google (Google LLC"))).toMatch(/sign-in page.*never.*library/i);
+  expect(rows.find((r) => r.startsWith("Your Google account's identifier"))).toMatch(/disconnect Google/);
+});
+
 test("a tab you evaluated is kept for 7 days, then Activity shows 'Deleted tab' (FAC-359)", () => {
   const rows = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => [...m[1]!.matchAll(/<t[dh]>([\s\S]*?)<\/t[dh]>/g)].map((c) => text(c[1]!)));
   const row = rows.find(([what]) => what?.startsWith("URL, title, description, site name"));
