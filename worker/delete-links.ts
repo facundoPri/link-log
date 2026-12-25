@@ -1,3 +1,4 @@
+import { errorDetail } from "./error-detail";
 import { contentPrefix } from "./store";
 import { stopWorkflow } from "./jobs";
 import { parseBatchKind, runsInJevQueue } from "./job-routing";
@@ -28,7 +29,7 @@ export async function deleteLinks(env: Env, userId: string, ids: string[]) {
   for (const job of running.results) {
     if (runsInJevQueue(parseBatchKind(job.kind))) continue;
     await stopWorkflow(env, job.id).catch((error: unknown) =>
-      console.log(JSON.stringify({ event: "link_delete_stop_failed", job_id: job.id, detail: String(error).slice(0, 300) })));
+      console.log(JSON.stringify({ event: "link_delete_stop_failed", job_id: job.id, detail: errorDetail(error) })));
   }
   const now = new Date().toISOString();
   const cancelled = `job_id IN (SELECT id FROM jobs WHERE ${owned} AND step='Cancelled' AND completed_at=?)`;
@@ -87,7 +88,7 @@ export async function deleteLinkContent(env: Env, userId: string, linkIds: strin
           cursor = page.truncated ? page.cursor : undefined;
         } while (cursor);
       } catch (error) {
-        console.error(JSON.stringify({ event: "link_content_cleanup_failed", link_id: prefix.split("/").at(-2), legacy: prefix.startsWith("links/"), detail: String(error).slice(0, 300) }));
+        console.error(JSON.stringify({ event: "link_content_cleanup_failed", link_id: prefix.split("/").at(-2), legacy: prefix.startsWith("links/"), detail: errorDetail(error) }));
       }
     }
   };

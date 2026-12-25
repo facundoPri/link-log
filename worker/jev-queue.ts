@@ -5,6 +5,7 @@
 import { sendNotices } from "./alert-notices";
 import { jobFailureAlert, reportError } from "./alerts";
 import { beforeCall, judge, JevFailure, outcomeFailure, uncertain, type JevOutcome, type JevResult } from "./ai/jev";
+import { errorDetail } from "./error-detail";
 import { classifyInput, classifySave } from "./handlers/classify";
 import { browserInput, browserSave, dropSnapshot, loadTarget } from "./handlers/browser";
 import { logJevFailure } from "./handlers/jev-step";
@@ -54,7 +55,7 @@ type Subject = { link: Link; target: null } | { link: null; target: BrowserTarge
 type Settlement = { done: D1PreparedStatement[]; snapshot: BrowserTargetRow | null } | { failed: Error };
 
 async function logError(env: Env, event: string, jobId: string, error: unknown) {
-  console.error(JSON.stringify({ event, job_id: jobId, detail: String(error).slice(0, 300) }));
+  console.error(JSON.stringify({ event, job_id: jobId, detail: errorDetail(error) }));
   await reportError(env, { kind: "background", subject: `queue/${event}`, error });
 }
 

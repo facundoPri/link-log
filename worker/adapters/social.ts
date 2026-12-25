@@ -2,7 +2,7 @@ import { xPostId } from "../../src/post-url";
 import { validateDestination } from "../metadata";
 import { measured } from "../usage";
 import { decodeHTML } from "entities";
-import { ADAPTER_MESSAGES, LinkFailure, statusReason } from "../failures";
+import { ADAPTER_MESSAGES, LinkFailure, retryAfterMs, statusReason } from "../failures";
 import { allowedMediaHost, type MediaSource } from "../media-hosts";
 import type { ContentAdapter, Discovered, ExtractionJob } from "./types";
 import { requireBrowserRun } from "./browser-run";
@@ -51,6 +51,8 @@ async function publicHtml(url: string): Promise<string> {
     }
     if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) {
       await response.body?.cancel();
+      const retry_after_ms = response.status === 429 ? retryAfterMs(response.headers.get("retry-after")) : undefined;
+      if (retry_after_ms) throw new LinkFailure("rate_limited", { http_status: 429, retry_after_ms });
       throw new Error(`The public post is unavailable (HTTP ${response.status}).`);
     }
     return boundedText(response);
@@ -206,6 +208,8 @@ async function discoverWithFallback(env: Env, url: string, job: ExtractionJob, p
   try {
     return parse(await publicHtml(url));
   } catch (firstError) {
+    // The rendered page is the same site, which asked to be left alone for a while.
+    if (firstError instanceof LinkFailure && firstError.detail.retry_after_ms) throw firstError;
     try {
       return parse(await renderedHtml(env, url, job));
     } catch (error) {
@@ -345,6 +349,7 @@ async function oEmbedPost(id: string): Promise<Discovered> {
 
 export const xAdapter: ContentAdapter = {
   name: "x",
+  otherHosts: true,
   matches: (url) => !!xPostId(url),
   async discover(_env, url) {
     const id = xPostId(url);

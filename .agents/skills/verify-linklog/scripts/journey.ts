@@ -27,6 +27,8 @@ export type JourneyContext = {
   /** API as Demo A, through the UI's /api proxy (same origin and cookie as the page). */
   api: Api;
   ui: string;
+  /** The Worker itself, which also serves the built app (dist/) with its real response headers; `ui` is the dev server. */
+  worker: string;
   accounts: { label: string; email: string; password: string }[];
   /** A signed-in page for another account (1 = Demo B), in its own context and video. */
   pageAs: (account: number) => Promise<Page>;
@@ -115,6 +117,7 @@ export async function runJourney(file: string, s: Session, dir: string, { headed
     page,
     api: makeApi(s.ui, s.accounts[0]!.cookie),
     ui: s.ui,
+    worker: s.api,
     accounts: s.accounts.map(({ label, email, password }) => ({ label, email, password })),
     pageAs: signedIn,
     apiAs: (account) => makeApi(s.ui, s.accounts[account]!.cookie),

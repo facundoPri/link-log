@@ -7,6 +7,7 @@
 //   3. The per-user counters and the files under users/<id>/ (sweep). Step 2 leaves the id in `account_deletions`, so
 //      the cron repeats this step until it works and for SETTLE_MS more, for whatever was being stored meanwhile.
 // Never log an email, a workspace's name or a token here.
+import { errorDetail } from "./error-detail";
 import { stopWorkflow } from "./jobs";
 import { parseBatchKind, runsInJevQueue } from "./job-routing";
 import { disconnectSlack, slackConfig, type SlackApp } from "./slack";
@@ -133,7 +134,7 @@ export async function deleteOwnAccount(env: Env, secret: string, user: { id: str
       await stopWork(env, jobs, imports);
       await sweep(env, user.id);
     } catch (error) {
-      console.error(JSON.stringify({ event: "account_sweep_deferred", detail: String(error).slice(0, 300) }));
+      console.error(JSON.stringify({ event: "account_sweep_deferred", detail: errorDetail(error) }));
     }
   };
   return { slackNotRemoved: [...new Set(left.map((w) => w.teamName))], cleanup: cleanup() };

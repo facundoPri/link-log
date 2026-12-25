@@ -1,5 +1,6 @@
 import type { WorkflowStep } from "cloudflare:workers";
 import { beforeCall, judge, JevFailure, outcomeFailure, R2_TRANSIENT, uncertain, type JevOutcome, type JevPhase, type Question } from "../ai/jev";
+import { errorDetail } from "../error-detail";
 
 // Owner decision (FAC-54): one automatic retry, only for known border cases before the call (a transient
 // R2 read or D1 conflict/timeout). Once the request may have been sent, Jev is never retried automatically.
@@ -36,7 +37,7 @@ export function logJevFailure({ env, failure, job, attempt, maxAttempts, final }
     reason: failure.reason,
     retryable: failure.retryable,
     http_status: failure.detail.http_status ?? null,
-    detail: failure.detail.technical?.replace(/https?:\/\/\S+/g, "<url>").slice(0, 300) ?? null,
+    detail: failure.detail.technical ? errorDetail(failure.detail.technical) : null,
   }));
 }
 

@@ -4,9 +4,9 @@ import ipaddr from "ipaddr.js";
 import { youtubeId } from "./adapters/youtube";
 import { decodeHTML } from "entities";
 import { normalizeUrl, domainOf } from "../src/url";
-import { LinkFailure, responseFailure, classify } from "./failures";
+import { LinkFailure, responseFailure, retryAfterMs, classify } from "./failures";
 import { realTitle } from "../src/metadata-text";
-import { accessInterstitial, accessPageTitle } from "./access-page";
+import { accessInterstitial, accessPageTitle, googleRateLimitNotice } from "./access-page";
 export function publicAddress(address: string): boolean {
   try {
     return ipaddr.process(address).range() === "unicast";
@@ -71,7 +71,10 @@ function failedPreview(input: string, error = "Preview unavailable. Any previous
   return { url: input, domain: domainOf(input), title: domainOf(input), description: "", image: null, favicon: null, status: "failed", error };
 }
 
-/** oEmbed is independent of watch-page/caption access; a missing transcript must not erase a preview. */
+/**
+ * oEmbed is independent of watch-page/caption access; a missing transcript must not erase a preview. The exception
+ * is a Retry-After: it speaks for the whole site, so it is thrown and holds back the watch page and captions too.
+ */
 async function youtubePreview(input: string, videoId: string): Promise<Metadata | null> {
   try {
     const signal = AbortSignal.timeout(4000);
@@ -80,7 +83,13 @@ async function youtubePreview(input: string, videoId: string): Promise<Metadata 
     endpoint.searchParams.set("format", "json");
     await validateDestination(endpoint, signal);
     const response = await fetch(endpoint, { signal, redirect: "manual" });
-    if (!response.ok) { await response.body?.cancel(); return null; }
+    if (!response.ok) {
+      await response.body?.cancel();
+      // The watch page is the same site: with a Retry-After running it is not a fallback.
+      const failure = responseFailure(response);
+      if (failure?.detail.retry_after_ms) throw new LinkFailure(failure.reason, { ...failure.detail, hosts: [endpoint.hostname] });
+      return null;
+    }
     const reader = response.body?.getReader();
     if (!reader) return null;
     const chunks: Uint8Array[] = [];
@@ -102,17 +111,18 @@ async function youtubePreview(input: string, videoId: string): Promise<Metadata 
     return { url: input, domain: "youtube.com", title: decodeHTML(body.title).trim().slice(0,500), description: "",
       image: safeAsset(typeof body.thumbnail_url === "string" ? body.thumbnail_url : undefined, input),
       favicon: "https://www.youtube.com/favicon.ico", status: "ready" };
-  } catch { return null; }
+  } catch (error) {
+    if (error instanceof LinkFailure && error.detail.retry_after_ms) throw error;
+    return null;
+  }
 }
 
 export async function extractMetadata(input: string): Promise<Metadata> {
   const original = normalizeUrl(input);
-  const videoId = youtubeId(original);
-  if (videoId) {
-    const preview = await youtubePreview(original, videoId);
-    if (preview) return preview;
+  try {
+    const videoId = youtubeId(original);
+    return (videoId && await youtubePreview(original, videoId)) || await pageMetadata(original);
   }
-  try { return await pageMetadata(original); }
   catch (error) { const failure = classify(error); return { ...failedPreview(original, failure.message), failure: { reason: failure.reason, detail: { ...failure.detail, retryable: failure.retryable } } }; }
 }
 
@@ -136,8 +146,11 @@ export async function readPublicPage(input: string) {
       const location = response.headers.get("location");
       await response.body?.cancel();
       if (!location) throw new Error("Missing destination");
-      const xId = xPostId(url.href);
+      const xId = xPostId(url.href), from = url.hostname;
       url = new URL(normalizeUrl(new URL(location, url).href));
+      // Being sent there is the answer: the notice itself is never requested.
+      if (googleRateLimitNotice(url))
+        throw new LinkFailure("rate_limited", { http_status: response.status, technical: "Redirected to Google's rate limit notice", retry_after_ms: retryAfterMs(response.headers.get("retry-after")), hosts: [from, url.hostname] });
       if (xId && xPostId(url.href) !== xId)
         throw new LinkFailure("blocked", { technical: "Unexpected X post redirect" });
       const next = tiktokTarget(url);
@@ -153,7 +166,7 @@ export async function readPublicPage(input: string) {
   const failure = responseFailure(response);
   if (failure) {
     await response.body?.cancel();
-    throw failure;
+    throw new LinkFailure(failure.reason, { ...failure.detail, hosts: [url.hostname] });
   }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Empty page");
