@@ -46,7 +46,6 @@ export function Subscription({ payments }: { payments: Payments }) {
     if (focused.current && !focused.current.isConnected && document.activeElement === document.body) block.current?.focus({ preventScroll: true });
   });
 
-  const status = waiting ? (late ? LATE : WAITING)[waiting] : resume && checking ? "Checking your payment…" : resume && unchanged ? "Nothing new: the payment isn’t confirmed." : null;
   return (
     <div ref={block} tabIndex={-1} onFocus={(e) => void (focused.current = e.target)} data-option="subscription" className="outline-none">
       <Heading>Subscription</Heading>
@@ -54,7 +53,7 @@ export function Subscription({ payments }: { payments: Payments }) {
         {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={cancelled} />}
       </Row>
       <p role="status" className="sr-only">{news}</p>
-      <Progress text={status} busy={waiting ? !late : checking} />
+      <Progress waiting={waiting} late={late} checking={!!resume && checking} unchanged={!!resume && unchanged} />
       {resume && <Resume offer={resume} checking={checking} onCheck={checkAgain} here={here} onAnswered={refresh} />}
       {waiting && (late || failed) && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{failed}</p>
@@ -64,12 +63,16 @@ export function Subscription({ payments }: { payments: Payments }) {
   );
 }
 
-/** What the page is waiting for, if anything. */
-const Progress = ({ text, busy }: { text: string | null; busy: boolean }) => (
-  <div role="status" className={text ? "py-2 text-[13px]" : "sr-only"}>
-    {text && (busy ? <span className="flex items-center gap-2 [&_svg]:size-4"><Busy />{text}</span> : text)}
-  </div>
-);
+/** What the page is waiting for, or what came of the last look, if anything. */
+function Progress({ waiting, late, checking, unchanged }: { waiting: Waiting | null; late: boolean; checking: boolean; unchanged: boolean }) {
+  const busy = waiting ? !late : checking;
+  const text = waiting ? (late ? LATE : WAITING)[waiting] : checking ? "Checking your payment…" : unchanged ? "Nothing new: the payment isn’t confirmed." : null;
+  return (
+    <div role="status" className={text ? "py-2 text-[13px]" : "sr-only"}>
+      {text && (busy ? <span className="flex items-center gap-2 [&_svg]:size-4"><Busy />{text}</span> : text)}
+    </div>
+  );
+}
 
 type PaymentPage = { /** Whether the block that asked is still there. */ here: RefObject<boolean>; onAnswered: () => void };
 /** Opens the payment page of a plan: the one the account has open, or else a new one. The server decides. */
