@@ -173,7 +173,11 @@ export type Library = {
   lenses: Lens[];
   batches: Batch[];
   capabilities: Capabilities;
+  /** Only from a server that simulates it (worker/privacy-review-simulation.ts), for an account in review. */
+  dataUse?: DataUseChange;
 };
+/** When account data gets its new uses and when the plans' limits start (UTC), and whether each is past on the server's clock. */
+export type DataUseChange = Record<"uses" | "limits", { at: string; past: boolean }>;
 /** `GET /api/library` with every link, its tags named (`hydrateLibrary`): what an API client reads. */
 export type WholeLibrary = Library & { links: Link[] };
 /** `GET /api/library` with every link, in compact rows; `hydrateLibrary` names their tags. */

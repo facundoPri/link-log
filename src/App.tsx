@@ -21,6 +21,7 @@ import { TagDialog } from "./components/TagDialog";
 import { LensDialog, type LensDraft } from "./components/LensDialog";
 import { LensHeader } from "./components/LensHeader";
 import { ActivityPanel } from "./components/ActivityPanel";
+import { DataUseNotice } from "./components/DataUseNotice";
 import { BrowserView } from "./components/browser/BrowserView";
 import { BrowserRail } from "./components/browser/BrowserRail";
 import { BrowserSidebar } from "./components/browser/BrowserSidebar";
@@ -1150,6 +1151,7 @@ export function App({
       </Sheet>
       {activityDocked && <div className="w-[340px] shrink-0 border-r animate-in fade-in-0 slide-in-from-left-1 duration-150 ease-out-strong motion-reduce:animate-none">{activityPanel}</div>}
       <main className="@container flex min-w-0 flex-1 flex-col">
+        {library.dataUse && <DataUseNotice change={library.dataUse} />}
         {view === "browser" ? (
           <BrowserView
             ws={ws}
