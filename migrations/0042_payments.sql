@@ -1,0 +1,47 @@
+-- FAC-176, part 2: what the payment provider says an account subscribed to (ADR 0016). Nothing reads or writes these
+-- tables while payments are off, except the deletion of an account, which reads payment_subscriptions.
+-- 0041 belongs to FAC-167. The previous Worker keeps working: it knows none of these tables.
+-- Only the provider's ids are kept: never a card, an address, an email or an amount.
+-- Rollback: scripts/migrations/rollback/0042_payments.down.sql.
+
+-- The reference an account's checkouts carry, by which the provider's events find it.
+CREATE TABLE payment_accounts (
+  user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+  -- Random, so nobody can name someone else's account in a checkout of their own.
+  ref TEXT NOT NULL UNIQUE
+);
+
+CREATE TABLE payment_subscriptions (
+  -- The provider's id.
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  -- NULL: a product that is not one of the plans.
+  plan TEXT,
+  -- The provider's word. It never decides what the account may use: `paid_until` does.
+  status TEXT NOT NULL,
+  -- Unix milliseconds: when `plan` and `status` were true at the provider. Older news doesn't change them.
+  state_at INTEGER NOT NULL,
+  -- Unix milliseconds: end of the last period paid. NULL: none yet.
+  paid_until INTEGER
+);
+CREATE INDEX payment_subscriptions_user ON payment_subscriptions(user_id);
+
+-- Each event applied, once. Refunds and disputes are only written here until there is a policy for them.
+CREATE TABLE payment_events (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
+  subscription_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  -- Unix milliseconds, by the provider's clock.
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX payment_events_user ON payment_events(user_id);
+
+-- Subscriptions of deleted accounts, to cancel at the provider: they would go on charging. Written in the transaction
+-- that deletes the account, so it has no foreign key. Only the provider's random id, gone a week after it is cancelled.
+CREATE TABLE payment_cancellations (
+  subscription_id TEXT PRIMARY KEY,
+  -- Unix milliseconds.
+  requested_at INTEGER NOT NULL,
+  cancelled_at INTEGER
+);

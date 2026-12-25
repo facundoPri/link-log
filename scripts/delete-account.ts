@@ -36,6 +36,8 @@
 //      The same batch lists the id in account_deletions, so the Worker's cron also repeats steps 3 and 4 for about an
 //      hour, for work in flight. That table is migration 0039: against a database without it the plan fails, and
 //      nothing is deleted
+//      It also lists their live subscriptions in payment_cancellations (migration 0042), and the Worker's cron cancels
+//      them at the payment provider
 //   3. the per-user app_rate_limits keys (counterKeys in worker/delete-account.ts)
 //      (email:to:<sha256> expires within 2 days on its own)
 //   4. every R2 object under users/<id>/
@@ -96,7 +98,7 @@ export async function planDeletion(target: Target, email: string): Promise<Plan 
   if (!user) return null;
   assertSafeId(user.id);
   const id = user.id;
-  // Deleting writes here (migration 0039): without the table, fail now and not after uninstalling Slack.
+  // Deleting writes here (migrations 0039 and, counted below, 0042): without the tables, fail now and not after uninstalling Slack.
   await target.db.prepare("SELECT 1 FROM account_deletions LIMIT 1").first();
   const rows = await target.db
     .prepare(
@@ -114,7 +116,8 @@ export async function planDeletion(target: Target, email: string): Promise<Plan 
          (SELECT count(*) FROM account WHERE userId=?1) accounts,
          (SELECT count(*) FROM user_settings WHERE user_id=?1) user_settings,
          (SELECT count(*) FROM slack_connections WHERE user_id=?1) slack_connections,
-         (SELECT count(*) FROM feedback WHERE user_id=?1) feedback`,
+         (SELECT count(*) FROM feedback WHERE user_id=?1) feedback,
+         (SELECT count(*) FROM payment_subscriptions WHERE user_id=?1) payment_subscriptions`,
     )
     .bind(id)
     .first<Record<string, number>>();

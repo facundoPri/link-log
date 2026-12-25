@@ -17,6 +17,7 @@ import { shellMarkdown, tiktokFixture } from "./tiktok";
 import { installQaYoutube } from "./youtube";
 import { shortResponse } from "./youtube-shorts";
 import { xFixture } from "./x-post";
+import { fakeCreem, isCreem } from "./fake-creem";
 import { createFakeGithub } from "./fake-github";
 import { fakeGoogleToken } from "./fake-google";
 import { fakeSlack } from "./fake-slack";
@@ -147,6 +148,11 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   if (fixture) return previewResponse(fixture.preview, url, init?.signal ?? request.signal);
   // Every TypeSafe endpoint, whatever the key and even with QA_ALLOW_NET: a QA run never makes a paid call.
   if (/(^|\.)typesafe\.ai$/.test(url.hostname)) return fakeTypesafe(request);
+  // Creem likewise: whatever the key, no run reaches it.
+  if (isCreem(url.hostname)) {
+    console.log(JSON.stringify({ event: "qa_fake_creem", path: url.pathname.replace(/sub_\w+/, "sub") }));
+    return fakeCreem(request);
+  }
   if (url.hostname === "slack.com" && current?.SLACK_CLIENT_ID?.startsWith("qa-fake")) {
     const method = url.pathname.replace(/^\/api\//, "");
     console.log(JSON.stringify({ event: "qa_fake_slack", method }));

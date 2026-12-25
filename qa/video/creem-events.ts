@@ -1,0 +1,68 @@
+// Creem's webhook events, with the fields of its documented samples (https://docs.creem.io/code/webhooks) that say
+// something about a subscription, and signed the way Creem signs them: the hex HMAC-SHA256 of the raw body. For the
+// Worker tests and the verify-linklog journeys. Every id, date and amount is made up.
+import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV } from "./fake-creem";
+
+const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 22)}`;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+export type Status = "active" | "canceled" | "unpaid" | "paused" | "trialing" | "scheduled_cancel" | "past_due";
+export type CreemEvent = { id: string; eventType: string; created_at: number; object: Record<string, any> };
+type Period = { start: number; end: number };
+
+/** What the checkout page behind `checkoutUrl` (fake-creem.ts) was asked for. */
+export function askedOf(checkoutUrl: string) {
+  const url = new URL(checkoutUrl);
+  if (url.origin !== FAKE_CHECKOUT_ORIGIN) throw new Error(`Not a fake checkout: ${url.origin}`);
+  return { checkoutId: url.pathname.slice(1), ...(JSON.parse(url.searchParams.get("asked")!) as { product_id: string; request_id: string; success_url: string; metadata: Record<string, string> }) };
+}
+
+/** Where Creem sends the browser back after paying: the success URL with the ids its quickstart documents. */
+export function returnUrl(checkoutUrl: string) {
+  const { success_url, checkoutId, product_id } = askedOf(checkoutUrl);
+  const back = new URL(success_url);
+  for (const [k, v] of Object.entries({ checkout_id: checkoutId, order_id: id("ord"), customer_id: id("cust"), product_id })) back.searchParams.set(k, v);
+  return back.href;
+}
+
+/**
+ * One subscription as Creem would report it. `metadata: false` leaves the checkout's metadata out of the subscription's own events:
+ * Creem's samples show it there, but no page says it is copied.
+ */
+export function creemSubscription(checkoutUrl: string, { metadata = true, subscriptionId = id("sub") } = {}) {
+  const asked = askedOf(checkoutUrl), customer = { id: id("cust"), object: "customer", email: "buyer@example.test", country: "AR" };
+  const product = (productId: string, over = {}) => ({ id: productId, object: "product", name: "Validation", price: 100, currency: "USD", billing_type: "recurring", billing_period: "every-month", ...over });
+  const event = (eventType: string, at: number, object: Record<string, any>): CreemEvent => ({ id: id("evt"), eventType, created_at: at, object: { ...object, mode: "test" } });
+  type Over = { productId?: string; product?: object; updatedAt?: number };
+  const subscription = (status: Status, at: number, period: Period, { productId = asked.product_id, product: over, updatedAt = at }: Over = {}) => ({
+    id: subscriptionId, object: "subscription", product: product(productId, over), customer, collection_method: "charge_automatically", status,
+    current_period_start_date: iso(period.start), current_period_end_date: iso(period.end), canceled_at: status === "canceled" ? iso(at) : null,
+    created_at: iso(period.start), updated_at: iso(updatedAt), ...(metadata ? { metadata: asked.metadata } : {}),
+  });
+  return {
+    id: subscriptionId,
+    completed: (at: number) => event("checkout.completed", at, { id: asked.checkoutId, object: "checkout", request_id: asked.request_id, status: "completed", product: product(asked.product_id), customer, subscription: { id: subscriptionId, object: "subscription", status: "active" }, metadata: asked.metadata }),
+    /** A payment collected, the first or a renewal, for `period`. */
+    paid: (at: number, period: Period, over: Over = {}) => event("subscription.paid", at, {
+      ...subscription("active", at, period, over),
+      last_transaction: { id: id("tran"), object: "transaction", amount: 100, amount_paid: 121, currency: "USD", type: "invoice", status: "paid", subscription: subscriptionId, customer: null, period_start: period.start, period_end: period.end, created_at: at },
+    }),
+    /** Any other event about the subscription: `subscription.<name>`. */
+    is: (name: "active" | "update" | "canceled" | "scheduled_cancel" | "past_due" | "unpaid" | "expired" | "paused" | "trialing", at: number, period: Period, over: Over = {}) =>
+      event(`subscription.${name}`, at, subscription(name === "update" || name === "expired" ? "active" : name, at, period, over)),
+    refund: (at: number, amount = 121) => event("refund.created", at, { id: id("ref"), object: "refund", status: "succeeded", refund_amount: amount, refund_currency: "USD", reason: "requested_by_customer", transaction: { id: id("tran"), amount_paid: 121, refunded_amount: amount, status: amount < 121 ? "partialRefund" : "refunded" }, subscription: { id: subscriptionId, object: "subscription", status: "canceled" }, customer }),
+    dispute: (at: number) => event("dispute.created", at, { id: id("disp"), object: "dispute", amount: 121, currency: "USD", subscription: { id: subscriptionId, object: "subscription", status: "active" }, customer }),
+  };
+}
+
+export async function creemSignature(body: string, secret = FAKE_CREEM_ENV.CREEM_WEBHOOK_SECRET) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(body)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** POSTs a signed event to a running instance. */
+export async function postCreemEvent(origin: string, event: unknown, secret?: string) {
+  const body = JSON.stringify(event);
+  return fetch(`${origin}/api/payments/events`, { method: "POST", headers: { "content-type": "application/json", "creem-signature": await creemSignature(body, secret) }, body });
+}

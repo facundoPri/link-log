@@ -18,6 +18,14 @@ interface Env {
   JEV_CONCURRENCY?: string;
   /** "1" applies each plan's limits (worker/plans.ts). Anything else: there are none. */
   PLAN_LIMITS?: string;
+  // Payments with Creem (worker/creem.ts). Optional: without all four, or outside a local or test environment, they are off.
+  /** Secret: a test key. */
+  CREEM_API_KEY?: string;
+  /** Secret: signs Creem's webhooks. */
+  CREEM_WEBHOOK_SECRET?: string;
+  /** Creem's ids of the monthly products. */
+  CREEM_PRODUCT_PLUS?: string;
+  CREEM_PRODUCT_PRO?: string;
   // Auth/runtime configuration, validated fail-closed by worker/config.ts.
   BETTER_AUTH_URL?: string;
   BETTER_AUTH_SECRET?: string;

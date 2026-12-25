@@ -11,6 +11,7 @@ import { adminRoutes } from "../routes/admin";
 import { browserRoutes } from "../routes/browser";
 import { feedbackRoutes } from "../routes/feedback";
 import { linkRoutes } from "../routes/links";
+import { paymentEventRoutes, paymentRoutes } from "../routes/payments";
 import { publicApiRoutes } from "../routes/public-api";
 import { slackConnectRoutes, slackEventRoutes } from "../routes/slack";
 import { taxonomyRoutes } from "../routes/taxonomy";
@@ -30,7 +31,8 @@ const PUBLIC_API_BASE_PATH = "/api/v1";
  *  3. /api/v1/* is the public API: a verified Bearer API key, the same per-user write quota as the
  *     private API and a bounded JSON body, then its routes; anything else under it is 404, never
  *     the private group.
- *  4. POST /api/slack/events is Slack's: a valid Slack signature over the raw body, no session or API key.
+ *  4. POST /api/slack/events is Slack's and POST /api/payments/events is Creem's: a valid signature of theirs over the
+ *     raw body, no session or API key.
  *  5. Everything else under /api is private by default: same-origin JSON writes, a valid session,
  *     the per-user write quota and a bounded JSON body, then the route modules. Ownership is
  *     enforced again in every query (see worker/store.ts and the routes). /admin/* also needs an
@@ -70,6 +72,7 @@ export function createApp() {
   app.route(PUBLIC_API_BASE_PATH, publicApi);
 
   app.route("/api", slackEventRoutes);
+  app.route("/api", paymentEventRoutes);
 
   const privateApi = new Hono<AppEnv>();
   privateApi.use("*", sameOriginWrites, requireSession, writeQuotaAndBody);
@@ -84,6 +87,7 @@ export function createApp() {
   privateApi.route("/", accountRoutes);
   privateApi.route("/", feedbackRoutes);
   privateApi.route("/", slackConnectRoutes);
+  privateApi.route("/", paymentRoutes);
   privateApi.notFound(() => json({ error: "Not found." }, 404));
   app.route("/api", privateApi);
 
