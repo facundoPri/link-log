@@ -109,7 +109,7 @@ export function Subscription({ payments }: { payments: Payments }) {
   return (
     <div ref={block} tabIndex={-1} data-option="subscription" className="outline-none">
       <Heading>Subscription</Heading>
-      <Row label={view.name} hint={view.text}>
+      <Row label={view.name} hint={view.choose && !picking ? null : view.text}>
         {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={() => { ask("cancel"); refresh(); }} />}
       </Row>
       <div role="status" className={waiting ? "py-2 text-[13px]" : "sr-only"}>

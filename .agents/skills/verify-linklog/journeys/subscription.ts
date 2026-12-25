@@ -58,7 +58,7 @@ export default (async (ctx) => {
   await shot("02-simulated-payment");
   await page.getByRole("link", { name: "Leave without paying" }).click();
   await check("It waits for a confirmation", () => says(page, /Waiting for the payment to be confirmed/));
-  await check("No plan can be bought meanwhile", async () => (await button(page, "Choose Plus").count()) === 0);
+  await check("No plan can be bought meanwhile, and it doesn't ask to choose one", async () => (await button(page, "Choose Plus").count()) === 0 && !(await says(page, /Choose a plan/)));
   await button(page, "I didn’t pay").click();
   await check("The plans are back", () => button(page, "Choose Plus").isVisible());
   await check("API: Free", async () => { const s = await state(); return s.plan === "free" && s.subscription === null; });
@@ -105,7 +105,7 @@ export default (async (ctx) => {
   await check("Usage says Plus, without a reload", () => says(page, /^Renews on /));
   await check("A screen reader hears it", async () => /^Plus\. Renews on /.test(await block(page).getByRole("status").innerText()));
   await planIs(page, "Plus", "1,000");
-  await check("API: Plus for a month", async () => { const s = await state(), left = Date.parse(s.endsAt) - Date.now(); return s.plan === "plus" && left > 29 * DAY && left <= 30 * DAY; });
+  await check("API: Plus for a month", async () => { const s = await state(), left = Date.parse(s.endsAt) - Date.now(); return s.plan === "plus" && left > 27 * DAY && left <= 31 * DAY; });
   await widthSweep(ctx, "07-plus");
   await page.reload();
   await check("The same after a reload, with nothing left waiting", async () => (await says(page, /^Renews on /)) && !(await says(page, /Waiting/)));

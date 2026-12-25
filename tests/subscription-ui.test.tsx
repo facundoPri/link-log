@@ -46,9 +46,9 @@ describe("each state", () => {
 });
 
 test("cancelling says what is kept before it is done", () => {
-  expect(cancelText(payments("pro", "active"))).toBe(`There are no more charges. You keep Pro until ${until}, and then your account is on Free. Nothing you saved is deleted.`);
+  expect(cancelText(payments("pro", "active"))).toBe(`You won’t be charged again. You keep Pro until ${until}, and then your account is on Free. Nothing you saved is deleted.`);
   expect(cancelText(payments("free", "active"))).toContain("If a payment already went through, you keep the month it paid for.");
-  expect(cancelText(payments("plus", "active", { endsAt: null }))).toBe("There are no more charges. You keep Plus.");
+  expect(cancelText(payments("plus", "active", { endsAt: null }))).toBe("You won’t be charged again. You keep Plus.");
 });
 
 describe("Settings > Usage", () => {

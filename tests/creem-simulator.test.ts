@@ -56,7 +56,7 @@ test("a subscription renews, fails, is cancelled by Linklog and ends", async () 
   await control({ action: "fail", id });
   expect(await w.state(A)).toMatchObject({ plan: "plus", endsAt, subscription: { status: "past_due" } });
   await control({ action: "renew", id });
-  expect(Date.parse((await w.state(A)).endsAt!)).toBeGreaterThan(Date.parse(endsAt!) + 27 * 86_400_000);
+  expect(Date.parse((await w.state(A)).endsAt!)).toBeGreaterThan(Date.parse(endsAt!) + 26 * 86_400_000);
   await simulator.cancelled(id, "scheduled");
   expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "scheduled_cancel" } });
   await control({ action: "end", id });

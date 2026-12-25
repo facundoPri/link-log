@@ -45,8 +45,8 @@ export const offerText = ({ links, autotags, lenses, saved, tags }: PaidPlanOffe
 
 /** What cancelling does, said before it is done. */
 export function cancelText({ plan, endsAt, plans }: Payments) {
-  if (plan === "free") return "It stops now, with no more charges. If a payment already went through, you keep the month it paid for.";
+  if (plan === "free") return "It stops now and you won’t be charged again. If a payment already went through, you keep the month it paid for.";
   const name = plans.find((p) => p.id === plan)?.name ?? plan;
-  if (!endsAt) return `There are no more charges. You keep ${name}.`;
-  return `There are no more charges. You keep ${name} until ${dayAndTimeOf(endsAt)}, and then your account is on Free. Nothing you saved is deleted.`;
+  if (!endsAt) return `You won’t be charged again. You keep ${name}.`;
+  return `You won’t be charged again. You keep ${name} until ${dayAndTimeOf(endsAt)}, and then your account is on Free. Nothing you saved is deleted.`;
 }

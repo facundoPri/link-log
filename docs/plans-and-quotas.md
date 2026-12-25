@@ -68,9 +68,14 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 | --- | --- | --- |
 | `POST /api/payments/checkout` with `{ "plan": "plus" }` or `"pro"` | The signed-in user | `{ url }`, Creem's page. `409 already-subscribed` while a subscription is live or there is paid time left |
 | `GET /api/payments/subscription` | The signed-in user | `{ plan, endsAt, subscription: { plan, status } }`: the plan in force, and the subscription at Creem |
+| `POST /api/payments/cancel` with `{}` | The signed-in user | `{ requested: true }`: Creem was asked to cancel what they are subscribed to, at the end of the paid month, or now when no paid month is running. `409 no-subscription` when there is nothing to cancel |
 | `POST /api/payments/events` | Creem, signed | What happened to a subscription. The only thing that gives a plan |
 
-There is no screen for this: what Settings and the landing page say about plans is not decided. After paying, the browser comes back to Settings > Usage, which shows the plan the server has. The address it comes back to is never read.
+**The screen** is Subscription, in Settings > Usage: choose Plus or Pro, wait for the payment to be confirmed, see the plan and until when, and cancel. `GET /api/usage/summary` carries `payments` and `GET /api/settings` carries `payments: true` only while payments are on. Without them the page shows nothing about payments, the search of Settings doesn't find them, and no payment route is asked for.
+
+- **Only Creem's signed event changes what it says.** After paying or cancelling, the page asks the server every 3 seconds for a minute, and then says that it isn't confirmed yet. The address the browser comes back to is never read: the tab remembers that it opened a checkout, and all that does is make the page wait.
+- **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and the paid month ended. Another checkout would be a 409, so the page says why and offers to cancel.
+- **Two assumptions hold only for the simulator**, and the owner decides both before charging ([Undecided](#undecided)): people cancel in Linklog, and someone who cancelled chooses a plan again once the paid month ends.
 
 Quotas read one row per account and nothing else about payments:
 
@@ -103,7 +108,7 @@ Read on the pages themselves on 2026-12-25.
 | 5 attempts in all (30 s, 5 min, 30 min and 6 h after), 15 s to answer, any 2xx is delivered. An event can come more than once, with the same `id`. One sent again by hand has a new `id` and `created_at` | [Webhooks](https://docs.creem.io/code/webhooks) |
 | `subscription.paid` is the one to give access with, `subscription.active` only for keeping in step | [Webhooks](https://docs.creem.io/code/webhooks) |
 | `POST /v1/checkouts` with the `x-api-key` header, `product_id`, `request_id`, `success_url` and `metadata`; it answers `checkout_url` | [Create checkout](https://docs.creem.io/api-reference/endpoint/create-checkout) |
-| `POST /v1/subscriptions/{id}/cancel` with `mode`: `immediate` or `scheduled` | [Cancel subscription](https://docs.creem.io/api-reference/endpoint/cancel-subscription) |
+| `POST /v1/subscriptions/{id}/cancel` with `mode`: `immediate` or `scheduled`, and with `scheduled` also `onExecute`: `cancel` or `pause`. No default is given, so Linklog always sends `cancel` | [Cancel subscription](https://docs.creem.io/api-reference/endpoint/cancel-subscription) |
 | The test API is `https://test-api.creem.io`, with keys of its own | [Test mode](https://docs.creem.io/getting-started/test-mode) |
 | A test key looks like `creem_test_…`, and the browser comes back with `checkout_id`, `order_id`, `customer_id` and `product_id` | [Quickstart](https://docs.creem.io/getting-started/quickstart) |
 | A payment link takes `metadata[key]` from its address, so a buyer can write it | [Checkout links](https://docs.creem.io/features/checkout/checkout-link) |
@@ -116,7 +121,7 @@ What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or ta
 2. **The order of delivery.** Nothing depends on it.
 3. **Which events an upgrade or a downgrade sends, and when.** An `active` event with the other product changes the plan at once, paid or not. If Creem announces a downgrade before it is in force, days of Pro are lost. If it announces an upgrade before it charges for it, days of Pro are free. Whether a customer can change plans without Linklog is not said either.
 4. **Whether a refund cancels the subscription.** No text says it does, though the sample shows one that is cancelled. The sample of a partial refund is missing.
-5. **What cancelling answers when it was cancelled before.** An error is tried again every 5 minutes, with an alert, until `subscription.canceled` arrives.
+5. **What cancelling answers when it was cancelled before**, and which events a scheduled cancellation sends, and when. After an account is deleted, an error is tried again every 5 minutes, with an alert, until `subscription.canceled` arrives.
 6. **Whether `updated_at` moves with every change of status.** It decides which news is newer. Without a valid one, the event's own date does. If it doesn't move, two different news tie: the choice is then always the same, but may be the wrong one.
 7. **How the address the browser comes back to is signed**, if it is. It is not read.
 8. **Whether the real names match the samples.** The samples say `"mode": "local"` and the API reference `test`, `prod` or `sandbox`: only `prod` is refused.
@@ -125,12 +130,16 @@ What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or ta
 
 ### Trying it
 
-`bun .agents/skills/verify-linklog/scripts/verify.ts up --var PLAN_LIMITS=1`, then `run .agents/skills/verify-linklog/journeys/payments.ts`: checkout, return, signed events, renewal, cancellation and the deletion of an account, all on this machine. The fake is `qa/video/fake-creem.ts`, and `qa/video/creem-events.ts` signs the events.
+`bun .agents/skills/verify-linklog/scripts/verify.ts up --var PLAN_LIMITS=1`, then `run .agents/skills/verify-linklog/journeys/subscription.ts` for the screen, or `payments.ts` for the events and the deletion of an account, all on this machine. The fake is `qa/video/fake-creem.ts`, and `qa/video/creem-events.ts` signs the events.
+
+By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated payment page, which can pay, pay with a late confirmation, decline the card, or sell a month that ends in a minute. `/api/__qa/creem` then lists what was sold, to renew it, fail its payment or end it, and sends the events held back. It is `qa/video/creem-simulator.ts`, part of the QA Worker, which is never deployed: `tests/bundle.test.ts` checks the bundle.
 
 ### Known limits of this part
 
 - The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
-- Nobody can cancel or change plans from Linklog. Creem's customer portal does it, and two of its pages give different addresses for the call that opens it.
+- Nobody can change plans, or take back a cancellation, from Linklog. Creem's customer portal does it, and two of its pages give different addresses for the call that opens it.
+- A cancellation asked for again before its event arrives asks Creem again (item 5 above). If Creem answers that with an error, the page says that it wasn't cancelled, until the event arrives.
+- Someone who pays, waits a minute without a confirmation and pays again ends with two subscriptions. The page tells them not to, and cancelling cancels both. Nothing gives the second payment back.
 - A user whose `subscription.canceled` was lost can't buy again until Creem sends it again.
 - Someone who cancelled at once can't buy again until the month they paid ends.
 - Two checkouts open at once can both be paid. The account gets the plan paid for longest, and the other subscription has to be cancelled and refunded by hand.
@@ -146,7 +155,7 @@ Before charging:
 1. Yearly payment, grace period, refunds, disputes, and what cancelling early does. None is approved. Until then the paid month stays whole in every case.
 2. Final prices and currency, the terms, and who reviews them. The privacy policy has to name the payment provider.
 3. The provider's answers about the owner's account and payouts.
-4. What Settings and the landing page say about plans, and whether cancelling and changing plans happens in Linklog or in the provider's portal.
+4. What the landing page says about plans, the final words of Settings, and whether cancelling and changing plans happens in Linklog (as in the simulator) or in the provider's portal. Whether someone who cancelled can choose a plan again before the paid month ends (not in the simulator).
 5. Who hears of a refund, a dispute or a payment for a deleted account, and who gives the money back.
 6. A run against Creem's own test mode, with an account and keys of the owner's, for the list in part 2.
 

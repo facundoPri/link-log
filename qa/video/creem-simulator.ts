@@ -9,7 +9,9 @@ import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV } from "./fake-creem";
 
 export { SIMULATOR_PATH };
 
-const MINUTE = 60_000, MONTH = 30 * 86_400_000;
+const MINUTE = 60_000;
+/** The same day and time `months` later, as the plan's own months go. */
+const monthsFrom = (at: number, months: number) => new Date(at).setUTCMonth(new Date(at).getUTCMonth() + months);
 type Sold = { checkout: string; period: { start: number; end: number }; status: string };
 /** `holding`: events wait in `held` until they are sent one by one. */
 type State = { sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
@@ -58,8 +60,8 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
     if (action === "pay" || action === "later") {
       await change(async (state) => {
         if (state.sold[id]) return;
-        const now = Date.now(), end = form!.get("month") === "short" ? now + MINUTE : now + MONTH;
-        const sold: Sold = { checkout, period: { start: end - MONTH, end }, status: "active" };
+        const now = Date.now(), end = form!.get("month") === "short" ? now + MINUTE : monthsFrom(now, 1);
+        const sold: Sold = { checkout, period: { start: end === now + MINUTE ? monthsFrom(end, -1) : now, end }, status: "active" };
         state.sold[id] = sold;
         if (action === "later") state.holding = true;
         const events = eventsOf(id, sold);
@@ -71,7 +73,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
       "Simulated payment",
       `<p>Linklog ${planName(product_id)}, every month. This page stands in for the payment provider in local tests. No money moves.</p>
 ${action === "decline" ? '<p role="alert">The card was declined. Nothing was charged.</p>' : ""}
-<form method="post"><label>The paid month ends in <select name="month"><option value="full">30 days</option><option value="short">1 minute</option></select></label>
+<form method="post"><label>The paid month ends in <select name="month"><option value="full">A month</option><option value="short">1 minute</option></select></label>
 ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("decline", "Decline the card")}</form>
 <p><a href="${new URL(success_url).pathname}">Leave without paying</a></p>`,
     );
@@ -92,7 +94,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("dec
         if (!sold) return;
         const events = eventsOf(id, sold), now = Date.now();
         if (action === "renew") {
-          sold.period = { start: sold.period.end, end: sold.period.end + MONTH };
+          sold.period = { start: sold.period.end, end: monthsFrom(sold.period.end, 1) };
           sold.status = "active";
           await send(state, events.paid(now, sold.period));
         } else if (action === "fail" || action === "end") {
