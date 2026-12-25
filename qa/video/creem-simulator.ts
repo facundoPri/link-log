@@ -5,13 +5,12 @@
 //   GET  /api/__qa/creem/ch_…   the payment page a checkout opens
 //   GET  /api/__qa/creem        what was sold, and what can happen to it next
 import { askedOf, creemSubscription, returnUrl, SIMULATOR_PATH, type CreemEvent } from "./creem-events";
+import { addMonths } from "../../worker/plans";
 import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV } from "./fake-creem";
 
 export { SIMULATOR_PATH };
 
 const MINUTE = 60_000;
-/** The same day and time `months` later, as the plan's own months go. */
-const monthsFrom = (at: number, months: number) => new Date(at).setUTCMonth(new Date(at).getUTCMonth() + months);
 type Sold = { checkout: string; period: { start: number; end: number }; status: string };
 /** `holding`: events wait in `held` until they are sent one by one. */
 type State = { sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
@@ -60,8 +59,8 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
     if (action === "pay" || action === "later") {
       await change(async (state) => {
         if (state.sold[id]) return;
-        const now = Date.now(), end = form!.get("month") === "short" ? now + MINUTE : monthsFrom(now, 1);
-        const sold: Sold = { checkout, period: { start: end === now + MINUTE ? monthsFrom(end, -1) : now, end }, status: "active" };
+        const now = Date.now(), end = form!.get("month") === "short" ? now + MINUTE : addMonths(now, 1);
+        const sold: Sold = { checkout, period: { start: end === now + MINUTE ? addMonths(end, -1) : now, end }, status: "active" };
         state.sold[id] = sold;
         if (action === "later") state.holding = true;
         const events = eventsOf(id, sold);
@@ -94,7 +93,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("dec
         if (!sold) return;
         const events = eventsOf(id, sold), now = Date.now();
         if (action === "renew") {
-          sold.period = { start: sold.period.end, end: monthsFrom(sold.period.end, 1) };
+          sold.period = { start: sold.period.end, end: addMonths(sold.period.end, 1) };
           sold.status = "active";
           await send(state, events.paid(now, sold.period));
         } else if (action === "fail" || action === "end") {

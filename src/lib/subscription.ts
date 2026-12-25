@@ -17,7 +17,7 @@ export function subscriptionView({ plan, endsAt, subscription, plans }: Payments
     const text = !live
       ? "Choose a plan to do more each month."
       : confirming
-        ? "Your subscription started, and its payment hasn’t been confirmed yet. Your plan starts as soon as it is."
+        ? "The payment for your subscription hasn’t been confirmed yet. You get your plan as soon as it is."
         : FAILED.includes(status)
           ? "The last payment didn’t go through. Cancel the subscription to choose a plan again."
           : "Your plan ended, but its subscription is still open. Cancel it to choose a plan again.";
@@ -38,6 +38,12 @@ export function subscriptionView({ plan, endsAt, subscription, plans }: Payments
             : keep;
   return { name, text, choose: false, cancel: live && status !== "scheduled_cancel", confirming: false };
 }
+
+/** What a tab asked for and no signed event has confirmed yet. */
+export type Asked = "payment" | "cancel";
+/** What the page is waiting for, or null: nothing was asked for, or it already happened. */
+export const waitingFor = (asked: Asked | null, { choose, cancel, confirming }: SubscriptionView): Asked | null =>
+  asked === "cancel" && cancel ? "cancel" : confirming || (asked === "payment" && choose) ? "payment" : null;
 
 const num = (n: number) => n.toLocaleString("en");
 export const offerText = ({ links, autotags, lenses, saved, tags }: PaidPlanOffer) =>

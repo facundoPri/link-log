@@ -73,8 +73,8 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 
 **The screen** is Subscription, in Settings > Usage: choose Plus or Pro, wait for the payment to be confirmed, see the plan and until when, and cancel. `GET /api/usage/summary` carries `payments` and `GET /api/settings` carries `payments: true` only while payments are on. Without them the page shows nothing about payments, the search of Settings doesn't find them, and no payment route is asked for.
 
-- **Only Creem's signed event changes what it says.** After paying or cancelling, the page asks the server every 3 seconds for a minute, and then says that it isn't confirmed yet. The address the browser comes back to is never read: the tab remembers that it opened a checkout, and all that does is make the page wait.
-- **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and the paid month ended. Another checkout would be a 409, so the page says why and offers to cancel.
+- **Only Creem's signed event changes what it says.** After paying or cancelling, the page asks the server every 3 seconds for a minute, then says that it isn't confirmed yet and asks every 30. The address the browser comes back to is never read: the tab remembers what this account asked for, and all that does is make the page wait.
+- **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and the paid month ended. Another checkout would be a 409, so the page says why and offers to cancel. With several subscriptions it shows one that may still charge.
 - **Two assumptions hold only for the simulator**, and the owner decides both before charging ([Undecided](#undecided)): people cancel in Linklog, and someone who cancelled chooses a plan again once the paid month ends.
 
 Quotas read one row per account and nothing else about payments:
@@ -139,10 +139,10 @@ By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated 
 - The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
 - Nobody can change plans, or take back a cancellation, from Linklog. Creem's customer portal does it, and two of its pages give different addresses for the call that opens it.
 - A cancellation asked for again before its event arrives asks Creem again (item 5 above). If Creem answers that with an error, the page says that it wasn't cancelled, until the event arrives.
-- Someone who pays, waits a minute without a confirmation and pays again ends with two subscriptions. The page tells them not to, and cancelling cancels both. Nothing gives the second payment back.
+- A subscription Creem says it doesn't know can't be cancelled from the page, and no event will end it: someone has to look at it.
 - A user whose `subscription.canceled` was lost can't buy again until Creem sends it again.
 - Someone who cancelled at once can't buy again until the month they paid ends.
-- Two checkouts open at once can both be paid. The account gets the plan paid for longest, and the other subscription has to be cancelled and refunded by hand.
+- Two checkouts open at once can both be paid, and so can a second one after a minute without a confirmation, though the page says not to pay again. The account gets the plan paid for longest. Cancelling cancels both, and the second payment has to be refunded by hand.
 
 ## Undecided
 

@@ -1,140 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
-import { useInvalidateUsage } from "../../entities";
-import { cancelText, offerText, subscriptionView } from "../../lib/subscription";
+import { cancelText, offerText, subscriptionView, type Asked } from "../../lib/subscription";
 import type { PaidPlanOffer, Payments } from "../../types";
 import { Heading, Row } from "./parts";
+import { useConfirmation } from "./useConfirmation";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 
-/** What this tab asked for and the server has not confirmed yet. Only the provider's signed event does. */
-type Asked = "payment" | "cancel";
-/** Kept across the visit to the payment page. It only makes this page wait: the address it comes back to is never read. */
-const ASKED = "linklog.subscription-asked";
-function readAsked(): Asked | null {
-  try {
-    return sessionStorage.getItem(ASKED) === "payment" ? "payment" : null;
-  } catch {
-    return null;
-  }
-}
-function keepAsked(asked: Asked | null) {
-  try {
-    if (asked === "payment") sessionStorage.setItem(ASKED, asked);
-    else sessionStorage.removeItem(ASKED);
-  } catch {}
-}
-
-const POLL_MS = 3000;
-const WAIT_MS = 60_000;
 const message = (e: unknown) => (e as Error).message;
 const Busy = () => <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />;
-
-/** Settings › Usage, only where the server has payments: the plan, choosing one, and cancelling. */
-export function Subscription({ payments }: { payments: Payments }) {
-  const view = subscriptionView(payments);
-  const refresh = useInvalidateUsage();
-  const [asked, setAsked] = useState(readAsked);
-  const [news, setNews] = useState("");
-  const [opening, setOpening] = useState<PaidPlanOffer["id"] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [late, setLate] = useState(false);
-
-  const waiting: Asked | null = view.confirming || (asked === "payment" && view.choose) ? "payment" : asked === "cancel" && view.cancel ? "cancel" : null;
-  // It arrived, whichever way it went.
-  if (asked && !waiting) {
-    setAsked(null);
-    setNews(`${view.name}. ${view.text}`);
-  }
-  const [waited, setWaited] = useState(waiting);
-  if (waiting !== waited) {
-    setWaited(waiting);
-    setLate(false);
-  }
-  const ask = (next: Asked | null) => {
-    keepAsked(next);
-    setAsked(next);
-    setLate(false);
-  };
-  useEffect(() => {
-    if (!asked) keepAsked(null);
-  }, [asked]);
-
-  useEffect(() => {
-    if (!waiting || late) return;
-    const poll = setInterval(refresh, POLL_MS), stop = setTimeout(() => setLate(true), WAIT_MS);
-    return () => {
-      clearInterval(poll);
-      clearTimeout(stop);
-    };
-  }, [waiting, late, refresh]);
-
-  // Back from the payment page can restore this one as it was left: opening it.
-  useEffect(() => {
-    const restored = (e: PageTransitionEvent) => {
-      if (!e.persisted) return;
-      setOpening(null);
-      refresh();
-    };
-    window.addEventListener("pageshow", restored);
-    return () => window.removeEventListener("pageshow", restored);
-  }, [refresh]);
-
-  // The button that asked to cancel goes once it is done: the keyboard goes to what replaced it.
-  const block = useRef<HTMLDivElement>(null);
-  const hadCancel = useRef(view.cancel);
-  useEffect(() => {
-    if (hadCancel.current && !view.cancel && document.activeElement === document.body) block.current?.focus();
-    hadCancel.current = view.cancel;
-  }, [view.cancel]);
-
-  const choose = async (plan: PaidPlanOffer["id"]) => {
-    if (opening) return;
-    setOpening(plan);
-    setError(null);
-    try {
-      const { url } = await api<{ url: string }>("/payments/checkout", "POST", { plan });
-      ask("payment");
-      window.location.assign(url);
-    } catch (e) {
-      setError(message(e));
-      setOpening(null);
-      // Refused because another tab bought one: show it.
-      refresh();
-    }
-  };
-
-  const picking = view.choose && (!waiting || late);
-  return (
-    <div ref={block} tabIndex={-1} data-option="subscription" className="outline-none">
-      <Heading>Subscription</Heading>
-      <Row label={view.name} hint={view.choose && !picking ? null : view.text}>
-        {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={() => { ask("cancel"); refresh(); }} />}
-      </Row>
-      <div role="status" className={waiting ? "py-2 text-[13px]" : "sr-only"}>
-        {!waiting ? news : late ? LATE[waiting] : <span className="flex items-center gap-2 [&_svg]:size-4"><Busy />{WAITING[waiting]}</span>}
-      </div>
-      {waiting && (
-        <div className="flex flex-wrap gap-2 pb-2 empty:hidden">
-          {late && <Button variant="outline" size="sm" onClick={() => { setLate(false); refresh(); }}>Check again</Button>}
-          {waiting === "payment" && view.choose && !late && <Button variant="outline" size="sm" onClick={() => { ask(null); setOpening(null); }}>I didn’t pay</Button>}
-        </div>
-      )}
-      {picking && (
-        <>
-          {payments.plans.map((offer) => (
-            <Row key={offer.id} label={offer.name} hint={offerText(offer)}>
-              <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={!!opening} onClick={() => void choose(offer.id)}>{opening === offer.id && <Busy />}Choose {offer.name}</Button>
-            </Row>
-          ))}
-          <p className="py-1 text-[13px] text-muted-foreground">Paid every month until you cancel. You see the price before you pay.</p>
-        </>
-      )}
-      <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{error}</p>
-    </div>
-  );
-}
 
 const WAITING: Record<Asked, string> = {
   payment: "Waiting for the payment to be confirmed…",
@@ -144,6 +19,85 @@ const LATE: Record<Asked, string> = {
   payment: "The payment hasn’t been confirmed yet. If you paid, don’t pay again: your plan shows here once it’s confirmed.",
   cancel: "The cancellation hasn’t been confirmed yet. You can check again, or cancel again.",
 };
+
+/** Settings › Usage, only where the server has payments: the plan, choosing one, and cancelling. */
+export function Subscription({ payments }: { payments: Payments }) {
+  const view = subscriptionView(payments);
+  const { waiting, late, ask, refresh, checkAgain } = useConfirmation(view);
+  // A screen reader hears what changed, whoever changed it.
+  const [shown, setShown] = useState(view.text);
+  const [news, setNews] = useState("");
+  if (shown !== view.text) {
+    setShown(view.text);
+    setNews(`${view.name}. ${view.text}`);
+  }
+  const picking = view.choose && (!waiting || late);
+
+  // A button that did its work goes: the keyboard goes to what replaced it, before the dialog takes it to its own start.
+  const block = useRef<HTMLDivElement>(null);
+  const buttons = `${view.cancel} ${picking} ${waiting} ${late}`;
+  const had = useRef(buttons);
+  useLayoutEffect(() => {
+    if (had.current !== buttons && document.activeElement === document.body) block.current?.focus();
+    had.current = buttons;
+  }, [buttons]);
+
+  return (
+    <div ref={block} tabIndex={-1} data-option="subscription" className="outline-none">
+      <Heading>Subscription</Heading>
+      <Row label={view.name} hint={view.choose && !picking ? null : view.text}>
+        {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={() => { ask("cancel"); refresh(); }} />}
+      </Row>
+      <p role="status" className="sr-only">{news}</p>
+      <div role="status" className={waiting ? "py-2 text-[13px]" : "sr-only"}>
+        {waiting && (late ? LATE[waiting] : <span className="flex items-center gap-2 [&_svg]:size-4"><Busy />{WAITING[waiting]}</span>)}
+      </div>
+      {waiting && late && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
+      {waiting === "payment" && view.choose && !late && <Button variant="outline" size="sm" className="mb-2" onClick={() => ask(null)}>I didn’t pay</Button>}
+      {/* What it says is about these plans on offer: it goes with them. */}
+      {picking && <Plans plans={payments.plans} onOpening={() => ask("payment")} onRefused={refresh} />}
+    </div>
+  );
+}
+
+/** The plans on offer. Choosing one opens the payment page. */
+function Plans({ plans, onOpening, onRefused }: { plans: PaidPlanOffer[]; onOpening: () => void; onRefused: () => void }) {
+  const [opening, setOpening] = useState<PaidPlanOffer["id"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  // Closing Settings while the payment page is on its way means staying.
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
+  const choose = async (plan: PaidPlanOffer["id"]) => {
+    if (opening) return;
+    setOpening(plan);
+    setError(null);
+    try {
+      const { url } = await api<{ url: string }>("/payments/checkout", "POST", { plan });
+      if (!here.current) return;
+      onOpening();
+      window.location.assign(url);
+    } catch (e) {
+      setError(message(e));
+      setOpening(null);
+      // Another tab may have bought one: show it.
+      onRefused();
+    }
+  };
+  return (
+    <>
+      {plans.map((offer) => (
+        <Row key={offer.id} label={offer.name} hint={offerText(offer)}>
+          <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={!!opening} onClick={() => void choose(offer.id)}>{opening === offer.id && <Busy />}Choose {offer.name}</Button>
+        </Row>
+      ))}
+      <p className="py-1 text-[13px] text-muted-foreground">Paid every month until you cancel. You see the price before you pay.</p>
+      <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{error}</p>
+    </>
+  );
+}
 
 function CancelSubscription({ payments, waiting, onAsked }: { payments: Payments; waiting: boolean; onAsked: () => void }) {
   const [open, setOpen] = useState(false);

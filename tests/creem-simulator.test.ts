@@ -3,6 +3,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { askedOf } from "../qa/video/creem-events";
 import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/creem-simulator";
+import { addMonths } from "../worker/plans";
 import { paymentsWorker } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000";
@@ -61,6 +62,11 @@ test("a subscription renews, fails, is cancelled by Linklog and ends", async () 
   expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "scheduled_cancel" } });
   await control({ action: "end", id });
   expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "canceled" } });
+});
+
+test("a month ends on the last day of a month that has no such day, like the plan's own", () => {
+  const jan31 = Date.parse("2027-01-31T10:00:00.000Z");
+  expect(new Date(addMonths(jan31, 1)).toISOString()).toBe("2027-02-28T10:00:00.000Z");
 });
 
 test("a cancellation can be confirmed later too, and one it didn't sell says nothing", async () => {

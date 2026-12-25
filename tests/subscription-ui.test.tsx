@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { searchSettings, settingsOptions } from "../src/components/settings/options";
 import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
-import { cancelText, subscriptionView } from "../src/lib/subscription";
+import { cancelText, subscriptionView, waitingFor } from "../src/lib/subscription";
 import type { Payments, Usage } from "../src/types";
 
 const endsAt = "2027-01-24T12:00:00.000Z";
@@ -22,7 +22,7 @@ describe("each state", () => {
   const states: [string, Payments, { name: string; says: RegExp; choose: boolean; cancel: boolean; confirming: boolean }][] = [
     ["Free", payments("free"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
     ["Free, cancelled before", payments("free", "canceled"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
-    ["Free, with a payment on its way", payments("free", "active"), { name: "Free", says: /payment.*confirmed/, choose: false, cancel: true, confirming: true }],
+    ["Free, with a payment on its way", payments("free", "active"), { name: "Free", says: /^The payment for your subscription hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
     ["Free, after a failed payment", payments("free", "past_due"), { name: "Free", says: /payment didn’t go through.*Cancel.*choose a plan again/, choose: false, cancel: true, confirming: false }],
     ["Free, unpaid", payments("free", "unpaid"), { name: "Free", says: /payment didn’t go through/, choose: false, cancel: true, confirming: false }],
     ["Free, its end not confirmed", payments("free", "scheduled_cancel"), { name: "Free", says: /still open.*Cancel.*choose a plan again/, choose: false, cancel: true, confirming: false }],
@@ -43,6 +43,19 @@ describe("each state", () => {
       expect(view).toEqual(rest);
       expect(text).toMatch(says);
     });
+});
+
+test("the page waits for what this tab asked for, until the server says it happened", () => {
+  const waits = (asked: "payment" | "cancel" | null, state: Payments) => waitingFor(asked, subscriptionView(state));
+  expect(waits("payment", payments("free"))).toBe("payment");
+  expect(waits("payment", payments("plus", "active"))).toBeNull();
+  expect(waits("cancel", payments("plus", "active"))).toBe("cancel");
+  for (const status of ["scheduled_cancel", "canceled"]) expect(waits("cancel", payments("plus", status))).toBeNull();
+  expect(waits("cancel", payments("free", "canceled"))).toBeNull();
+  // A payment not confirmed yet is waited for even if another tab started it, but not over a cancellation asked for here.
+  for (const asked of [null, "payment"] as const) expect(waits(asked, payments("free", "active"))).toBe("payment");
+  expect(waits("cancel", payments("free", "active"))).toBe("cancel");
+  for (const state of [payments("free"), payments("plus", "active"), payments("free", "past_due")]) expect(waits(null, state)).toBeNull();
 });
 
 test("cancelling says what is kept before it is done", () => {

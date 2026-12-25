@@ -131,6 +131,23 @@ describe("cancelling", () => {
     expect(asked().sort()).toEqual([[one!.id, AT_THE_END], [two!.id, { mode: "immediate" }]].sort());
   });
 
+  test("while one of two subscriptions still charges, that is the one shown, however new the other's news is", async () => {
+    const urls = [await w.checkout(A), await w.checkout(A, "pro")], [one, two] = urls.map((u) => creemSubscription(u));
+    await w.deliver(one!.paid(at(-9), month(-9)), two!.paid(at(-8), month(-8)));
+    let calls = 0;
+    w.creem.answer = () => (calls++ ? new Response("no", { status: 500 }) : Response.json({}));
+    expect((await cancel()).status).toBe(502);
+    w.creem.answer = undefined;
+    await w.deliver(one!.is("scheduled_cancel", at(0), month(-9)));
+    expect((await w.state(A)).subscription).toEqual({ plan: "pro", status: "active" });
+    // Again: only the one that is left.
+    const before = asked().length;
+    expect((await cancel()).status).toBe(200);
+    expect(asked().slice(before)).toEqual([[two!.id, AT_THE_END]]);
+    await w.deliver(two!.is("canceled", at(0.1), month(-8)));
+    expect((await w.state(A)).subscription?.status).toBe("scheduled_cancel");
+  });
+
   test("reaches only the account's own, and takes nothing from the browser", async () => {
     const sub = await subscribe(A);
     await w.deliver(sub.paid(at(-9), month(-9)));
@@ -156,7 +173,7 @@ describe("cancelling", () => {
     const sub = await subscribe(A);
     await w.deliver(sub.paid(at(-9), month(-9)));
     const before = await w.state(A);
-    for (const answer of [() => Promise.reject(new Error("down")), () => new Response("no", { status: 500 }), () => new Response("no", { status: 401 })]) {
+    for (const answer of [() => Promise.reject(new Error("down")), () => new Response("no", { status: 500 }), () => new Response("no", { status: 401 }), () => new Response("no", { status: 404 })]) {
       w.creem.answer = answer;
       const res = await cancel();
       expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([502, "payments-unavailable"]);
