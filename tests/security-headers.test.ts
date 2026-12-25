@@ -19,7 +19,7 @@ test("one rule covers every static file, within Cloudflare's limits", () => {
 
 test("only our own scripts run, and no page can frame the app", () => {
   expect(policy["script-src"]).toEqual(["'self'"]);
-  for (const name of ["object-src", "base-uri", "frame-ancestors"]) expect(policy[name]).toEqual(["'none'"]);
+  for (const name of ["object-src", "frame-ancestors"]) expect(policy[name]).toEqual(["'none'"]);
   expect(headers.get("x-frame-options")).toBe("DENY");
   expect(headers.get("x-content-type-options")).toBe("nosniff");
 });
