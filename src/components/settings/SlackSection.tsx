@@ -84,7 +84,7 @@ export function ChannelPickerView({
   return (
     <div className="flex flex-col gap-2">
       {error ? (
-        <div data-option="channels import-else" className="flex items-center justify-between gap-3">
+        <div data-option="channels-else import-else" className="flex items-center justify-between gap-3">
           <p role="alert" className="text-sm text-destructive">{error.message}</p>
           {error.reconnect ? (
             <Button asChild variant="outline" size="sm">
@@ -99,7 +99,7 @@ export function ChannelPickerView({
       ) : !channels ? (
         <p className="text-sm text-muted-foreground" aria-busy="true">Loading channels…</p>
       ) : !channels.length ? (
-        <p data-option="channels import-else" className="text-sm text-muted-foreground">No channels yet. Add Linklog to a channel you are in, then come back.</p>
+        <p data-option="channels-else import-else" className="text-sm text-muted-foreground">No channels yet. Add Linklog to a channel you are in, then come back.</p>
       ) : (
         <ul aria-label={`Channels in ${connection.teamName}`} data-option="channels" className="flex flex-col gap-1.5">
           {channels.map((channel) => {

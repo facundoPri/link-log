@@ -167,6 +167,23 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
   await page.locator(`[data-pick-id="${missing.id}"]`).getByRole("button", { name: "Dismiss" }).click();
   await check("Dismissing it there empties Needs attention here, and the button is quiet again", async () => (await group("Needs attention").count()) === 0 && (await button.textContent()) === "Activity");
 
+  await step("A run ends while one of its links is open: closing the link leaves the keyboard in Activity");
+  await api.send("POST", "/import", { urls: [fixture("pool", "ends")] });
+  await page.reload();
+  await openActivity(page);
+  await group("In progress").locator("button[aria-expanded]").click();
+  const running = group("In progress").getByRole("listitem").getByRole("button").first();
+  await running.waitFor();
+  await running.evaluate((el) => void ((window as unknown as { __opener: Element }).__opener = el));
+  await running.focus();
+  await page.keyboard.press("Enter");
+  await check("The link is open", async () => (await page.locator("main + aside").count()) === 1);
+  await check("Its run left In progress, and the row that opened it is gone", async () =>
+    (await panel.getByText("Nothing is running.").isVisible()) && !(await page.evaluate(() => (window as unknown as { __opener: Element }).__opener.isConnected)), { timeout: 60_000 });
+  await page.locator("main + aside").getByRole("button", { name: /^Close/ }).last().click();
+  await check("The keyboard is on Activity's title, not lost", async () => (await focused()) === "Activity" && (await page.evaluate(() => document.activeElement?.tagName)) === "H2");
+  await closeActivity(page);
+
   await step("What can't be read says so, and the rest stays");
   let fail = true;
   await page.route("**/api/open-failures", (route) => (fail ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "Something went wrong." }) }) : route.fallback()));

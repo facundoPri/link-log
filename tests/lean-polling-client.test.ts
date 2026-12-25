@@ -135,6 +135,26 @@ test("an older batch the answer leaves out has ended too", async () => {
   expect(client.getQueryState(openFailuresKey)!.isInvalidated).toBe(true);
 });
 
+test("open failures that never answer hold back neither the poll nor themselves", async () => {
+  const newest = Array.from({ length: 30 }, (_, i) => batch(`n${i}`, { created_at: `2026-04-${String(i + 1).padStart(2, "0")}`, active: i < 2 ? 10 : 0, done: i < 2 ? 0 : 10 }));
+  await primed({ links: [], batches: newest });
+  const old = (over: Partial<Batch>) => batch("old", { created_at: "2025-01-01", failed: 1, ...over });
+  client.setQueryData<OpenFailures>(openFailuresKey, { batches: [old({ active: 9 })], failures: [] });
+  let reads = 0;
+  const stop = new QueryObserver(client, { queryKey: openFailuresKey, staleTime: Infinity, queryFn: () => (reads++, new Promise<OpenFailures>(() => {})) }).subscribe(() => {});
+  const settles = () => Promise.race([poll().then(() => true), Bun.sleep(200).then(() => false)]);
+  // A listed batch fails a job, and the older one moves: both are news for the open failures.
+  answers["/api/batches"] = () => ({ batches: [batch("n0", { created_at: "2026-04-01", active: 9, failed: 1 }), batch("n1", { created_at: "2026-04-02" }), old({ active: 8, done: 1 })] });
+  expect(await settles()).toBe(true);
+  expect(reads).toBe(1);
+  // The next poll still says that another run finished, and does not start the waiting read over.
+  answers["/api/batches"] = () => ({ batches: [batch("n0", { created_at: "2026-04-01", active: 9, failed: 1 }), batch("n1", { created_at: "2026-04-02", active: 0, done: 10 }), old({ active: 8, done: 1 })] });
+  expect(await settles()).toBe(true);
+  expect(cached().batches.find((b) => b.id === "n1")!.active).toBe(0);
+  expect(reads).toBe(1);
+  stop();
+});
+
 test("nothing active while a link still reads processing: those links are read again, once", async () => {
   await primed({ links: [link("l1", { processing: true }), link("l2")], batches: [batch("b1", { active: 0, done: 10 })] });
   answers["/api/batches"] = () => ({ batches: [] });

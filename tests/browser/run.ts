@@ -222,8 +222,10 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
   await check("Settings over the Browser view keeps its keys to itself: selection, open tab and search stay; focus returns and the keys work again", async () => {
     await L.bringToFront();
     const ids: number[] = [];
-    for (const i of [11, 12]) ids.push((await tabOf(ctx, `/a/${i}?`))?.id ?? (await createTabs(ctx, windowId, [art(i, "jev:no")]))[0]!);
+    // A third one stays out of the selection, so ⌘A would have a tab to add.
+    for (const i of [11, 12, 13]) ids.push((await tabOf(ctx, `/a/${i}?`))?.id ?? (await createTabs(ctx, windowId, [art(i, "jev:no")]))[0]!);
     for (const id of ids) await L.locator(`[data-tab-id="${id}"]`).waitFor({ timeout: 20000 });
+    ids.pop();
     const clear = L.getByRole("button", { name: "Clear selection" });
     if (await clear.isVisible()) await clear.click();
     const picked = () => L.locator("[data-tab-id]:has(button[role=checkbox][aria-checked=true])").evaluateAll((rows) => rows.map((r) => Number((r as HTMLElement).dataset.tabId)).sort());
@@ -239,6 +241,10 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
     const expected = JSON.stringify({ picked: two, open: String(ids[0]), search: false });
     await waitFor("two tabs selected and one open", async () => JSON.stringify(await state()) === expected);
 
+    // Settings traps the focus: a search that took it would lose it again at once, so the event is what tells.
+    await search.evaluate((el) => el.addEventListener("focus", () => el.setAttribute("data-took-focus", ""), { once: true }));
+    const tookFocus = () => search.evaluate((el) => el.hasAttribute("data-took-focus"));
+
     const account = L.locator("[data-account]");
     await account.click();
     await L.getByRole("menuitem", { name: "Settings" }).click();
@@ -251,6 +257,7 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
     await waitFor("Settings closed", async () => !(await settings.isVisible()));
     const after = JSON.stringify(await state());
     assert(after === expected, `before ${expected}, after ${after}`);
+    assert(!(await tookFocus()), "the tabs' search took the focus while Settings was open");
     await waitFor("focus back on the account button", () => account.evaluate((el) => el === document.activeElement), 3000);
 
     // The same keys do act once Settings is gone, so the check above can't pass on a dead handler.
@@ -262,7 +269,7 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
     const all = await rowCount(L);
     await waitFor("⌘A selects every row", async () => (await picked()).length === all, 5000);
     await L.keyboard.press("/");
-    await waitFor("/ focuses the search", focused, 5000);
+    await waitFor("/ focuses the search", async () => (await focused()) && (await tookFocus()), 5000);
     // Leaves the two tabs selected and nothing open, as it found them in the full run.
     await search.evaluate((el) => (el as HTMLElement).blur());
     await L.locator("[data-browser-inspector]").getByRole("button", { name: "Close inspector" }).click();
@@ -1570,7 +1577,8 @@ try {
     await waitFor("already-open row", async () => (await L.locator(`[data-tab-id="${alreadyId}"]`).count()) === 1);
     const writes: string[] = [];
     const spy = (r: { method: () => string; url: () => string }) => {
-      if (r.method() !== "GET" && /\/api\/(import|links|browser\/save)/.test(r.url())) writes.push(r.url());
+      // POST /api/links/lookup is a read (which of these URLs are saved); its URLs travel in the body.
+      if (r.method() !== "GET" && /\/api\/(import|links(?!\/lookup$)|browser\/save)/.test(r.url())) writes.push(r.url());
     };
     L.on("request", spy);
     const before = await api<{ links: unknown[]; batches: unknown[] }>("/library");

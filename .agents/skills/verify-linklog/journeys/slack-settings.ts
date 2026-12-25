@@ -90,6 +90,19 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
   await page.unroute("**/api/slack/connections/*/*/channels", longChannels);
   await page.setViewportSize({ width: 1280, height: 820 });
 
+  await step("The first workspace has no channels, the second has: the search leads to the ones that can be picked");
+  const two = ["T0QNONE", "T0QSOME"].map((teamId, i) => ({ teamId, teamName: `Workspace ${i + 1}`, slackUserId: "U_A1", channels: [], installedAt: 2 - i }));
+  await page.route("**/api/slack/connections", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ connections: two }) }));
+  await page.route(/\/api\/slack\/connections\/T0Q(NONE|SOME)\//, (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ channels: route.request().url().includes("T0QNONE") ? [] : [{ id: "C0SOME", name: "links", isPrivate: false }], selected: [], imports: [] }) }));
+  await page.reload();
+  await check("Both workspaces are listed", async () => (await slack.getByText(/^No channels yet/).isVisible()) && (await slack.getByRole("checkbox", { name: /links/ }).isVisible()));
+  await page.getByRole("combobox", { name: "Search settings" }).fill("channels that save");
+  await page.keyboard.press("Enter");
+  await check("The keyboard is on the second workspace's channel", () => page.evaluate(() => document.activeElement?.id.includes("C0SOME")));
+  await page.unroute("**/api/slack/connections");
+  await page.unroute(/\/api\/slack\/connections\/T0Q(NONE|SOME)\//);
+
   await step("A connection Linklog can no longer read (409 slack-reconnect) shows Connect again");
   await page.route("**/api/slack/connections/*/*/channels", (route) =>
     route.request().method() === "GET"

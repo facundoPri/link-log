@@ -87,6 +87,15 @@ import "./index.css";
 /** Activity's column beside the sidebar. */
 const ACTIVITY_WIDTH = 340;
 
+/** Gives the keyboard back to what opened a link in Activity. If its run ended meanwhile, its row was drawn again in another group: to the panel then. */
+function focusLinkOpener(opener: Element | null) {
+  if (!(opener instanceof HTMLElement)) return;
+  if (opener.isConnected) return opener.focus();
+  const panel = document.querySelector<HTMLElement>('section[aria-label="Activity"] [data-autofocus]');
+  if (panel) panel.focus();
+  else focusInSidebar("[data-activity]");
+}
+
 function useMedia(query: string) {
   const [matches, setMatches] = useState(() =>
     typeof window === "undefined" ? false : window.matchMedia(query).matches,
@@ -984,7 +993,7 @@ export function App({
 
   // Closed from inside, the column takes the focus with it. (A narrow window's sheet gives it back itself.)
   useEffect(() => {
-    if (!activeId && document.activeElement === document.body && linkOpener.current instanceof HTMLElement) linkOpener.current.focus();
+    if (!activeId && document.activeElement === document.body) focusLinkOpener(linkOpener.current);
   }, [activeId]);
 
   const activityPanel = (
@@ -1289,7 +1298,7 @@ export function App({
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            if (linkOpener.current instanceof HTMLElement) linkOpener.current.focus();
+            focusLinkOpener(linkOpener.current);
           }}
           onOpenAutoFocus={(event) => {
             if (view === "browser") return;

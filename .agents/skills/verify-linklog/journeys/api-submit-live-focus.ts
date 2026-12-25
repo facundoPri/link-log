@@ -4,7 +4,7 @@
 // visibilitychange event the browser sends when the user switches tabs.
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
-import { openActivity, openRun } from "../scripts/helpers";
+import { openActivity } from "../scripts/helpers";
 
 const setVisibility = (page: Page, state: "hidden" | "visible") =>
   page.evaluate((s) => {
@@ -28,8 +28,6 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await check("Activity opens", () => panel.isVisible());
   await page.waitForLoadState("networkidle"); // What opening it reads must not bring the batch sent below.
 
-  const runs = panel.locator("button[aria-expanded]"), listed = await runs.count();
-
   await step("The user switches to another tab");
   await setVisibility(page, "hidden");
 
@@ -47,9 +45,13 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
 
   await step("The user comes back to the Linklog tab");
   await setVisibility(page, "visible");
-  await check("One more run is listed, without a reload", async () => (await runs.count()) === listed + 1, { timeout: 10_000 });
-  await openRun(page, /^Extract context/);
-  await check(`Activity shows "${label}" without a reload`, () => panel.getByText(label).first().isVisible(), { timeout: 10_000 });
+  // The newest run is the first of its group. Earlier shows eight at most, so a count would not always grow.
+  const newest = panel.getByRole("region", { name: /^(In progress|Earlier)$/ }).locator("button[aria-expanded]").filter({ hasText: /^Extract context/ }).first();
+  await check(`Activity shows "${label}" without a reload`, async () => {
+    if (await panel.getByText(label).first().isVisible()) return true;
+    if ((await newest.getAttribute("aria-expanded")) === "false") await newest.click();
+    return false;
+  }, { timeout: 10_000 });
   await page.waitForTimeout(600);
   await shot("02-activity-after-focus");
   await aria("02-activity-after-focus");
