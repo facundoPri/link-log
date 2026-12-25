@@ -111,9 +111,12 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
   await page.getByRole("button", { name: ana.email }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await check("The sign-in screen doesn't have it", async () => (await page.getByRole("button", { name: "Sign in", exact: true }).isVisible()) && (await notice.count()) === 0);
+  // By email: `up` may have used up the password sign-ins of this minute.
+  await page.getByRole("button", { name: "Email me a sign-in link" }).click();
+  const asked = Date.now();
   await page.getByRole("textbox", { name: "Email" }).fill(ana.email);
-  await page.getByLabel("Password", { exact: true }).fill(ana.password);
   await page.keyboard.press("Enter");
+  await page.goto(await waitForMail(ana.email, "magic", asked));
   await check("It is there again", () => notice.isVisible());
 
   await step("The same account at other moments");
@@ -166,9 +169,9 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
   await check("No limit is on: Usage has no plan", async () => !("plan" in ((await page.evaluate(() => fetch("/api/usage/summary").then((r) => r.json()))) as object)));
 
   await step("Nothing was sent or kept about it");
-  await check("The only emails are the ones that confirm an address", () => {
+  await check("The only emails are the ones that confirm an address and the sign-in link", () => {
     const mails = readdirSync(MAIL).flatMap((s) => readdirSync(join(MAIL, s, "email-text")).map((f) => readFileSync(join(MAIL, s, "email-text", f), "utf8")));
-    return mails.length > 0 && mails.every((text) => text.includes("Confirm email: ") && !/account data|limits/i.test(text));
+    return mails.length > 0 && mails.every((text) => /Confirm email: |Sign in: /.test(text) && !/account data|limits/i.test(text));
   });
   await check("And no account has a plan row", () => d1("SELECT 1 FROM user_plans").length === 0);
 }) satisfies Journey;
