@@ -140,6 +140,9 @@ of Settings over the Browser view (about a minute), and `=stop` only the "Stop
 reading tabs" check (about half a minute). When that check fails, its detail is
 the step, the kind of failure and yes/no or number states of the extension and
 both pages (`tests/browser/diagnosis.ts`): never what a page or the storage holds.
+`=commands` runs only the Commands palette and the keys that act on selected tabs
+(about a minute), and `=queue` only the 450-tab Load content queue (5 to 8 minutes).
+The full run still makes both checks.
 `=plan` turns plan limits on and runs only a lens that reaches one (about two
 minutes); every other run has them off.
 

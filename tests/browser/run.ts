@@ -25,10 +25,12 @@ if (!process.env.CI && (!process.env.LINKLOG_SLOT || process.env.LINKLOG_SLOT ==
 const EVIDENCE = resolve(ROOT, process.env.LINKLOG_BROWSER_EVIDENCE ?? ".cache/browser-validation");
 // LINKLOG_BROWSER_ONLY=sleeping runs only the native Sleeping-tab checks (FAC-163); =settings, only the check of
 // Settings over the Browser view (FAC-648); =stop, only the "Stop reading tabs" check (FAC-361);
-// =plan, only a lens reaching the monthly limit of a plan (FAC-176), the one lane that turns plan limits on.
-const ONLY = process.env.LINKLOG_BROWSER_ONLY || undefined;
+// =plan, only a lens reaching the monthly limit of a plan (FAC-176), the one lane that turns plan limits on;
+// =commands, only the Commands palette and its keys (FAC-649); =queue, only the long Load content queue (FAC-329).
+const LANES = ["sleeping", "settings", "stop", "plan", "commands", "queue"] as const;
+const ONLY = (process.env.LINKLOG_BROWSER_ONLY || undefined) as (typeof LANES)[number] | undefined;
 // Any other value would fall through to the full suite without its setup checks.
-if (ONLY !== undefined && ONLY !== "sleeping" && ONLY !== "settings" && ONLY !== "stop" && ONLY !== "plan") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping", "settings", "stop", "plan" or unset, not "${ONLY}".`);
+if (ONLY !== undefined && !LANES.includes(ONLY)) throw new Error(`LINKLOG_BROWSER_ONLY must be one of ${LANES.join(", ")} or unset, not "${ONLY}".`);
 type Check = { area: string; name: string; ok: boolean; detail: string; ms: number };
 const checks: Check[] = [];
 const meta: Record<string, unknown> = { startedAt: new Date().toISOString() };
@@ -277,13 +279,54 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
     await waitFor("⌘A selects every row", async () => (await picked()).length === all, 5000);
     await L.keyboard.press("/");
     await waitFor("/ focuses the search", async () => (await focused()) && (await askedFocus()), 5000);
-    // Leaves the two tabs selected and nothing open, as it found them in the full run.
+    // Leaves the two tabs selected and nothing open: in the full run, the check after this one starts from there.
     await search.evaluate((el) => (el as HTMLElement).blur());
     await L.locator("[data-browser-inspector]").getByRole("button", { name: "Close inspector" }).click();
     await clear.click();
     await selectTabs(L, ids);
     await waitFor("the two tabs selected again", async () => JSON.stringify(await picked()) === two);
     return `tabs ${ids.join(" and ")} selected and ${ids[0]} open, before and after; then ↓, ⌘A (${all} rows) and / work`;
+  });
+}
+
+/** The Commands palette and the keys that act on selected tabs. Needs the tabs /a/11 and /a/12 open. */
+async function commandKeys(ctx: BrowserContext, L: Page) {
+  await check("⌘K opens one Commands palette with 0, 1 and 2 tabs selected; G and C run tab actions", async () => {
+    await L.bringToFront();
+    await L.getByRole("button", { name: "Clear selection" }).click({ timeout: 2000 }).catch(() => {});
+    const palette = L.getByRole("dialog", { name: "Commands" });
+    const dialogs = () => L.getByRole("dialog").count();
+    const ids = [(await tabOf(ctx, "/a/11?"))!.id!, (await tabOf(ctx, "/a/12?"))!.id!];
+    const picked = () => L.locator("[data-tab-id] button[role=checkbox][aria-checked=true]").count();
+    const seen: string[] = [];
+    for (const n of [0, 1, 2]) {
+      if (n) await selectTabs(L, [ids[n - 1]!]);
+      await L.keyboard.press("ControlOrMeta+k");
+      await waitFor(`palette with ${n} selected`, async () => (await palette.isVisible()) && (await dialogs()) === 1);
+      const open = palette.getByRole("option", { name: /^Open links…/ });
+      const save = palette.getByRole("option", { name: /^Save to Library/ });
+      assert(await open.isVisible(), "Open links missing");
+      assert((await palette.getByRole("option", { name: /^Add links…/ }).count()) === 0, "Library's Add links offered in Browser");
+      assert((await save.count()) === (n ? 1 : 0), `Save row with ${n} selected`);
+      if (n === 2) assert(/2\/2/.test((await save.textContent()) ?? ""), "Save count");
+      if (n !== 1) await shot(L, `fac184-palette-${n}-selected`);
+      seen.push(`${n}: ${(await palette.getByRole("option").allTextContents()).length} rows`);
+      await L.keyboard.press("Escape");
+      await waitFor("closed", async () => !(await palette.isVisible()));
+    }
+    await L.keyboard.press("g");
+    await waitFor("G opens the group picker", async () => (await palette.isVisible()) && (await palette.getByRole("option", { name: /New group/ }).isVisible()));
+    await L.keyboard.press("Escape");
+    await waitFor("closed", async () => !(await palette.isVisible()));
+    await shot(L, "fac184-bar-2-selected");
+    assert((await picked()) === 2, `${await picked()} of 2 tabs still selected after Escape closed the group picker`);
+    const links = (await api<{ links: unknown[] }>("/library")).links.length;
+    await L.keyboard.press("c");
+    await waitFor("copied toast", async () => (await L.getByText("2 links copied").count()) > 0, 5000);
+    assert((await api<{ links: unknown[] }>("/library")).links.length === links, "a key saved links");
+    await L.keyboard.press("Escape");
+    await waitFor("Escape with nothing open clears the selection", async () => (await picked()) === 0, 5000);
+    return seen.join(" · ") + "; G → group picker, Escape keeps both selected; C → 2 copied, library unchanged; Escape clears the selection";
   });
 }
 
@@ -514,20 +557,20 @@ function crashed(what: string, error: unknown) {
 }
 
 /** The native Sleeping-tab lane, with a live session for the run account (the full run signs it out). */
-async function sleepingLane() {
+async function sleepingLane(only?: "queue") {
   try {
     await signInRunAccount();
-    await sleepingChecks({ check, assert, section, evidence: EVIDENCE, meta });
+    await sleepingChecks({ check, assert, section, evidence: EVIDENCE, meta }, only);
   } catch (error) {
     crashed("native Sleeping-tab lane", error);
   }
 }
 
-if (ONLY === "sleeping") {
+if (ONLY === "sleeping" || ONLY === "queue") {
   try {
-    await sleepingLane();
+    await sleepingLane(ONLY === "queue" ? "queue" : undefined);
   } finally {
-    await finish("sleeping-run", async () => {});
+    await finish(`${ONLY}-run`, async () => {});
   }
 }
 
@@ -548,6 +591,21 @@ if (ONLY === "settings") {
     crashed("Settings over Browser", error);
   } finally {
     await finish("settings-run", () => ctx.close());
+  }
+}
+
+if (ONLY === "commands") {
+  section("Commands and Open links");
+  try {
+    const L = await openLinklog(ctx, "K");
+    home = L;
+    for (const id of await createTabs(ctx, (await tabOf(ctx, "p=K"))!.windowId, [art(11, "jev:no"), art(12, "jev:no")]))
+      await L.locator(`[data-tab-id="${id}"]`).waitFor({ timeout: 20000 });
+    await commandKeys(ctx, L);
+  } catch (error) {
+    crashed("Commands in Browser", error);
+  } finally {
+    await finish("commands-run", () => ctx.close());
   }
 }
 
@@ -1625,39 +1683,7 @@ try {
   });
 
   section("Commands and Open links");
-  await check("⌘K opens one Commands palette with 0, 1 and 2 tabs selected; G and C run tab actions", async () => {
-    await L.bringToFront();
-    await L.getByRole("button", { name: "Clear selection" }).click({ timeout: 2000 }).catch(() => {});
-    const palette = L.getByRole("dialog", { name: "Commands" });
-    const dialogs = () => L.getByRole("dialog").count();
-    const ids = [(await tabOf(ctx, "/a/11?"))!.id!, (await tabOf(ctx, "/a/12?"))!.id!];
-    const seen: string[] = [];
-    for (const n of [0, 1, 2]) {
-      if (n) await selectTabs(L, [ids[n - 1]!]);
-      await L.keyboard.press("ControlOrMeta+k");
-      await waitFor(`palette with ${n} selected`, async () => (await palette.isVisible()) && (await dialogs()) === 1);
-      const open = palette.getByRole("option", { name: /^Open links…/ });
-      const save = palette.getByRole("option", { name: /^Save to Library/ });
-      assert(await open.isVisible(), "Open links missing");
-      assert((await palette.getByRole("option", { name: /^Add links…/ }).count()) === 0, "Library's Add links offered in Browser");
-      assert((await save.count()) === (n ? 1 : 0), `Save row with ${n} selected`);
-      if (n === 2) assert(/2\/2/.test((await save.textContent()) ?? ""), "Save count");
-      if (n !== 1) await shot(L, `fac184-palette-${n}-selected`);
-      seen.push(`${n}: ${(await palette.getByRole("option").allTextContents()).length} rows`);
-      await L.keyboard.press("Escape");
-      await waitFor("closed", async () => !(await palette.isVisible()));
-    }
-    await L.keyboard.press("g");
-    await waitFor("G opens the group picker", async () => (await palette.isVisible()) && (await palette.getByRole("option", { name: /New group/ }).isVisible()));
-    await L.keyboard.press("Escape");
-    await waitFor("closed", async () => !(await palette.isVisible()));
-    await shot(L, "fac184-bar-2-selected");
-    const links = (await api<{ links: unknown[] }>("/library")).links.length;
-    await L.keyboard.press("c");
-    await waitFor("copied toast", async () => (await L.getByText("2 links copied").count()) > 0, 5000);
-    assert((await api<{ links: unknown[] }>("/library")).links.length === links, "a key saved links");
-    return seen.join(" · ") + "; G → group picker; C → 2 copied, library unchanged";
-  });
+  await commandKeys(ctx, L);
   await settingsKeys(ctx, L, W1);
   await check("narrow chip and phone drawer are the same surface as All links", async () => {
     try {
