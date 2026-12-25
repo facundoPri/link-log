@@ -173,11 +173,15 @@ describe("cancelling", () => {
     const sub = await subscribe(A);
     await w.deliver(sub.paid(at(-9), month(-9)));
     const before = await w.state(A);
-    for (const answer of [() => Promise.reject(new Error("down")), () => new Response("no", { status: 500 }), () => new Response("no", { status: 401 }), () => new Response("no", { status: 404 })]) {
+    for (const answer of [() => Promise.reject(new Error("down")), () => new Response("no", { status: 500 }), () => new Response("no", { status: 401 })]) {
       w.creem.answer = answer;
       const res = await cancel();
       expect([res.status, ((await res.json()) as { code: string }).code]).toEqual([502, "payments-unavailable"]);
     }
+    // One Creem doesn't know: trying again would never work, so it doesn't say to.
+    w.creem.answer = () => new Response("no", { status: 404 });
+    const unknown = await cancel(), { error, code } = (await unknown.json()) as { error: string; code: string };
+    expect([unknown.status, code, /try again/i.test(error)]).toEqual([502, "subscription-unknown", false]);
     expect(await w.state(A)).toEqual(before);
   });
 });

@@ -1,7 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
 import { cancelText, offerText, subscriptionView, type Asked } from "../../lib/subscription";
+import { settingsRoute } from "../../lib/settings-route";
 import type { PaidPlanOffer, Payments } from "../../types";
 import { Heading, Row } from "./parts";
 import { useConfirmation } from "./useConfirmation";
@@ -49,14 +50,23 @@ export function Subscription({ payments }: { payments: Payments }) {
         {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={() => { ask("cancel"); refresh(); }} />}
       </Row>
       <p role="status" className="sr-only">{news}</p>
-      <div role="status" className={waiting ? "py-2 text-[13px]" : "sr-only"}>
-        {waiting && (late ? LATE[waiting] : <span className="flex items-center gap-2 [&_svg]:size-4"><Busy />{WAITING[waiting]}</span>)}
-      </div>
-      {waiting && late && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
-      {waiting === "payment" && view.choose && !late && <Button variant="outline" size="sm" className="mb-2" onClick={() => ask(null)}>I didn’t pay</Button>}
+      <Waiting waiting={waiting} late={late} onCheckAgain={checkAgain} onNotPaid={view.choose ? () => ask(null) : undefined} />
       {/* What it says is about these plans on offer: it goes with them. */}
       {picking && <Plans plans={payments.plans} onOpening={() => ask("payment")} onRefused={refresh} />}
     </div>
+  );
+}
+
+/** What the page waits for, if anything, and what can be done about it. `onNotPaid`: only when no subscription is known. */
+function Waiting({ waiting, late, onCheckAgain, onNotPaid }: { waiting: Asked | null; late: boolean; onCheckAgain: () => void; onNotPaid?: () => void }) {
+  return (
+    <>
+      <div role="status" className={waiting ? "py-2 text-[13px]" : "sr-only"}>
+        {waiting && (late ? LATE[waiting] : <span className="flex items-center gap-2 [&_svg]:size-4"><Busy />{WAITING[waiting]}</span>)}
+      </div>
+      {waiting && late && <Button variant="outline" size="sm" className="mb-2" onClick={onCheckAgain}>Check again</Button>}
+      {waiting === "payment" && !late && onNotPaid && <Button variant="outline" size="sm" className="mb-2" onClick={onNotPaid}>I didn’t pay</Button>}
+    </>
   );
 }
 
@@ -64,19 +74,14 @@ export function Subscription({ payments }: { payments: Payments }) {
 function Plans({ plans, onOpening, onRefused }: { plans: PaidPlanOffer[]; onOpening: () => void; onRefused: () => void }) {
   const [opening, setOpening] = useState<PaidPlanOffer["id"] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Closing Settings while the payment page is on its way means staying.
-  const here = useRef(false);
-  useEffect(() => {
-    here.current = true;
-    return () => void (here.current = false);
-  }, []);
   const choose = async (plan: PaidPlanOffer["id"]) => {
     if (opening) return;
     setOpening(plan);
     setError(null);
     try {
       const { url } = await api<{ url: string }>("/payments/checkout", "POST", { plan });
-      if (!here.current) return;
+      // Whoever closed Settings, or went to another section, while the payment page was on its way stays.
+      if (settingsRoute(window.location)?.section !== "usage") return;
       onOpening();
       window.location.assign(url);
     } catch (e) {

@@ -1,9 +1,8 @@
 // The payment page and the subscriptions of the simulated Creem (qa/video/creem-simulator.ts), against the real payment
 // routes: everything it does to an account goes in as a signed event.
-import { beforeEach, expect, test } from "bun:test";
+import { beforeEach, expect, setSystemTime, test } from "bun:test";
 import { askedOf } from "../qa/video/creem-events";
 import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/creem-simulator";
-import { addMonths } from "../worker/plans";
 import { paymentsWorker } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000";
@@ -64,9 +63,15 @@ test("a subscription renews, fails, is cancelled by Linklog and ends", async () 
   expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "canceled" } });
 });
 
-test("a month ends on the last day of a month that has no such day, like the plan's own", () => {
-  const jan31 = Date.parse("2027-01-31T10:00:00.000Z");
-  expect(new Date(addMonths(jan31, 1)).toISOString()).toBe("2027-02-28T10:00:00.000Z");
+test("a month bought on a day the next one doesn't have ends on its last day, like the plan's own", async () => {
+  setSystemTime(new Date("2027-01-31T10:00:00.000Z"));
+  try {
+    A = await w.signIn("late@example.test");
+    await post(await open(), { action: "pay" });
+    expect((await w.state(A)).endsAt).toBe("2027-02-28T10:00:00.000Z");
+  } finally {
+    setSystemTime();
+  }
 });
 
 test("a cancellation can be confirmed later too, and one it didn't sell says nothing", async () => {

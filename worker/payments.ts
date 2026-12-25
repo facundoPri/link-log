@@ -210,17 +210,20 @@ export async function requestCancellation(env: Env, creem: Creem, userId: string
   if (!live.length) throw new HttpError(409, "There is no subscription to cancel.", "no-subscription");
   const pending = live.filter((s) => !(s.paid && s.status === "scheduled_cancel"));
   const asked = await Promise.allSettled(pending.map(async (s) => {
-    if (!(await cancelSubscription(creem, s.id, s.paid ? "period-end" : "now"))) throw new Error("Creem doesn't know the subscription");
+    // Asking again won't help, and no event will come about it.
+    if (!(await cancelSubscription(creem, s.id, s.paid ? "period-end" : "now"))) throw new HttpError(502, "This subscription can't be cancelled here: the payment provider doesn't know it.", "subscription-unknown");
   }));
   const failed = asked.find((r) => r.status === "rejected");
   if (!failed) return;
   console.error(JSON.stringify({ event: "payment_cancel_failed", error: failed.reason instanceof Error ? failed.reason.message.slice(0, 80) : "unknown" }));
-  throw new HttpError(502, "The subscription wasn't cancelled. Try again.", "payments-unavailable");
+  throw failed.reason instanceof HttpError ? failed.reason : new HttpError(502, "The subscription wasn't cancelled. Try again.", "payments-unavailable");
 }
 
 export type SubscriptionState = Pick<Payments, "plan" | "endsAt" | "subscription">;
-/** The plan in force, and the subscription it comes from or that is on its way: the live one, else the newest. */
-/** Of several subscriptions, the one that may still charge: saying that nothing renews would hide it. */
+/**
+ * The plan in force, and the subscription it comes from or that is on its way. Of several, one that may still charge
+ * (saying that nothing renews would hide it), else the newest.
+ */
 export async function subscriptionState(db: D1Database, userId: string, now = Date.now()): Promise<SubscriptionState> {
   const [row, subscription] = await Promise.all([
     db.prepare("SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=?").bind(userId).first<PlanRow>(),
