@@ -161,6 +161,10 @@ export function authOptions(
       // Cloudflare overwrites this header at the edge; wrangler dev sets it for local requests.
       ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
       backgroundTasks: { handler: waitUntil },
+      // Better Auth would compare its tables with D1 before its first call, and there is one instance
+      // per request, so every request would wait for two D1 calls about tables that only a deploy changes.
+      // tests/auth-schema.test.ts makes that comparison in CI, and a deploy applies the migrations first.
+      database: { validateSchema: false },
     },
     plugins: [
       magicLink({

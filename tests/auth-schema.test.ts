@@ -1,9 +1,12 @@
 // The Worker does not compare its tables with what Better Auth expects while it serves a request
 // (advanced.database.validateSchema in worker/auth.ts), so this file does it before a merge: the
 // committed migrations, applied to an empty database, against the tables Better Auth would create.
-import { describe, expect, test } from "bun:test";
+// The last tests hold the other half: requests skip that check and still read the session every time.
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { authSchemaPlan } from "../scripts/auth/print-schema";
+import { testApiKey, testSession } from "./support/auth.test-instance";
 import { TestD1 } from "./support/d1";
+import { client, makeEnv, signUpVerified } from "./support/env";
 
 type Row = Record<string, string | number | null>;
 
@@ -85,5 +88,54 @@ describe("the migrated auth tables hold what Better Auth writes", () => {
   test("a column that new Better Auth options need is found", async () => {
     const extra = { user: { additionalFields: { locale: { type: "string", required: true } } } } as const;
     expect(await drift(await TestD1.migrated(), extra)).toMatchObject({ missing: ["user.locale text not null"], unexpected: [] });
+  });
+});
+
+describe("requests with the schema check left to CI", () => {
+  const PASSWORD = "correct horse battery";
+  let spies: ReturnType<typeof spyOn>[] = [];
+  beforeEach(() => void (spies = (["log", "warn", "error"] as const).map((level) => spyOn(console, level).mockImplementation(() => {}))));
+  afterEach(() => spies.forEach((s) => s.mockRestore()));
+
+  test("no request asks D1 about its tables, and each one still reads the session", async () => {
+    const db = await TestD1.migrated();
+    const { env, outbox } = makeEnv(db);
+    const { userId, cookie } = await testSession(env, "a@example.test");
+    const { key } = await testApiKey(env, userId);
+    await signUpVerified(client(env), outbox, "b@example.test", PASSWORD);
+    const sql: string[] = [];
+    const DB = { prepare: (q: string) => (sql.push(q), db.d1.prepare(q)), batch: db.d1.batch.bind(db.d1), exec: db.d1.exec.bind(db.d1) };
+    const call = client({ ...env, DB } as unknown as Env);
+    for (const [name, status, reads, request] of [
+      ["signed out", 401, null, () => call("/api/library")],
+      ["signed in", 200, "session", () => call("/api/counts", { cookie })],
+      ["signed in, again", 200, "session", () => call("/api/counts", { cookie })],
+      ["Better Auth's own route", 200, "session", () => call("/api/auth/get-session", { cookie })],
+      ["password sign-in", 200, "user", () => call("/api/auth/sign-in/email", { body: { email: "b@example.test", password: PASSWORD } })],
+      // No such route: the 404 comes after the key was accepted, a refused one is a 401.
+      ["API key", 404, "apikey", () => call("/api/v1/none", { headers: { authorization: `Bearer ${key}` } })],
+    ] as const) {
+      sql.length = 0;
+      expect([name, (await request()).status]).toEqual([name, status]);
+      expect([name, sql.filter((q) => /sqlite_master|sqlite_schema|pragma/i.test(q))]).toEqual([name, []]);
+      if (reads) expect([name, sql.some((q) => q.includes(`from "${reads}"`))]).toEqual([name, true]);
+    }
+  });
+
+  test("before the first migration nobody gets in; after it, sign-up works on the same database", async () => {
+    const signedElsewhere = await testSession(makeEnv(await TestD1.migrated()).env, "a@example.test");
+    const db = new TestD1();
+    const { env, outbox } = makeEnv(db);
+    const call = client(env);
+    const signUp = () => call("/api/auth/sign-up/email", { body: { email: "a@example.test", password: PASSWORD, name: "a" } });
+    expect((await call("/api/library", { cookie: signedElsewhere.cookie })).status).toBe(503);
+    expect((await call("/api/library")).status).toBe(401);
+    expect((await signUp()).status).toBe(500);
+    expect(outbox).toEqual([]);
+
+    await db.migrate();
+    expect((await call("/api/library", { cookie: signedElsewhere.cookie })).status).toBe(401);
+    const cookie = await signUpVerified(call, outbox, "a@example.test", PASSWORD);
+    expect((await call("/api/library", { cookie })).status).toBe(200);
   });
 });
