@@ -86,7 +86,7 @@
 <thead><tr><th>Data</th><th>Kept</th></tr></thead>
 <tbody>
 <tr><td>Account, library, tags, lenses, API keys</td><td>Until you delete them or your account is deleted</td></tr>
-<tr><td>Your account, once you delete it</td><td>Its database rows, sessions and API keys are deleted right away, and its stored files normally within minutes. We keep only its random identifier, for about an hour, to make sure no file is left. Backups and the internal records of background jobs that already ran expire within 30 days.</td></tr>
+<tr><td>Your account, once you delete it</td><td>Its database rows, sessions and API keys are deleted right away, and its stored files normally within minutes. In our database we keep its random identifier for about an hour, to make sure no file is left. The counters that prevent abuse and the server logs expire as listed below. Backups and the internal records of background jobs that already ran expire within 30 days.</td></tr>
 <tr><td>A link you delete</td><td>Its database rows and stored content are deleted promptly. Its title can stay in Activity until the next 5-minute cleanup after its batch finishes; then it shows "Deleted link". Our usage records keep provider, model and token counts without the link.</td></tr>
 <tr><td>Feedback you send</td><td>Until your account is deleted. A public issue on GitHub stays there after that; ask us if you want it removed</td></tr>
 <tr><td>Page text sent for a tab evaluation</td><td>Deleted as soon as the evaluation finishes; a cleanup every 5 minutes removes any left behind, and unconfirmed ones after 7 days</td></tr>

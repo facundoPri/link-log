@@ -22,7 +22,7 @@ export const assertSafeId = (id: string) => {
 export const r2Prefix = (userId: string) => `users/${userId}/`;
 /** Every per-user counter in app_rate_limits. `email:to:<sha256>` is per address, not per account: it expires on its own within 2 days. */
 export const counterKeys = (userId: string) =>
-  ["writes", "links", "lookups", "slack-install", "youtube-transcripts", "feedback", "feedback-issues"].map((name) => `${name}:${userId}`);
+  ["writes", "links", "lookups", "slack-install", "account-delete", "youtube-transcripts", "feedback", "feedback-issues"].map((name) => `${name}:${userId}`);
 
 /** The workspaces where this user has the only Slack connection: deleting the account uninstalls Linklog from them. */
 export async function lastSlackWorkspaces(db: D1Database, userId: string) {
@@ -33,12 +33,13 @@ export async function lastSlackWorkspaces(db: D1Database, userId: string) {
   return results;
 }
 
-/** A workspace that may still have the app. `error`: Slack's error name, `unreadable_token` or `not_configured`. */
+/** A workspace that may still have the app. `error`: Slack's error name, `unreadable_token`, `not_configured` or `unexpected`. */
 export type SlackLeft = { teamId: string; teamName: string; error: string };
 
 /**
  * Step 1: disconnects each of the user's Slack connections like the Disconnect button, so a workspace's last one
- * uninstalls the app. Returns the workspaces where that failed; their rows go with the account.
+ * uninstalls the app. Returns the workspaces where that failed, for whatever reason; their rows go with the account.
+ * All at once, because each may take Slack's whole timeout.
  */
 export async function uninstallSlack(db: D1Database, slack: SlackAccess | null, userId: string): Promise<SlackLeft[]> {
   if (!slack) return (await lastSlackWorkspaces(db, userId)).map((w) => ({ teamId: w.team_id, teamName: w.team_name, error: "not_configured" }));
@@ -46,13 +47,18 @@ export async function uninstallSlack(db: D1Database, slack: SlackAccess | null, 
     .prepare("SELECT team_id,team_name,slack_user_id,installed_at FROM slack_connections WHERE user_id=? ORDER BY team_name")
     .bind(userId)
     .all<{ team_id: string; team_name: string; slack_user_id: string; installed_at: number }>();
-  const left: SlackLeft[] = [];
-  for (const row of results) {
-    const result = await disconnectSlack(db, slack, slack.secret, { teamId: row.team_id, slackUserId: row.slack_user_id, userId, installedAt: row.installed_at });
-    if (result.status === "unreadable" || result.status === "failed")
-      left.push({ teamId: row.team_id, teamName: row.team_name, error: result.status === "failed" ? result.error : "unreadable_token" });
-  }
-  return left;
+  const left = await Promise.all(
+    results.map(async (row): Promise<SlackLeft[]> => {
+      const kept = (error: string) => [{ teamId: row.team_id, teamName: row.team_name, error }];
+      try {
+        const result = await disconnectSlack(db, slack, slack.secret, { teamId: row.team_id, slackUserId: row.slack_user_id, userId, installedAt: row.installed_at });
+        return result.status === "failed" ? kept(result.error) : result.status === "unreadable" ? kept("unreadable_token") : [];
+      } catch {
+        return kept("unexpected");
+      }
+    }),
+  );
+  return left.flat();
 }
 
 /**
@@ -89,16 +95,19 @@ async function sweep(env: Env, userId: string) {
   await deleteObjects(env.CONTENT, userId);
 }
 
-/** What is running for the user: Workflow instances that would go on fetching and paying for deleted links. */
-async function runningWork(db: D1Database, userId: string) {
-  const jobs = await db.prepare("SELECT j.id,b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE b.user_id=? AND j.status='running'").bind(userId).all<{ id: string; kind: string }>();
-  const imports = await db.prepare("SELECT instance_id FROM slack_imports WHERE user_id=? AND status='running'").bind(userId).all<{ instance_id: string }>();
-  return { jobs: jobs.results.filter((j) => !runsInJevQueue(parseBatchKind(j.kind))).map((j) => j.id), imports: imports.results.map((i) => i.instance_id) };
+/** The Workflow instances running for the user: they would go on fetching and paying for deleted links. */
+async function runningJobs(db: D1Database, userId: string) {
+  const { results } = await db.prepare("SELECT j.id,b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE b.user_id=? AND j.status='running'").bind(userId).all<{ id: string; kind: string }>();
+  return results.filter((j) => !runsInJevQueue(parseBatchKind(j.kind))).map((j) => j.id);
+}
+async function runningImports(db: D1Database, userId: string) {
+  const { results } = await db.prepare("SELECT instance_id FROM slack_imports WHERE user_id=? AND status='running'").bind(userId).all<{ instance_id: string }>();
+  return results.map((i) => i.instance_id);
 }
 
 /** Stops them, a few at a time. Best effort: one that goes on finds no rows, stores nothing in D1, and its files are swept. */
-async function stopWork(env: Env, work: Awaited<ReturnType<typeof runningWork>>) {
-  const stops = [...work.jobs.map((id) => () => stopWorkflow(env, id)), ...work.imports.map((id) => async () => (await env.SLACK_IMPORT.get(id)).terminate())];
+async function stopWork(env: Env, jobs: string[], imports: string[]) {
+  const stops = [...jobs.map((id) => () => stopWorkflow(env, id)), ...imports.map((id) => async () => (await env.SLACK_IMPORT.get(id)).terminate())];
   let failed = 0;
   while (stops.length) failed += (await Promise.allSettled(stops.splice(0, 6).map((stop) => stop()))).filter((r) => r.status === "rejected").length;
   if (failed) console.log(JSON.stringify({ event: "account_delete_stop_failed", instances: failed }));
@@ -111,14 +120,16 @@ async function stopWork(env: Env, work: Awaited<ReturnType<typeof runningWork>>)
  */
 export async function deleteOwnAccount(env: Env, secret: string, user: { id: string; email: string }) {
   assertSafeId(user.id);
-  const work = await runningWork(env.DB, user.id);
+  // Disconnecting a workspace deletes its imports, so they are read before; the jobs as late as possible, because Slack can take seconds.
+  const imports = await runningImports(env.DB, user.id);
   const slack = slackConfig(env);
   const left = await uninstallSlack(env.DB, slack && { ...slack, secret }, user.id);
+  const jobs = await runningJobs(env.DB, user.id);
   await deleteRows(env.DB, user);
   for (const { error } of left) console.warn(JSON.stringify({ event: "account_delete_slack_left", error }));
   const cleanup = async () => {
     try {
-      await stopWork(env, work);
+      await stopWork(env, jobs, imports);
       await sweep(env, user.id);
     } catch (error) {
       console.error(JSON.stringify({ event: "account_sweep_deferred", detail: String(error).slice(0, 300) }));

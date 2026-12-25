@@ -22,6 +22,8 @@ export const LIMITS = {
   youtubeTranscriptsPerUser: { window: 3600, max: 60 },
   /** Times a user may start adding Linklog to Slack per hour. */
   slackInstallsPerUser: { window: 3600, max: 20 },
+  /** Attempts to delete one's own account per minute, instead of the write quota: a busy integration never blocks it. */
+  accountDeletesPerUser: { window: 60, max: 10 },
   /** Feedback reports a user may send per hour. */
   feedbackPerUser: { window: 3600, max: 5 },
   /** Public issues authors may open from their feedback per day: each user, and everyone together. An admin's don't count. */

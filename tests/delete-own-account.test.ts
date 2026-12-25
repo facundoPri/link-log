@@ -117,6 +117,32 @@ describe("who may delete an account", () => {
   });
 });
 
+test("a busy integration that spent the write quota doesn't block it; its own attempts are limited", async () => {
+  const minute = Math.floor(Date.now() / 60_000) * 60;
+  // Both windows, so the minute turning during the test changes nothing.
+  for (const start of [minute, minute + 60]) db.sqlite.query("INSERT OR REPLACE INTO app_rate_limits(key,window_start,count) VALUES(?,?,120)").run(`writes:${A.userId}`, start);
+  const answers: number[] = [];
+  for (let i = 0; i < 21; i++) answers.push((await remove(A.cookie, { email: "typo@example.test" })).status);
+  expect(answers[0]).toBe(400);
+  expect(answers).toContain(429);
+  expect(exists(A.userId)).toBe(true);
+  db.sqlite.query("DELETE FROM app_rate_limits WHERE key=?").run(`account-delete:${A.userId}`);
+  expect((await remove(A.cookie)).status).toBe(200);
+  expect(countersOf(A.userId)).toEqual([]);
+});
+
+test("deleting a user looks up every row it cascades to by an index, never by scanning everyone's", () => {
+  const all = (sql: string) => db.sqlite.query(sql).all() as Record<string, string & number>[];
+  const scans = all("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").flatMap(({ name }) => {
+    const indexes = all(`PRAGMA index_list("${name}")`).filter((i) => !i.partial).map((i) => all(`PRAGMA index_info("${i.name}")`).map((c) => c.name));
+    return [...Map.groupBy(all(`PRAGMA foreign_key_list("${name}")`), (f) => f.id).values()]
+      .map((columns) => columns.map((c) => c.from))
+      .filter((from) => !indexes.some((index) => from.every((column) => index.slice(0, from.length).includes(column))))
+      .map((from) => `${name}(${from})`);
+  });
+  expect(scans).toEqual([]);
+});
+
 describe("what stops working", () => {
   test("every session and API key answers 401 on its next request, this browser's cookies and cache go, and B is as it was", async () => {
     await saveWithContent(A, "mine");
@@ -220,6 +246,27 @@ describe("Slack", () => {
     expect(exists(A.userId)).toBe(false);
   });
 
+  test("workspaces are asked at once, and one that fails in an unexpected way only leaves itself", async () => {
+    for (const team of ["T0ONE", "T0TWO", "T0THREE"]) await connectSlack(A, team, `U_${team}`);
+    db.sqlite.exec("CREATE TRIGGER refuse BEFORE DELETE ON slack_connections WHEN OLD.team_id='T0TWO' AND EXISTS (SELECT 1 FROM \"user\" WHERE id=OLD.user_id) BEGIN SELECT RAISE(ABORT, 'refused'); END");
+    let asked = 0, atOnce = 0;
+    const answer = globalThis.fetch;
+    globalThis.fetch = (async (...args: Parameters<typeof fetch>) => {
+      atOnce = Math.max(atOnce, ++asked);
+      await Bun.sleep(20);
+      asked--;
+      return answer(...args);
+    }) as typeof fetch;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect((await (await remove(A.cookie)).json()) as object).toEqual({ deleted: true, slackNotRemoved: ["T0TWO Inc"] });
+    } finally {
+      warn.mockRestore();
+    }
+    expect(atOnce).toBe(3);
+    expect(exists(A.userId)).toBe(false);
+  });
+
   test("a server that lost its Slack credentials still deletes, and names only the workspaces left with the app", async () => {
     await connectSlack(A, "T0SOLO", "U_A1");
     await connectSlack(A, "T0SHARED", "U_A2");
@@ -255,6 +302,17 @@ describe("work in flight", () => {
     await importChannel(env, { teamId: "T0SOLO", slackUserId: "U_A1", channelId: "C0READ1", run: "run", generation: 0 }, step);
     expect(slackCalls).toEqual([]);
     expect(db.sqlite.query("SELECT status FROM jobs").all()).toEqual([{ status: "running" }]);
+  });
+
+  test("a job that starts while Slack answers is stopped too", async () => {
+    const link = await save(A, "started-late");
+    await connectSlack(A, "T0SOLO", "U_A1");
+    slackAnswer = () => {
+      db.sqlite.query("UPDATE jobs SET status='running' WHERE id=?").run(link.job);
+      return Response.json({ ok: true });
+    };
+    await remove(A.cookie);
+    expect(terminated).toEqual([link.job]);
   });
 
   test("a Workflow that can't be stopped doesn't block the deletion, and what it stores afterwards is removed", async () => {

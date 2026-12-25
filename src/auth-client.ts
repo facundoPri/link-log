@@ -19,7 +19,8 @@ export function onUnauthorized(listener: () => void) {
 // Cleanup that must only happen once the server confirmed the sign-out, e.g. the Browser view
 // asking the extension to forget this account's cached results and group metadata. Each hook gets
 // a short deadline; the reload never waits longer. Privacy across accounts does not depend on it
-// (the extension reads per account scope); this just leaves nothing behind.
+// (the extension reads per account scope); this just leaves nothing behind. After a deletion a poll
+// can get its 401 first and close the page's session before the hooks run: same result.
 const signedOut = new Set<() => Promise<unknown>>();
 export function onSignedOut(hook: () => Promise<unknown>) {
   signedOut.add(hook);
