@@ -113,6 +113,21 @@ export default (async (ctx) => {
   await api.send("DELETE", `/links/${links[0].id}`);
   await check("API: 4 links in the library, still 100 this month", async () => { const { used } = await plan(); return used.saved === 4 && used.links === 100; });
 
+  await step("An eleventh tag is refused inside its dialog, which leads to Usage");
+  for (let i = 2; i <= 10; i++) await api.ensure("/tags", { name: `tag ${i}` });
+  await page.reload();
+  await page.getByRole("button", { name: "New tag" }).first().click();
+  const newTag = page.getByRole("dialog", { name: "New tag" });
+  await newTag.getByLabel("Name").fill("one too many");
+  await page.keyboard.press("Enter");
+  if (await newTag.getByText(/up to 10 tags/).count() === 0) await newTag.getByRole("button", { name: /^Create/ }).click();
+  await check("The dialog says the plan keeps up to 10 tags", () => newTag.getByText(/Your plan keeps up to 10 tags and this would make 11/).isVisible());
+  await settle(page);
+  await shot("05-tag-refused");
+  await newTag.getByRole("button", { name: "See usage" }).click();
+  await check("Usage opens and the dialog closes", async () => (await usage.getByRole("heading", { name: "Your plan: Free" }).isVisible()) && (await newTag.count()) === 0);
+  await page.keyboard.press("Escape");
+
   await step("Demo B has used nothing. With Plus, Demo A goes on at once");
   await check("API: Demo B is on Free with nothing used", async () => { const b = await plan(apiAs(1)); return b.id === "free" && b.limits.every((l) => l.used === 0); });
   d1("INSERT INTO user_plans(user_id,plan,started_at) VALUES(?,'plus',?)", user, Date.now() - 1000);
@@ -122,5 +137,5 @@ export default (async (ctx) => {
   await page.goto(`${ctx.ui}/settings/usage`);
   await check("Usage says Plus", () => usage.getByRole("heading", { name: "Your plan: Plus" }).isVisible());
   await settle(page);
-  await shot("05-usage-plus");
+  await shot("06-usage-plus");
 }) satisfies Journey;

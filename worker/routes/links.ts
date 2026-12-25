@@ -59,7 +59,7 @@ export const linkRoutes = new Hono<AppEnv>()
     // Tags picked while pasting apply to every link, new or already saved.
     const ids = results.flatMap((r) => ("id" in r ? [r.id] : []));
     const newTags = ids.length > 0 && await createsTags(env.DB, userId, names);
-    await room.save(tagLinks(env.DB, userId, ids, names));
+    await room.save(tagLinks(env.DB, userId, ids, names), { linksSaved: true });
     const imported = results.filter((r) => "created" in r && r.created).length;
     const batches = results.flatMap((r) => ("batchId" in r && r.batchId ? [r.batchId] : []));
     return libraryReply(c, { links: ids, tags: newTags, batches }, { imported, duplicates: urls.length - imported });
@@ -73,7 +73,7 @@ export const linkRoutes = new Hono<AppEnv>()
     if (!result || "error" in result) throw badRequest(result?.error ?? "Invalid link.");
     const { id, created } = result;
     const newTags = await createsTags(env.DB, userId, names);
-    await room.save(setTags(env.DB, userId, id, names, false));
+    await room.save(setTags(env.DB, userId, id, names, false), { linksSaved: true });
     return libraryReply(c, { links: [id], tags: newTags, batches: result.batchId ? [result.batchId] : [] }, { id, duplicate: !created }, created ? 201 : 200);
   })
   .post("/links/delete", async (c) => {

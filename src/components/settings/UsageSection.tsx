@@ -88,7 +88,7 @@ function Plan({ plan }: { plan: PlanUsage }) {
       <Heading>Your plan: {plan.name}</Heading>
       <p className="py-1 text-[13px] text-muted-foreground">Monthly limits start over on {dayAndTimeOf(plan.resetsAt)}.</p>
       {rows(["links", "autotags", "lenses"])}
-      <p className="mt-3 border-t pt-4 text-[13px] text-muted-foreground">Kept at once</p>
+      <p className="mt-3 border-t pt-4 text-[13px] text-muted-foreground">Links and tags you keep</p>
       {rows(["saved", "tags"])}
     </>
   );

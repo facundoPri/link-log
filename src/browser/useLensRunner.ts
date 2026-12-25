@@ -1,4 +1,3 @@
-import { planLimitText } from "../lib/link-limit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,6 +12,7 @@ import {
 import { ackTargets, cancelTargets, evaluationStatusQuery, evaluationTargets, OfflineError, postEvaluation } from "./api";
 import type { BrowserState } from "./useBrowser";
 import { claimRounds } from "./claimRounds";
+import { planLimitText } from "../lib/link-limit";
 import { useInvalidateLibrary } from "../library";
 import type { SessionRun, StartRun } from "../sessionRuns";
 
@@ -36,7 +36,8 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
   const [results, setResults] = useState<Record<string, Record<string, LensRecord>>>({});
   const [pendingCount, setPendingCount] = useState(0);
   const [offline, setOffline] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  /** Why evaluations were refused. `usage`: by the plan's limit, which Settings > Usage explains. */
+  const [notice, setNotice] = useState<{ text: string; usage?: boolean } | null>(null);
   const connected = connection === "connected" && !!catalog && !!hello;
   // Fingerprints are computed when the lenses change, not on every render; `refs` stays
   // stable while the active lenses' identities don't change.
@@ -82,9 +83,12 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
     [request, invalidateLibrary],
   );
 
-  /** POSTs one claim; on a lost response the request id stays in the extension for recovery. */
+  /**
+   * POSTs one claim; on a lost response the request id stays in the extension for recovery. Answers false when the plan
+   * has no room, so the run ends there. `runSize` as in postEvaluation; `started`: earlier requests of the run went out.
+   */
   const submit = useCallback(
-    async (ref: LensRef, claim: ClaimResult, run?: SessionRun) => {
+    async (ref: LensRef, claim: ClaimResult, run?: SessionRun, { runSize, started }: { runSize?: number; started?: boolean } = {}): Promise<void | false> => {
       if (!claim.requestId || !claim.targets.length || !catalog || !hello) return;
       // Claimed before the user cancelled the run: release it as a cancelled batch's targets would end.
       if (run?.cancelled) return void (await request("release", { requestId: claim.requestId, error: "Cancelled.", state: "failed" }));
@@ -95,6 +99,7 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
         sessionId: hello.browserSessionId,
         lens: ref,
         targets: evaluationTargets(claim.targets),
+        ...(runSize && { runSize }),
       };
       let res;
       try {
@@ -111,11 +116,12 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
       }
       if (res.status >= 400) {
         await request("release", { requestId: claim.requestId, error: res.data.error || "The evaluation was rejected.", state: "failed" });
-        if (res.data.code === "lens-changed") setNotice("A lens changed on another page. Reload to use its current question.");
-        if (res.status === 429) setNotice(res.data.error || "Processing limit reached. Try again later.");
-        const limit = planLimitText(res);
-        if (limit) setNotice(`${limit.title}. ${limit.description}`);
-        return;
+        if (res.data.code === "lens-changed") setNotice({ text: "A lens changed on another page. Reload to use its current question." });
+        if (res.status === 429) setNotice({ text: res.data.error || "Processing limit reached. Try again later." });
+        const limit = planLimitText({ ...res, started });
+        if (!limit) return;
+        setNotice({ text: `${limit.title}. ${limit.description}`, usage: true });
+        return false;
       }
       await accepted(claim.requestId, res.data, run);
     },
@@ -125,10 +131,13 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
   /** Claims and POSTs in rounds; an explicit set of tabs is evaluated exactly once per call. */
   const claimAndSubmit = useCallback(
     async (ref: LensRef, extra: Omit<ClaimArgs, "lens" | "limit" | "tabInstanceIds"> & { tabInstanceIds?: string[] } = {}, run?: SessionRun) => {
+      // A plan's limit may have changed since the user last asked: the next refusal says so again.
+      if (run) setNotice((n) => (n?.usage ? null : n));
       try {
         await claimRounds(
           (tabInstanceIds) => request("claim", { ...extra, lens: ref, limit: 20, tabInstanceIds }, 120_000),
-          (claim) => submit(ref, claim, run),
+          // The first request of an explicit set speaks for all of it. Filling a window has no total: what fits runs.
+          (claim, before) => submit(ref, claim, run, { started: before > 0, runSize: extra.tabInstanceIds && !before && claim.skipped ? claim.targets.length + claim.skipped : undefined }),
           { tabInstanceIds: extra.tabInstanceIds, cancelled: () => !!run?.cancelled },
         );
       } finally {

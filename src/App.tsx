@@ -31,7 +31,7 @@ import { BrowserInspector } from "./components/browser/BrowserInspector";
 import { BrowserDialogs } from "./components/browser/BrowserDialogs";
 import { useBrowserActions } from "./browser/useBrowserActions";
 import { toastError, toastLinkLimit } from "./saveLimit";
-import { cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
+import { batchBody, cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
 import { actionStates, BULK_ACTIONS, lacksContent, pendingStates, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
@@ -385,7 +385,7 @@ export function App({
       try {
         const { batchIds, skipped } = await submitInChunks<LibraryPatch & BatchReply>(
           ids,
-          (chunk, selection) => api<LibraryPatch & BatchReply>("/batches", "POST", { kind, ids: chunk, lensId, ...(selection && kind !== "extract" && { selection }) }),
+          (chunk, selection) => api<LibraryPatch & BatchReply>("/batches", "POST", batchBody(kind, chunk, lensId, selection)),
           (data) => patchLibrary(data),
         );
         onBatches?.(batchIds);

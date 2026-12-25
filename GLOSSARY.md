@@ -57,7 +57,7 @@ _Avoid_: Credit, token, run (Usage's runs include failed ones)
 
 **Plan month**:
 The month a plan's limits count in: the UTC calendar month on Free, or from the day a paid plan started to the same day of the next month. Nothing carries over.
-_Avoid_: Billing period (a yearly payment still has plan months)
+_Avoid_: Billing period (what a payment covers, which may be longer)
 
 ## Programmatic access
 

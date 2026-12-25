@@ -41,11 +41,12 @@ const TAGS = "(SELECT count(*) FROM tags WHERE user_id=?)";
 /**
  * The last statement of the transaction that inserts a batch's jobs. When they pass the limit it breaks a NOT NULL
  * constraint on purpose, the only way a D1 batch can undo itself. A batch that inserted no counted job never fails.
+ * The `+` keeps SQLite on the batch's own index: by `quota_key` it would walk the whole month again.
  */
 export function overLimit(db: D1Database, quota: Quota, meter: Meter, batchId: string) {
   const { monthly, savedLinks } = PLANS[quota.plan], key = quotaKey(quota, meter)!;
   return db
-    .prepare(`UPDATE jobs SET status=NULL WHERE batch_id=? AND quota_key=? AND (${USED[meter]}>?${meter === "links" ? ` OR ${SAVED}>?` : ""})`)
+    .prepare(`UPDATE jobs SET status=NULL WHERE batch_id=? AND +quota_key=? AND (${USED[meter]}>?${meter === "links" ? ` OR ${SAVED}>?` : ""})`)
     .bind(batchId, key, key, monthly[meter], ...(meter === "links" ? [quota.userId, savedLinks] : []));
 }
 const undone = (error: unknown) => /NOT NULL constraint failed: (jobs\.status|tags\.name)/.test(String(error));
@@ -97,11 +98,12 @@ export function assertTagsToRun(quota: Quota, tags: number) {
 
 /**
  * Checks, before anything else is saved, that the plan has room for the names that are not tags yet. `save` then runs
- * the statements that create them, and undoes them if other tags took the room meanwhile.
+ * the statements that create them, and undoes them if other tags took the room meanwhile. `linksSaved`: the links they
+ * came with are already in the library by then, and the refusal has to say so.
  */
 export async function tagRoom(env: Env, userId: string, names: string[]) {
   const quota = names.length ? await quotaOf(env, userId) : null;
-  if (!quota) return { save: async (statements: D1PreparedStatement[]) => void (statements.length && (await env.DB.batch(statements))) };
+  if (!quota) return { save: async (statements: D1PreparedStatement[], _options?: { linksSaved?: boolean }) => void (statements.length && (await env.DB.batch(statements))) };
   const { tags: max } = PLANS[quota.plan], list = JSON.stringify(names);
   const read = async () =>
     (await env.DB.prepare(`SELECT ${TAGS} used,(SELECT count(*) FROM tags WHERE user_id=? AND name IN (SELECT value FROM json_each(?))) known`)
@@ -110,13 +112,15 @@ export async function tagRoom(env: Env, userId: string, names: string[]) {
   const created = names.length - known;
   if (created && used + created > max) throw new PlanLimitError(quota, "tags", used, created);
   return {
-    save: async (statements: D1PreparedStatement[]) => {
+    save: async (statements: D1PreparedStatement[], { linksSaved = false } = {}) => {
       if (!statements.length) return;
       const guard = env.DB.prepare(`UPDATE tags SET name=NULL WHERE user_id=? AND name IN (SELECT value FROM json_each(?)) AND ${TAGS}>?`).bind(userId, list, userId, max);
       try {
         await env.DB.batch(created ? [...statements, guard] : statements);
       } catch (error) {
-        throw undone(error) ? new PlanLimitError(quota, "tags", (await read()).used, created) : error;
+        if (!undone(error)) throw error;
+        const { used } = await read();
+        throw new PlanLimitError(quota, "tags", used, created, linksSaved ? `The links were saved, but not these tags: your plan keeps up to ${max} tags and this would make ${used + created}.` : undefined);
       }
     },
   };

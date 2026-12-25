@@ -26,7 +26,10 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { planLimitText } from "../lib/link-limit";
+import { settingsPath } from "../lib/settings-route";
 import { useCounts, usePatchLibrary } from "../library";
+import { navigate } from "../navigation";
 
 export function TagDialog({
   tag,
@@ -48,6 +51,8 @@ export function TagDialog({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** The error is the plan's limit of tags, which Settings > Usage explains. */
+  const [overPlan, setOverPlan] = useState(false);
   useEffect(() => {
     // autofocus the name field
   }, []);
@@ -87,6 +92,7 @@ export function TagDialog({
       onClose();
     } catch (e) {
       setError((e as Error).message);
+      setOverPlan(!!planLimitText(e));
     } finally {
       setBusy(false);
     }
@@ -112,6 +118,11 @@ export function TagDialog({
               onChange={(e) => setName(e.target.value)}
             />
             {error && <p className="text-xs text-destructive">{error}</p>}
+            {error && overPlan && (
+              <Button variant="outline" size="sm" onClick={() => { onClose(); navigate(settingsPath("usage")); }}>
+                See usage
+              </Button>
+            )}
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="tag-description">Description</Label>

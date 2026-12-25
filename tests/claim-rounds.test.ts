@@ -46,3 +46,14 @@ test("a run cancelled after its first round claims nothing more", async () => {
   expect(posts).toBe(1);
   expect(ext.evaluations).toHaveLength(20);
 });
+
+// FAC-176: a plan's limit refuses an explicit run whole, so the round after a refusal must not start what is left.
+test("a refused round ends the run, and each round knows how many were sent before it", async () => {
+  const ids = Array.from({ length: 45 }, (_, i) => `t${i}`);
+  const sent: number[] = [];
+  await claimRounds(extension(20).claim, async (_claim, before) => void sent.push(before), { tabInstanceIds: ids });
+  expect(sent).toEqual([0, 1, 2]);
+  const ext = extension(20);
+  await claimRounds(ext.claim, async () => false, { tabInstanceIds: ids });
+  expect(ext.evaluations).toHaveLength(20);
+});

@@ -85,7 +85,8 @@ export function evaluationTargets(targets: ClaimTarget[]): EvaluationRequest["ta
   return targets.map(toEvaluationTarget);
 }
 
-export async function postEvaluation(body: EvaluationRequest) {
+/** `runSize`: how many tabs the user asked for in one go, when they take more than this request. A plan's limit then refuses them all together. */
+export async function postEvaluation(body: EvaluationRequest & { runSize?: number }) {
   return call<EvaluationStatus>("/browser/evaluations", "POST", body);
 }
 

@@ -1,7 +1,7 @@
 // FAC-176: the monthly limits of a plan, through the real Worker, queues and Workflow. A unit is a job marked with its
 // month (`jobs.quota_key`): there is no separate counter, so these tests check what each way a job can end leaves used.
 import { afterEach, describe, expect, test } from "bun:test";
-import { fakes, resetClock, setup, tick } from "./worker-harness";
+import { fakes, freezeClock, resetClock, setup, tick } from "./worker-harness";
 import { GIVE_UP_MS, recover } from "../worker/jobs";
 import { addLinks } from "../worker/links";
 import { stock, subscribe, use } from "./support/plan";
@@ -16,6 +16,9 @@ type S = Awaited<ReturnType<typeof setup>>;
 type Used = { links: number; saved: number; autotags: number; lenses: number; tags: number };
 async function start({ on = true } = {}) {
   const s = await setup();
+  // The harness clock goes on from where the last test file left it, and these tests name dates.
+  freezeClock();
+  tick(Date.parse("2026-09-29T12:00:00.000Z") - Date.now());
   Object.assign(s.env, { ALLOW_FIXTURE_JEV: "1", ...(on && { PLAN_LIMITS: "1" }) });
   return s;
 }
@@ -404,6 +407,25 @@ describe("tags", () => {
     const answers = await Promise.all(["a", "b", "c", "d"].map((name) => s.api("/tags", "POST", { name })));
     expect(answers.map((a) => a.status).sort()).toEqual([200, 200, 403, 403]);
     expect(count(s, "tags")).toBe(10);
+  });
+
+  test("when another request takes the last tag while links are saved, the answer says the links were saved", async () => {
+    for (const path of ["/import", "/links"]) {
+      const s = await start();
+      for (let i = 0; i < 9; i++) await s.api("/tags", "POST", { name: `t${i}` });
+      fakes.onSql = async (sql, phase) => {
+        if (phase !== "write" || !/INTO links\b/.test(sql)) return;
+        fakes.onSql = undefined;
+        s.db.query("INSERT INTO tags(id,user_id,name) VALUES('x',?,'first')").run(s.userId);
+      };
+      const refused = await s.api(path, "POST", { url: "https://one.example/", urls: ["https://one.example/"], tags: ["second"] });
+      expect(refused).toMatchObject({ status: 403, data: { code: "plan-limit", limit: { meter: "tags", max: 10, left: 0, needed: 1 } } });
+      expect(refused.data.error).toBe("The links were saved, but not these tags: your plan keeps up to 10 tags and this would make 11.");
+      expect([count(s, "links"), count(s, "tags")]).toEqual([1, 10]);
+      // Sent again without the new tag, nothing counts twice.
+      await s.api("/links", "POST", { url: "https://one.example/" });
+      expect((await used(s)).links).toBe(1);
+    }
   });
 
   test("auto-tag refuses to run with more tags than the plan evaluates", async () => {

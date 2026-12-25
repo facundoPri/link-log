@@ -17,6 +17,7 @@ Links and tags kept at once are counted from their own tables, in the same way.
 ## Consequences
 
 - Jobs can't be deleted while their month is open: it would give quota back. A future cleanup of old jobs has to leave the last two months.
-- Each check reads as many rows as the account used that month, 8,000 at most, and saving a link also counts the library, 50,000 at most. Reads are cheap in D1; a write per job is not.
+- Each check reads the jobs marked in that month: what the account used, 8,000 at most, plus the auto-tags or evaluations that failed, which have no cap. Saving a link also counts the library, 50,000 at most. Reads are cheap in D1; a write per job is not.
+- [ADR 0010](0010-the-usage-limit-shows-when-it-matters.md) keeps its rule with more limits: a plan's refusal leads to Usage, and nothing shows before it.
 - A cancelled job whose Jev call had already been sent is not charged to the user, though it may be to Linklog.
 - Turning the limits on starts everyone's month at zero, because jobs created before carry no key.

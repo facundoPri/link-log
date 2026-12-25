@@ -39,10 +39,11 @@ const FULL: Record<PlanLimitKey, string> = {
 };
 /**
  * What to say when a plan's limit refused a request (a 403 whose code is `plan-limit`, worker/quotas.ts), or null for
- * any other error. `counts`: what became of the links sent together, when it was a save.
+ * any other error. `counts`: what became of the links sent together, when it was a save. An error marked `started` ended
+ * a run whose first requests did go through.
  */
 export function planLimitText(error: unknown, counts?: LimitCounts) {
-  const { status, data, message } = (error ?? {}) as { status?: number; data?: { code?: string; error?: string; limit?: PlanLimit }; message?: string };
+  const { status, data, message, started } = (error ?? {}) as { status?: number; data?: { code?: string; error?: string; limit?: PlanLimit }; message?: string; started?: boolean };
   const limit = data?.code === "plan-limit" && status === 403 ? data.limit : undefined;
   if (!limit) return null;
   const { meter, max, left, needed, resetsAt } = limit;
@@ -59,5 +60,5 @@ export function planLimitText(error: unknown, counts?: LimitCounts) {
   const room = left
     ? `This needs ${units(needed)} and your plan has ${left.toLocaleString("en")} left${until}.`
     : `You have used this month's ${units(max)}. Your plan has room again after ${dayAndTimeOf(resetsAt!)}.`;
-  return { title, description: `${room} Nothing was started.` };
+  return { title, description: `${room} Nothing ${started ? "else " : ""}was started.` };
 }

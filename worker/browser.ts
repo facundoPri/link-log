@@ -16,7 +16,7 @@ import {
 import type { Lens } from "../src/types";
 import { addLinks } from "./links";
 import { sendJobs } from "./job-routing";
-import { METER_OF, overLimit, quotaKey, quotaOf, refusal } from "./quotas";
+import { METER_OF, assertRoom, overLimit, quotaKey, quotaOf, refusal } from "./quotas";
 import { capabilities, json, parseLensDefinition, text } from "./store";
 import { jevUnavailable } from "../src/attention";
 import { withoutBilling } from "../src/failures";
@@ -242,6 +242,8 @@ export async function createEvaluation(env: Env, userId: string, body: Obj): Pro
     kind = "browser-autogroup";
   }
   const meter = METER_OF[kind], quota = meter ? await quotaOf(env, userId) : null;
+  // Tabs the user asked for in one go take several requests; the first one says how many they are.
+  if (quota && meter && Number.isInteger(body.runSize)) await assertRoom(env, quota, meter, Math.max(req.targets.length, Number(body.runSize)));
   const now = new Date().toISOString();
   const batchId = crypto.randomUUID();
   const targets = req.targets.map((t) => ({

@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { submitInChunks } from "../src/batches";
+import { batchBody, submitInChunks } from "../src/batches";
 import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
 import { linkLimitText, planLimitText } from "../src/lib/link-limit";
@@ -40,6 +40,10 @@ describe("reaching a limit", () => {
       description: `You have used this month's 200 lens evaluations. Your plan has room again after ${local}. Nothing was started.`,
     });
   });
+  test("a run refused after part of it started does not say that nothing did", () => {
+    expect(planLimitText({ ...refused({ meter: "lenses", left: 10, needed: 20 }), started: true })!.description)
+      .toBe(`This needs 20 lens evaluations and your plan has 10 left until ${local}. Nothing else was started.`);
+  });
   test("a tag limit keeps the server's words, which say which case it is", () => {
     expect(planLimitText(refused({ meter: "tags", max: 10, resetsAt: null }), { saved: 0, existing: 0, left: 2 })).toEqual({ title: "Tag limit reached", description: "The server's words." });
   });
@@ -58,6 +62,24 @@ describe("a selection of more than 100 links", () => {
     let calls = 0;
     await expect(submitInChunks(ids, async () => { calls++; throw refused({ meter: "autotags" }); })).rejects.toThrow("The server's words.");
     expect(calls).toBe(1);
+  });
+  test("a later request refused is marked as coming after others that started", async () => {
+    let calls = 0;
+    const run = submitInChunks(ids, async () => { if (calls++) throw refused({ meter: "autotags" }); return { batchId: "b" }; });
+    await expect(run).rejects.toMatchObject({ started: true });
+  });
+  test("a selection too long for one request is cut: no plan runs that many", async () => {
+    const many = Array.from({ length: 53_000 }, () => crypto.randomUUID());
+    const bytes: number[] = [];
+    await submitInChunks(many.slice(), async (chunk, selection) => (bytes.push(JSON.stringify(batchBody("autotag", chunk, undefined, selection)).length), {}));
+    expect(bytes[0]!).toBeGreaterThan(1_000_000);
+    expect(Math.max(...bytes)).toBeLessThan(2_000_000);
+  });
+  test("the selection goes with the runs that have a limit, never with an extraction", () => {
+    expect(batchBody("autotag", ["a"], undefined, ["a", "b"])).toEqual({ kind: "autotag", ids: ["a"], lensId: undefined, selection: ["a", "b"] });
+    expect(batchBody("lens", ["a"], "l", ["a", "b"])).toMatchObject({ lensId: "l", selection: ["a", "b"] });
+    expect(batchBody("extract", ["a"], undefined, ["a", "b"])).not.toHaveProperty("selection");
+    expect(batchBody("autotag", ["a"])).not.toHaveProperty("selection");
   });
   test("one request needs no selection", async () => {
     await submitInChunks(ids.slice(0, 100), async (_chunk, selection) => (expect(selection).toBeUndefined(), {}));
