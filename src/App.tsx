@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { Link2, ListChecks, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, apiRead, type WriteMethod } from "./api";
@@ -20,7 +20,7 @@ import { Inspector, type ReaderDraft } from "./components/Inspector";
 import { TagDialog } from "./components/TagDialog";
 import { LensDialog, type LensDraft } from "./components/LensDialog";
 import { LensHeader } from "./components/LensHeader";
-import { ActivitySheet } from "./components/ActivitySheet";
+import { ActivityPanel } from "./components/ActivityPanel";
 import { BrowserView } from "./components/browser/BrowserView";
 import { BrowserRail } from "./components/browser/BrowserRail";
 import { BrowserSidebar } from "./components/browser/BrowserSidebar";
@@ -30,10 +30,12 @@ import { openUnavailable, useOpenLinks } from "./browser/openLinks";
 import { BrowserInspector } from "./components/browser/BrowserInspector";
 import { BrowserDialogs } from "./components/browser/BrowserDialogs";
 import { useBrowserActions } from "./browser/useBrowserActions";
-import { BATCH_WORDS, cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
+import { toastLinkLimit } from "./saveLimit";
+import { cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
 import { actionStates, BULK_ACTIONS, lacksContent, pendingStates, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
+import { focusInSidebar } from "./lib/sidebar-focus";
 import { keepKnown } from "./lib/keepKnown";
 import { useStableCallbacks } from "./lib/useStableCallbacks";
 import { dragEdge } from "./lib/edge-drag";
@@ -55,8 +57,9 @@ import {
 import { clampInspectorWidth, DEFAULT_INSPECTOR_WIDTH, LIST_MIN, storedInspectorWidth } from "./lib/inspector-width";
 import { useQueryClient } from "@tanstack/react-query";
 import { failureMessage } from "./failures";
+import { useActivityMark } from "./activity";
 import { batchJobsOptions, useRunningJobs } from "./entities";
-import { emptyLibrary, hydrateLinks, useActiveBatches, useCounts, useDomains, useLibrary, usePatchLibrary } from "./library";
+import { emptyLibrary, heldBatches, hydrateLinks, useActiveBatches, useCounts, useDomains, useInvalidateLibrary, useLibrary, useOpenFailures, usePatchLibrary } from "./library";
 import { useSessionRuns } from "./sessionRuns";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -81,6 +84,18 @@ import {
 } from "@/components/ui/alert-dialog";
 import "./index.css";
 
+/** Activity's column beside the sidebar. */
+const ACTIVITY_WIDTH = 340;
+
+/** Gives the keyboard back to what opened a link in Activity. If its run ended meanwhile, its row was drawn again in another group: to the panel then. */
+function focusLinkOpener(opener: Element | null) {
+  if (!(opener instanceof HTMLElement)) return;
+  if (opener.isConnected) return opener.focus();
+  const panel = document.querySelector<HTMLElement>('section[aria-label="Activity"] [data-autofocus]');
+  if (panel) panel.focus();
+  else focusInSidebar("[data-activity]");
+}
+
 function useMedia(query: string) {
   const [matches, setMatches] = useState(() =>
     typeof window === "undefined" ? false : window.matchMedia(query).matches,
@@ -100,10 +115,13 @@ export function App({
   onSignOut,
   onSettings,
   onFeedback,
+  covered,
 }: {
   account: { email: string };
   onSignOut: () => void;
   onSettings: () => void;
+  /** Settings is open over the library and takes the keyboard with it. */
+  covered: boolean;
   onFeedback: (screen: "library" | "browser") => void;
 }) {
   const libraryQuery = useLibrary();
@@ -112,7 +130,19 @@ export function App({
   const loadError = libraryQuery.isLoadingError ? libraryQuery.error.message : "";
   const patchLibrary = usePatchLibrary();
   const [drafts, setDrafts] = useState<Record<string, ReaderDraft | undefined>>({});
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setOpenLink] = useState<string | null>(null);
+  // The read of a link Activity opens. Whatever is opened or closed meanwhile leaves it behind.
+  const linkRead = useRef<AbortController | null>(null);
+  // What opened a link from Activity, to return the keyboard to.
+  const linkOpener = useRef<Element | null>(null);
+  const setActiveId = useCallback((next: SetStateAction<string | null>) => {
+    // A function only tidies up after something else, like a delete that ended.
+    if (typeof next !== "function") {
+      linkRead.current?.abort();
+      if (next) linkOpener.current = null;
+    }
+    setOpenLink(next);
+  }, []);
   const [picked, setPicked] = useState<string[]>([]);
   const pickedSet = useMemo(() => new Set(picked), [picked]);
   const [view, setView] = useState<View>("all");
@@ -187,6 +217,12 @@ export function App({
   });
   const narrow = useMedia("(max-width: 1099px)");
   const mobile = useMedia("(max-width: 767px)");
+  // Beside Activity the link panel needs a wider window; under that it lies over the list, still beside Activity.
+  const tight = useMedia("(max-width: 1375px)");
+  const activityDocked = activityOpen && !narrow;
+  const inspectorOver = activityDocked && tight;
+  // What the sidebar and Activity take beside the list.
+  const besideList = shownWidth(sidebarState) + (activityDocked ? ACTIVITY_WIDTH : 0);
   const ws = useBrowserWorkspace(library, view === "browser", loaded && !loadError, startRun);
   const openLinks = useOpenLinks(ws.browser, setPicked);
   const browserController = useBrowserActions(
@@ -213,7 +249,15 @@ export function App({
     localStorage.setItem("linklog.sidebar.width", serialize(sidebarState.width));
   }, [sidebarState]);
 
-  const jobsByLink = useRunningJobs(library.batches);
+  // What Settings started (a Slack import, a new key at work elsewhere) may have saved links meanwhile.
+  const invalidateLibrary = useInvalidateLibrary();
+  const wasCovered = useRef(covered);
+  useEffect(() => {
+    if (wasCovered.current && !covered) void invalidateLibrary();
+    wasCovered.current = covered;
+  }, [covered, invalidateLibrary]);
+
+  const jobsByLink = useRunningJobs(heldBatches(library.batches, useOpenFailures().data));
   const queryClient = useQueryClient();
 
   // The same jobs Activity lists, narrowed to the failed ones, so the selection surface can say why and re-select them.
@@ -312,6 +356,7 @@ export function App({
         });
       } catch (e) {
         if (!captureActive.current) return;
+        if (toastLinkLimit(e, { saved: added, existing, left: urls.length - confirmed }, id)) return;
         toast.error(confirmed ? summary(added, existing) : "Couldn't confirm the save", {
           id,
           description: `${(e as Error).message} You can paste again to retry; links won't be duplicated.`,
@@ -362,11 +407,14 @@ export function App({
     [patchLibrary, trackBatch],
   );
 
+  useEffect(() => () => linkRead.current?.abort(), [view, covered, ws.activeTabId]);
+
   // Keyboard: / search, ⌘\ sidebar, ⌘A select all, Esc close inspector, ↑/↓ navigate while inspector open.
   // ⌘K and the action keys belong to each view's SelectionSurface.
   const filteredRef = useRef<Link[]>([]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (covered) return;
       // Browser view has its own search, selection and Escape handling.
       if (view === "browser" && e.key !== "\\") return;
       if (view !== "browser" && activeId && (e.defaultPrevented || overlayOpen())) return;
@@ -424,7 +472,7 @@ export function App({
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [dialog, activeId, activityOpen, view]);
+  }, [dialog, activeId, view, covered]);
 
   useEffect(() => {
     setTagIds((current) => keepKnown(current, new Set(library.tags.map((t) => t.id))));
@@ -512,7 +560,6 @@ export function App({
   const pickedLinks = [...picks.links].sort(
     (a, b) => (visibleOrder.get(a.id) ?? Infinity) - (visibleOrder.get(b.id) ?? Infinity) || 0,
   );
-  const activeBatch = library.batches.find((b) => b.active > 0);
   const isFiltered = !!(
     query ||
     domainFilter.length ||
@@ -734,11 +781,26 @@ export function App({
     setActiveId(null);
     setMenuOpen(false);
   };
-  const openActivity = () => {
-    setActivityOpen(true);
+  const toggleActivity = () => {
+    setActivityOpen(!activityOpen);
     setMenuOpen(false);
   };
-  const activeBatchLabel = activeBatch ? { label: BATCH_WORDS[activeBatch.kind].running } : null;
+  const closeActivity = () => {
+    linkRead.current?.abort();
+    setActivityOpen(false);
+    // The sheet of a narrow window does it once it has closed.
+    if (activityDocked) focusInSidebar("[data-activity]");
+  };
+  const activity = { open: activityOpen, ...useActivityMark() };
+  // Settings opens over the page, so a phone's drawer has to get out of its way.
+  const openSettings = () => {
+    setMenuOpen(false);
+    onSettings();
+  };
+  const openFeedback = () => {
+    setMenuOpen(false);
+    onFeedback(view === "browser" ? "browser" : "library");
+  };
   const browserCount = ws.browser.snapshot ? ws.tabs.length : null;
 
   const sidebarRail = (
@@ -746,17 +808,17 @@ export function App({
       library={library}
       view={view}
       tagIds={tagIds}
-      activeBatch={activeBatchLabel}
+      activity={activity}
       browserCount={browserCount}
       browserPanel={<BrowserRail ws={ws} onEditDestination={browserActions.editDestination} />}
       account={account}
       onView={selectView}
       onToggleTag={pickTag}
       onOpenLens={pickLens}
-      onActivity={openActivity}
+      onActivity={toggleActivity}
       onSignOut={onSignOut}
-      onSettings={onSettings}
-      onFeedback={() => onFeedback(view === "browser" ? "browser" : "library")}
+      onSettings={openSettings}
+      onFeedback={openFeedback}
     />
   );
 
@@ -765,7 +827,7 @@ export function App({
       library={library}
       view={view}
       tagIds={tagIds}
-      activeBatch={activeBatchLabel}
+      activity={activity}
       onView={selectView}
       onToggleTag={pickTag}
       onNewTag={() => setDialog({ tag: "new" })}
@@ -775,11 +837,11 @@ export function App({
       onNewLens={() => setDialog({ lens: "new" })}
       onEditLens={(lens) => setDialog({ lens })}
       onDeleteLens={setDeleteLens}
-      onActivity={openActivity}
+      onActivity={toggleActivity}
       account={account}
       onSignOut={onSignOut}
-      onSettings={onSettings}
-      onFeedback={() => onFeedback(view === "browser" ? "browser" : "library")}
+      onSettings={openSettings}
+      onFeedback={openFeedback}
       browserCount={browserCount}
       browserPanel={
         <BrowserSidebar
@@ -929,6 +991,51 @@ export function App({
   );
   const inspector = view === "browser" ? browserInspector : libraryInspector;
 
+  // Closed from inside, the column takes the focus with it. (A narrow window's sheet gives it back itself.)
+  // Either way what opened it is forgotten, so it can't take the keyboard from what closes next.
+  useEffect(() => {
+    if (activeId || narrow) return;
+    if (document.activeElement === document.body) focusLinkOpener(linkOpener.current);
+    linkOpener.current = null;
+  }, [activeId, narrow]);
+
+  const activityPanel = (
+    <ActivityPanel
+      onClose={closeActivity}
+      // What lies over the list goes first.
+      onEscape={() => (inspectorOver && showInspector ? closeInspector() : closeActivity())}
+      onShowAttention={() => {
+        clearFilters();
+        setActiveId(null);
+        setView("attention");
+        // A sheet would keep covering what it shows.
+        if (narrow) setActivityOpen(false);
+      }}
+      onOpenLink={(id) => void openLink(id)}
+    />
+  );
+  // From Activity, whose links may be past the list's loaded rows, or filtered out of it.
+  const openLink = async (id: string) => {
+    const opener = document.activeElement;
+    linkRead.current?.abort();
+    if (!rowOf(id)) {
+      const { signal } = (linkRead.current = new AbortController());
+      try {
+        const { links } = await readRows([id], signal);
+        if (signal.aborted) return;
+        if (!links.length) return void toast("That link is no longer in your library.");
+        storeRows(queryClient, hydrate(links));
+      } catch (e) {
+        if (signal.aborted) return;
+        return void toast.error("Couldn't open the link", { description: (e as Error).message });
+      }
+    }
+    if (view === "browser") setView("all");
+    setActiveId(id);
+    linkOpener.current = opener;
+    setFocusTags(false);
+  };
+
   return (
     <TooltipProvider delayDuration={400}>
     <div
@@ -1037,6 +1144,7 @@ export function App({
           {sidebar}
         </SheetContent>
       </Sheet>
+      {activityDocked && <div className="w-[340px] shrink-0 border-r animate-in fade-in-0 slide-in-from-left-1 duration-150 ease-out-strong motion-reduce:animate-none">{activityPanel}</div>}
       <main className="@container flex min-w-0 flex-1 flex-col">
         {view === "browser" ? (
           <BrowserView
@@ -1047,6 +1155,7 @@ export function App({
             setPicked={setBrowserPicked}
             narrow={narrow}
             mobile={mobile}
+            covered={covered}
             onToggleSidebar={() =>
               mobile ? setMenuOpen(true) : setSidebarState(toggleRail)
             }
@@ -1149,14 +1258,14 @@ export function App({
       {showInspector && !narrow && (
         <aside
           ref={inspectorAside}
-          className="relative shrink-0 border-l animate-in fade-in slide-in-from-right-1 duration-150 ease-out-strong group-has-[[data-dragging]]/app:transition-none"
-          style={{
+          className={cn(inspectorOver ? "absolute inset-y-0 right-0 z-30 bg-background shadow-lg" : "relative shrink-0", "border-l animate-in fade-in slide-in-from-right-1 duration-150 ease-out-strong group-has-[[data-dragging]]/app:transition-none")}
+          style={inspectorOver ? { width: 400 } : {
             width: inspectorWidth,
-            // The same cap as maxInspectorWidth, kept live when the window or sidebar changes (FAC-568).
-            maxWidth: `max(320px, min(60vw, calc(100vw - ${shownWidth(sidebarState)}px - ${LIST_MIN}px)))`,
+            // The same cap as maxInspectorWidth, kept live when the window, the sidebar or Activity changes (FAC-568).
+            maxWidth: `max(320px, min(60vw, calc(100vw - ${besideList}px - ${LIST_MIN}px)))`,
           }}
         >
-          <div
+          {!inspectorOver && <div
             role="separator"
             aria-orientation="vertical"
             aria-label="Resize inspector"
@@ -1169,14 +1278,14 @@ export function App({
               dragEdge(
                 e,
                 inspectorAside.current,
-                (ev) => clampInspectorWidth(ev.clientX, window.innerWidth, shownWidth(sidebarState)),
+                (ev) => clampInspectorWidth(ev.clientX, window.innerWidth, besideList),
                 (width) => {
                   setInspectorWidth(width);
                   localStorage.setItem("linklog.inspector", String(width));
                 },
               )
             }
-          />
+          />}
           {inspector}
         </aside>
       )}
@@ -1189,6 +1298,13 @@ export function App({
           showCloseButton={false}
           onEscapeKeyDown={(event) => {
             if (view !== "browser" && activeLink && event.target instanceof HTMLTextAreaElement) event.preventDefault();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            // A window made wider closes the sheet, not the link: it goes on in the column, with the keyboard.
+            if (activeId) return;
+            focusLinkOpener(linkOpener.current);
+            linkOpener.current = null;
           }}
           onOpenAutoFocus={(event) => {
             if (view === "browser") return;
@@ -1465,7 +1581,25 @@ export function App({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <ActivitySheet open={activityOpen} onOpenChange={setActivityOpen} />
+      <Sheet open={activityOpen && narrow} onOpenChange={(open) => !open && closeActivity()}>
+        <SheetContent
+          side="left"
+          showCloseButton={false}
+          aria-describedby={undefined}
+          className="w-full gap-0 p-0 sm:max-w-[420px]"
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            (e.target as HTMLElement).querySelector<HTMLElement>("[data-autofocus]")?.focus();
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            focusInSidebar("[data-activity]");
+          }}
+        >
+          <SheetTitle className="sr-only">Activity</SheetTitle>
+          {activityPanel}
+        </SheetContent>
+      </Sheet>
       {dragging && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed p-10 text-center">

@@ -464,7 +464,7 @@ export async function sleepingChecks(ctx: Ctx) {
     await check("Settings sets how many tabs Load content wakes at once, kept by the extension across a worker restart", async () => {
       const choice = (n: number) => `document.querySelector('[aria-label="${n} at once"]')`;
       const chosen = () => dom<string | null>(`return document.querySelector('[aria-label$=" at once"][data-state="on"]')?.textContent.trim() ?? null`);
-      await dom(`location.assign("/settings?${LINKLOG}"); return true;`).catch(() => {});
+      await dom(`location.assign("/settings/browser?${LINKLOG}"); return true;`).catch(() => {});
       await waitFor("concurrency choices", () => dom<boolean>(`return !!${choice(5)}`), 20_000).catch(explain("settings"));
       const before = await chosen();
       await click(choice(5));

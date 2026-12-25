@@ -10,6 +10,7 @@ import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import { api, API, API_PORT, buildAll, createAccount, EXTENSION, jevCalls, launch, OTHER_APP_PORT, OUT, ROOT, signInRunAccount, SITE, SITE_PORT, startApi, startMarkedApp, startSite, UI, UI_PORT, waitFor } from "./env";
 import { sleepingChecks } from "./sleeping";
 import { portInUse } from "../../scripts/ports";
+import { WRANGLER_OFFLINE } from "../../scripts/qa-offline";
 import { EXIT_BUSY } from "../../scripts/slots";
 
 // Heavy runs go through a slot (FAC-572): `bun run test:browser` takes one and sets LINKLOG_SLOT and this run's ports.
@@ -21,10 +22,11 @@ if (!process.env.CI && (!process.env.LINKLOG_SLOT || process.env.LINKLOG_SLOT ==
 // A run never rewrites tracked files by default. LINKLOG_BROWSER_EVIDENCE picks another directory;
 // docs/browser-validation is the committed evidence and only an explicit value writes there.
 const EVIDENCE = resolve(ROOT, process.env.LINKLOG_BROWSER_EVIDENCE ?? ".cache/browser-validation");
-// LINKLOG_BROWSER_ONLY=sleeping runs only the native Sleeping-tab checks (FAC-163).
+// LINKLOG_BROWSER_ONLY=sleeping runs only the native Sleeping-tab checks (FAC-163); =settings, only the check of
+// Settings over the Browser view (FAC-648).
 const ONLY = process.env.LINKLOG_BROWSER_ONLY || undefined;
 // Any other value would fall through to the full suite without its setup checks.
-if (ONLY !== undefined && ONLY !== "sleeping") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping" or unset, not "${ONLY}".`);
+if (ONLY !== undefined && ONLY !== "sleeping" && ONLY !== "settings") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping", "settings" or unset, not "${ONLY}".`);
 type Check = { area: string; name: string; ok: boolean; detail: string; ms: number };
 const checks: Check[] = [];
 const meta: Record<string, unknown> = { startedAt: new Date().toISOString() };
@@ -165,7 +167,7 @@ async function recordFeedback(page: Page) {
         const text = (el.textContent ?? "").trim();
         if (text && texts.at(-1) !== text) texts.push(text);
       }
-      const indicator = [...document.querySelectorAll("aside button")].map((b) => (b.textContent ?? "").trim()).find((t) => /^(Activity|Applying lens|Autogrouping|Extracting|Auto-tagging|Fetching preview)/.test(t));
+      const indicator = (document.querySelector("aside [data-activity]")?.textContent ?? "").trim();
       if (indicator && rec.sidebar.at(-1) !== indicator) rec.sidebar.push(indicator);
     };
     rec.timer = setInterval(rec.sample, 100);
@@ -183,27 +185,104 @@ async function recordFeedback(page: Page) {
 type Feedback = { toasts: string[][]; sidebar: string[] };
 /** Toasts (one per toast id) whose text ever matched. */
 const toastsMatching = (toasts: string[][], pattern: RegExp) => toasts.filter((texts) => texts.some((t) => pattern.test(t)));
+/** Opens Activity from the sidebar: a panel beside it at this window's width. */
+async function openActivity(page: Page) {
+  await page.locator("aside [data-activity]").click();
+  const panel = page.getByRole("region", { name: "Activity", exact: true });
+  await panel.waitFor();
+  return panel;
+}
+async function closeActivity(page: Page) {
+  const panel = page.getByRole("region", { name: "Activity", exact: true });
+  await panel.getByRole("button", { name: "Close activity" }).click();
+  await panel.waitFor({ state: "hidden" });
+}
 async function activityRows(page: Page, label: RegExp) {
-  await page.locator("aside").getByRole("button", { name: /^(Activity|Applying lens|Autogrouping)/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  await sheet.waitFor();
+  const panel = await openActivity(page);
   await Bun.sleep(1500);
-  const rows = await sheet.getByText(label).count();
-  await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden" });
+  // Earlier shows the 8 newest first.
+  await panel.getByRole("region", { name: "Earlier" }).locator(":scope > button", { hasText: /^Show \d+ more$/ }).click({ timeout: 500 }).catch(() => {});
+  const rows = await panel.locator("button[aria-expanded]").filter({ hasText: label }).count();
+  await closeActivity(page);
   return rows;
 }
 
 /** Opens Activity from the sidebar once it shows running work, and returns the text of the row for `label` while that row is still running. */
 async function activeActivityRow(page: Page, label: RegExp) {
-  await page.locator("aside").getByRole("button", { name: /^(Applying lens|Autogrouping)/ }).click({ timeout: 20000 });
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  await sheet.waitFor();
-  const row = sheet.locator("div").filter({ has: page.getByText(label) }).filter({ has: page.getByRole("button", { name: "Cancel batch" }) }).last();
+  await page.locator("aside [data-activity]").filter({ hasText: "running" }).waitFor({ timeout: 20000 });
+  const panel = await openActivity(page);
+  const row = panel.getByRole("region", { name: "In progress" }).locator("button[aria-expanded]").filter({ hasText: label }).last();
   const text = await waitFor("a running row in Activity", async () => (await row.count()) > 0 && (await row.innerText()), 10000);
-  await page.keyboard.press("Escape");
-  await sheet.waitFor({ state: "hidden" });
+  await closeActivity(page);
   return text;
+}
+
+/** Settings covers the Browser view: its keys must not reach the list. Opens its own two tabs when the run hasn't. */
+async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
+  await check("Settings over the Browser view keeps its keys to itself: selection, open tab and search stay; focus returns and the keys work again", async () => {
+    await L.bringToFront();
+    const ids: number[] = [];
+    // A third one stays out of the selection, so ⌘A would have a tab to add.
+    for (const i of [11, 12, 13]) ids.push((await tabOf(ctx, `/a/${i}?`))?.id ?? (await createTabs(ctx, windowId, [art(i, "jev:no")]))[0]!);
+    for (const id of ids) await L.locator(`[data-tab-id="${id}"]`).waitFor({ timeout: 20000 });
+    ids.pop();
+    const clear = L.getByRole("button", { name: "Clear selection" });
+    if (await clear.isVisible()) await clear.click();
+    const picked = () => L.locator("[data-tab-id]:has(button[role=checkbox][aria-checked=true])").evaluateAll((rows) => rows.map((r) => Number((r as HTMLElement).dataset.tabId)).sort());
+    const open = () => L.locator("[data-browser-inspector]").getAttribute("data-browser-inspector");
+    const search = L.getByLabel("Search tabs", { exact: true });
+    const focused = () => search.evaluate((el) => el === document.activeElement);
+    assert((await picked()).length === 0, `${(await picked()).length} tabs still selected after clearing`);
+    await selectTabs(L, ids);
+    // An open tab, so the arrows would have somewhere to go.
+    await L.locator(`[data-tab-id="${ids[0]}"] p`).first().click();
+    const two = JSON.stringify([...ids].sort());
+    const state = async () => ({ picked: JSON.stringify(await picked()), open: await open(), search: await focused() });
+    const expected = JSON.stringify({ picked: two, open: String(ids[0]), search: false });
+    await waitFor("two tabs selected and one open", async () => JSON.stringify(await state()) === expected);
+
+    // Settings traps the focus and takes it back at once, maybe before any event: the call on the search is what tells.
+    await search.evaluate((el: HTMLElement) => {
+      el.focus = (options) => {
+        el.setAttribute("data-asked-focus", "");
+        HTMLElement.prototype.focus.call(el, options);
+      };
+    });
+    const askedFocus = () => search.evaluate((el) => el.hasAttribute("data-asked-focus"));
+
+    const account = L.locator("[data-account]");
+    await account.click();
+    await L.getByRole("menuitem", { name: "Settings" }).click();
+    const settings = L.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("button", { name: "Usage" }).focus();
+    for (const key of ["ControlOrMeta+a", "ArrowDown", "ArrowUp", "ArrowDown", "/"]) await L.keyboard.press(key);
+    assert(await settings.evaluate((el) => el.contains(document.activeElement)), "a key moved the focus out of Settings");
+    await shot(L, "fac648-settings-over-browser");
+    await L.keyboard.press("Escape");
+    await waitFor("Settings closed", async () => !(await settings.isVisible()));
+    const after = JSON.stringify(await state());
+    assert(after === expected, `before ${expected}, after ${after}`);
+    assert(!(await askedFocus()), "a key sent the focus to the tabs' search while Settings was open");
+    await waitFor("focus back on the account button", () => account.evaluate((el) => el === document.activeElement), 3000);
+
+    // The same keys do act once Settings is gone, so the check above can't pass on a dead handler.
+    // From the page, not the account button: there ↓ opens its menu.
+    await account.evaluate((el) => (el as HTMLElement).blur());
+    await L.keyboard.press("ArrowDown");
+    await waitFor("ArrowDown opens the next tab", async () => (await open()) !== String(ids[0]), 5000);
+    await L.keyboard.press("ControlOrMeta+a");
+    const all = await rowCount(L);
+    await waitFor("⌘A selects every row", async () => (await picked()).length === all, 5000);
+    await L.keyboard.press("/");
+    await waitFor("/ focuses the search", async () => (await focused()) && (await askedFocus()), 5000);
+    // Leaves the two tabs selected and nothing open, as it found them in the full run.
+    await search.evaluate((el) => (el as HTMLElement).blur());
+    await L.locator("[data-browser-inspector]").getByRole("button", { name: "Close inspector" }).click();
+    await clear.click();
+    await selectTabs(L, ids);
+    await waitFor("the two tabs selected again", async () => JSON.stringify(await picked()) === two);
+    return `tabs ${ids.join(" and ")} selected and ${ids[0]} open, before and after; then ↓, ⌘A (${all} rows) and / work`;
+  });
 }
 
 // ---------- run ----------
@@ -237,7 +316,7 @@ if (!ONLY) await check("0010 applies on a real local D1 with existing rows", asy
   await writeFile(resolve(dir, "old.jsonc"), cfg(resolve(dir, "old")));
   await writeFile(resolve(dir, "new.jsonc"), cfg(resolve(ROOT, "migrations")));
   const wr = async (args: string[]) => {
-    const p = Bun.spawn(["bunx", "wrangler", ...args, "--local", "--persist-to", resolve(dir, "state")], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, CI: "1" } });
+    const p = Bun.spawn(["bunx", "wrangler", ...args, "--local", "--persist-to", resolve(dir, "state")], { cwd: ROOT, stdout: "pipe", stderr: "pipe", env: { ...process.env, ...WRANGLER_OFFLINE, CI: "1" } });
     const out = await new Response(p.stdout).text();
     if ((await p.exited) !== 0) throw new Error(out + (await new Response(p.stderr).text()));
     return out;
@@ -318,6 +397,19 @@ const extensionId = new URL((await sw(ctx)).url()).host;
 const manifest = await Bun.file(resolve(EXTENSION, "manifest.json")).json();
 Object.assign(meta, { browser: A.version, extensionId, extensionVersion: manifest.version, manifest, ui: UI, site: SITE });
 console.log(`  Chromium ${A.version} · extension ${extensionId} v${manifest.version}`);
+
+if (ONLY === "settings") {
+  section("Settings over Browser");
+  try {
+    const L = await openLinklog(ctx, "S");
+    home = L;
+    await settingsKeys(ctx, L, (await tabOf(ctx, "p=S"))!.windowId);
+  } catch (error) {
+    crashed("Settings over Browser", error);
+  } finally {
+    await finish("settings-run", () => ctx.close());
+  }
+}
 
 try {
   section("Connection");
@@ -569,16 +661,17 @@ try {
   });
   await check("activating lens A shows its run live: sidebar indicator, one progress toast, Activity row (no reload)", async () => {
     assert(activation, "activation not recorded");
-    const running = activation.sidebar.filter((t) => /^Applying lens$/.test(t));
+    const running = activation.sidebar.filter((t) => /^Activity: running/.test(t));
     assert(running.length > 0, `sidebar never showed running work: ${JSON.stringify(activation.sidebar)}`);
     const progress = toastsMatching(activation.toasts, /Applying lens to 20 tabs/);
     assert(progress.length === 1, `expected 1 progress toast, got ${progress.length}: ${JSON.stringify(activation.toasts)}`);
     const done = toastsMatching(activation.toasts, /Lens applied to 20 tabs/);
     assert(done.length === 1, `expected 1 completion toast, got ${done.length}: ${JSON.stringify(activation.toasts)}`);
-    // The toast is the only progress indicator: it counts, while the sidebar and Activity don't.
+    // The toast and Activity's run count; the sidebar says only that something runs.
     const progressed = progress[0]!.map((t) => /(\d+) of 20/.exec(t)).find((m) => m && Number(m[1]) < 20);
     assert(progressed, `the progress toast never showed "N of 20": ${JSON.stringify(progress[0])}`);
-    assert(!/\d+\/20/.test(live), `Activity shows a count, the toast should be the only one: ${JSON.stringify(live)}`);
+    assert(running.every((t) => !/\d/.test(t)), `the sidebar counts: ${JSON.stringify(running)}`);
+    assert(/\d+ of 20/.test(live), `Activity's run doesn't say how much is done: ${JSON.stringify(live)}`);
     const rows = await activityRows(L1, /^Browser lens: Relevant/);
     assert(rows === 1, `expected 1 "Browser lens: Relevant" row in Activity, got ${rows}`);
     return `sidebar ${running[0]}; toast ${progress[0]!.join(" → ")}; toast progress while running: ${progressed[0]}`;
@@ -880,11 +973,9 @@ try {
     assert((await toast.innerText()).includes("1 failed — see Activity"), `unexpected toast: ${await toast.innerText()}`);
     assert((await toast.getAttribute("data-type")) === "error", `expected an error toast, got ${await toast.getAttribute("data-type")}`);
     await toast.getByRole("button", { name: "Activity" }).click();
-    const sheet = L.getByRole("dialog", { name: "Activity" });
-    await sheet.waitFor();
+    await L.getByRole("region", { name: "Activity", exact: true }).waitFor();
     await shot(L, "06b-failed-toast-activity");
-    await L.keyboard.press("Escape");
-    await sheet.waitFor({ state: "hidden" });
+    await closeActivity(L);
     return "error toast “Lens applied to 1 tab · 1 failed — see Activity”; its Activity action opens Activity";
   });
   await check("an explicit run with some tabs failed ends in a toast that counts the failures and points to Activity", async () => {
@@ -1314,7 +1405,7 @@ try {
     const manual = (await inSw(ctx, async (id: number) => chrome.tabGroups.get(id), g0!)).title;
     assert(manual === "Manual", "grouped-meanwhile tab was moved");
     const { toasts, sidebar } = await feedback();
-    assert(sidebar.some((t) => /^Autogrouping$/.test(t)), `sidebar never showed the autogroup running: ${JSON.stringify(sidebar)}`);
+    assert(sidebar.some((t) => /^Activity: running/.test(t)), `sidebar never showed the autogroup running: ${JSON.stringify(sidebar)}`);
     const progress = toastsMatching(toasts, /Autogrouping 2 tabs/);
     assert(progress.length === 1, `expected 1 autogroup progress toast, got ${JSON.stringify(toasts)}`);
     const completion = toastsMatching(toasts, /Suggested groups for 2 tabs/);
@@ -1460,6 +1551,7 @@ try {
     assert((await api<{ links: unknown[] }>("/library")).links.length === links, "a key saved links");
     return seen.join(" · ") + "; G → group picker; C → 2 copied, library unchanged";
   });
+  await settingsKeys(ctx, L, W1);
   await check("narrow chip and phone drawer are the same surface as All links", async () => {
     try {
       await L.setViewportSize({ width: 900, height: 820 });
@@ -1490,7 +1582,8 @@ try {
     await waitFor("already-open row", async () => (await L.locator(`[data-tab-id="${alreadyId}"]`).count()) === 1);
     const writes: string[] = [];
     const spy = (r: { method: () => string; url: () => string }) => {
-      if (r.method() !== "GET" && /\/api\/(import|links|browser\/save)/.test(r.url())) writes.push(r.url());
+      // POST /api/links/lookup is a read (which of these URLs are saved); its URLs travel in the body.
+      if (r.method() !== "GET" && /\/api\/(import|links(?!\/lookup$)|browser\/save)/.test(r.url())) writes.push(r.url());
     };
     L.on("request", spy);
     const before = await api<{ links: unknown[]; batches: unknown[] }>("/library");
@@ -1558,12 +1651,11 @@ try {
 
   section("Activity");
   await check("browser evaluations appear in Activity", async () => {
-    await L.locator("aside").getByRole("button", { name: /Activity|Applying/ }).click();
-    const sheet = L.getByRole("dialog", { name: "Activity" });
+    const sheet = await openActivity(L);
     await waitFor("activity", async () => (await sheet.getByText(/^Browser lens: /).count()) > 0 && (await sheet.getByText(/^Autogroup · open tabs/).count()) > 0, 10000);
     await Bun.sleep(400);
     await shot(L, "14-activity");
-    await L.keyboard.press("Escape");
+    await closeActivity(L);
   });
 
   section("Entering Browser");

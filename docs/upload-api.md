@@ -26,7 +26,7 @@ Authorization: Bearer lk_…
 
 An API key can do one thing: submit URLs to the library of the user who owns it. The owner always comes from the key, never from the request. A key cannot read the library, Activity or any other route, and it cannot create or manage keys. Cookies are ignored on `/api/v1`.
 
-There are no webhooks and no result delivery. The `202` response is the only answer you get. Follow what happens next in Activity, where a submission shows as `Extract context · API · <key name>` and can be cancelled like any web upload.
+There are no webhooks and no result delivery. The `202` response is the only answer you get. Follow what happens next in Activity, where a submission is an `Extract context` run from `API · <key name>` and can be cancelled like any web upload.
 
 The endpoint sends no CORS headers, so browsers on other sites cannot call it. Do not put a key in front-end code.
 

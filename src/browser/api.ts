@@ -13,7 +13,7 @@ import { announceUnauthorized } from "../auth-client";
 
 export class OfflineError extends Error {}
 
-type Answer<T> = Promise<{ status: number; data: T & { error?: string; code?: string } }>;
+type Answer<T> = Promise<{ status: number; data: T & { error?: string; code?: string }; /** Seconds, from a 429. */ retryAfter?: number }>;
 
 /** Same-origin request that keeps the HTTP status (idempotent flows branch on 404/409). */
 async function request<T>(path: string, method: string, body?: unknown, signal?: AbortSignal): Answer<T> {
@@ -33,7 +33,7 @@ async function request<T>(path: string, method: string, body?: unknown, signal?:
   // The session ended (expiry, revocation, sign-out elsewhere): the gate shows the sign-in screen.
   if (response.status === 401) announceUnauthorized();
   const data = (await response.json().catch(() => ({}))) as T & { error?: string; code?: string };
-  return { status: response.status, data };
+  return { status: response.status, data, retryAfter: Number(response.headers.get("Retry-After")) || undefined };
 }
 
 /** A write. Reads are the query options below: the only way to read is through the query cache, with its signal. */

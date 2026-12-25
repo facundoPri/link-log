@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { QueryClient, replaceEqualDeep, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRead } from "./api";
-import type { Batch, Counts, DomainCount, Job, Lens, LibraryPatch, Library, Link, LinkDetails, Tag, WholeLibrary, WireLibrary, WireLink } from "./types";
+import type { Batch, Counts, DomainCount, Job, Lens, LibraryPatch, Library, Link, LinkDetails, OpenFailures, Tag, WholeLibrary, WireLibrary, WireLink } from "./types";
 import { idsRootKey, listDefaults, listedLinks, listsKey, patchLists } from "./linkList";
 import { cmp } from "./lib/order";
 import { cachedRows, readRows, reconcileRows, storeRows } from "./linkRows";
@@ -24,6 +24,8 @@ import { savedLinksOf } from "./browser/saved";
 //   settled job, a read of the whole library. A poll that finds nothing new leaves them alone.
 export const libraryKey = ["library"] as const;
 export const countsKey = ["counts"] as const;
+/** The open failures (`GET /api/open-failures`): what changes a link or a batch can open or close one, so they are read again with the counts. */
+export const openFailuresKey = ["open-failures"] as const;
 export const linkDetailsKey = (id: string) => ["link-details", id] as const;
 export const POLL_MS = 1800;
 
@@ -37,9 +39,20 @@ export const emptyLibrary: Library = {
 /** Every row the page holds: the lists' loaded pages and the rows read by id. */
 export const heldLinks = (client: QueryClient) => [...listedLinks(client), ...cachedRows(client).values()];
 
+/** The batches the page holds: the ones the library lists, and the older ones that came with an open failure. */
+export const heldBatches = (listed: readonly Batch[], open: OpenFailures | undefined) => {
+  const known = new Set(listed.map((b) => b.id));
+  return [...listed, ...(open?.batches ?? []).filter((b) => !known.has(b.id))];
+};
+
 /** Work is in flight while a batch has active jobs or a row the page shows is processing. */
-export const busy = (library: Library | undefined, links: readonly Link[]) =>
-  !!library && (links.some((l) => l.processing) || library.batches.some((b) => b.active > 0));
+export const busy = (library: Library | undefined, links: readonly Link[], open?: OpenFailures) =>
+  !!library && (links.some((l) => l.processing) || heldBatches(library.batches, open).some((b) => b.active > 0));
+
+/** The failures no later batch took, whichever batch they are in: Activity's Needs attention and the mark in the sidebar. */
+export function useOpenFailures() {
+  return useQuery({ queryKey: openFailuresKey, queryFn: ({ signal }) => apiRead<OpenFailures>("/open-failures", signal), gcTime: Infinity });
+}
 
 /** One cache per signed-in account; it is dropped with the account. */
 export const createQueryClient = () => {
@@ -85,6 +98,7 @@ export const libraryOptions = {
     const library = await apiRead<Library>(LIBRARY_PATH, signal);
     // What a poll or a refocus brought can move any count.
     if (client.getQueryData(countsKey)) void client.invalidateQueries({ queryKey: countsKey });
+    if (client.getQueryData(openFailuresKey)) void client.invalidateQueries({ queryKey: openFailuresKey });
     return library;
   },
   // Kept while no view reads it (Settings), for as long as the account's client lives.
@@ -113,7 +127,8 @@ const BATCHES_LISTED = 30;
 export const activeBatchesOptions = {
   queryKey: activeBatchesKey,
   queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
-    const held = client.getQueryData<Library>(libraryKey)?.batches.filter((b) => b.active > 0).map((b) => b.id) ?? [];
+    const open = client.getQueryData<OpenFailures>(openFailuresKey);
+    const held = heldBatches(client.getQueryData<Library>(libraryKey)?.batches ?? [], open).filter((b) => b.active > 0).map((b) => b.id);
     const { batches } = await apiRead<{ batches: Batch[] }>(`/batches?active${held.length ? `&ids=${held.join()}` : ""}`, signal);
     const library = client.getQueryData<Library>(libraryKey);
     if (!library) return batches;
@@ -126,6 +141,17 @@ export const activeBatchesOptions = {
     }
     const merged = mergePatch(library, { links: [], removed: [], batches });
     if (merged !== library) client.setQueryData(libraryKey, merged);
+    // The open failures are read again when a listed batch has another one (a tab's job has no link whose reading would
+    // say so): once, as the merge above settles that difference. And when anything moved in an older batch, which only
+    // they hold: every poll finds that difference until the read answers, so one on its way is not started over.
+    // Nothing here waits for that read: a slow one must not hold back the runs in progress.
+    const news = new Map(batches.map((b) => [b.id, b]));
+    const moved = (b: Batch) => (["active", "waiting", "done", "failed", "cancelled"] as const).some((n) => news.get(b.id)?.[n] !== b[n]);
+    if (
+      library.batches.some((b) => news.has(b.id) && news.get(b.id)!.failed !== b.failed) ||
+      (open?.batches.some((b) => b.active > 0 && !listed.has(b.id) && moved(b)) && !client.isFetching({ queryKey: openFailuresKey }))
+    )
+      void client.invalidateQueries({ queryKey: openFailuresKey });
     const stuck = [...new Set(heldLinks(client).filter((l) => l.processing).map((l) => l.id))];
     const watched = client.getQueriesData<Job[]>({ queryKey: ["batch"] }).some(([, jobs]) => jobs?.some(isLive));
     if (!batches.some((b) => b.active > 0) && stuck.length && !watched) await reloadLinks(client, stuck, signal);
@@ -136,7 +162,8 @@ export const activeBatchesOptions = {
 /** Polls the active batches while work is in flight (`busy`). Call it once, where the library is shown, with the rows it shows. */
 export function useActiveBatches(links: readonly Link[]) {
   const { data } = useLibrary();
-  useQuery({ ...activeBatchesOptions, enabled: busy(data, links), refetchInterval: POLL_MS, notifyOnChangeProps: [] });
+  const open = useOpenFailures().data;
+  useQuery({ ...activeBatchesOptions, enabled: busy(data, links, open), refetchInterval: POLL_MS, notifyOnChangeProps: [] });
 }
 
 /**
@@ -203,6 +230,7 @@ export function mergePatch(library: Library, patch: LibraryPatch): Library {
 export function patchLibrary(client: QueryClient, patch: LibraryPatch) {
   // The counts are asked for first: rendering the new rows blocks the page, and their request travels meanwhile.
   void client.invalidateQueries({ queryKey: countsKey });
+  void client.invalidateQueries({ queryKey: openFailuresKey });
   if (patch.links.length || patch.removed.length) void client.invalidateQueries({ queryKey: domainsKey });
   void client.cancelQueries({ queryKey: libraryKey });
   // What the link panel read about these links may have changed with them; a deleted link's details are gone.
@@ -269,6 +297,7 @@ export function invalidateLibrary(client: QueryClient) {
     client.invalidateQueries({ queryKey: libraryKey }),
     client.invalidateQueries({ queryKey: listsKey }),
     client.invalidateQueries({ queryKey: countsKey }),
+    client.invalidateQueries({ queryKey: openFailuresKey }),
     client.invalidateQueries({ queryKey: domainsKey }),
   ]);
 }

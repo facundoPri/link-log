@@ -1,5 +1,6 @@
 // Starts and stops the isolated QA environment: the product dev stack (scripts/dev.ts) on the QA ports,
 // with the QA Worker entry (worker-entry.ts) and its own D1/R2 state. Never touches your data.
+import { WRANGLER_OFFLINE } from "../../scripts/qa-offline";
 import { ensureFixture, FIXTURES } from "../../scripts/seed-dev-users";
 import { existsSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -81,6 +82,7 @@ export async function startEnv(options: EnvOptions = {}, { keepState = false } =
     cwd: ROOT,
     env: {
       ...process.env,
+      ...WRANGLER_OFFLINE,
       CI: "1",
       LINKLOG_UI_PORT: String(UI_PORT),
       LINKLOG_API_PORT: String(API_PORT),

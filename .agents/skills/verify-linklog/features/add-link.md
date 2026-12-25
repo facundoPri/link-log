@@ -42,6 +42,6 @@ Preconditions:
 - An empty library has two `Add link` buttons: the toolbar's and the empty state's. `getByRole` in strict mode fails. Use `.first()` for the toolbar's.
 - Only fixture hosts resolve. Saving `https://example.com/...` produces a link whose preview fails as unreachable. That is correct for this harness, not a product bug.
 - The fixture's `{path}` appears in the title (`QA article add-link-032946/one`). Read the title back from `api.link(url)` instead of hard-coding it.
-- Page paste is ignored when the target is a field, or while a dialog (the palette included) or the Activity sheet is open. A paste into the palette's own input adds to its links.
+- Page paste is ignored when the target is a field, or while a dialog (the palette included) or the Activity sheet of a window under 1100 px is open. Beside the sidebar Activity is not a dialog, so a paste still works. A paste into the palette's own input adds to its links.
 - `journeys/rapid-paste.ts` pastes four lists with `Enter` after each without waiting for the saves.
 - The UI polls the library, so a row can appear a second or two after the API has the link.

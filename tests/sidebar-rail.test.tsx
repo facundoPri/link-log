@@ -32,7 +32,7 @@ const render = (over: Partial<Parameters<typeof SidebarRail>[0]> & { counts?: Co
         library={library}
         view="all"
         tagIds={["t2"]}
-        activeBatch={null}
+        activity={{ open: false, running: false, failed: false }}
         browserCount={null}
         account={{ email: "maria@example.com" }}
         onView={noop}
@@ -67,10 +67,11 @@ describe("SidebarRail", () => {
     const html = render();
     for (const name of ["New tag", "New lens", "New group"]) expect(html).not.toContain(name);
   });
-  test("an active batch shows its pulsing dot and names it", () => {
-    const html = render({ activeBatch: { label: "Tagging 14 links…" } });
-    expect(html).toContain('aria-label="Tagging 14 links…"');
-    expect(html).toContain("animate-pulse");
+  test("Activity says that something runs or failed, never how much: that waits in its panel", () => {
+    const html = render({ activity: { open: false, running: true, failed: true } });
+    expect(html).toContain('aria-label="Activity: running, needs attention"');
+    expect(html).toContain("animate-spin");
+    expect(render({ activity: { open: true, running: false, failed: false } })).toMatch(/<button[^>]*aria-label="Activity"[^>]*aria-expanded="true"/);
   });
   test("in Browser mode the rail keeps the views and the footer and drops the library tags (the groups are tests/browser-rail.test.tsx)", () => {
     const html = render({ view: "browser" });

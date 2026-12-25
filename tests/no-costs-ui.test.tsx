@@ -3,33 +3,34 @@
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { jobTook, statusCellWidth } from "../src/components/ActivitySheet";
-import { FeatureTable, SettingsPage } from "../src/components/SettingsPage";
-import { settingsKey } from "../src/entities";
+import { jobTook } from "../src/components/ActivityPanel";
+import { AccountSection } from "../src/components/settings/SettingsWindow";
+import { UsageSection } from "../src/components/settings/UsageSection";
+import { usageSummaryKey } from "../src/entities";
 import { FAILURE_MESSAGES, JEV_FAILURE_MESSAGES } from "../src/failures";
 
-const settings = (admin: boolean) => {
+const account = (admin: boolean) => renderToStaticMarkup(<AccountSection account={{ email: "ana@example.test" }} admin={admin} onSignOut={() => {}} onAdmin={() => {}} />);
+const usage = () => {
   const client = new QueryClient();
-  client.setQueryData(settingsKey, { admin });
-  return renderToStaticMarkup(
-    <QueryClientProvider client={client}>
-      <SettingsPage account={{ email: "ana@example.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} onFeedback={() => {}} />
-    </QueryClientProvider>,
-  );
+  client.setQueryData(usageSummaryKey, {
+    quotas: { links: { used: 3, max: 500, windowSeconds: 3600, resetsAt: "2026-12-24T16:00:00.000Z" } },
+    month: { start: "2026-12-01T00:00:00.000Z", links: 7, web: 7, apiKeys: [], slack: [], features: [{ key: "lens", label: "Lenses", runs: 12 }] },
+  });
+  return renderToStaticMarkup(<QueryClientProvider client={client}><UsageSection /></QueryClientProvider>);
 };
 
 describe("Settings", () => {
   test("has no costs switch, and leads to /admin only for an admin", () => {
-    expect(settings(false)).not.toMatch(/cost/i);
-    expect(settings(true)).not.toContain("Show costs");
-    expect(settings(true)).toContain("Open admin");
-    expect(settings(false)).not.toContain("Open admin");
+    expect(account(false)).not.toMatch(/cost/i);
+    expect(account(true)).not.toContain("Show costs");
+    expect(account(true)).toContain("Open admin");
+    expect(account(false)).not.toContain("Open admin");
   });
 
   test("Usage lists each feature's runs and nothing else", () => {
-    const html = renderToStaticMarkup(<FeatureTable features={[{ key: "lens", label: "Lenses", runs: 12 }]} />);
-    expect([...html.matchAll(/<th scope="col"[^>]*>([^<]*)/g)].map((m) => m[1])).toEqual(["Feature", "Runs"]);
-    expect(html).toContain(">12<");
+    const html = usage();
+    expect(html).toMatch(/>Lenses<.*?tabular">12</);
+    expect(html).not.toMatch(/token|cost|\$/i);
   });
 });
 
@@ -41,10 +42,6 @@ describe("Activity", () => {
     expect(jobTook({ ...job, completed_at: null })).toBe("");
     expect(jobTook({ ...job, step: "Cancelled" })).toBe("");
     expect(jobTook({ ...job, step: "Stopped" })).toBe(""); // Jev refused the account: the rest of the batch never ran
-  });
-
-  test('the status cell is 56px wide, enough for "Cancelled"', () => {
-    expect(statusCellWidth(false)).toBe("w-14");
   });
 
   test("no failure message speaks of costs or billing", () => {

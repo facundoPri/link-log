@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -8,45 +8,33 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   FEEDBACK_KINDS, FEEDBACK_SCREENS, MAX_ISSUE_TITLE, MAX_MESSAGE, issueFooter, publicTextProblem, readContext,
   type FeedbackKind, type PublicText, type SentIssue,
-} from "../feedback";
-import { sendFeedback, useFeedbackOptions, type ApiError, type NewFeedback } from "../feedbackData";
-import { browserName, contextLine, reportId, type SentAs } from "../lib/feedback-form";
+} from "../../feedback";
+import { sendFeedback, useFeedbackOptions, type ApiError, type NewFeedback } from "../../feedbackData";
+import { browserName, contextLine, reportId, type SentAs } from "../../lib/feedback-form";
+import { ReadError } from "./parts";
 
 const KINDS: Record<FeedbackKind, string> = { bug: "Something is broken", idea: "An idea", other: "Something else" };
 
 type Draft = { kind: FeedbackKind; message: string; canContact: boolean; isPublic: boolean; sensitive: boolean; title: string; body: string };
 const EMPTY: Draft = { kind: "bug", message: "", canContact: false, isPublic: false, sensitive: false, title: "", body: "" };
 // What the account was writing and the id it was last sent under, in memory only: they survive an expired session and a
-// look at another page, not a reload.
+// look at something else, not a reload.
 let kept: { email: string; draft: Draft; sentAs: SentAs | null } | null = null;
 
-/** /feedback: a bug, an idea or anything else, sent to the server's admins and, if the user agrees, to a public GitHub issue. */
-export function FeedbackPage({ account, screen, onBack }: { account: { email: string }; screen: string | null; onBack: () => void }) {
+/** Feedback: a bug, an idea or anything else, sent to the server's admins and, if the user agrees, to a public GitHub issue. */
+export function FeedbackSection({ account, screen, onBack }: { account: { email: string }; screen: string | null; onBack: () => void }) {
   const options = useFeedbackOptions();
   return (
-    <div className="min-h-dvh bg-background">
-      <div className="mx-auto flex max-w-2xl flex-col gap-6 px-4 py-6 md:py-10">
-        <header className="flex items-center gap-2">
-          <Button variant="ghost" size="icon-sm" aria-label="Back to library" onClick={onBack}>
-            <ArrowLeft />
-          </Button>
-          <h1 className="text-lg font-semibold">Send feedback</h1>
-        </header>
-        <main>
-          {options.data ? (
-            <FeedbackForm account={account} screen={screen} repo={options.data.publicRepo} onBack={onBack} />
-          ) : options.data === null ? (
-            <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">This Linklog server doesn’t take feedback.</p>
-          ) : options.error ? (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-              <p className="text-sm text-destructive">Could not open the form. Check your connection and try again.</p>
-              <Button variant="outline" size="sm" onClick={() => void options.refetch()} disabled={options.isFetching}>Try again</Button>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground" aria-busy="true">Loading…</p>
-          )}
-        </main>
-      </div>
+    <div data-option="report" className="mt-8 max-w-xl">
+      {options.data ? (
+        <FeedbackForm account={account} screen={screen} repo={options.data.publicRepo} onBack={onBack} />
+      ) : options.data === null ? (
+        <p className="text-sm text-muted-foreground">This Linklog server doesn’t take feedback.</p>
+      ) : options.error ? (
+        <ReadError message="Could not open the form. Check your connection and try again." onRetry={() => void options.refetch()} />
+      ) : (
+        <p className="text-sm text-muted-foreground" aria-busy="true">Loading…</p>
+      )}
     </div>
   );
 }
@@ -80,7 +68,7 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
     if (shown.current === step) return;
     shown.current = step;
     top.current?.focus();
-    window.scrollTo(0, 0);
+    top.current?.closest("[data-pane]")?.scrollTo({ top: 0 });
   }, [step]);
 
   const isPublic = !!repo && draft.isPublic;
@@ -144,7 +132,7 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
         <ReviewIssue headingRef={top} repo={repo} kind={draft.kind} issue={text} agreed={agreed} onAgree={(on) => { setAgreed(on); setError(""); }} />
       ) : (
         <>
-          <h2 ref={top} tabIndex={-1} className="sr-only">Your report</h2>
+          <h3 ref={top} tabIndex={-1} className="sr-only">Your report</h3>
           <fieldset className="flex flex-col gap-2">
             <legend className="mb-2 text-sm font-medium">What is it about?</legend>
             {FEEDBACK_KINDS.map((kind) => (
@@ -214,11 +202,11 @@ export function ReviewIssue({ repo, kind, issue, agreed, onAgree, headingRef }: 
   return (
     <section aria-labelledby="review-title" className="flex flex-col gap-4">
       <div>
-        <h2 id="review-title" ref={headingRef} tabIndex={-1} className="text-sm font-semibold outline-none">Review the public issue</h2>
+        <h3 id="review-title" ref={headingRef} tabIndex={-1} className="text-sm font-semibold outline-none">Review the public issue</h3>
         <p className="text-sm text-muted-foreground">Only this goes to github.com/{repo}. Your message, your email and the rest of the report stay private.</p>
       </div>
       <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
-        <h3 className="text-base font-semibold [overflow-wrap:anywhere]">{issue.title}</h3>
+        <h4 className="text-base font-semibold [overflow-wrap:anywhere]">{issue.title}</h4>
         <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{issue.body}</p>
         <p className="border-t pt-3 text-xs text-muted-foreground">{issueFooter(kind, "a random code")}</p>
       </div>
@@ -233,7 +221,7 @@ export function SentReport({ issue, onAnother, onBack, headingRef }: { issue: Se
       <div className="flex items-start gap-3">
         <CheckCircle2 aria-hidden className="mt-0.5 size-5 shrink-0" />
         <div className="flex min-w-0 flex-col gap-1 text-sm">
-          <h2 id="sent-title" ref={headingRef} tabIndex={-1} className="font-semibold outline-none">Thanks, we got your report</h2>
+          <h3 id="sent-title" ref={headingRef} tabIndex={-1} className="font-semibold outline-none">Thanks, we got your report</h3>
           <p>It is saved in the admins’ private inbox.</p>
           {issue?.state === "published" && issue.url && (
             <p>

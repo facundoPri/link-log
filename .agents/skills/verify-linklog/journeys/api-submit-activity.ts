@@ -1,8 +1,9 @@
 // api-submit-activity (FAC-155): an integration submits URLs with a Bearer API key to POST
-// /api/v1/links; Activity lists the batch as "Extract context · API · <key name>" and the user
-// cancels it from the sheet. Also checks that the key cannot read the library and that Demo B sees
+// /api/v1/links; Activity lists the batch with "API · <key name>" and the user
+// cancels it from the panel. Also checks that the key cannot read the library and that Demo B sees
 // nothing. Launch with `V up --var BROWSER_CONCURRENCY=1` so the pool links stay queued.
 import type { Journey } from "../scripts/journey";
+import { openActivity, openRun } from "../scripts/helpers";
 
 export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, note }) => {
   const name = `Shortcuts ${Date.now() % 100000}`;
@@ -43,19 +44,18 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
     return b && JSON.parse(b.config).apiKeyName === name && b;
   });
   await page.reload();
-  // The sidebar footer button reads "Extracting" while a batch runs.
-  await page.getByRole("button", { name: /^(Activity|Extracting)/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  const label = `Extract context · API · ${name}`;
-  await check(`Activity shows "${label}"`, () => sheet.getByText(label, { exact: true }).isVisible());
+  const panel = await openActivity(page);
+  await openRun(page, /^Extract context/);
+  const label = `API · ${name}`;
+  await check(`Activity shows "${label}"`, () => panel.getByText(label).first().isVisible());
   await check("Markup: no nested buttons", async () => (await page.locator("button button").count()) === 0);
-  await page.waitForTimeout(600); // let the sheet finish sliding in before the screenshot
+  await page.waitForTimeout(600); // let the panel settle before the screenshot
   await shot("04-activity-api-batch");
   await aria("04-activity-api-batch");
 
   await step("Cancel the API batch from Activity");
   // The API batch is the only active one in this fresh account.
-  const cancel = sheet.getByRole("button", { name: "Cancel batch" });
+  const cancel = panel.getByRole("button", { name: "Cancel what is left" });
   await check("Exactly one batch can be cancelled", async () => (await cancel.count()) === 1);
   await cancel.click();
   const after = await check(
@@ -66,8 +66,8 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, aria, not
     },
     { timeout: 30_000 },
   );
-  await check("Activity no longer offers Cancel batch", async () => (await cancel.count()) === 0, { timeout: 30_000 });
-  await check(`Activity still labels the batch "${label}"`, () => sheet.getByText(label, { exact: true }).isVisible());
+  await check("Activity no longer offers to cancel", async () => (await cancel.count()) === 0, { timeout: 30_000 });
+  await check(`Activity still labels the batch "${label}"`, () => panel.getByText(label).first().isVisible());
   await shot("05-activity-cancelled");
   await note("05-batch-after-cancel", after);
 

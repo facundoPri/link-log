@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { toastLinkLimit } from "../saveLimit";
 import {
   CircleAlert,
   ChevronDown,
@@ -304,7 +305,7 @@ export function Inspector({
       {!isHidden && <Button size="sm" variant={isSaved ? "ghost" : "outline"} disabled={isSaved || savingUrl === item.url} onClick={async () => {
         setSavingUrl(item.url);
         try { await onSaveRelated(item.url); }
-        catch (e) { toast.error((e as Error).message); }
+        catch (e) { if (!toastLinkLimit(e, { saved: 0, existing: 0, left: 1 })) toast.error((e as Error).message); }
         finally { setSavingUrl(null); }
       }}>{savingUrl === item.url ? <Loader2 className="size-3.5 animate-spin" /> : isSaved ? "Saved" : "Save"}</Button>}
     </div>;

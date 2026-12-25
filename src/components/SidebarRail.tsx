@@ -1,54 +1,15 @@
-import { Activity, Globe, Inbox, Link2, CircleAlert, Tag } from "lucide-react";
+import { Globe, Inbox, Link2, CircleAlert, Tag } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useCounts } from "../library";
 import type { Library } from "../types";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ActivityButton, type ActivityMark } from "./ActivityPanel";
+import { RailButton } from "./RailButton";
 import { AccountMenuContent, lensIcon, shownCounts, type View } from "./Sidebar";
 import { TagDot } from "./TagChip";
-import { cn } from "../lib/utils";
 import { FadeScroll } from "./FadeScroll";
-
-/** A 32×32 rail button: its name is the aria-label, and the tooltip to its right adds the count. */
-export function RailButton({
-  label,
-  count,
-  active,
-  pressed,
-  onClick,
-  children,
-}: {
-  label: string;
-  count?: number | string | null;
-  active?: boolean;
-  pressed?: boolean;
-  onClick?: () => void;
-  children: ReactNode;
-}) {
-  const shown = count === null || count === undefined || count === "" ? null : count;
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="relative size-8 shrink-0 text-muted-foreground hover:text-muted-foreground data-[active=true]:bg-accent data-[active=true]:text-foreground data-[active=true]:hover:text-foreground data-[active=true]:ring-1 data-[active=true]:ring-inset data-[active=true]:ring-foreground/20"
-          aria-label={shown === null ? label : `${label}, ${shown}`}
-          aria-pressed={pressed}
-          data-active={active}
-          onClick={onClick}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="right" className="flex max-w-64 items-center gap-2 break-words">
-        <span>{label}</span>
-        {shown !== null && <span className="opacity-60 tabular">{shown}</span>}
-      </TooltipContent>
-    </Tooltip>
-  );
-}
 
 export const Rule = () => <div role="separator" className="mx-2 my-1 h-px shrink-0 self-stretch bg-border" />;
 
@@ -62,7 +23,7 @@ export function SidebarRail({
   library,
   view,
   tagIds,
-  activeBatch,
+  activity,
   browserCount,
   browserPanel,
   account,
@@ -77,7 +38,7 @@ export function SidebarRail({
   library: Library;
   view: View;
   tagIds: string[];
-  activeBatch: { label: string } | null;
+  activity: ActivityMark;
   /** Tabs in this window, or null while the extension isn't connected. */
   browserCount: number | null;
   /** Browser mode's groups and lenses, in place of tags and lenses. */
@@ -156,20 +117,12 @@ export function SidebarRail({
         )}
       </FadeScroll>
       <div className="flex w-full shrink-0 flex-col items-center gap-0.5 border-t py-2">
-        <RailButton label={activeBatch ? activeBatch.label : "Activity"} onClick={onActivity}>
-          <Activity className="size-4" />
-          {activeBatch && (
-            <span
-              aria-hidden
-              className={cn("absolute right-1 top-1 size-1.5 rounded-full bg-brand ring-2 ring-sidebar animate-pulse")}
-            />
-          )}
-        </RailButton>
+        <ActivityButton rail {...activity} onClick={onActivity} />
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label={account.email}>
+                <Button variant="ghost" size="icon" data-account className="size-8 shrink-0" aria-label={account.email}>
                   <span
                     aria-hidden
                     className="flex size-4 items-center justify-center rounded-full bg-muted text-2xs font-medium uppercase"

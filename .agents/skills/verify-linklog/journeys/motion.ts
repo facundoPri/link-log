@@ -290,7 +290,7 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   await park();
   await page.keyboard.press("ControlOrMeta+\\");
   await check("On the rail", async () => (await width()) === 48);
-  const railButtons = page.locator("aside nav[aria-label=Library] button");
+  const railButtons = page.locator("aside button[aria-label]:visible");
   m = await mark();
   for (let i = 0; i < 4; i++) {
     await railButtons.nth(i).hover();

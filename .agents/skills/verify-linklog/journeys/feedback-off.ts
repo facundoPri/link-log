@@ -21,10 +21,10 @@ export default (async ({ page, api, ui, step, check, shot }) => {
   await page.getByRole("button", { name: "demo-a@linklog.test" }).click();
   await check("Opening it again doesn't ask again", async () => (await page.getByRole("menuitem", { name: "Settings" }).isVisible()) && (await page.getByRole("menuitem", { name: "Send feedback" }).count()) === 0 && again === 0);
   await page.goto(`${ui}/settings`);
-  await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
-  await check("Settings has no Feedback section", async () => (await page.getByRole("region", { name: "Feedback" }).count()) === 0);
+  const sections = page.getByRole("navigation", { name: "Settings" });
+  await check("Settings has no Feedback section", async () => (await sections.getByRole("button", { name: "Usage" }).isVisible()) && (await sections.getByRole("button", { name: "Send feedback" }).count()) === 0);
   await shot("02-settings");
   await page.goto(`${ui}/feedback`);
-  await check("The page says so instead of showing a form", async () => (await page.getByText("This Linklog server doesn’t take feedback.").isVisible()) && (await page.getByRole("textbox").count()) === 0);
+  await check("Its old address says so instead of showing a form", async () => (await page.getByText("This Linklog server doesn’t take feedback.").isVisible()) && (await page.getByRole("region", { name: "Send feedback" }).getByRole("textbox").count()) === 0);
   await shot("03-page");
 }) satisfies Journey;

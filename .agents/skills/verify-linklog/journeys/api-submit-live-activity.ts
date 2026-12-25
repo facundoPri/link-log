@@ -4,6 +4,7 @@
 // api-submit-activity.ts reloads first, so it can't catch this.
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
+import { closeActivity, openActivity, openRun } from "../scripts/helpers";
 
 /** The reads a poll makes: the whole library, or the active batches. */
 const libraryGets = (page: Page) => {
@@ -34,14 +35,12 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await check("No poll in 5 s while idle", () => gets.since(idleFrom) === 0);
 
   await step("Open Activity, then close it");
-  const activity = page.getByRole("button", { name: /^(Activity|Extracting)/ });
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  const label = `Extract context · API · ${name}`;
-  await activity.click();
-  await check("Activity opens", () => sheet.isVisible());
-  await check(`Activity has no "${label}" yet`, async () => (await sheet.getByText(label, { exact: true }).count()) === 0);
-  await page.keyboard.press("Escape");
-  await check("Activity closes", async () => !(await sheet.isVisible()));
+  const panel = await openActivity(page);
+  const label = `API · ${name}`;
+  await check("Activity opens", () => panel.isVisible());
+  await check(`Activity has no "${label}" yet`, async () => (await panel.getByText(label).count()) === 0);
+  await closeActivity(page);
+  await check("Activity closes", async () => !(await panel.isVisible()));
 
   await step("An integration submits two URLs with the API key");
   const res = await fetch(`${origin}/api/v1/links`, {
@@ -54,8 +53,9 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await note("01-submit", { status: res.status, body: accepted });
 
   await step("Reopen Activity without reloading: it lists the API batch");
-  await activity.click();
-  await check(`Activity shows "${label}" without a reload`, () => sheet.getByText(label, { exact: true }).isVisible());
+  await openActivity(page);
+  await check(`Activity shows "${label}" without a reload`, () => panel.getByText(label).first().isVisible());
+  await openRun(page, /^Extract context/);
   await page.waitForTimeout(600);
   await shot("02-activity-reopened");
   await aria("02-activity-reopened");
@@ -65,8 +65,7 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
     const b = (await api.library()).batches.find((x: { id: string }) => x.id === accepted.batchId);
     return b && b.active === 0;
   }, { timeout: 60_000 });
-  const row = sheet.getByRole("button", { name: label }).locator("..");
-  await check("Activity marks the batch Done without a reload", () => row.getByText("Done", { exact: true }).isVisible(), { timeout: 10_000 });
+  await check("The run moves to Earlier, still open, without a reload", () => panel.getByRole("region", { name: "Earlier" }).getByText(label).isVisible(), { timeout: 10_000 });
   await shot("03-activity-done");
 
   await step("Nothing is in flight: polling stops");

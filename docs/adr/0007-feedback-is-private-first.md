@@ -1,10 +1,10 @@
 # Feedback is stored privately first, and only agreed text becomes a public issue
 
-A report a user sends from `/feedback` is stored in D1 before anything else happens, and only admins ([ADR 0006](0006-costs-and-tokens-are-for-admins.md)) read it, on `/admin/feedback`. The repository is public, so a GitHub issue is a second, separate step with its own text: the author writes, reviews and agrees to it, or an admin writes and reviews one. The private message, the account, the context and the admin's note never go to GitHub, and the server refuses public text with an email address or a Linklog API key. The form never copies the message into the public text by itself. A report its author marked as sensitive can never be published.
+A report a user sends from Settings › Send feedback (`/settings/feedback`) is stored in D1 before anything else happens, and only admins ([ADR 0006](0006-costs-and-tokens-are-for-admins.md)) read it, on `/admin/feedback`. The repository is public, so a GitHub issue is a second, separate step with its own text: the author writes, reviews and agrees to it, or an admin writes and reviews one. The private message, the account, the context and the admin's note never go to GitHub, and the server refuses public text with an email address or a Linklog API key. The form never copies the message into the public text by itself. A report its author marked as sensitive can never be published.
 
 If GitHub fails, the report stays with the reason and an admin tries again. GitHub has no idempotency key, so each issue carries a random reference. An attempt whose answer got lost is looked up by that reference, in the repository it was sent to, and repeated only after two minutes without finding it. Two issues for one report would need GitHub to list the first one later than that, or somebody to have erased its reference.
 
-Both parts are optional for a self-hosted server. Without `ADMIN_EMAILS` nobody could read a report, so the page and the routes don't exist. Without `FEEDBACK_GITHUB_REPO` and `FEEDBACK_GITHUB_TOKEN` every report is private. Decided by the owner in FAC-639 (2026-12).
+Both parts are optional for a self-hosted server. Without `ADMIN_EMAILS` nobody could read a report, so the section and the routes don't exist. Without `FEEDBACK_GITHUB_REPO` and `FEEDBACK_GITHUB_TOKEN` every report is private. Decided by the owner in FAC-639 (2026-12).
 
 ## Considered Options
 

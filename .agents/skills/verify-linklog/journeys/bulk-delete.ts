@@ -4,6 +4,7 @@
 // FAC-264), the list updates from the patch the request
 // returns, and Demo B can't delete Demo A's links.
 import type { Journey } from "../scripts/journey";
+import { closeActivity, openActivity, openRun } from "../scripts/helpers";
 
 export default (async ({ page, api, apiAs, fixture, step, check, shot, note }) => {
   const snap = async (name: string) => {
@@ -125,14 +126,13 @@ export default (async ({ page, api, apiAs, fixture, step, check, shot, note }) =
     return b && b.active === 0 && b.failed === 0 && b.cancelled === 1;
   });
   await snap("04-deleted-running");
-  await page.getByRole("button", { name: /^(Activity|Extracting)/ }).click();
-  const sheet = page.getByRole("dialog", { name: "Activity" });
-  await sheet.getByText("Extract context", { exact: true }).first().click();
-  await check("Sheet: the job reads Deleted link", () => sheet.getByText("Deleted link", { exact: true }).first().isVisible());
-  await check("Sheet: the deleted link's title is gone", async () => !(await sheet.getByText(running.title, { exact: true }).count()));
-  await check("Sheet: it says Cancelled: link deleted", () => sheet.getByText("Cancelled: link deleted", { exact: true }).first().isVisible());
+  const sheet = await openActivity(page);
+  await openRun(page, /^Extract context.*Cancelled/);
+  await check("Activity: the job reads Deleted link", () => sheet.getByText("Deleted link", { exact: true }).first().isVisible());
+  await check("Activity: the deleted link's title is gone", async () => !(await sheet.getByText(running.title, { exact: true }).count()));
+  await check("Activity: it says Cancelled: link deleted", () => sheet.getByText("Cancelled: link deleted", { exact: true }).first().isVisible());
   await snap("05-activity-cancelled");
-  await page.keyboard.press("Escape");
+  await closeActivity(page);
 
   await step("Demo B can't delete Demo A's link");
   const asB = apiAs(1);

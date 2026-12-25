@@ -5,6 +5,7 @@ import { enqueue, NothingToRun, cancelJob, JobFinished, cancelDependents, promot
 import { restoredContentStateSql } from "../content-state";
 import { badRequest, ownerOf, type AppEnv } from "../http/context";
 import { ownedBatch } from "./shared";
+import { openFailures } from "../open-failures";
 import { DELETED_LINK, DELETED_TAB } from "../delete-links";
 import { withoutBilling } from "../../src/failures";
 
@@ -82,6 +83,8 @@ export const activityRoutes = new Hono<AppEnv>()
     const named = (c.req.query("ids") ?? "").split(",").filter(Boolean);
     return revalidated(c, { batches: await activeBatches(c.env, ownerOf(c), named) });
   })
+  // What Activity's Needs attention lists: the failures no later batch took, across the owner's batches.
+  .get("/open-failures", async (c) => revalidated(c, await openFailures(c.env, ownerOf(c))))
   .get("/batches/:id", async (c) => {
     const env = c.env, userId = ownerOf(c);
     const batch = await ownedBatch(env.DB, userId, c.req.param("id"));

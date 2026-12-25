@@ -1,7 +1,8 @@
 // batch-progress-ui: while an extract batch runs, each link row reads "In progress…", the batch toast shows
-// "N of M" with Cancel and Activity, and it is the only progress indicator: the selection bar and Activity draw
-// no progress bar, and neither the sidebar's Activity button nor Activity's batch header shows a count (FAC-192).
+// "N of M" with Cancel and Activity, and no other surface over the library counts: the selection bar draws no progress,
+// and the sidebar's Activity button says only that something runs (FAC-192). How much is in Activity's own run (FAC-648).
 import type { Journey } from "../scripts/journey";
+import { activityOf, closeActivity, openRun, settle } from "../scripts/helpers";
 
 export default (async ({ page, api, fixture, step, check, shot }) => {
   const urls = ["a", "b", "c", "d", "e", "f"].map((p) => fixture("pool", p));
@@ -39,8 +40,7 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
   await check("Toast has no 'done' suffix and keeps Cancel", async () => (await toast.getByText(/done/).count()) === 0 && (await toast.getByRole("button", { name: "Cancel" }).isVisible()));
   await check("Toast offers Activity", () => toast.getByRole("button", { name: "Activity" }).isVisible());
   await check("No progress bar anywhere on the page", async () => (await page.getByRole("progressbar").count()) === 0 && (await page.getByRole("region", { name: "Running job" }).count()) === 0);
-  const sidebarActivity = page.getByRole("button", { name: /^Extracting/ }).first();
-  await check("Sidebar Activity button reads Extracting with no count", async () => /^Extracting$/.test(((await sidebarActivity.textContent()) ?? "").trim()));
+  await check("Sidebar Activity button says it runs, with no count", async () => /^Activity: running\D*$/.test((await page.locator("[data-activity]").textContent()) ?? ""));
   await page.waitForTimeout(400);
   await shot("01-rows-in-progress");
 
@@ -48,17 +48,17 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
   await check("Toast reads 2 of 6 or more", async () => /^[2-6] of 6$/.test(((await toast.getByText(/^\d of 6$/).textContent({ timeout: 1000 }).catch(() => "")) ?? "")), { timeout: 30_000 });
   await shot("02-toast-advanced");
 
-  await step("The toast's Activity button opens Activity, which lists the job steps with no count or progress bar");
+  await step("The toast's Activity button opens Activity, whose run counts the same links and lists their steps");
   await toast.getByRole("button", { name: "Activity" }).click();
-  const sheet = page.getByRole("dialog", { name: "Activity" });
+  const sheet = activityOf(page);
   await check("Activity is open", () => sheet.isVisible());
   await check("The running toast stays on screen", () => toast.isVisible());
-  await sheet.getByRole("button", { name: /Extracting|Extract/ }).first().click().catch(() => {});
-  await page.waitForTimeout(500);
-  await check("Activity shows no progress bar", async () => (await page.getByRole("progressbar").count()) === 0);
-  await check("Activity's batch header shows no N/6 count", async () => (await sheet.getByText(/^\d+\/6$/).count()) === 0 && !/\b\d+\/6\b/.test((await sheet.textContent()) ?? ""));
-  await shot("03-activity-no-count");
-  await page.keyboard.press("Escape");
+  await openRun(page, /^Extract context/);
+  await check("Its run reads N of 6", () => sheet.getByText(/^[0-6] of 6$/).isVisible());
+  await check("Its links are listed", () => sheet.getByRole("list", { name: "In progress" }).isVisible());
+  await settle(page);
+  await shot("03-activity-run");
+  await closeActivity(page);
 
   await step("The batch ends and the toast resolves");
   await check("API: batch settled", async () => (await api.library()).batches.find((b) => b.id === batch.id && b.active === 0), { timeout: 90_000 });

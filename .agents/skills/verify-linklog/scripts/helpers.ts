@@ -136,3 +136,45 @@ export async function connectExtension(page: Page, mode: BridgeMode | null, opts
   await page.reload();
   if (opts.openBrowser) await page.getByRole("button", { name: /^Browser/ }).click();
 }
+
+/** The Activity panel: beside the sidebar on a wide window, in a sheet on a narrow one. */
+export const activityOf = (page: Page) => page.getByRole("region", { name: "Activity", exact: true });
+
+/** Opens Activity from the sidebar, which is a drawer on a phone, or leaves it open. */
+export async function openActivity(page: Page) {
+  const panel = activityOf(page);
+  if (!(await panel.isVisible())) {
+    const button = page.locator("[data-activity]");
+    if (page.viewportSize()!.width < 768) await page.getByRole("button", { name: "Toggle sidebar" }).click();
+    await button.click();
+    await panel.waitFor();
+  }
+  return panel;
+}
+
+/** Closes Activity as a keyboard user does: Escape inside it. The page around a docked panel has its own Escape. */
+export async function closeActivity(page: Page) {
+  const panel = activityOf(page);
+  // After a resize across 1100 px the sheet is still sliding out beside the docked panel.
+  await panel.nth(1).waitFor({ state: "detached" });
+  const close = panel.getByRole("button", { name: "Close activity" });
+  await close.focus();
+  // A row that had the focus shows its title in a tooltip, and an open tooltip takes the first Escape.
+  await page.locator('[data-slot="tooltip-content"]').first().waitFor({ state: "detached" });
+  await close.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+}
+
+/** The row of a run in Activity, by how its text starts; opened if it was not. */
+export async function openRun(page: Page, name: RegExp) {
+  const run = activityOf(page).locator("button[aria-expanded]").filter({ hasText: name }).first();
+  await run.waitFor();
+  if ((await run.getAttribute("aria-expanded")) !== "true") await run.click();
+  return run;
+}
+
+/** Opens a section of the Settings window from its list, which a phone shows on its own. */
+export async function openSection(page: Page, name: "Account" | "Usage" | "Browser" | "API keys" | "Slack" | "Send feedback") {
+  await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+  await page.getByRole("region", { name, exact: true }).waitFor();
+}

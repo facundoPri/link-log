@@ -4,6 +4,7 @@
 // again, and Confirm deletes the connection, uninstalls the app (its last connection) and stops later messages.
 import { messageEvent, postSlackEvent } from "../../../../qa/video/slack-events";
 import type { Journey } from "../scripts/journey";
+import { openSection } from "../scripts/helpers";
 import { answerSlackAuthorize } from "../scripts/slack";
 
 export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
@@ -19,7 +20,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   const urls = { before: fixture("article", "disconnect-before"), after: fixture("article", "disconnect-after") };
 
   await step("Connect from Settings and pick #read-later");
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/slack`);
   await answerSlackAuthorize(page, { team, teamName, user: "U_A1" });
   await slack.getByRole("link", { name: "Add to Slack" }).click();
   await check("the workspace is listed", () => workspace.isVisible());
@@ -29,10 +30,11 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   await step("A message posted in #read-later is saved and Usage names the workspace");
   await check("the events route answers 200", async () => (await post(urls.before)).status === 200);
   await check("API: the link is in the library", () => hasLink(urls.before));
-  await page.reload();
-  await check(`Usage shows "Slack: ${teamName}" with 1`, async () =>
-    (await page.getByRole("list", { name: "Links saved by source" }).getByRole("listitem").filter({ hasText: `Slack: ${teamName}` }).textContent())?.endsWith("1"));
+  await openSection(page, "Usage");
+  await check(`Usage shows "${teamName}" with 1`, async () =>
+    (await page.getByRole("list", { name: "Links saved by source" }).getByRole("listitem").filter({ hasText: teamName }).textContent())?.endsWith("1"));
   await shot("01-before-disconnect");
+  await openSection(page, "Slack");
 
   await step("Disconnect, then Cancel: nothing is sent");
   const before = await mine();
@@ -57,7 +59,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
 
   await step("A stale list: another tab already disconnected it, so this tab says so and refreshes");
   const other = await page.context().newPage();
-  await other.goto(`${ui}/settings`);
+  await other.goto(`${ui}/settings/slack`);
   const otherWorkspace = other.getByRole("region", { name: "Slack" }).getByRole("listitem").filter({ has: other.getByRole("heading", { name: teamName }) });
   const calls = await uninstalls();
   await otherWorkspace.getByRole("button", { name: `Disconnect ${teamName}` }).click();
@@ -81,7 +83,7 @@ export default (async ({ page, api, ui, fixture, step, check, shot, note }) => {
   const longTeam = `Supercalifragilisticexpialidocious${stamp}WorkspaceNameWithoutAnySpacesAtAllToTestOverflow`;
   const stub = { connections: [{ teamId: "T0QLONG", teamName: longTeam, slackUserId: "U_A1", channels: [], installedAt: 1 }] };
   await page.route("**/api/slack/connections", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(stub) }));
-  await page.route("**/api/slack/connections/T0QLONG/**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ channels: [], selected: [] }) }));
+  await page.route("**/api/slack/connections/T0QLONG/**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ channels: [], selected: [], imports: [] }) }));
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await page.reload();

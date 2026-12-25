@@ -1,6 +1,6 @@
 import type { SlackConnection, SlackImport } from "../types";
 
-/** What Slack's callback sent the browser back with (`/settings?slack=<result>`, worker/routes/slack.ts), and how Settings says it. */
+/** What Slack's callback sent the browser back with (`/settings/slack?slack=<result>`, worker/routes/slack.ts), and how Settings says it. */
 const OUTCOMES = {
   connected: { kind: "success", message: "Linklog was added to Slack. Pick the channels that count." },
   invalid: { kind: "error", message: "That Slack sign-in didn't match this browser. Try Add to Slack again." },

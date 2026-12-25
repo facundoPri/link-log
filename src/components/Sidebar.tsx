@@ -1,5 +1,4 @@
 import {
-  Activity,
   CircleAlert,
   CircleDot,
   CircleHelp,
@@ -32,6 +31,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { ActivityButton, type ActivityMark } from "./ActivityPanel";
 import { LabelTip } from "./LabelTip";
 import { TagDot } from "./TagChip";
 import { cn } from "../lib/utils";
@@ -95,7 +95,7 @@ export function Sidebar({
   library,
   view,
   tagIds,
-  activeBatch,
+  activity,
   onView,
   onToggleTag,
   onNewTag,
@@ -120,7 +120,7 @@ export function Sidebar({
   library: Library;
   view: View;
   tagIds: string[];
-  activeBatch: { label: string } | null;
+  activity: ActivityMark;
   onView: (v: View) => void;
   onToggleTag: (id: string) => void;
   onNewTag: () => void;
@@ -348,17 +348,11 @@ export function Sidebar({
         </>
       )}
       <div className="flex shrink-0 flex-col gap-0.5 border-t p-2">
-        <LabelTip text={activeBatch ? activeBatch.label : "Activity"}>
-          <Button variant="ghost" className={item} onClick={onActivity}>
-            <Activity className="size-4" />
-            <span data-label className="truncate">{activeBatch ? activeBatch.label : "Activity"}</span>
-            {activeBatch && <span className="ml-auto size-1.5 shrink-0 rounded-full bg-brand animate-pulse" />}
-          </Button>
-        </LabelTip>
+        <ActivityButton {...activity} onClick={onActivity} />
         <DropdownMenu>
           <LabelTip text={account.email}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className={item}>
+              <Button variant="ghost" data-account className={item}>
                 <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted text-2xs font-medium uppercase">
                   {account.email.slice(0, 1)}
                 </span>

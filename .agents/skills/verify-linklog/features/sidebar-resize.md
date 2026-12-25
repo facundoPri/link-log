@@ -1,6 +1,6 @@
 # Navigation sidebar: resize and icon rail
 
-On a window at least 768 px wide the user drags the sidebar's right edge between 168 and 216 px. A drag below 120 px collapses it to a 48 px icon rail (the edge turns red while held). The rail shows the logo, the views, tags as colour dots, lenses with their icons, Activity (a pulsing dot while a batch runs) and the account, each with a name tooltip to the right. The toolbar toggle, ⌘\ (Ctrl+\), Enter or → on the handle, or a drag to the right past 120 px expand it to the last width. Hiding the sidebar completely is gone on desktop. Below 768 px nothing changes: no handle, a Sheet with the full sidebar.
+On a window at least 768 px wide the user drags the sidebar's right edge between 168 and 216 px. A drag below 120 px collapses it to a 48 px icon rail (the edge turns red while held). The rail shows the logo, the views, tags as colour dots, lenses with their icons, Activity (a spinner while a batch runs, a red dot while a failure is open) and the account, each with a name tooltip to the right. The toolbar toggle, ⌘\ (Ctrl+\), Enter or → on the handle, or a drag to the right past 120 px expand it to the last width. Hiding the sidebar completely is gone on desktop. Below 768 px nothing changes: no handle, a Sheet with the full sidebar.
 
 ## Sub-features
 

@@ -3,6 +3,7 @@
 // API and Demo B that keys stay with their owner. Keys are managed through Better Auth's API key
 // plugin routes (/api/auth/api-key/*). Enable and Delete: see api-keys-revoked-section.ts.
 import type { Journey } from "../scripts/journey";
+import { openSection } from "../scripts/helpers";
 
 export default (async ({ page, api, apiAs, step, check, shot, aria, note }) => {
   const name = `Shortcuts ${Date.now() % 100000}`;
@@ -11,13 +12,14 @@ export default (async ({ page, api, apiAs, step, check, shot, aria, note }) => {
   await page.getByRole("button", { name: "demo-a@linklog.test" }).click();
   await shot("01-user-menu");
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await check("Settings page is shown at /settings", async () => (await page.getByRole("heading", { name: "Settings" }).isVisible()) && page.url().endsWith("/settings"));
+  await check("Settings opens over the library at /settings", async () => (await page.getByRole("dialog", { name: "Settings" }).isVisible()) && page.url().endsWith("/settings"));
   const account = page.getByRole("region", { name: "Account" });
   await check("Account shows the email", () => account.getByText("demo-a@linklog.test").isVisible());
   await check("Account offers sign out", () => account.getByRole("button", { name: "Sign out" }).isVisible());
   await shot("02-settings");
 
   await step("Create a named API key");
+  await openSection(page, "API keys");
   const keys = page.getByRole("region", { name: "API keys" });
   await keys.getByLabel("Name").fill(name);
   await keys.getByRole("button", { name: "Create key" }).click();
@@ -41,7 +43,7 @@ export default (async ({ page, api, apiAs, step, check, shot, aria, note }) => {
   await step("Dismiss the secret: it is not shown again after a reload");
   await keys.getByRole("button", { name: "Done" }).click();
   await page.reload();
-  await check("Settings loads directly at /settings", () => page.getByRole("heading", { name: "Settings" }).isVisible());
+  await check("Its address opens API keys directly", async () => (await keys.isVisible()) && page.url().endsWith("/settings/api-keys"));
   await check("Key is still listed, secret gone", async () =>
     (await keys.getByRole("listitem").filter({ hasText: name }).isVisible()) && !(await page.content()).includes(secret));
 
@@ -77,6 +79,6 @@ export default (async ({ page, api, apiAs, step, check, shot, aria, note }) => {
   await note("keys", { listed, demoBKeys: bKeys, foreignUpdate: foreign, foreignDelete });
 
   await step("Back to the library");
-  await page.getByRole("button", { name: "Back to library" }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
   await check("Library is shown again", async () => (await page.getByRole("button", { name: "Add link" }).first().isVisible()) && new URL(page.url()).pathname === "/");
 }) satisfies Journey;

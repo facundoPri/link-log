@@ -5,6 +5,7 @@
 // visibilitychange event the browser sends when the user switches tabs.
 import type { Page } from "playwright-core";
 import type { Journey } from "../scripts/journey";
+import { openSection } from "../scripts/helpers";
 
 const setVisibility = (page: Page, state: "hidden" | "visible") =>
   page.evaluate((s) => {
@@ -21,6 +22,7 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
   await step("Open Settings from the account menu: the new key has not been used");
   await page.locator("aside").getByRole("button", { name: /demo-a@linklog\.test/ }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await openSection(page, "API keys");
   const keys = page.getByRole("region", { name: "API keys" });
   const row = keys.getByRole("listitem").filter({ hasText: name });
   await check("The key row says Never used and 0 links this month", async () => (await row.getByText("Never used").isVisible()) && (await row.getByText("0 links this month").isVisible()));
@@ -45,7 +47,7 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
   await shot("01-settings-after-focus");
 
   await step("Back to the library, then Settings again while both requests are held");
-  await page.getByRole("button", { name: "Back to library" }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
   await check("Library is shown", () => page.getByRole("button", { name: "Add link" }).first().isVisible());
   let held = 0;
   const hold = async (route: import("playwright-core").Route) => {
@@ -58,6 +60,7 @@ export default (async ({ page, api, fixture, step, check, shot }) => {
   await page.locator("aside").getByRole("button", { name: /demo-a@linklog\.test/ }).click();
   const back = Date.now();
   await page.getByRole("menuitem", { name: "Settings" }).click();
+  await openSection(page, "API keys");
   await check("The key row and its usage are shown before the requests answer", async () =>
     (await row.getByText("1 link this month").isVisible()) && Date.now() - back < 3500, { timeout: 3000 });
   await shot("02-settings-from-cache");

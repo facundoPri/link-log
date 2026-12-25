@@ -12,7 +12,7 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
   const params = (p: typeof page) => new URL(p.url()).searchParams;
 
   await step("Open Settings: the Slack section offers Add to Slack as a link to /api/slack/install");
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/slack`);
   const add = slack.getByRole("link", { name: "Add to Slack" });
   await check("Add to Slack is a link to /api/slack/install", async () => (await add.getAttribute("href")) === "/api/slack/install");
   await shot("01-before-connecting");
@@ -20,8 +20,8 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
   await step("Click Add to Slack and Allow on Slack's (fake) page");
   await answerSlackAuthorize(page, { team, teamName, user: "U_A1" });
   await add.click();
-  await check("lands on /settings with the toast, and ?slack= is gone from the address", async () =>
-    new URL(page.url()).pathname === "/settings" && !params(page).has("slack") && (await page.getByText("Linklog was added to Slack").isVisible()));
+  await check("lands on Settings › Slack with the toast, and ?slack= is gone from the address", async () =>
+    new URL(page.url()).pathname === "/settings/slack" && !params(page).has("slack") && (await page.getByText("Linklog was added to Slack").isVisible()));
   await shot("02-connected");
   await check("API: the connection exists", mine);
   const connection = slack.getByRole("listitem").filter({ has: page.getByRole("heading", { name: teamName }) });
@@ -30,6 +30,11 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
     return names === 3 && (await connection.getByText("/invite @Linklog").isVisible());
   });
   await check("the invite hint reads 'Missing a channel? /invite @Linklog in Slack.'", async () => (await connection.getByText(/^Missing a channel\?/).textContent())?.replace(/\s+/g, " ").trim() === "Missing a channel? /invite @Linklog in Slack.");
+
+  await step("With no channel picked, the search for the import leads to what it needs");
+  await page.getByRole("combobox", { name: "Search settings" }).fill("import earlier");
+  await page.keyboard.press("Enter");
+  await check("It says to pick a channel first", async () => (await page.evaluate(() => document.activeElement?.textContent ?? "")).startsWith("Pick a channel to save its links."));
 
   await step("Reload: the outcome toast does not come back");
   await page.reload();
@@ -59,7 +64,7 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
     !params(page).has("slack") && (await page.getByText("Linklog wasn't added to Slack.").isVisible()));
   await shot("05-denied");
   const b = await pageAs(1);
-  await b.goto(`${ui}/settings`);
+  await b.goto(`${ui}/settings/slack`);
   await answerSlackAuthorize(b, { team, teamName, user: "U_A1" });
   await b.getByRole("region", { name: "Slack" }).getByRole("link", { name: "Add to Slack" }).click();
   await check("Demo B sees the taken toast and no workspace", async () =>
@@ -84,6 +89,19 @@ export default (async ({ page, api, pageAs, ui, step, check, shot, aria, note })
   await shot("07-long-channel-name-390");
   await page.unroute("**/api/slack/connections/*/*/channels", longChannels);
   await page.setViewportSize({ width: 1280, height: 820 });
+
+  await step("The first workspace has no channels, the second has: the search leads to the ones that can be picked");
+  const two = ["T0QNONE", "T0QSOME"].map((teamId, i) => ({ teamId, teamName: `Workspace ${i + 1}`, slackUserId: "U_A1", channels: [], installedAt: 2 - i }));
+  await page.route("**/api/slack/connections", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ connections: two }) }));
+  await page.route(/\/api\/slack\/connections\/T0Q(NONE|SOME)\//, (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ channels: route.request().url().includes("T0QNONE") ? [] : [{ id: "C0SOME", name: "links", isPrivate: false }], selected: [], imports: [] }) }));
+  await page.reload();
+  await check("Both workspaces are listed", async () => (await slack.getByText(/^No channels yet/).isVisible()) && (await slack.getByRole("checkbox", { name: /links/ }).isVisible()));
+  await page.getByRole("combobox", { name: "Search settings" }).fill("channels that save");
+  await page.keyboard.press("Enter");
+  await check("The keyboard is on the second workspace's channel", () => page.evaluate(() => document.activeElement?.id.includes("C0SOME")));
+  await page.unroute("**/api/slack/connections");
+  await page.unroute(/\/api\/slack\/connections\/T0Q(NONE|SOME)\//);
 
   await step("A connection Linklog can no longer read (409 slack-reconnect) shows Connect again");
   await page.route("**/api/slack/connections/*/*/channels", (route) =>

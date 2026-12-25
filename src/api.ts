@@ -22,7 +22,7 @@ async function request<T>(path: string, method: string, body: unknown, signal?: 
   // The body stays on the error for callers that act on its details (like the links a batch skipped).
   if (response.status === 401) announceUnauthorized();
   if (!response.ok)
-    throw Object.assign(new Error(data.error || "Something went wrong."), { data, status: response.status });
+    throw Object.assign(new Error(data.error || "Something went wrong."), { data, status: response.status, retryAfter: Number(response.headers.get("Retry-After")) || undefined });
   return data as T;
 }
 

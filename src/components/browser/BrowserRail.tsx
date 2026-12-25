@@ -1,7 +1,8 @@
 import { FolderOpen } from "lucide-react";
 import type { BrowserWorkspace, Destination } from "../../browser/useBrowserWorkspace";
 import { lensIcon } from "../Sidebar";
-import { RailButton, Rule } from "../SidebarRail";
+import { RailButton } from "../RailButton";
+import { Rule } from "../SidebarRail";
 import { cn } from "../../lib/utils";
 import { GROUP_STYLE, groupTitle } from "./groups";
 

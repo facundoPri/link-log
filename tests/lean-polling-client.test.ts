@@ -3,8 +3,8 @@
 // library, its rows and the counts untouched.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { activeBatchesOptions, busy, countsKey, emptyLibrary, libraryKey, reloadLinks } from "../src/library";
-import type { Batch, Library, Link } from "../src/types";
+import { activeBatchesOptions, busy, countsKey, emptyLibrary, libraryKey, openFailuresKey, reloadLinks } from "../src/library";
+import type { Batch, Library, Link, OpenFailures } from "../src/types";
 import { listed, seedList } from "./support/list-cache";
 
 const realFetch = globalThis.fetch;
@@ -101,6 +101,58 @@ test("an active batch older than the 30 newest the library lists does not reload
   answers["/api/batches"] = () => ({ batches: [batch("old", { created_at: "2025-01-01" })] });
   await poll();
   expect(calls).toEqual(["/api/batches?active"]);
+});
+
+test("an active batch that only the open failures hold is followed until it ends", async () => {
+  const listed = Array.from({ length: 30 }, (_, i) => batch(`n${i}`, { created_at: `2026-04-${String(i + 1).padStart(2, "0")}`, active: 0, done: 10 }));
+  await primed({ links: [], batches: listed });
+  const old = (over: Partial<Batch>) => batch("old", { created_at: "2025-01-01", failed: 1, ...over });
+  const held = () => client.getQueryData<OpenFailures>(openFailuresKey)!;
+  client.setQueryData<OpenFailures>(openFailuresKey, { batches: [old({ active: 9 })], failures: [{ id: "j", batch_id: "old", error: null, reason: null }] });
+  expect(busy(cached(), [], held())).toBe(true);
+  const reread = () => client.getQueryState(openFailuresKey)!.isInvalidated;
+  answers["/api/batches"] = () => ({ batches: [old({ active: 9 })] });
+  await poll();
+  expect(calls).toEqual(["/api/batches?active&ids=old"]);
+  expect(reread()).toBe(false);
+  // One that waited for its extraction is queued now.
+  answers["/api/batches"] = () => ({ batches: [old({ active: 9, waiting: 1 })] });
+  await poll();
+  expect(reread()).toBe(true);
+  client.setQueryData<OpenFailures>(openFailuresKey, (open) => open);
+  expect(reread()).toBe(false);
+  // Its last job ends well: the open failures are read again, and with them the batch.
+  answers["/api/batches"] = () => ({ batches: [old({ active: 0, done: 9 })] });
+  await poll();
+  expect(reread()).toBe(true);
+});
+
+test("an older batch the answer leaves out has ended too", async () => {
+  await primed({ links: [], batches: Array.from({ length: 30 }, (_, i) => batch(`n${i}`, { active: 0, done: 10 })) });
+  client.setQueryData<OpenFailures>(openFailuresKey, { batches: [batch("old", { created_at: "2025-01-01", failed: 1, active: 1 })], failures: [] });
+  answers["/api/batches"] = () => ({ batches: [] });
+  await poll();
+  expect(client.getQueryState(openFailuresKey)!.isInvalidated).toBe(true);
+});
+
+test("open failures that never answer hold back neither the poll nor themselves", async () => {
+  const newest = Array.from({ length: 30 }, (_, i) => batch(`n${i}`, { created_at: `2026-04-${String(i + 1).padStart(2, "0")}`, active: i < 2 ? 10 : 0, done: i < 2 ? 0 : 10 }));
+  await primed({ links: [], batches: newest });
+  const old = (over: Partial<Batch>) => batch("old", { created_at: "2025-01-01", failed: 1, ...over });
+  client.setQueryData<OpenFailures>(openFailuresKey, { batches: [old({ active: 9 })], failures: [] });
+  let reads = 0;
+  const stop = new QueryObserver(client, { queryKey: openFailuresKey, staleTime: Infinity, queryFn: () => (reads++, new Promise<OpenFailures>(() => {})) }).subscribe(() => {});
+  const settles = () => Promise.race([poll().then(() => true), Bun.sleep(200).then(() => false)]);
+  // A listed batch fails a job, and the older one moves: both are news for the open failures.
+  answers["/api/batches"] = () => ({ batches: [batch("n0", { created_at: "2026-04-01", active: 9, failed: 1 }), batch("n1", { created_at: "2026-04-02" }), old({ active: 8, done: 1 })] });
+  expect(await settles()).toBe(true);
+  expect(reads).toBe(1);
+  // The next poll still says that another run finished, and does not start the waiting read over.
+  answers["/api/batches"] = () => ({ batches: [batch("n0", { created_at: "2026-04-01", active: 9, failed: 1 }), batch("n1", { created_at: "2026-04-02", active: 0, done: 10 }), old({ active: 8, done: 1 })] });
+  expect(await settles()).toBe(true);
+  expect(cached().batches.find((b) => b.id === "n1")!.active).toBe(0);
+  expect(reads).toBe(1);
+  stop();
 });
 
 test("nothing active while a link still reads processing: those links are read again, once", async () => {

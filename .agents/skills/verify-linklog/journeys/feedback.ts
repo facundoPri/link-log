@@ -8,7 +8,7 @@
 import type { Page } from "playwright-core";
 import type { FeedbackItem } from "../../../../src/feedback";
 import type { Journey } from "../scripts/journey";
-import { settle, widthSweep } from "../scripts/helpers";
+import { openSection, settle, widthSweep } from "../scripts/helpers";
 
 const PRIVATE = "Private detail: it happened on my clinic's page.";
 
@@ -31,14 +31,14 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await user.keyboard.press("ArrowDown");
   await check("The arrows reach it", async () => (await focused(user)).trim() === "Send feedback");
   await user.keyboard.press("Enter");
-  await check("The form is at /feedback", async () => (await heading(user, "Send feedback").isVisible()) && new URL(user.url()).pathname === "/feedback");
+  await check("The form is a section of Settings", async () => (await heading(user, "Send feedback").isVisible()) && new URL(user.url()).pathname === "/settings/feedback");
   await check("Private is chosen, and it says what goes with the report", async () =>
     (await user.getByRole("radio", { name: "Only the admins" }).isChecked()) && (await user.getByText(/Sent with it, for the admins only: Library, Chrome \d+, 1280 px wide\./).isVisible()));
   await widthSweep(asUser, "02-form");
   await aria("02-form", user);
 
   await step("An empty report is refused in place; a lost connection keeps the text, and trying again stores one report");
-  await user.getByRole("button", { name: "Send feedback" }).click();
+  await user.getByRole("region", { name: "Send feedback" }).getByRole("button", { name: "Send feedback" }).click();
   await check("It asks for a message", async () => (await user.getByRole("alert").textContent()) === "Write a message first.");
   await user.getByRole("radio", { name: "Something is broken" }).focus();
   await user.keyboard.press("ArrowDown");
@@ -67,7 +67,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await step("On a phone, Demo B agrees to a public issue after reviewing its exact text");
   await user.setViewportSize({ width: 390, height: 820 });
   await user.goto(`${ui}/settings`);
-  await user.getByRole("region", { name: "Feedback" }).getByRole("button", { name: "Send feedback" }).click();
+  await openSection(user, "Send feedback");
   await user.getByLabel("Message").fill(`The list jumps after a delete. ${PRIVATE}`);
   await user.getByRole("radio", { name: "The admins, and a public issue on GitHub" }).check();
   await check("The public text starts empty", async () => (await user.getByLabel("Public text").inputValue()) === "");
@@ -118,11 +118,11 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await user.getByLabel("Message").fill("Sensitive: a made-up security problem.");
   await user.getByRole("checkbox", { name: /^It’s sensitive/ }).check();
   await user.getByRole("checkbox", { name: "You can email me about this" }).check();
-  await user.getByRole("button", { name: "Send feedback" }).click();
+  await user.getByRole("region", { name: "Send feedback" }).getByRole("button", { name: "Send feedback" }).click();
   await check("The sensitive report is confirmed", () => sent.isVisible());
   await user.getByRole("button", { name: "Send another" }).click();
   await user.getByLabel("Message").fill("One too many.");
-  await user.getByRole("button", { name: "Send feedback" }).click();
+  await user.getByRole("region", { name: "Send feedback" }).getByRole("button", { name: "Send feedback" }).click();
   await check("The limit is explained and the text kept", async () =>
     (await user.getByRole("alert").textContent()) === "You have sent several reports this hour. Try again later. Your text is still here." && (await user.getByLabel("Message").inputValue()) === "One too many.");
   await settle(user);

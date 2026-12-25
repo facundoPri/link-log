@@ -18,9 +18,9 @@ type Side = "top" | "right" | "bottom" | "left";
 type Align = "start" | "center" | "end";
 
 /** The tooltip stays inside the viewport, however long a group name is. */
-function VerdictTip({ side, align, children }: { side?: Side; align?: Align; children: ReactNode }) {
+function VerdictTip({ side, align, offset, children }: { side?: Side; align?: Align; offset?: number; children: ReactNode }) {
   return (
-    <TooltipContent side={side} align={align} collisionPadding={8} className="max-w-36 break-words">
+    <TooltipContent side={side} align={align} alignOffset={offset} collisionPadding={8} className="max-w-36 break-words">
       {children}
     </TooltipContent>
   );
@@ -32,13 +32,15 @@ export function LensVerdict({
   size = "md",
   tipSide,
   tipAlign,
+  tipOffset,
 }: {
   lens: Lens;
   result: RowLensResult;
   size?: "sm" | "md";
-  /** Where the tooltip opens; Activity opens it below, aligned to the chip's right edge, clear of the row titles. */
+  /** Where the tooltip opens; Activity opens it below, at the row's right edge, clear of the row titles. */
   tipSide?: Side;
   tipAlign?: Align;
+  tipOffset?: number;
 }) {
   const a = result.answer;
   if (a.type !== lens.type) return null;
@@ -79,7 +81,7 @@ export function LensVerdict({
             <span className="shrink-0 opacity-60">{Math.round(a.confidence * 100)}%</span>
           </Badge>
         </TooltipTrigger>
-        <VerdictTip side={tipSide} align={tipAlign}>
+        <VerdictTip side={tipSide} align={tipAlign} offset={tipOffset}>
           {top.map(([k, v]) => (
             <div key={k} className="tabular">
               {optLabel(k)} · {Math.round(v * 100)}%
@@ -112,7 +114,7 @@ export function LensVerdict({
             )}
           </span>
         </TooltipTrigger>
-        <VerdictTip side={tipSide} align={tipAlign}>
+        <VerdictTip side={tipSide} align={tipAlign} offset={tipOffset}>
           {lens.options.map((o) => (
             <div key={o.key} className="tabular">
               {o.label} · {Math.round((a.probabilities[o.key] ?? 0) * 100)}%
@@ -146,7 +148,7 @@ export function LensVerdict({
           </span>
         </span>
       </TooltipTrigger>
-      <VerdictTip side={tipSide} align={tipAlign}>
+      <VerdictTip side={tipSide} align={tipAlign} offset={tipOffset}>
         {lens.levels.map((lv, i) => (
           <div key={i} className="tabular">
             {lv.label} · {Math.round((a.probabilities[String(i)] ?? 0) * 100)}%

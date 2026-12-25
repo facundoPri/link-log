@@ -57,6 +57,7 @@ test("no private read answers with tokens, browser time, prices or costs, and an
     "/links/:id/content": `/links/${link}/content?version=1`,
     "/batches": `/batches?active&ids=${batch}`,
     "/batches/:id": `/batches/${batch}`,
+    "/open-failures": "/open-failures",
     "/browser/catalog": "/browser/catalog",
     "/usage/summary": "/usage/summary",
   };

@@ -5,6 +5,7 @@
 // the monthly count on each API key row. Rerunnable: keys and URLs are unique per run and the checks use deltas for
 // the account totals, so earlier journeys on the same instance do not matter.
 import type { Journey } from "../scripts/journey";
+import { openSection } from "../scripts/helpers";
 
 type Feature = { key: string; label: string; runs: number };
 type Usage = {
@@ -71,20 +72,20 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
   await note("01b-usage-by-feature", after.month);
 
   await step("Settings shows the Usage section and the per-key counts");
-  await page.goto(`${ui}/settings`);
+  await page.goto(`${ui}/settings/usage`);
   const section = page.getByRole("region", { name: "Usage" });
   await check("Usage shows the links hour with a reset time, and no Jobs row", async () => {
     const text = (await section.textContent()) ?? "";
-    return new RegExp(`Links saved this hour\\s*${after.quotas.links.used} / 500\\s*· resets in \\d+ min`).test(text) && !/\bJobs\b/.test(text);
+    const { used, max } = after.quotas.links;
+    return text.includes(`${max - used} links left`) && text.includes(`${used} of ${max} saved`) && /Resets at .+, in \d+ min/.test(text) && !/\bJobs\b/.test(text);
   });
   await check("Usage lists each feature with its runs, and no units, cost or total", async () => {
-    const table = section.getByRole("table", { name: "Usage by feature" });
-    const row = (name: string) => table.getByRole("row").filter({ hasText: name });
+    const list = section.getByRole("list", { name: "Runs by feature" });
+    const row = (name: string) => list.getByRole("listitem").filter({ hasText: name });
     return (
-      (await row("Autotag").textContent())?.includes(String(feature(after, "autotag").runs)) &&
-      (await row("Lenses").textContent())?.includes(String(feature(after, "lens").runs)) &&
-      (await table.getByRole("columnheader").allTextContents()).join() === "Feature,Runs" &&
-      (await row("Total").count()) === 0
+      (await row("Autotag").textContent())?.endsWith(String(feature(after, "autotag").runs)) &&
+      (await row("Lenses").textContent())?.endsWith(String(feature(after, "lens").runs)) &&
+      !/tokens?\b|cost|\$|Total/i.test((await list.textContent()) ?? "")
     );
   });
   await check("Usage lists Web and both keys (the Revoked one marked) with this month's counts", async () => {
@@ -95,6 +96,9 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
       (await by.getByRole("listitem").filter({ hasText: zapier }).textContent())?.endsWith("2")
     );
   });
+  await shot("02-settings-usage");
+  await aria("02-settings-usage");
+  await openSection(page, "API keys");
   const keys = page.getByRole("region", { name: "API keys" });
   await check("Shortcuts row: 3 links this month", () => keys.getByRole("listitem").filter({ hasText: shortcuts }).getByText("3 links this month").isVisible());
   await check("Zapier row (Revoked, in the closed Revoked keys section): 2 links this month", async () => {
@@ -102,20 +106,17 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
     const row = keys.getByRole("listitem").filter({ hasText: zapier });
     return (await row.getByText("Revoked").isVisible()) && (await row.getByText("2 links this month").isVisible());
   });
-  await section.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(400);
-  await shot("02-settings-usage");
-  await aria("02-settings-usage");
-  await step("The same Usage section on a phone: the table keeps its columns readable");
+  await step("The same Usage section on a phone: the lists keep their numbers readable");
   await page.setViewportSize({ width: 390, height: 844 });
-  await section.scrollIntoViewIfNeeded();
-  await check("Phone: the table does not scroll sideways", () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.goto(`${ui}/settings/usage`);
+  await section.waitFor();
+  await check("Phone: Usage does not scroll sideways", () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await shot("02b-settings-usage-phone");
   await page.setViewportSize({ width: 1280, height: 800 });
 
   await step("A key that added nothing reads 0 links; Demo B's page shows only their own usage");
   const fresh = await api.send("POST", "/auth/api-key/create", { name: `Idle ${stamp}` });
-  await page.reload();
+  await page.goto(`${ui}/settings/api-keys`);
   await check("Idle key: 0 links this month", () => keys.getByRole("listitem").filter({ hasText: `Idle ${stamp}` }).getByText("0 links this month").isVisible());
   const other = await apiAs(1).get("/usage/summary");
   const mine = [keyA, keyZ, fresh].map((k) => k.id);

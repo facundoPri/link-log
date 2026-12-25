@@ -26,12 +26,12 @@ export default (async ({ page, pageAs, api, apiAs, ui, step, check, note }) => {
   await step("Set up: Demo A adds Linklog to Slack in one workspace, Demo B in a REVOKED one; both allow #read-later");
   await answerSlackAuthorize(page, { team: teamA, teamName: `QA Stop ${stamp}`, user: "U_A1" });
   await page.goto(`${ui}/api/slack/install`);
-  await check("Demo A lands on /settings?slack=connected", () => new URL(page.url()).searchParams.get("slack") === "connected");
+  await check("Demo A lands on /settings/slack?slack=connected", () => new URL(page.url()).searchParams.get("slack") === "connected");
   await api.send("PUT", `/slack/connections/${teamA}/U_A1/channels`, { channels: ["C0READ1"] });
   const pageB = await pageAs(1);
   await answerSlackAuthorize(pageB, { team: teamB, teamName: `QA Revoked ${stamp}`, user: "U_A1" });
   await pageB.goto(`${ui}/api/slack/install`);
-  await check("Demo B lands on /settings?slack=connected", () => new URL(pageB.url()).searchParams.get("slack") === "connected");
+  await check("Demo B lands on /settings/slack?slack=connected", () => new URL(pageB.url()).searchParams.get("slack") === "connected");
   await apiAs(1).send("PUT", `/slack/connections/${teamB}/U_A1/channels`, { channels: ["C0READ1"] });
 
   await step("Both start an import; Demo A cancels it as soon as the first page landed");

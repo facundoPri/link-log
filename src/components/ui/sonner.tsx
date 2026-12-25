@@ -14,7 +14,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       dir="ltr"
       theme="light"
-      className="toaster group"
+      // A modal window (Settings) turns the pointer off for the page around it; its toasts still answer.
+      className="toaster group pointer-events-auto"
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,

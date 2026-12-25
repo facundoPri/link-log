@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { FAKE_SLACK_ENV } from "../qa/video/fake-slack";
-import { batchLabel } from "../src/components/ActivitySheet";
+import { batchLabel } from "../src/components/ActivityPanel";
 import type { Batch } from "../src/types";
 import { messageEvent, slackSignature, type SlackMessage } from "../qa/video/slack-events";
 import { TestD1 } from "./support/d1";

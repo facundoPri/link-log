@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { Database } from "bun:sqlite";
 import { chromium, type BrowserContext, type Worker } from "playwright-core";
 import { headed } from "../../scripts/headed";
+import { fontArgs, WRANGLER_OFFLINE } from "../../scripts/qa-offline";
 
 export const ROOT = resolve(import.meta.dir, "../..");
 export const OUT = resolve(ROOT, ".cache/browser-test");
@@ -109,6 +110,7 @@ export async function startApi() {
     cwd: ROOT,
     env: {
       ...process.env,
+      ...WRANGLER_OFFLINE,
       LINKLOG_UI_PORT: String(UI_PORT),
       LINKLOG_API_PORT: String(API_PORT),
       LINKLOG_WRANGLER_CONFIG: resolve(OUT, "wrangler.jsonc"),
@@ -180,7 +182,7 @@ export async function launch(name: string, extension = true, consent = true): Pr
     executablePath: EXE,
     headless: !headed(process.env.HEADED),
     viewport: { width: 1280, height: 820 },
-    args: extension ? [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`] : [],
+    args: [...(await fontArgs()), ...(extension ? [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`] : [])],
   });
   if (session)
     await context.addCookies([{ ...session, domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Lax", secure: false, expires: -1 }]);

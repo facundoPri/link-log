@@ -2,7 +2,8 @@ import { describe, expect, mock, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cancelSlackImport, disconnectSlack, saveSlackChannels, startSlackImport } from "../src/api";
-import { ChannelPickerView, SettingsPage, SlackSection, slackChannelsKey, slackConnectionsKey, slackImportsKey } from "../src/components/SettingsPage";
+import { ChannelPickerView, SlackSection, slackChannelsKey, slackConnectionsKey, slackImportsKey } from "../src/components/settings/SlackSection";
+import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
 import { importsPollInterval, nextSelection, runDisconnect, showSlackOutcome } from "../src/lib/slack-settings";
 import type { SlackChannel, SlackConnection, SlackImport, Usage } from "../src/types";
@@ -22,9 +23,8 @@ function render(seed: (client: QueryClient) => void) {
 }
 
 describe("Settings › Slack section", () => {
-  test("is in the page with an Add to Slack link that navigates to /api/slack/install", () => {
+  test("has an Add to Slack link that navigates to /api/slack/install", () => {
     const html = render((c) => c.setQueryData(slackConnectionsKey, { connections: [] }));
-    expect(html).toContain('aria-label="Slack"');
     expect(html).toMatch(/<a [^>]*href="\/api\/slack\/install"[^>]*>[\s\S]*Add to Slack/);
     expect(html).toContain("<svg");
   });
@@ -52,20 +52,10 @@ describe("Settings › Slack section", () => {
     expect(html).toContain("/invite @Linklog");
   });
 
-  test("renders nothing while Slack isn't configured on the server (the connections read answered 404)", () => {
-    // Static rendering starts a fetch for an errored query unless retryOnMount is off.
-    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
-    client.getQueryCache().build(client, { queryKey: slackConnectionsKey }).setState({
-      status: "error",
-      error: Object.assign(new Error("Not found."), { status: 404 }),
-      data: undefined,
-    } as never);
-    const html = renderToStaticMarkup(
-      <QueryClientProvider client={client}>
-        <SlackSection />
-      </QueryClientProvider>,
-    );
-    expect(html).toBe("");
+  test("says so where the server has no Slack app, and offers nothing to add", () => {
+    const html = render((c) => c.setQueryData(slackConnectionsKey, null));
+    expect(html).toContain("isn’t connected to Slack");
+    expect(html).not.toContain("Add to Slack");
   });
 });
 
@@ -195,18 +185,6 @@ describe("?slack= outcomes", () => {
   });
 });
 
-describe("Settings page", () => {
-  test("mounts the toaster itself: the library's is not on this page, so ?slack= toasts need one here", () => {
-    const html = renderToStaticMarkup(
-      <QueryClientProvider client={new QueryClient()}>
-        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} onFeedback={() => {}} />
-      </QueryClientProvider>,
-    );
-    expect(html).toContain('aria-label="Notifications');
-    expect(html).toContain('aria-label="Slack"');
-  });
-});
-
 describe("Disconnect", () => {
   test("every workspace has its own Disconnect button, named after the workspace", () => {
     const html = render((c) => c.setQueryData(slackConnectionsKey, { connections: [acme, globex] }));
@@ -285,18 +263,18 @@ describe("Usage › Slack rows", () => {
   const html = (slack: Usage["month"]["slack"]) =>
     renderToStaticMarkup(
       <QueryClientProvider client={(() => { const c = new QueryClient(); c.setQueryData(usageSummaryKey, usage(slack)); return c; })()}>
-        <SettingsPage account={{ email: "a@b.test" }} onSignOut={() => {}} onBack={() => {}} onAdmin={() => {}} onFeedback={() => {}} />
+        <UsageSection />
       </QueryClientProvider>,
     );
 
   test("one row per workspace with its count", () => {
     const out = html([{ teamId: "T1", name: "Acme", links: 4 }, { teamId: "T2", name: "Globex", links: 2 }]);
-    expect(out).toMatch(/Slack: Acme<\/span><span[^>]*>4</);
-    expect(out).toMatch(/Slack: Globex<\/span><span[^>]*>2</);
+    expect(out).toMatch(/>Acme<.*?>Slack<.*?tabular">4</);
+    expect(out).toMatch(/>Globex<.*?>Slack<.*?tabular">2</);
   });
 
   test("no row without Slack links", () => {
-    expect(html([])).not.toContain("Slack: ");
+    expect(html([])).not.toContain(">Slack<");
   });
 });
 

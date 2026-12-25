@@ -1,9 +1,9 @@
-// FAC-639: what the feedback page and the admin's inbox show. What they do with a click is in the verify-linklog journey feedback.ts.
+// FAC-639: what Settings › Feedback and the admin's inbox show. What they do with a click is in the verify-linklog journey feedback.ts.
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
-import { FeedbackPage, ReviewIssue, SentReport } from "../src/components/FeedbackPage";
+import { FeedbackSection, ReviewIssue, SentReport } from "../src/components/settings/FeedbackSection";
 import { ADMIN_SECTIONS } from "../src/components/admin/AdminPage";
 import { FeedbackReport } from "../src/components/admin/AdminFeedback";
 import { browserName, reportId } from "../src/lib/feedback-form";
@@ -15,9 +15,9 @@ const text = (node: ReactNode, options?: { publicRepo: string | null } | null) =
   if (options !== undefined) client.setQueryData(feedbackOptionsKey, options);
   return renderToStaticMarkup(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
 };
-const page = (publicRepo: string | null) => text(<FeedbackPage account={{ email: "ana@example.test" }} screen="browser" onBack={() => {}} />, { publicRepo });
+const page = (publicRepo: string | null) => text(<FeedbackSection account={{ email: "ana@example.test" }} screen="browser" onBack={() => {}} />, { publicRepo });
 
-describe("/feedback", () => {
+describe("Settings › Feedback", () => {
   test("a server without a repository offers no public issue", () => {
     const html = page(null);
     expect(html).toContain("Send feedback");
@@ -27,7 +27,7 @@ describe("/feedback", () => {
   });
 
   test("a server that takes no feedback shows no form", () => {
-    const html = text(<FeedbackPage account={{ email: "ana@example.test" }} screen={null} onBack={() => {}} />, null);
+    const html = text(<FeedbackSection account={{ email: "ana@example.test" }} screen={null} onBack={() => {}} />, null);
     expect(html).toContain("doesn’t take feedback");
     expect(html).not.toContain("<form");
   });

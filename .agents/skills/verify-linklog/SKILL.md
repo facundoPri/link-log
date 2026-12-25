@@ -106,6 +106,7 @@ Proof standards:
 - Drive the real user path: the dialog, the keyboard shortcut or the paste. A test-only route or a direct API write proves nothing about the UI. Use `api` for setup the feature under test doesn't own, and for reading state back.
 - Capture the action and the state it produced, not only the final screen. Confirm a mutation from a second view, such as a reload or the API, as `add-link.ts` does.
 - Check side effects alongside the visible UI: stored content (`GET /links/:id/content`), jobs (`GET /batches/:id`), tags and scores (`api.library()`).
+- The browser loads Inter from Google Fonts, the one outside host a page needs. If it does not answer, the run prints a notice and uses the fallback font (`scripts/qa-offline.ts`), so `goto` does not hang; don't judge text widths from that run.
 - Fixtures replace only the external systems: DNS, sites, Browser Rendering and Jev. D1, R2, Queues, Workflows, auth and email run for real on the local runtime.
 - A negative check ("never renders", "is ignored") needs proof that the page received the stimulus in the state under test. Before trusting it, make the guard fail on purpose and confirm the check turns red. When porting a test that caught a broken guard, rerun that same broken version against the port.
 - When you report, give the evidence path, the PASS/FAIL line, and the features or entry points you did not cover.

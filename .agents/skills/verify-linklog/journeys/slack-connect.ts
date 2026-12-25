@@ -12,7 +12,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, note }
   await step("Add Linklog to Slack: open /api/slack/install and approve on Slack's (fake) page");
   await answerSlackAuthorize(page, { team, teamName: "QA Acme", user: "U_A1" });
   await page.goto(`${ui}/api/slack/install`);
-  await check("lands on /settings?slack=connected", () => new URL(page.url()).pathname === "/settings" && new URL(page.url()).searchParams.get("slack") === "connected");
+  await check("lands on /settings/slack?slack=connected", () => new URL(page.url()).pathname === "/settings/slack" && new URL(page.url()).searchParams.get("slack") === "connected");
   await shot("01-back-in-settings");
   const connection = await check("the connection is listed for Demo A, without a token", async () => {
     const list = await api.get("/slack/connections");
@@ -46,7 +46,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, note }
   await check("Demo B reading A's channels gets 404", () => bRead === 404);
   await answerSlackAuthorize(b, { team, teamName: "QA Acme", user: "U_A1" });
   await b.goto(`${ui}/api/slack/install`);
-  await check("Demo B lands on /settings?slack=taken", () => new URL(b.url()).searchParams.get("slack") === "taken");
+  await check("Demo B lands on /settings/slack?slack=taken", () => new URL(b.url()).searchParams.get("slack") === "taken");
   await shot("02-demo-b-taken", b);
 
   await step("Re-authorizing as Demo A keeps the picked channels; cancelling on Slack changes nothing");
