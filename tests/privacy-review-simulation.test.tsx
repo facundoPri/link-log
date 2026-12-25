@@ -84,6 +84,13 @@ describe("which accounts have it", () => {
     expect(answers[0]).toContain("dataUse");
     expect(answers[0]).not.toMatch(/bounced|unknown|unresolved|late"|review|linklog\.test/);
   });
+  test("an earlier account verified late stays in review, before and after the new uses start", () => {
+    for (const now of ["2031-02-01T00:00:00Z", "2031-02-14T23:59:59.999Z", "2031-02-15T00:00:00Z", START, "2032-06-01T00:00:00Z"]) {
+      const late = dataUseChange(env(simulation(now, `late:${BRUNO}`)), BRUNO);
+      expect(late).toEqual(at(now));
+      expect(late!.uses.past).toBe(Date.parse(now) >= Date.parse(IN_FORCE));
+    }
+  });
   test("not one whose email arrived, or with no known reason", () => {
     for (const accounts of [`delivered:${ANA}`, `:${ANA}`, ANA, "", `bounced:${BRUNO}`]) expect(dataUseChange(env(simulation(START, accounts)), ANA)).toBeNull();
   });
