@@ -37,7 +37,8 @@ async function chromiumRss(root: number) {
   return Math.round(procs.filter(([pid]) => tree.has(pid)).reduce((n, [, , rss]) => n + rss, 0) / 1024);
 }
 
-export async function sleepingChecks(ctx: Ctx) {
+/** `only: "queue"` runs the long Load content queue alone, in a window of its own (LINKLOG_BROWSER_ONLY=queue). */
+export async function sleepingChecks(ctx: Ctx, only?: "queue") {
   const { check, section, evidence, meta } = ctx;
   const assert: Ctx["assert"] = ctx.assert;
   const profile = resolve(OUT, "profile-sleeping");
@@ -99,10 +100,82 @@ export async function sleepingChecks(ctx: Ctx) {
       return (r.status === "done" || r.status === "paused") && !r.items.some((i: { state: string }) => ["queued", "loading", "capturing", "putting-to-sleep"].includes(i.state)) ? r : null;
     }, timeout);
 
+  const longQueue = (W: number) =>
+    check(`a ${QUEUE}-tab queue keeps at most 3 awake, wakes each tab once across a worker restart, and leaks none`, async () => {
+      const ids = await b.sw(async ([w, base, n]: [number, string, number]) => {
+        const out: number[] = [];
+        for (let i = 0; i < n; i++) out.push((await chrome.tabs.create({ url: `${base}/q/${i}`, windowId: w, active: false })).id!);
+        return out;
+      }, [W, SITE, QUEUE] as [number, string, number]);
+      await waitFor("queue tabs loaded", async () => (await tabsOf(`${SITE}/q/`)).every((t) => t.status === "complete"), 120_000);
+      await b.sw(async (list: number[]) => {
+        for (let i = 0; i < list.length; i += 50) await Promise.all(list.slice(i, i + 50).map((id) => chrome.tabs.discard(id).catch(() => null)));
+      }, ids);
+      await waitFor("all discarded", async () => (await tabsOf(`${SITE}/q/`)).every((t) => t.discarded), 60_000);
+      resetHits("/q/");
+      await waitFor("banner counts the queue", () => dom<boolean>(`return Number(document.querySelector("[data-sleeping-count]")?.dataset.sleepingCount ?? 0) >= ${QUEUE}`), 60_000).catch(explain("queue-banner"));
+      const rssBefore = await chromiumRss(b.proc.pid);
+      let rssPeak = rssBefore;
+      let maxAwake = 0;
+      let sampling = true;
+      const sampler = (async () => {
+        while (sampling) {
+          const now = await tabsOf(`${SITE}/q/`).catch(() => null);
+          if (now) maxAwake = Math.max(maxAwake, now.filter((t) => !t.discarded).length);
+          rssPeak = Math.max(rssPeak, await chromiumRss(b.proc.pid));
+          await Bun.sleep(100);
+        }
+      })();
+      const t0 = performance.now();
+      // The sampler stops (and is joined) whether the queue check passes or throws.
+      let r: any;
+      let ms = 0;
+      let restartedAt = 0;
+      try {
+        await click(button("Load content", `document.querySelector("[data-sleeping-count]").closest("div").parentElement`));
+        // Stop the worker mid-run: work must remain, and a different worker instance must finish it.
+        const workerId = () => b.sw(async () => ((globalThis as { __workerId?: string }).__workerId ??= crypto.randomUUID()), null);
+        const doneOf = (r: any) => ((r?.items ?? []) as { state: string; docKey: string }[]).filter((i) => i.docKey.includes("/q/") && i.state === "done").length;
+        await waitFor("100 done", async () => doneOf(await run()) >= 100, 300_000);
+        const before = await workerId();
+        const atStop = await run();
+        await b.stopWorker();
+        restartedAt = doneOf(atStop);
+        assert(atStop?.status === "running" && restartedAt < QUEUE, `nothing left to resume at the stop: ${atStop?.status}, ${restartedAt}/${QUEUE} done`);
+        await waitFor("progress after the restart", async () => doneOf(await run()) > restartedAt, 120_000);
+        const after = await workerId();
+        assert(before !== after, "the worker was not replaced");
+        r = await awaitRun("queue done", "/q/", 900_000);
+        ms = performance.now() - t0;
+      } finally {
+        sampling = false;
+        await sampler.catch(() => {});
+      }
+      const native = await tabsOf(`${SITE}/q/`);
+      const loads = hits("/q/");
+      const twice = loads.filter(([, n]) => n > 1);
+      const qItems = r.items.filter((i: { docKey: string }) => i.docKey.includes("/q/"));
+      const done = qItems.filter((i: { state: string }) => i.state === "done").length;
+      meta.queue = { tabs: QUEUE, ms: Math.round(ms), tabsPerSec: +(QUEUE / (ms / 1000)).toFixed(2), maxAwake, rssBeforeMb: rssBefore, rssPeakMb: rssPeak, restartedAfterDone: restartedAt };
+      assert(maxAwake <= 3, `${maxAwake} awake at once`);
+      assert(!twice.length, `woken more than once: ${JSON.stringify(twice.slice(0, 5))}`);
+      assert(loads.length === QUEUE, `${loads.length} of ${QUEUE} pages loaded`);
+      assert(native.every((t) => t.discarded), `${native.filter((t) => !t.discarded).length} left awake`);
+      assert(done === QUEUE, `${done} of ${QUEUE} done (${JSON.stringify(qItems.filter((i: { state: string }) => i.state !== "done").slice(0, 3))})`);
+      await shot("31-queue-done");
+      return `${done}/${QUEUE} done in ${Math.round(ms / 1000)} s (${meta.queue && (meta.queue as { tabsPerSec: number }).tabsPerSec} tabs/s); max ${maxAwake} awake (sampled every 100 ms); worker stopped after ${restartedAt} done and a new worker instance resumed the same run; each page loaded exactly once; 0 left awake; browser process tree RSS ${rssBefore} → peak ${rssPeak} MB (sampled every 100 ms)`;
+    });
+
   try {
     section("Sleeping tabs (native)");
     meta.sleepingBrowser = b.version;
     meta.sleepingExtension = (await b.sw(async () => ({ id: chrome.runtime.id, version: chrome.runtime.getManifest().version }), null));
+    if (only) {
+      const W = await b.sw(async () => (await chrome.windows.getLastFocused()).id!, null);
+      await openBrowserView(W);
+      await longQueue(W);
+      return;
+    }
 
     // Chrome restores tabs at startup and loads only a few: the rest are "unloaded", not discarded.
     const restoreUrls = Array.from({ length: 30 }, (_, i) => `${SITE}/restore/${i}`);
@@ -348,70 +421,7 @@ export async function sleepingChecks(ctx: Ctx) {
       return `before: “${line(split)}”; after Load content: “${line(done)}”`;
     });
 
-    await check(`a ${QUEUE}-tab queue keeps at most 3 awake, wakes each tab once across a worker restart, and leaks none`, async () => {
-      const ids = await b.sw(async ([w, base, n]: [number, string, number]) => {
-        const out: number[] = [];
-        for (let i = 0; i < n; i++) out.push((await chrome.tabs.create({ url: `${base}/q/${i}`, windowId: w, active: false })).id!);
-        return out;
-      }, [W, SITE, QUEUE] as [number, string, number]);
-      await waitFor("queue tabs loaded", async () => (await tabsOf(`${SITE}/q/`)).every((t) => t.status === "complete"), 120_000);
-      await b.sw(async (list: number[]) => {
-        for (let i = 0; i < list.length; i += 50) await Promise.all(list.slice(i, i + 50).map((id) => chrome.tabs.discard(id).catch(() => null)));
-      }, ids);
-      await waitFor("all discarded", async () => (await tabsOf(`${SITE}/q/`)).every((t) => t.discarded), 60_000);
-      resetHits("/q/");
-      await waitFor("banner counts the queue", () => dom<boolean>(`return Number(document.querySelector("[data-sleeping-count]")?.dataset.sleepingCount ?? 0) >= ${QUEUE}`), 60_000).catch(explain("queue-banner"));
-      const rssBefore = await chromiumRss(b.proc.pid);
-      let rssPeak = rssBefore;
-      let maxAwake = 0;
-      let sampling = true;
-      const sampler = (async () => {
-        while (sampling) {
-          const now = await tabsOf(`${SITE}/q/`).catch(() => null);
-          if (now) maxAwake = Math.max(maxAwake, now.filter((t) => !t.discarded).length);
-          rssPeak = Math.max(rssPeak, await chromiumRss(b.proc.pid));
-          await Bun.sleep(100);
-        }
-      })();
-      const t0 = performance.now();
-      // The sampler stops (and is joined) whether the queue check passes or throws.
-      let r: any;
-      let ms = 0;
-      let restartedAt = 0;
-      try {
-        await click(button("Load content", `document.querySelector("[data-sleeping-count]").closest("div").parentElement`));
-        // Stop the worker mid-run: work must remain, and a different worker instance must finish it.
-        const workerId = () => b.sw(async () => ((globalThis as { __workerId?: string }).__workerId ??= crypto.randomUUID()), null);
-        const doneOf = (r: any) => ((r?.items ?? []) as { state: string; docKey: string }[]).filter((i) => i.docKey.includes("/q/") && i.state === "done").length;
-        await waitFor("100 done", async () => doneOf(await run()) >= 100, 300_000);
-        const before = await workerId();
-        const atStop = await run();
-        await b.stopWorker();
-        restartedAt = doneOf(atStop);
-        assert(atStop?.status === "running" && restartedAt < QUEUE, `nothing left to resume at the stop: ${atStop?.status}, ${restartedAt}/${QUEUE} done`);
-        await waitFor("progress after the restart", async () => doneOf(await run()) > restartedAt, 120_000);
-        const after = await workerId();
-        assert(before !== after, "the worker was not replaced");
-        r = await awaitRun("queue done", "/q/", 900_000);
-        ms = performance.now() - t0;
-      } finally {
-        sampling = false;
-        await sampler.catch(() => {});
-      }
-      const native = await tabsOf(`${SITE}/q/`);
-      const loads = hits("/q/");
-      const twice = loads.filter(([, n]) => n > 1);
-      const qItems = r.items.filter((i: { docKey: string }) => i.docKey.includes("/q/"));
-      const done = qItems.filter((i: { state: string }) => i.state === "done").length;
-      meta.queue = { tabs: QUEUE, ms: Math.round(ms), tabsPerSec: +(QUEUE / (ms / 1000)).toFixed(2), maxAwake, rssBeforeMb: rssBefore, rssPeakMb: rssPeak, restartedAfterDone: restartedAt };
-      assert(maxAwake <= 3, `${maxAwake} awake at once`);
-      assert(!twice.length, `woken more than once: ${JSON.stringify(twice.slice(0, 5))}`);
-      assert(loads.length === QUEUE, `${loads.length} of ${QUEUE} pages loaded`);
-      assert(native.every((t) => t.discarded), `${native.filter((t) => !t.discarded).length} left awake`);
-      assert(done === QUEUE, `${done} of ${QUEUE} done (${JSON.stringify(qItems.filter((i: { state: string }) => i.state !== "done").slice(0, 3))})`);
-      await shot("31-queue-done");
-      return `${done}/${QUEUE} done in ${Math.round(ms / 1000)} s (${meta.queue && (meta.queue as { tabsPerSec: number }).tabsPerSec} tabs/s); max ${maxAwake} awake (sampled every 100 ms); worker stopped after ${restartedAt} done and a new worker instance resumed the same run; each page loaded exactly once; 0 left awake; browser process tree RSS ${rssBefore} → peak ${rssPeak} MB (sampled every 100 ms)`;
-    });
+    await longQueue(W);
 
     // A page that renders late and one that moves to a sign-in page when woken, loaded together.
     const lateIds = await b.sw(async ([w, base]: [number, string]) => {
