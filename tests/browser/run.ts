@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import type { BrowserContext, Page, Worker } from "playwright-core";
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import { api, API, API_PORT, buildAll, createAccount, EXTENSION, jevCalls, launch, OTHER_APP_PORT, OUT, ROOT, signInRunAccount, SITE, SITE_PORT, startApi, startMarkedApp, startSite, UI, UI_PORT, waitFor } from "./env";
+import { diagnosed } from "./diagnosis";
 import { sleepingChecks } from "./sleeping";
 import { portInUse } from "../../scripts/ports";
 import { WRANGLER_OFFLINE } from "../../scripts/qa-offline";
@@ -23,10 +24,10 @@ if (!process.env.CI && (!process.env.LINKLOG_SLOT || process.env.LINKLOG_SLOT ==
 // docs/browser-validation is the committed evidence and only an explicit value writes there.
 const EVIDENCE = resolve(ROOT, process.env.LINKLOG_BROWSER_EVIDENCE ?? ".cache/browser-validation");
 // LINKLOG_BROWSER_ONLY=sleeping runs only the native Sleeping-tab checks (FAC-163); =settings, only the check of
-// Settings over the Browser view (FAC-648).
+// Settings over the Browser view (FAC-648); =stop, only the "Stop reading tabs" check (FAC-361).
 const ONLY = process.env.LINKLOG_BROWSER_ONLY || undefined;
 // Any other value would fall through to the full suite without its setup checks.
-if (ONLY !== undefined && ONLY !== "sleeping" && ONLY !== "settings") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping", "settings" or unset, not "${ONLY}".`);
+if (ONLY !== undefined && ONLY !== "sleeping" && ONLY !== "settings" && ONLY !== "stop") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping", "settings", "stop" or unset, not "${ONLY}".`);
 type Check = { area: string; name: string; ok: boolean; detail: string; ms: number };
 const checks: Check[] = [];
 const meta: Record<string, unknown> = { startedAt: new Date().toISOString() };
@@ -285,6 +286,101 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
   });
 }
 
+/** Withdrawing consent on Connect. On its own profile, so it runs alone too (LINKLOG_BROWSER_ONLY=stop). */
+async function stopReadingTabs() {
+  await check("Stop reading tabs on Connect empties the extension's storage, Browser shows consent without a reload, and Accept connects again (FAC-361)", async () => {
+    let context: BrowserContext | undefined, worker: Worker | undefined, linklog: Page | undefined, connect: Page | undefined;
+    const visible = async (page: Page | undefined, selector: string) => page && page.locator(selector).isVisible();
+    const listed = async (page: Page) => (await page.locator("main").innerText()).includes("/stop/0");
+    const kept = (page: Page) => page.evaluate(() => (window as unknown as { __kept?: boolean }).__kept === true);
+    try {
+      return await diagnosed(async (step, expect) => {
+        step("Chromium starts with the extension");
+        const fresh = await launch("stop", true, false);
+        context = fresh.context;
+        const sw = (worker = fresh.sw!);
+        const stored = () =>
+          sw.evaluate(async () => ({ session: await chrome.storage.session.get(null), local: await chrome.storage.local.get(null) }));
+        const granted = () => sw.evaluate(async () => JSON.stringify(((await chrome.permissions.getAll()).origins ?? []).sort()));
+        step("Browser asks for consent");
+        await fresh.context.newPage().then((p) => p.goto(`${SITE}/stop/0`));
+        const app = (linklog = await fresh.context.newPage());
+        await app.goto(UI);
+        await app.locator("aside").getByRole("button", { name: /^Browser/ }).click();
+        await waitFor("consent card", async () => (await app.getByText("Not connected yet").count()) > 0, 15000);
+        step("Connect asks for consent");
+        const page = (connect = await fresh.context.newPage());
+        await page.goto(new URL("/connect.html", sw.url()).href);
+        await page.waitForSelector("#accept", { state: "visible" });
+        step("Stop is hidden before Accept");
+        expect(await page.locator("#stop").isHidden());
+        step("the disclosure says Accept can be undone");
+        expect((await page.locator("#consent").innerText()).includes("You can stop this any time on this page"));
+        step("Accept shows the permissions card");
+        await page.click("#accept");
+        await page.waitForSelector("#permissions", { state: "visible" });
+        step("Browser lists the tab after Accept");
+        await waitFor("tabs listed after Accept", () => listed(app), 20000);
+        step("Accept is stored");
+        const accepted = await stored();
+        expect(accepted.local.consent === true && Object.keys(accepted.session).length > 0);
+        const sessionBefore = accepted.session.browserSessionId as string;
+        const permissionsBefore = await granted();
+        // This page must survive Stop: it is told through its bridge, not reloaded.
+        await app.evaluate(() => ((window as unknown as { __kept: boolean }).__kept = true));
+        await shot(page, "01i-connect-before-stop");
+
+        step("Stop shows the consent card on Connect");
+        await page.click("#stop");
+        await page.waitForSelector("#consent", { state: "visible" });
+        step("Stop hides the permissions card");
+        expect(await page.locator("#permissions").isHidden());
+        await shot(page, "01j-connect-after-stop");
+        step("Browser shows consent again after Stop");
+        await waitFor("Browser shows consent again", async () => (await app.getByText("Not connected yet").count()) > 0, 20000);
+        step("Stop does not reload the Linklog page");
+        expect(await kept(app));
+        step("Browser lists no tab after Stop");
+        expect((await rowCount(app)) === 0 && !(await listed(app)));
+        await shot(app, "01k-browser-after-stop");
+        // The bridge may reconnect and ask again; nothing is stored for it while consent is withdrawn.
+        await Bun.sleep(1500);
+        step("storage is empty after Stop");
+        expect(JSON.stringify(await stored()) === JSON.stringify({ session: {}, local: {} }));
+        step("Stop leaves the content access Chrome grants");
+        expect((await granted()) === permissionsBefore);
+        step("Accept again shows the permissions card");
+        await page.click("#accept");
+        await page.waitForSelector("#permissions", { state: "visible" });
+        step("Browser lists the tab after Accept again");
+        await waitFor("tabs listed after Accept again", async () => (await rowCount(app)) > 0 && (await listed(app)), 20000);
+        step("Accept again is stored");
+        const again = await stored();
+        expect(again.local.consent === true);
+        step("Accept again starts a new browser session");
+        expect(typeof again.session.browserSessionId === "string" && again.session.browserSessionId !== sessionBefore);
+        await shot(app, "01l-browser-after-accept-again");
+        return `Stop: storage {session:{}, local:{}}, content access unchanged, Browser view back on consent without a reload; Accept again listed ${await rowCount(app)} rows in a new browser session`;
+      }, {
+        worker: async () => worker?.evaluate(() => true),
+        consentStored: async () => worker?.evaluate(async () => (await chrome.storage.local.get("consent")).consent === true),
+        localKeys: async () => worker?.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).length),
+        sessionKeys: async () => worker?.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).length),
+        connectedPages: async () => connect?.evaluate(async () => ((await chrome.runtime.sendMessage({ type: "status" })) as { connectedPages?: number } | null)?.connectedPages),
+        connectConsent: () => visible(connect, "#consent"),
+        connectPermissions: () => visible(connect, "#permissions"),
+        connectError: () => visible(connect, "#error"),
+        browserConsent: async () => linklog && (await linklog.getByText("Not connected yet").count()) > 0,
+        browserRows: async () => linklog && rowCount(linklog),
+        pageKept: async () => linklog && kept(linklog),
+      });
+    } finally {
+      // What failed is already told; closing must not hang the run or replace it.
+      await Promise.race([context?.close().catch(() => {}), Bun.sleep(10_000)]);
+    }
+  });
+}
+
 // ---------- run ----------
 // Another worktree's run may hold the default ports. Stop before touching evidence; never kill it.
 for (const [name, port, env] of [
@@ -411,6 +507,12 @@ if (ONLY === "settings") {
   }
 }
 
+if (ONLY === "stop") {
+  section("Stop reading tabs");
+  await stopReadingTabs();
+  await finish("stop-run", () => ctx.close());
+}
+
 try {
   section("Connection");
   await check("without the extension Browser shows connect/install steps", async () => {
@@ -460,59 +562,7 @@ try {
     }
   });
 
-  await check("Stop reading tabs on Connect empties the extension's storage, Browser shows consent without a reload, and Accept connects again (FAC-361)", async () => {
-    const fresh = await launch("stop", true, false);
-    try {
-      const sw = fresh.sw!;
-      const stored = () =>
-        sw.evaluate(async () => ({ session: await chrome.storage.session.get(null), local: await chrome.storage.local.get(null) }));
-      const granted = () => sw.evaluate(async () => JSON.stringify(((await chrome.permissions.getAll()).origins ?? []).sort()));
-      await fresh.context.newPage().then((p) => p.goto(`${SITE}/stop/0`));
-      const linklog = await fresh.context.newPage();
-      await linklog.goto(UI);
-      await linklog.locator("aside").getByRole("button", { name: /^Browser/ }).click();
-      await waitFor("consent card", async () => (await linklog.getByText("Not connected yet").count()) > 0, 15000);
-      const connect = await fresh.context.newPage();
-      await connect.goto(new URL("/connect.html", sw.url()).href);
-      await connect.waitForSelector("#accept", { state: "visible" });
-      assert(await connect.locator("#stop").isHidden(), "Stop reading tabs is shown before the user accepted");
-      assert((await connect.locator("#consent").innerText()).includes("You can stop this any time on this page"), "the disclosure doesn't say that Accept can be undone");
-      await connect.click("#accept");
-      await connect.waitForSelector("#permissions", { state: "visible" });
-      await waitFor("tabs listed after Accept", async () => (await linklog.locator("main").innerText()).includes("/stop/0"), 20000);
-      const accepted = await stored();
-      assert(accepted.local.consent === true && Object.keys(accepted.session).length > 0, `after Accept: ${JSON.stringify(Object.keys(accepted.local))}, ${Object.keys(accepted.session).length} session keys`);
-      const sessionBefore = accepted.session.browserSessionId as string;
-      const permissionsBefore = await granted();
-      // This page must survive Stop: it is told through its bridge, not reloaded.
-      await linklog.evaluate(() => ((window as unknown as { __kept: boolean }).__kept = true));
-      await shot(connect, "01i-connect-before-stop");
-
-      await connect.click("#stop");
-      await connect.waitForSelector("#consent", { state: "visible" });
-      assert(await connect.locator("#permissions").isHidden(), "Connect still shows the permissions card after Stop");
-      await shot(connect, "01j-connect-after-stop");
-      await waitFor("Browser shows consent again", async () => (await linklog.getByText("Not connected yet").count()) > 0, 20000);
-      assert(await linklog.evaluate(() => (window as unknown as { __kept?: boolean }).__kept === true), "the Linklog page was reloaded");
-      assert((await rowCount(linklog)) === 0 && !(await linklog.locator("main").innerText()).includes("/stop/0"), "Browser view still lists tabs after Stop");
-      await shot(linklog, "01k-browser-after-stop");
-      // The bridge may reconnect and ask again; nothing is stored for it while consent is withdrawn.
-      await Bun.sleep(1500);
-      const after = await stored();
-      assert(JSON.stringify(after) === JSON.stringify({ session: {}, local: {} }), `storage after Stop: ${JSON.stringify(after)}`);
-      assert((await granted()) === permissionsBefore, "Stop changed the content access Chrome grants");
-      await connect.click("#accept");
-      await connect.waitForSelector("#permissions", { state: "visible" });
-      await waitFor("tabs listed after Accept again", async () => (await rowCount(linklog)) > 0 && (await linklog.locator("main").innerText()).includes("/stop/0"), 20000);
-      const again = await stored();
-      assert(again.local.consent === true, "no consent after Accept again");
-      assert(typeof again.session.browserSessionId === "string" && again.session.browserSessionId !== sessionBefore, "Accept again kept the old browser session");
-      await shot(linklog, "01l-browser-after-accept-again");
-      return `Stop: storage {session:{}, local:{}}, content access unchanged, Browser view back on consent without a reload; Accept again listed ${await rowCount(linklog)} rows in a new browser session`;
-    } finally {
-      await fresh.context.close();
-    }
-  });
+  await stopReadingTabs();
 
   await check("a start that fails shows an error on Connect instead of a blank page, and the next Linklog page recovers (FAC-417)", async () => {
     const fresh = await launch("start-failed", true, false);

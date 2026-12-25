@@ -1,0 +1,11 @@
+# Response headers of the static files (the app, its assets and the privacy policy). Cloudflare reads this file from
+# dist/. The API sets its own in worker/http/app.ts.
+# - The app loads images from any site: link previews, favicons and post media keep their own address.
+# - Referrer-Policy sends the origin to other sites, because YouTube's player refuses to play without one.
+# - Strict-Transport-Security is left out on purpose: browsers remember it for the whole domain.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https: http:; connect-src 'self' https://api.github.com; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()

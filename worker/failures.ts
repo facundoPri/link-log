@@ -1,4 +1,5 @@
 import { FAILURE_MESSAGES, type FailureReason } from "../src/failures";
+import { errorDetail } from "./error-detail";
 
 const RETRYABLE = new Set<FailureReason>(["rate_limited", "timeout", "site_error", "unreachable", "unknown"]);
 
@@ -135,7 +136,7 @@ export function logFailure(
     content_type: failure.detail.content_type ?? null,
     retry_after_s: failure.detail.retry_after_ms === undefined ? null : Math.ceil(failure.detail.retry_after_ms / 1000),
     domain,
-    detail: failure.detail.technical?.replace(/https?:\/\/\S+/g, "<url>").slice(0, 300) ?? null,
+    detail: failure.detail.technical ? errorDetail(failure.detail.technical, Object.values(ADAPTER_MESSAGES)) : null,
   }));
 }
 

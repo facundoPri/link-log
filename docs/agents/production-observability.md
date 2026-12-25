@@ -33,6 +33,8 @@ Only Jev kinds log them (`autotag`, `lens`, `query`, `browser-lens`, `browser-au
 
 Jev queue failures log `job_id` and `detail`: `jev_settle_failed` means the job's settlement did not commit (it stays running until a later delivery settles it); `jev_start_next_failed` means it settled but the link's next queued job was not sent (the cron's `recover()` resends it). `recover_unknown_kind` (`job_id`, `kind`) is a queued or running job that recovery skipped because this deploy does not know its batch kind.
 
+The `detail` of an error's line holds its type and the known parts of its message (`worker/error-detail.ts`), such as `Error: D1_ERROR; SQLITE_BUSY`. Anything else is `unrecognized`, because an error can quote a URL, a title or a person's data. When an `unrecognized` hides a platform error you need, add its fixed words to that file; never log the message.
+
 ### When a queue message is lost
 
 Queues retry a failed delivery 3 times, 15 seconds apart, and then delete the message. There is no dead-letter queue to look in: the job is still in D1 (ADR 0012).
