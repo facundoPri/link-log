@@ -1,3 +1,5 @@
+import { errorDetail } from "./error-detail";
+
 export const TYPESAFE_USD_PER_M_INPUT = 0.042;
 export const GEMMA_USD_PER_M_INPUT = 0.10;
 export const GEMMA_USD_PER_M_OUTPUT = 0.30;
@@ -90,7 +92,7 @@ export async function finishUsage(env: Env, id: string, started: number, provide
       )
       .run();
   } catch (e) {
-    console.error(JSON.stringify({ event: "usage_finalize_failed", usage_id: id, provider, status: error ? "failed" : "done", input_tokens: meter.input_tokens ?? null, output_tokens: meter.output_tokens ?? null, detail: e instanceof Error ? e.message.slice(0, 300) : String(e) }));
+    console.error(JSON.stringify({ event: "usage_finalize_failed", usage_id: id, provider, status: error ? "failed" : "done", input_tokens: meter.input_tokens ?? null, output_tokens: meter.output_tokens ?? null, detail: errorDetail(e) }));
   }
 }
 export async function measured<T>(

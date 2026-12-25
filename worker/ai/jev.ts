@@ -5,6 +5,7 @@ import { jevUnavailable } from "../../src/attention";
 import { exceedsFixtureWindow, fixtureJev } from "./fixture";
 import { JEV_FAILURE_MESSAGES, type JevReason } from "../../src/failures";
 import { fixtureJevAllowed } from "../config";
+import { errorDetail } from "../error-detail";
 import { logJevCall, logJevRateLimited } from "../jev-metrics";
 export type { Answer, Question } from "../../src/types";
 export function probability(n: unknown): n is number {
@@ -379,7 +380,7 @@ export async function judge(
     ? { ok: false, reason: failure.reason, message: failure.message, http_status: failure.detail.http_status ?? null }
     : { ok: true, result: result! };
   await env.DB.prepare("UPDATE jobs SET jev_outcome=? WHERE id=? AND jev_call=?").bind(JSON.stringify(outcome), job.id, usageId).run()
-    .catch((e: unknown) => console.error(JSON.stringify({ event: "jev_outcome_unsaved", job_id: job.id, ok: outcome.ok, reason: failure?.reason ?? null, detail: e instanceof Error ? e.message.slice(0, 300) : String(e) })));
+    .catch((e: unknown) => console.error(JSON.stringify({ event: "jev_outcome_unsaved", job_id: job.id, ok: outcome.ok, reason: failure?.reason ?? null, detail: errorDetail(e) })));
   await finishUsage(env, usageId, started, provider, meter, failure?.message ?? null);
   if (failure) throw failure;
   return result!;

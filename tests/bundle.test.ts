@@ -40,3 +40,10 @@ test("the build ships the static privacy policy: titled, script-free and without
   expect(html).not.toMatch(/https?:\/\//);
   expect(html).not.toContain("TODO");
 });
+
+test("the build ships the response headers next to the pages, and no page needs an inline script", () => {
+  expect(readFileSync("dist/_headers", "utf8")).toBe(readFileSync("src/_headers", "utf8"));
+  // `script-src 'self'` would block one.
+  for (const page of readdirSync("dist").filter((f) => f.endsWith(".html")))
+    expect([page, /<script(?![^>]*\bsrc=)/i.test(readFileSync(join("dist", page), "utf8"))]).toEqual([page, false]);
+});

@@ -135,8 +135,11 @@ It uses Playwright's Chromium: install it once with
 Chromium binary. If a port of your slot is held by a run outside the slots, it
 stops and names the listener pids: report them, never kill another run, and stop
 only your own (its background task). `LINKLOG_BROWSER_ONLY=sleeping` runs only
-the native Sleeping-tab lane (about 5 minutes), and `=settings` only the check
-of Settings over the Browser view (about a minute).
+the native Sleeping-tab lane (about 5 minutes), `=settings` only the check
+of Settings over the Browser view (about a minute), and `=stop` only the "Stop
+reading tabs" check (about half a minute). When that check fails, its detail is
+the step, the kind of failure and yes/no or number states of the extension and
+both pages (`tests/browser/diagnosis.ts`): never what a page or the storage holds.
 
 The app's CSS imports Inter from Google Fonts, and a page's `load` waits for it.
 When the machine has no route to that host, every `goto` used to time out at
