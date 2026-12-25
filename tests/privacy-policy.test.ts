@@ -24,6 +24,14 @@ test("a tab you evaluated is kept for 7 days, then Activity shows 'Deleted tab' 
   expect(html).not.toContain("Until your account is deleted</td></tr>\n<tr><td>Sessions");
 });
 
+test("it says you can delete your account in the app, what goes at once, and what stays for a while (FAC-629)", () => {
+  const body = text(html);
+  expect(body).not.toContain("not in the app yet");
+  for (const claim of ["Settings, Account, Delete account", "can't be undone", "up to 30 days", "start with an empty account"]) expect(body).toContain(claim);
+  const rows = [...html.matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map((m) => text(m[1]!));
+  expect(rows.some((r) => r.startsWith("Your account, once you delete it"))).toBe(true);
+});
+
 test("it says what feedback keeps, who reads it and what can become public (FAC-639)", () => {
   const paragraph = [...html.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m) => text(m[1]!)).find((p) => p.startsWith("Feedback."))!;
   for (const claim of ["only if you say they can email you", "after you review the exact text", "never published", "sensitive"]) expect(paragraph).toContain(claim);

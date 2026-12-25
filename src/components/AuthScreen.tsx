@@ -1,6 +1,6 @@
-import { useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, KeyRound, Link2, Link2Off, Loader2, Mail, MailCheck } from "lucide-react";
-import { authClient, devFixtures } from "../auth-client";
+import { authClient, deletedAccount, devFixtures, forgetDeletedAccount } from "../auth-client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +19,15 @@ function linkErrorNotice(): Notice {
     text: /expired|invalid|token/i.test(error)
       ? "That link is invalid, expired or already used. Request a new one."
       : "That link could not be used. Try again.",
+  };
+}
+
+function deletedNotice(): Notice {
+  const slack = deletedAccount();
+  if (!slack) return null;
+  return {
+    tone: "info",
+    text: `Your account was deleted.${slack.length ? ` Slack didn’t confirm removing Linklog from ${slack.join(", ")}. If the app is still there, remove it in Slack.` : ""}`,
   };
 }
 
@@ -131,7 +140,8 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Notice>(linkErrorNotice);
+  const [notice, setNotice] = useState<Notice>(() => linkErrorNotice() ?? deletedNotice());
+  useEffect(forgetDeletedAccount, []);
   // Bumped by every submit and mode switch: an answer that arrives after either is dropped, so a
   // slow request can't put its notice on another form or re-enable a newer one mid-request.
   const attempt = useRef(0);

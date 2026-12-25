@@ -1,4 +1,6 @@
-// OWNER TOOL: deletes one Linklog account and everything stored for it, on request.
+// OWNER TOOL: deletes one Linklog account and everything stored for it, on request. Users can do it themselves in
+// Settings › Account (DELETE /api/account); this is for a request that comes by email. Both run the same steps, which
+// live in worker/delete-account.ts.
 // Ley 25.326 art. 16 and the privacy policy promise this within 5 business days of an email request.
 //
 // Runbook
@@ -25,16 +27,19 @@
 // that workspace by hand if it is still installed.
 //
 // Deletes, in this order (FAC-358, docs/grills/FAC-175.md D5):
-//   1. the user's browser_targets (the one foreign key without ON DELETE; steps 1 and 2 are one D1 batch)
+//   1. the user's browser_targets (the one foreign key without ON DELETE; steps 1 and 2 are one D1 batch), and the
+//      sign-in and password-reset links already emailed to them
 //   2. the user row; D1 cascades links, tags, lenses, batches, browser requests and groups, usage,
-//      sessions, accounts, API keys, Slack connections, feedback reports and settings (a report's public issue stays on GitHub)
-//   3. the app_rate_limits keys writes:<id>, links:<id>, slack-install:<id>, youtube-transcripts:<id>,
-//      feedback:<id> and feedback-issues:<id>
+//      sessions, accounts, API keys, Slack connections, feedback reports and settings (a report's public issue stays on GitHub).
+//      The same batch lists the id in account_deletions, so the Worker's cron also repeats steps 3 and 4 for about an
+//      hour, for work in flight. That table is migration 0039: against a database without it the plan fails, and
+//      nothing is deleted
+//   3. the per-user app_rate_limits keys (counterKeys in worker/delete-account.ts)
 //      (email:to:<sha256> expires within 2 days on its own)
 //   4. every R2 object under users/<id>/
 // Running it again, or with an unknown email, finds no account, deletes nothing and exits 1. If a run stops
-// after step 2 (an R2 error, a lost connection), the account row is gone and the email no longer matches:
-// rerun with the user id from the plan to do steps 3 and 4 for it:
+// after step 2 (an R2 error, a lost connection), the account row is gone and the email no longer matches. The cron
+// finishes steps 3 and 4 by itself; to do them now, or on a local state with no Worker running, use the plan's user id:
 //   bun scripts/delete-account.ts --user-id <id> --production
 // That mode refuses while the user row still exists.
 //
@@ -42,11 +47,11 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { disconnectSlack, type SlackApp } from "../worker/slack";
+import { assertSafeId, counterKeys, deleteCounters, deleteObjects, deleteRows, lastSlackWorkspaces, r2Prefix, uninstallSlack, type SlackAccess } from "../worker/delete-account";
 import { stateDir as devStateDir } from "./dev";
 
 /** `slack`: the Slack app's credentials and BETTER_AUTH_SECRET, to uninstall the app (see Slack above). */
-export type Target = { db: D1Database; bucket: R2Bucket; slack?: SlackApp & { secret: string } };
+export type Target = { db: D1Database; bucket: R2Bucket; slack?: SlackAccess };
 
 export type Plan = {
   userId: string;
@@ -59,10 +64,6 @@ export type Plan = {
   /** Foreign-key violations in the whole database before anything is deleted; the check afterwards is database-wide too. */
   foreignKeyViolations: number;
 };
-
-const SAFE_ID = /^[A-Za-z0-9_-]{16,}$/;
-const r2Prefix = (userId: string) => `users/${userId}/`;
-const counterKeys = (userId: string) => [`writes:${userId}`, `links:${userId}`, `slack-install:${userId}`, `youtube-transcripts:${userId}`, `feedback:${userId}`, `feedback-issues:${userId}`];
 
 async function listKeys(bucket: R2Bucket, prefix: string) {
   const keys: string[] = [];
@@ -86,10 +87,6 @@ async function remainingCounters(db: D1Database, userId: string) {
 
 const foreignKeyViolations = async (db: D1Database) => (await db.prepare("PRAGMA foreign_key_check").all()).results.length;
 
-const assertSafeId = (id: string) => {
-  if (!SAFE_ID.test(id)) throw new Error(`Refusing: user id "${id}" does not look like an id, so users/<id>/ could match other users' objects.`);
-};
-
 /** What deleting this email would remove. Null when no account has that email. Reads only. */
 export async function planDeletion(target: Target, email: string): Promise<Plan | null> {
   const wanted = email.trim().toLowerCase();
@@ -97,6 +94,8 @@ export async function planDeletion(target: Target, email: string): Promise<Plan 
   if (!user) return null;
   assertSafeId(user.id);
   const id = user.id;
+  // Deleting writes here (migration 0039): without the table, fail now and not after uninstalling Slack.
+  await target.db.prepare("SELECT 1 FROM account_deletions LIMIT 1").first();
   const rows = await target.db
     .prepare(
       `SELECT
@@ -117,17 +116,13 @@ export async function planDeletion(target: Target, email: string): Promise<Plan 
     )
     .bind(id)
     .first<Record<string, number>>();
-  const { results: lastIn } = await target.db
-    .prepare("SELECT s.team_name FROM slack_connections s WHERE s.user_id=? AND NOT EXISTS (SELECT 1 FROM slack_connections o WHERE o.team_id=s.team_id AND o.user_id<>s.user_id) GROUP BY s.team_id ORDER BY s.team_name")
-    .bind(id)
-    .all<{ team_name: string }>();
   return {
     userId: id,
     email: user.email,
     rows: rows!,
     counters: await remainingCounters(target.db, id),
     r2Objects: (await listKeys(target.bucket, r2Prefix(id))).length,
-    slackUninstalls: lastIn.map((r) => r.team_name),
+    slackUninstalls: (await lastSlackWorkspaces(target.db, id)).map((w) => w.team_name),
     foreignKeyViolations: await foreignKeyViolations(target.db),
   };
 }
@@ -148,37 +143,21 @@ export const isClean = (l: Leftovers) => !l.userRow && !l.counters.length && !l.
 export const SLACK_CREDENTIALS_NEEDED =
   "This account has Slack connections. Set SLACK_CLIENT_ID, SLACK_CLIENT_SECRET and BETTER_AUTH_SECRET to the production values, so Linklog can be uninstalled from its Slack workspaces first. Nothing was deleted.";
 
-/**
- * Disconnects each of the user's Slack connections like the Disconnect button: a workspace's last one uninstalls the
- * app first. A Slack failure or an unreadable token only warns: the account is deleted anyway.
- */
-async function uninstallSlack(target: Target, userId: string) {
-  const { results } = await target.db
-    .prepare("SELECT team_id,team_name,slack_user_id,installed_at FROM slack_connections WHERE user_id=? ORDER BY team_name")
-    .bind(userId)
-    .all<{ team_id: string; team_name: string; slack_user_id: string; installed_at: number }>();
-  if (!results.length) return;
-  if (!target.slack) throw new Error(SLACK_CREDENTIALS_NEEDED);
-  for (const row of results) {
-    const workspace = `${row.team_name} (${row.team_id})`;
-    const result = await disconnectSlack(target.db, target.slack, target.slack.secret, { teamId: row.team_id, slackUserId: row.slack_user_id, userId, installedAt: row.installed_at });
-    if (result.status === "unreadable")
-      console.warn(`WARNING Slack: could not uninstall Linklog from ${workspace}: its bot token can't be decrypted with this BETTER_AUTH_SECRET. Remove the app from that workspace by hand. Deleting the account anyway.`);
-    else if (result.status === "failed")
-      console.warn(`WARNING Slack: could not uninstall Linklog from ${workspace}: Slack answered ${result.error}. Remove the app from that workspace by hand. Deleting the account anyway.`);
-  }
+/** Uninstalls Slack (step 1 of worker/delete-account.ts) and warns about each workspace where it failed. */
+async function uninstallOrWarn(target: Target, plan: Plan) {
+  if (!target.slack && plan.rows.slack_connections) throw new Error(SLACK_CREDENTIALS_NEEDED);
+  if (!target.slack) return;
+  for (const { teamId, teamName, error } of await uninstallSlack(target.db, target.slack, plan.userId))
+    console.warn(`WARNING Slack: could not uninstall Linklog from ${teamName} (${teamId}): ${error === "unreadable_token" ? "its bot token can't be decrypted with this BETTER_AUTH_SECRET" : `Slack answered ${error}`}. Remove the app from that workspace by hand. Deleting the account anyway.`);
 }
 
 /** Uninstalls Slack where needed, runs steps 1 and 2 for a planned account, then steps 3 and 4, and reports whatever is still there. */
 export async function deleteAccount(target: Target, plan: Plan): Promise<Leftovers> {
   const { db } = target;
   const id = plan.userId;
-  await uninstallSlack(target, id);
+  await uninstallOrWarn(target, plan);
   try {
-    await db.batch([
-      db.prepare("DELETE FROM browser_targets WHERE request_id IN (SELECT request_id FROM browser_requests WHERE user_id=?)").bind(id),
-      db.prepare('DELETE FROM "user" WHERE id=?').bind(id),
-    ]);
+    await deleteRows(db, { id, email: plan.email });
   } catch (error) {
     throw new Error(`Deleting the D1 rows of ${id} failed: ${error}. Run the same command again: if it finds no account, the rows are gone, so finish with --user-id ${id}.`);
   }
@@ -196,17 +175,8 @@ export async function finishCleanup(target: Target, plan: Plan): Promise<Leftove
       throw new Error(`The account row of ${id} is deleted, but ${name} failed: ${error}. Rerun with --user-id ${id} to finish.`);
     }
   };
-  await step("deleting the rate-limit counters", async () => {
-    const keys = counterKeys(id);
-    await db.prepare(`DELETE FROM app_rate_limits WHERE key IN (${keys.map(() => "?").join(",")})`).bind(...keys).run();
-  });
-  await step("deleting the R2 objects", async () => {
-    let page = await bucket.list({ prefix: r2Prefix(id) });
-    while (page.objects.length) {
-      await bucket.delete(page.objects.map((o) => o.key));
-      page = await bucket.list({ prefix: r2Prefix(id) });
-    }
-  });
+  await step("deleting the rate-limit counters", () => deleteCounters(db, id));
+  await step("deleting the R2 objects", () => deleteObjects(bucket, id));
   return {
     userRow: !!(await db.prepare('SELECT 1 FROM "user" WHERE id=?').bind(id).first()),
     counters: await remainingCounters(db, id),

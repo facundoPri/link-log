@@ -1,5 +1,5 @@
 import type { LibraryPatch, SlackConnection, SlackImport } from "./types";
-import { announceUnauthorized, authClient } from "./auth-client";
+import { announceUnauthorized, authClient, deleteAndReset } from "./auth-client";
 
 /** The methods that change something on the server. A GET is `apiRead`, which needs a query's signal. */
 export type WriteMethod = "POST" | "PUT" | "PATCH" | "DELETE";
@@ -92,6 +92,9 @@ export const api = <T = LibraryPatch & { duplicate?: boolean; id?: string }>(pat
 
 /** The API keys list, read through the auth client. Like `apiRead`, only a `queryFn` calls it, with its signal. */
 export const apiKeysRead = (signal: AbortSignal) => authClient.apiKey.list({ fetchOptions: { signal } });
+
+/** Deletes the signed-in account for good, then leaves this browser as a sign-out does. `email` is the confirmation typed. */
+export const deleteAccount = (email: string) => deleteAndReset(() => api<{ slackNotRemoved: string[] }>("/account", "DELETE", { email }));
 
 /** Saves which channels of a Slack connection count. The server stores only ids from the channel list. */
 export const saveSlackChannels = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">, channels: string[]) =>

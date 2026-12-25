@@ -38,6 +38,8 @@ describe("search", () => {
   test("finds the option itself, by its name, by another word for it, or by its section", () => {
     expect(find("tabs loaded")[0]).toBe("Tabs loaded at once");
     expect(find("log out")).toEqual(["Sign out"]);
+    expect(find("delete account")[0]).toBe("Delete account");
+    expect(find("erase everything")).toEqual(["Delete account"]);
     expect(find("quota")).toContain("Links left this hour");
     expect(find("slack import")[0]).toBe("Import earlier links");
   });

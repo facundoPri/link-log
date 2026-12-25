@@ -138,12 +138,16 @@ export const MAX_MESSAGE_LINKS = 100;
 /** What uninstalling the app needs: the app's credentials (from SlackConfig, or the operator's environment). */
 export type SlackApp = Pick<SlackConfig, "clientId" | "clientSecret">;
 
+/** How long an uninstall waits for Slack: a disconnect or an account deletion never hangs on it. */
+const UNINSTALL_TIMEOUT_MS = 10_000;
+
 /** Removes the app from the workspace whose bot token this is. Slack then sends app_uninstalled. */
 export async function uninstallApp(app: SlackApp, token: string) {
   await slackCall("apps.uninstall", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: app.clientId, client_secret: app.clientSecret }),
+    signal: AbortSignal.timeout(UNINSTALL_TIMEOUT_MS),
   });
 }
 
