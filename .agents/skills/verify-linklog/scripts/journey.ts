@@ -5,7 +5,8 @@ import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync
 import { join, relative, resolve } from "node:path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { headed } from "../../../../scripts/headed";
-import { fontArgs } from "../../../../scripts/qa-offline";
+import { blockHosts, fontArgs } from "../../../../scripts/qa-offline";
+import { SLACK_HOSTS } from "./slack";
 import type { Session } from "./verify";
 
 const VIEWPORT = { width: 1280, height: 820 };
@@ -93,7 +94,7 @@ export async function runJourney(file: string, s: Session, dir: string, { headed
   const t0 = Date.now();
   const report: Report = { journey: file, ui: s.ui, commit: s.commit, startedAt: new Date(t0).toISOString(), status: "failed", steps: [], checks: [], artifacts: [] };
   const artifact = (path: string) => report.artifacts.push(relative(dir, path));
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed(wantHeaded), args: await fontArgs() });
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed(wantHeaded), args: blockHosts(await fontArgs(), SLACK_HOSTS) });
   const contexts: BrowserContext[] = [];
   const signedIn = async (account: number) => {
     const context = await browser.newContext({
