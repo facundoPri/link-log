@@ -3,7 +3,7 @@ import type { Journey } from "../scripts/journey";
 import { widthSweep } from "../scripts/helpers";
 
 export default (async (j) => {
-  const { page, check, step, shot, aria } = j;
+  const { page, check, step, aria } = j;
   await step("Signed out, open the sign-up form");
   await page.context().clearCookies();
   await page.reload();
@@ -12,18 +12,23 @@ export default (async (j) => {
     page.getByText("the transfer and processing of your data by our providers outside Argentina, mainly in the United States.").isVisible());
   await widthSweep(j, "sign-up");
 
+  await aria("sign-up");
+
   await step("Open the policy from the consent");
-  const [policy] = await Promise.all([page.context().waitForEvent("page"), page.getByRole("link", { name: "Privacy Policy" }).click()]);
-  await policy.waitForLoadState();
+  const [tab] = await Promise.all([page.context().waitForEvent("page"), page.getByRole("link", { name: "Privacy Policy" }).click()]);
+  await check("The link opens the policy in a new tab", () => tab.getByRole("heading", { name: "Linklog Privacy Policy" }).isVisible());
+  const url = tab.url();
+  await tab.close();
+
+  // Captures are of the journey's own page, so the policy is read there.
+  await step("Read where TypeSafe processes data");
+  await page.goto(url);
   await check("The TypeSafe row names the three regions", async () => {
-    const row = await policy.getByRole("row", { name: /^TypeSafe/ }).innerText();
+    const row = await page.getByRole("row", { name: /^TypeSafe/ }).innerText();
     return ["United States", "European Union", "Asia Pacific"].every((region) => row.includes(region));
   });
-  const claim = policy.getByText("not before January 16, 2027");
+  const claim = page.getByText("not before January 16, 2027");
   await check("The policy says the change has not happened yet", async () => (await claim.innerText()).includes("Until TypeSafe makes that change"));
   await claim.scrollIntoViewIfNeeded();
-  await widthSweep({ ...j, page: policy }, "policy");
-  await policy.close();
-  await aria("sign-up");
-  await shot("sign-up");
+  await widthSweep(j, "policy");
 }) satisfies Journey;
