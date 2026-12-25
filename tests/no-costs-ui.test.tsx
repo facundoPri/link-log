@@ -9,7 +9,7 @@ import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
 import { FAILURE_MESSAGES, JEV_FAILURE_MESSAGES } from "../src/failures";
 
-const account = (admin: boolean) => renderToStaticMarkup(<AccountSection account={{ email: "ana@example.test" }} admin={admin} onSignOut={() => {}} onAdmin={() => {}} />);
+const account = (admin: boolean) => renderToStaticMarkup(<QueryClientProvider client={new QueryClient()}><AccountSection account={{ email: "ana@example.test" }} admin={admin} onSignOut={() => {}} onAdmin={() => {}} /></QueryClientProvider>);
 const usage = () => {
   const client = new QueryClient();
   client.setQueryData(usageSummaryKey, {

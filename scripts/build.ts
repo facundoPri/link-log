@@ -12,6 +12,9 @@ await rm("dist", { recursive: true, force: true });
 const result = await Bun.build({
   entrypoints: ["./src/index.html"],
   outdir: "dist",
+  // The Worker answers index.html at any address (/settings/slack, /admin/alerts): relative links would look for the
+  // script and styles under that address, and get the page itself back.
+  publicPath: "/",
   target: "browser",
   minify: true,
   sourcemap: "linked",

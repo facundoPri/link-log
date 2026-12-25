@@ -8,6 +8,8 @@ export type AppConfig = {
   secret: string;
   emailFrom: string;
   emailDailyLimit: number;
+  /** The Google OAuth client, or null when either value is missing: Continue with Google is then off everywhere. */
+  google: { clientId: string; clientSecret: string } | null;
 };
 export class ConfigError extends Error {}
 
@@ -81,7 +83,10 @@ export function readConfig(env: Env): AppConfig {
   const limit = Number(env.AUTH_EMAIL_DAILY_LIMIT ?? 200);
   if (!Number.isInteger(limit) || limit < 1) throw new ConfigError("AUTH_EMAIL_DAILY_LIMIT must be a positive integer.");
 
-  return { appEnv, baseURL: url.origin, secret, emailFrom, emailDailyLimit: limit };
+  const clientId = env.GOOGLE_CLIENT_ID?.trim(), clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+  const google = clientId && clientSecret ? { clientId, clientSecret } : null;
+
+  return { appEnv, baseURL: url.origin, secret, emailFrom, emailDailyLimit: limit, google };
 }
 
 /** Requests must target the configured host; local runs also accept the loopback API port. */

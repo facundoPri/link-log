@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 import { CircleAlert, CircleCheck, KeyRound, Link2, Link2Off, Loader2, Mail, MailCheck } from "lucide-react";
 import { authClient, deletedAccount, devFixtures, forgetDeletedAccount } from "../auth-client";
+import { googleOffered } from "../api";
+import { afterSignIn, signInNotice } from "../lib/google-sign-in";
+import { GoogleMark } from "./GoogleMark";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -139,8 +142,15 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
   const [mode, setMode] = useState<Mode>("sign-in");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Notice>(() => linkErrorNotice() ?? deletedNotice());
+  const [busy, setBusy] = useState<"form" | "google" | null>(null);
+  const [notice, setNotice] = useState<Notice>(() => signInNotice(window.location.search) ?? linkErrorNotice() ?? deletedNotice());
+  const [next] = useState(() => afterSignIn(window.location.search));
+  const [google, setGoogle] = useState(false);
+  useEffect(() => {
+    const asked = new AbortController();
+    void googleOffered(asked.signal).then((offered) => !asked.signal.aborted && setGoogle(offered));
+    return () => asked.abort();
+  }, []);
   useEffect(forgetDeletedAccount, []);
   // Bumped by every submit and mode switch: an answer that arrives after either is dropped, so a
   // slow request can't put its notice on another form or re-enable a newer one mid-request.
@@ -151,7 +161,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
     attempt.current++;
     setMode(next);
     setNotice(null);
-    setBusy(false);
+    setBusy(null);
   };
 
   const send = async (): Promise<Notice> => {
@@ -159,7 +169,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
       const { error } = await authClient.signIn.email({ email, password });
       if (error) return { tone: "error", text: message(error, "Could not sign in.") };
       // Even if the form changed meanwhile, the session now exists: let the gate pick it up.
-      window.history.replaceState(null, "", "/");
+      window.history.replaceState(null, "", next);
       onSignedIn();
       return null;
     }
@@ -180,7 +190,7 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
     if (mode === "magic") {
       const { error } = await authClient.signIn.magicLink({
         email,
-        callbackURL: "/",
+        callbackURL: next,
         newUserCallbackURL: "/",
         errorCallbackURL: "/",
       });
@@ -192,10 +202,15 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
     return { tone: "info", text: `If ${email} has an account, a reset link is on its way. It expires in 1 hour.` };
   };
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
+  const continueWithGoogle = async (): Promise<Notice> => {
+    const { error } = await authClient.signIn.social({ provider: "google", callbackURL: "/", errorCallbackURL: "/?via=google" });
+    // Without an error the browser is already on its way to Google.
+    return error ? { tone: "error", text: message(error, "Could not open Google. Try again.") } : null;
+  };
+
+  const run = async (action: "form" | "google", send: () => Promise<Notice>) => {
     const id = ++attempt.current;
-    setBusy(true);
+    setBusy(action);
     setNotice(null);
     let result: Notice;
     try {
@@ -204,9 +219,13 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
       result = { tone: "error", text: "Something went wrong. Try again." };
     }
     if (id !== attempt.current) return;
-    setBusy(false);
+    setBusy(null);
     setNotice(result);
     if (mode === "sign-up" && result?.tone === "info") setPassword("");
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void run("form", send);
   };
 
   const copy = COPY[mode];
@@ -263,8 +282,9 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
             Set or reset your password
           </Button>
         )}
-        <Submit busy={busy}>{copy.submit}</Submit>
-        {(mode === "sign-up" || mode === "magic") && (
+        <Submit busy={busy === "form"}>{copy.submit}</Submit>
+        {/* Google signs a newcomer up from the sign-in form too. */}
+        {(mode === "sign-up" || mode === "magic" || (google && mode === "sign-in")) && (
           <p className="mt-3 text-center text-[13px] leading-5 text-muted-foreground">
             By continuing you agree to the{" "}
             <a href="/privacy" target="_blank" rel="noopener" className="rounded-sm font-medium text-foreground underline underline-offset-2">
@@ -280,6 +300,12 @@ export function AuthScreen({ onSignedIn }: { onSignedIn: () => void }) {
           <div className="my-5 flex items-center gap-3 text-xs font-medium tracking-wide text-muted-foreground uppercase before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
             or
           </div>
+          {google && (
+            <Button type="button" variant="outline" aria-disabled={!!busy} className={cn(action, "mb-3 shadow-none aria-disabled:opacity-50")} onClick={() => !busy && void run("google", continueWithGoogle)}>
+              {busy === "google" ? <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" /> : <GoogleMark />}
+              Continue with Google
+            </Button>
+          )}
           <Button type="button" variant="outline" className={cn(action, "shadow-none")} onClick={() => go(alternative.to)}>
             {alternative.icon}
             {alternative.label}

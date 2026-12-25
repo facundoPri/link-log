@@ -56,7 +56,7 @@ export function client(env: Env, base = TEST_ORIGIN) {
     const method = init.method ?? (init.body === undefined && init.rawBody === undefined ? "GET" : "POST");
     const headers: Record<string, string> = { "cf-connecting-ip": init.ip ?? "203.0.113.10", ...init.headers };
     // `rawBody` is sent as is (a body that is not valid JSON); `body` is JSON-encoded.
-    if (init.body !== undefined || init.rawBody !== undefined) headers["content-type"] = "application/json";
+    if (init.body !== undefined || init.rawBody !== undefined) headers["content-type"] ??= "application/json";
     if (method !== "GET" && init.origin !== null) headers.origin = init.origin ?? TEST_ORIGIN;
     if (init.cookie) headers.cookie = init.cookie;
     const response = await worker.fetch(
