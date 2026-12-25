@@ -13,12 +13,13 @@
 //                                                  forgets a workspace Slack removed the app from
 import { Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { reportError } from "../alerts";
 import { isLocalEnv } from "../config";
 import { HttpError, badRequest, notFound, ownerOf, type AppContext, type AppEnv } from "../http/context";
 import { MAX_BODY_BYTES, readBoundedBytes } from "../http/middleware";
 import { LIMITS, LimitError, chargeOrThrow } from "../limits";
 import { addLinks } from "../links";
-import { importInstanceId, type SlackImportParams } from "../slack-import";
+import { importInstanceId, slackFault, type SlackImportParams } from "../slack-import";
 import { json } from "../store";
 import {
   AUTHORIZE_URL, BOT_SCOPES, MAX_MESSAGE_LINKS, SlackApiError, countedMessage, disconnectSlack, exchangeCode, forgetWorkspace, messageLinks, openToken, pickableChannels, sealToken,
@@ -86,14 +87,20 @@ const importView = (row: ImportRow) => ({ channelId: row.channel_id, status: row
 
 const ORPHANED = "The import stopped unexpectedly.";
 /** Marks a running import failed when its instance no longer runs it; a newer run under another instance is kept. */
-async function failOrphan(db: D1Database, team: string, user: string, channel: string, instanceId: string) {
+async function failOrphan(c: AppContext, team: string, user: string, channel: string, instanceId: string) {
   log("slack_import_orphaned");
-  await db.prepare("UPDATE slack_imports SET status='failed',reason=?,updated_at=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=? AND status='running'")
+  const { meta } = await c.env.DB
+    .prepare("UPDATE slack_imports SET status='failed',reason=?,updated_at=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=? AND status='running'")
     .bind(ORPHANED, new Date().toISOString(), team, user, channel, instanceId)
     .run();
+  // Several tabs may find the same one: only the write that ended it tells.
+  if (meta.changes) c.executionCtx.waitUntil(reportError(c.env, { kind: "background", subject: "slack/import", cause: "interrupted" }));
 }
 /** A running import updates its row at least once a minute, except while it waits out a quota or Retry-After. */
 const STALE_MS = 5 * 60_000;
+
+/** Refusals of an install that say nothing about us: a code used twice or too late, and a kind of workspace we don't support. */
+const USER_INSTALL_ERRORS = ["invalid_code", "code_already_used", "enterprise_install"];
 
 /** The caller's import of a channel, as the routes answer it: 404 for none, or someone else's. */
 async function importOf(c: AppContext, team: string, user: string, channel: string) {
@@ -138,6 +145,8 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     } catch (error) {
       if (!(error instanceof SlackApiError)) throw error;
       log("slack_install_failed", { error: error.error });
+      if (!USER_INSTALL_ERRORS.includes(error.error))
+        c.executionCtx.waitUntil(reportError(c.env, { kind: "background", subject: "slack/install", cause: slackFault(error.error) }));
       return backToSettings(c, "failed");
     }
     const { teamId, teamName, slackUserId, botUserId, botToken } = installation;
@@ -207,7 +216,7 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     // written for a while is checked: if its instance ended or is gone, it is failed, and the row offers the button.
     for (const row of results) {
       if (row.status !== "running" || Date.parse(row.updated_at) > Date.now() - STALE_MS || (await instanceAlive(c.env, row.instance_id))) continue;
-      await failOrphan(c.env.DB, team, user, row.channel_id, row.instance_id);
+      await failOrphan(c, team, user, row.channel_id, row.instance_id);
       Object.assign(row, { status: "failed", reason: ORPHANED });
     }
     return json({ imports: results.map(importView) });
@@ -227,7 +236,7 @@ export const slackConnectRoutes = new Hono<AppEnv>()
     // A running import whose instance no longer runs it (errored, terminated, or gone after a deploy) would answer 409
     // forever: it is marked failed, then started again from its checkpoint.
     if (before?.status === "running" && !(await instanceAlive(c.env, before.instance_id))) {
-      await failOrphan(db, team, user, channel, before.instance_id);
+      await failOrphan(c, team, user, channel, before.instance_id);
       before.status = "failed";
     }
     const started = await db.prepare(

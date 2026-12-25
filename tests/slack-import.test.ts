@@ -535,6 +535,77 @@ describe("Slack refusals", () => {
   });
 });
 
+// FAC-177: a failed import is an alert when the fault is ours or Slack's, by labels of ours only.
+describe("alerts", () => {
+  const refuse = (error: string) => () => Response.json({ ok: false, error });
+  const alerts = () => db.sqlite.query("SELECT kind,subject,cause,status,episode,count FROM alerts").all() as { cause: string }[];
+  const open = (cause: string, over = {}) => ({ kind: "background", subject: "slack/import", cause, status: "open", episode: 1, count: 1, ...over });
+
+  test("an import Slack stopped answering is one alert per import, and after an admin resolves it the next one reopens it", async () => {
+    historyAnswer = refuse("internal_error");
+    await importChannel(env, startRow("run1"), engine().step);
+    await importChannel(env, startRow("run2"), engine().step);
+    expect(alerts()).toEqual([open("slack-unavailable", { count: 2 })]);
+    db.sqlite.exec("UPDATE alerts SET status='resolved',resolution='admin'");
+    await importChannel(env, startRow("run3"), engine().step);
+    expect(alerts()).toEqual([open("slack-unavailable", { episode: 2 })]);
+  });
+
+  test("an error that lost its class between Workflow steps has the same cause", async () => {
+    const step = { do: async (name: string, fn: () => Promise<unknown>) => { if (name.startsWith("read-")) throw new Error("Slack conversations.history failed: unreachable"); return fn(); } } as unknown as WorkflowStep;
+    await importChannel(env, startRow(), step);
+    expect(alerts()).toEqual([open("slack-unavailable")]);
+  });
+
+  test("a refusal we don't know and a token we can't read are ours to look at, without Slack's text or any id", async () => {
+    historyAnswer = refuse("https://leak.example/?channel=C0READ1 a@example.test");
+    await importChannel(env, startRow("run1"), engine().step);
+    db.sqlite.query("UPDATE slack_connections SET bot_token='sealed-with-another-secret'").run();
+    await importChannel(env, startRow("run2"), engine().step);
+    expect(alerts()).toEqual([open("slack-refused"), open("slack-token-unreadable")]);
+    const stored = JSON.stringify(db.sqlite.query("SELECT * FROM alerts").all());
+    for (const secret of ["leak.example", "@", TEAM, A_SLACK, CHANNEL, "Acme", "run1", A.userId, "sealed"]) expect(stored).not.toContain(secret);
+  });
+
+  test("our own failure keeps its type as the cause", async () => {
+    history = () => { throw new TypeError("never used"); };
+    historyAnswer = () => Response.json({ ok: true, messages: FAKE_HISTORY.C0READ1!.slice(0, 5), has_more: false });
+    db.sqlite.exec("ALTER TABLE links RENAME TO links_gone");
+    await importChannel(env, startRow(), engine().step);
+    db.sqlite.exec("ALTER TABLE links_gone RENAME TO links");
+    expect(alerts()).toEqual([open("SQLiteError")]);
+  });
+
+  test.each(["not_in_channel", "channel_not_found", "token_revoked", "account_inactive"])("what the user or their workspace decided is none: %s", async (error) => {
+    historyAnswer = refuse(error);
+    await importChannel(env, startRow(), engine().step);
+    expect(row()).toMatchObject({ status: "failed" });
+    expect(alerts()).toEqual([]);
+  });
+
+  test("a finished import and a cancelled one whose last step failed are none", async () => {
+    await importChannel(env, startRow("run1"), engine().step);
+    const params = startRow("run2");
+    historyAnswer = refuse("internal_error");
+    db.sqlite.query("UPDATE slack_imports SET checkpoint=NULL").run();
+    const run = engine();
+    const cancelled = { ...run.step, do: async (name: string, fn: () => Promise<unknown>) => { if (name.startsWith("read-")) { await cancel(); throw new Error("boom"); } return fn(); } } as unknown as WorkflowStep;
+    await importChannel(env, params, cancelled);
+    expect(row()).toMatchObject({ status: "cancelled" });
+    expect(alerts()).toEqual([]);
+  });
+
+  test("an import whose instance died is one alert, however many times its progress is read", async () => {
+    startRow();
+    db.sqlite.query("UPDATE slack_imports SET updated_at=?").run(new Date(Date.now() - 6 * 60_000).toISOString());
+    const read = () => call(`/api/slack/connections/${TEAM}/${A_SLACK}/imports`, { cookie: A.cookie });
+    await Promise.all([read(), read()]);
+    await read();
+    expect(row()).toMatchObject({ status: "failed" });
+    expect(alerts()).toEqual([open("interrupted")]);
+  });
+});
+
 describe("the QA fake", () => {
   test("a REVOKED workspace answers the first page, then token_revoked: the import fails with its reason", async () => {
     db.sqlite.query("DELETE FROM slack_connections").run();

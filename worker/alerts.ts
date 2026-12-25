@@ -1,11 +1,16 @@
-import { STALL_AGE_MIN, STALL_IDLE_MIN } from "../src/alerts";
+import { DAY_FLOOR_USD, DAY_LIMIT_USD, NEAR_LIMIT, STALL_AGE_MIN, STALL_IDLE_MIN, USUAL_DAYS, USUAL_FACTOR } from "../src/alerts";
 import type { Alert, AlertFeed } from "../src/types";
 import { sendNotices } from "./alert-notices";
 import { errorType, HttpError } from "./http/context";
 import { contentMissing } from "./jobs";
+import { windowUsage, type Limit } from "./limits";
+import { INTERRUPTED_ERROR, UNBILLED_PROVIDERS } from "./usage";
 
-/** A fault to record. `subject` names code (a route's pattern, a task), never a request's own path or a user's data. */
-export type Signal = { kind: "request" | "background"; subject: string; error: unknown };
+/**
+ * A fault to record. `subject` names code (a route's pattern, a task), never a request's own path or a user's data.
+ * Its cause comes from the error, or is a label written in our code where the error's type would say little.
+ */
+export type Signal = { kind: "request" | "background"; subject: string } & ({ error: unknown } | { cause: string });
 
 /**
  * Our own code (`slack-unavailable`) or the error's type (`TypeError`, `Error D1_ERROR`). Any other name could carry
@@ -16,10 +21,10 @@ const causeOf = (error: unknown) =>
 
 /** The feed's next cursor. D1 runs one write at a time, so numbers become visible in order and none is skipped. */
 const NEXT_SEQ = "(SELECT coalesce(max(seq),0)+1 FROM alerts)";
-/** Another occurrence of a known fault: it adds to the open alert, or reopens a resolved one as a new episode. */
+/** More of a known fault (one occurrence, unless the row says how many): it adds to the open alert, or reopens a resolved one as a new episode. */
 const ON_REPEAT = `ON CONFLICT(id) DO UPDATE SET
   episode=episode+(status='resolved'),
-  count=CASE status WHEN 'open' THEN count+1 ELSE 1 END,
+  count=CASE status WHEN 'open' THEN count+excluded.count ELSE excluded.count END,
   opened_at=CASE status WHEN 'open' THEN opened_at ELSE excluded.opened_at END,
   status='open',resolution=NULL,resolved_at=NULL,job_id=excluded.job_id,last_seen_at=max(last_seen_at,excluded.last_seen_at),seq=${NEXT_SEQ}`;
 
@@ -27,8 +32,9 @@ const ON_REPEAT = `ON CONFLICT(id) DO UPDATE SET
  * Records a fault. It never throws: a fault that can't be recorded (D1 itself is down) must not change the answer
  * being given, and stays in Workers Logs.
  */
-export async function reportError(env: Env, { kind, subject, error }: Signal) {
-  const cause = causeOf(error);
+export async function reportError(env: Env, signal: Signal) {
+  const { kind, subject } = signal;
+  const cause = "cause" in signal ? signal.cause : causeOf(signal.error);
   const now = new Date().toISOString();
   try {
     await env.DB.prepare(
@@ -75,39 +81,144 @@ const MINUTE_MS = 60_000;
 const QUIET_MS = 60 * MINUTE_MS;
 const STALLED = "stalled:jobs:no_progress";
 
-/**
- * The cron's check: closes what recovered and watches for work that stopped without any error. Request and background
- * alerts stay open until an admin closes them, since nothing proves they are fixed.
- */
-async function checkAlerts(env: Env) {
-  const now = Date.now();
+/** Closes the open alerts (`a`) that match, as recovered. One at a time: `seq` is unique and one statement would give them all the same. */
+async function closeRecovered(env: Env, now: number, where: string, ...params: string[]) {
+  const close = env.DB.prepare(
+    `UPDATE alerts SET status='resolved',resolution='recovered',resolved_at=?,seq=${NEXT_SEQ} WHERE id=(SELECT a.id FROM alerts a WHERE a.status='open' AND ${where} LIMIT 1)`,
+  ).bind(new Date(now).toISOString(), ...params);
+  while ((await close.run()).meta.changes);
+}
+
+/** Job alerts: closes what recovered and watches for work that stopped without any error. */
+async function checkJobs(env: Env, now: number) {
   const at = (ago = 0) => new Date(now - ago).toISOString();
-  const recover = (where: string, ...params: string[]) =>
-    env.DB.prepare(
-      // One alert at a time: `seq` is unique and one statement would give them all the same.
-      `UPDATE alerts SET status='resolved',resolution='recovered',resolved_at=?,seq=${NEXT_SEQ} WHERE id=(SELECT a.id FROM alerts a WHERE a.status='open' AND ${where} LIMIT 1)`,
-    ).bind(at(), ...params).run();
   // A job that died before it chose its source (no adapter yet, or still at its preview) is answered by any of its kind.
-  const worked = `a.kind='job' AND a.last_seen_at<? AND EXISTS (
-    SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status='done' AND j.completed_at>a.last_seen_at AND a.subject IN (${JOB_SUBJECT},b.kind,b.kind||'/preview'))`;
-  while ((await recover(worked, at(QUIET_MS))).meta.changes);
+  await closeRecovered(env, now, `a.kind='job' AND a.last_seen_at<? AND EXISTS (
+    SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status='done' AND j.completed_at>a.last_seen_at AND a.subject IN (${JOB_SUBJECT},b.kind,b.kind||'/preview'))`,
+    at(QUIET_MS),
+  );
 
   // Batches without an owner never run (see recover() in worker/jobs.ts), so they are not waiting for anything.
   const stuck = await env.DB.prepare(
     `SELECT j.id FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status IN ('queued','running') AND j.created_at<? AND b.user_id IS NOT NULL
      AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.completed_at>? AND d.step<>'Cancelled') ORDER BY j.created_at LIMIT 1`,
   ).bind(at(STALL_AGE_MIN * MINUTE_MS), at(STALL_IDLE_MIN * MINUTE_MS)).first<{ id: string }>();
-  if (!stuck) return void (await recover("a.id=?", STALLED));
+  if (!stuck) return closeRecovered(env, now, "a.id=?", STALLED);
   await env.DB.prepare(
     `INSERT INTO alerts(id,kind,subject,cause,status,job_id,first_seen_at,opened_at,last_seen_at,seq)
      SELECT ?1,'stalled','jobs','no_progress','open',?2,?3,?3,?3,${NEXT_SEQ} WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE id=?1 AND status='open') ${ON_REPEAT}`,
   ).bind(STALLED, stuck.id, at()).run();
 }
 
-/** The cron's pass over the alerts: their state first, then the notices that are due. */
+const DAY_MS = 86_400_000;
+/** The UTC day `ago` days before `now`, as the start of the ISO times stored in it. */
+const dayOf = (now: number, ago = 0) => new Date(now - ago * DAY_MS).toISOString().slice(0, 10);
+
+/**
+ * Finished provider calls without an estimate that no alert has counted yet. The check below marks each one it counts
+ * in `rate_snapshot`, the row's note of what was known about its price: a call cut short is settled long after it
+ * started, so no time or total can tell which ones are new.
+ */
+const UNPRICED = `created_at>=? AND status IN ('done','failed') AND estimated_usd IS NULL
+  AND provider NOT IN (${UNBILLED_PROVIDERS.map((p) => `'${p}'`).join(",")}) AND json_extract(rate_snapshot,'$.unpriced_alerted') IS NULL`;
+const UNPRICED_CAUSE = `CASE WHEN status='done' THEN 'done' WHEN error='${INTERRUPTED_ERROR}' THEN 'interrupted' ELSE 'failed' END`;
+
+/**
+ * Calls without a price, from the first one on: each provider's service and each reason is an alert. It reads the calls
+ * since the start of yesterday, which is far longer than recover() takes to settle one that was cut short.
+ */
+async function checkUnpriced(env: Env, now: number) {
+  const since = dayOf(now, 1);
+  const { results } = await env.DB.prepare(`SELECT DISTINCT provider,service,${UNPRICED_CAUSE} cause FROM usage_events WHERE ${UNPRICED}`)
+    .bind(since).all<{ provider: string; service: string; cause: string }>();
+  for (const { provider, service, cause } of results) {
+    const group = `${UNPRICED} AND provider=? AND service=? AND ${UNPRICED_CAUSE}=?`;
+    const subject = `${provider}/${service}`;
+    const at = new Date(now).toISOString();
+    // One transaction, so each call counts once even if two runs overlap.
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO alerts(id,kind,subject,cause,status,count,job_id,first_seen_at,opened_at,last_seen_at,seq)
+         SELECT ?,'unpriced',?,?,'open',calls,job_id,?,?,?,${NEXT_SEQ} FROM (SELECT count(*) calls,job_id,max(created_at) FROM usage_events WHERE ${group}) WHERE calls>0 ${ON_REPEAT}`,
+      ).bind(`unpriced:${subject}:${cause}`, subject, cause, at, at, at, since, provider, service, cause),
+      env.DB.prepare(`UPDATE usage_events SET rate_snapshot=json_set(rate_snapshot,'$.unpriced_alerted',1) WHERE ${group}`).bind(since, provider, service, cause),
+    ]);
+  }
+  await closeRecovered(env, now, `a.kind='unpriced' AND a.last_seen_at<? AND EXISTS (
+    SELECT 1 FROM usage_events u WHERE u.created_at>=? AND u.created_at>a.last_seen_at AND u.provider||'/'||u.service=a.subject AND u.status='done' AND u.estimated_usd IS NOT NULL)`,
+    new Date(now - QUIET_MS).toISOString(), since,
+  );
+}
+
+/** Records what happened on a UTC day, once per day: `at` is a time in it. Resolved, it stays so until another day. */
+const recordDay = (db: D1Database, { kind, subject, cause, at }: { kind: "spend" | "limit"; subject: string; cause: string; at: string }) =>
+  db.prepare(
+    `INSERT INTO alerts(id,kind,subject,cause,status,first_seen_at,opened_at,last_seen_at,seq)
+     SELECT ?1,?2,?3,?4,'open',?5,?5,?5,${NEXT_SEQ} WHERE NOT EXISTS (SELECT 1 FROM alerts WHERE id=?1 AND last_seen_at>=?6) ${ON_REPEAT}`,
+  ).bind(`${kind}:${subject}:${cause}`, kind, subject, cause, at, at.slice(0, 10)).run();
+
+/** The estimated cost of each UTC day from `from` up to `to`, not included, with the time of its last call. A day without calls is missing. */
+const spendByDay = async (db: D1Database, from: string, to: string) => {
+  const { results } = await db.prepare("SELECT substr(created_at,1,10) day,coalesce(sum(estimated_usd),0) usd,max(created_at) last FROM usage_events WHERE created_at>=? AND created_at<? GROUP BY 1")
+    .bind(from, to).all<{ day: string; usd: number; last: string }>();
+  return new Map(results.map((r) => [r.day, r]));
+};
+
+/**
+ * Whether a day cost over `USUAL_FACTOR` times the median of the `USUAL_DAYS` before it, where a day without calls cost
+ * $0. Without that many full days since the first call there is no usual yet, so it never says yes.
+ */
+async function overUsual(db: D1Database, day: string, usd: number) {
+  const from = dayOf(Date.parse(day), USUAL_DAYS);
+  const first = await db.prepare("SELECT min(created_at) at FROM usage_events").first<string>("at");
+  if (!first || first >= from) return false;
+  const spent = [...(await spendByDay(db, from, day)).values()].map((d) => d.usd);
+  const days = [...spent, ...Array<number>(USUAL_DAYS - spent.length).fill(0)].sort((a, b) => a - b);
+  return usd > USUAL_FACTOR * days[Math.floor(USUAL_DAYS / 2)]!;
+}
+
+/**
+ * What is measured per UTC day: opens the alert of a day that cost too much, and closes the daily alerts after a full
+ * day without theirs. Yesterday is checked too, for what it spent after its last check. A day over the limit is that
+ * alert alone, so one expensive day is not told twice, unless it had already been told as unusual.
+ */
+async function checkDays(env: Env, now: number) {
+  const [today, yesterday] = [dayOf(now), dayOf(now, 1)];
+  const spent = await spendByDay(env.DB, yesterday, dayOf(now, -1));
+  for (const day of [yesterday, today]) {
+    const { usd, last } = spent.get(day) ?? { usd: 0, last: "" };
+    const cause = usd > DAY_LIMIT_USD ? "over_limit" : usd > DAY_FLOOR_USD && (await overUsual(env.DB, day, usd)) ? "over_usual" : null;
+    if (cause) await recordDay(env.DB, { kind: "spend", subject: "daily", cause, at: last });
+  }
+  await closeRecovered(env, now, "a.kind IN ('spend','limit') AND a.last_seen_at<?", yesterday);
+}
+
+/**
+ * Opens an alert once a daily limit is used up to `NEAR_LIMIT`. `now` is when it was charged, so the read is of the
+ * same day. Like reportError, it never throws.
+ */
+export async function reportNearLimit(env: Env, { subject, key, limit, now }: { subject: string; key: string; limit: Limit; now: number }) {
+  try {
+    const { used, max } = await windowUsage(env.DB, key, limit, now);
+    if (used < NEAR_LIMIT * max) return;
+    const recorded = await recordDay(env.DB, { kind: "limit", subject, cause: "near_daily_limit", at: new Date(now).toISOString() });
+    if (recorded.meta.changes) await sendNotices(env);
+  } catch (failure) {
+    console.error(JSON.stringify({ event: "alert_record_failed", kind: "limit", errorType: errorType(failure) }));
+  }
+}
+
+/**
+ * The cron's pass over the alerts: their state first, then the notices that are due. A check that fails stops neither
+ * the others nor the notices. Request and background alerts stay open until an admin closes them, since nothing proves
+ * they are fixed.
+ */
 export async function watchAlerts(env: Env) {
-  await checkAlerts(env);
+  const now = Date.now();
+  const failures: unknown[] = [];
+  for (const check of [checkJobs, checkUnpriced, checkDays]) await check(env, now).catch((error: unknown) => failures.push(error));
   await sendNotices(env);
+  if (failures.length) throw failures[0];
 }
 
 const COLUMNS =

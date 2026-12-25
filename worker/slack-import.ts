@@ -5,6 +5,7 @@
 // message handled: a restart replays the finished steps, and a new run reads only what is older.
 // Never log a token or message text.
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { reportError } from "./alerts";
 import { LIMITS, LimitError, chargeOrThrow } from "./limits";
 import { addLinks } from "./links";
 import { MAX_MESSAGE_LINKS, SlackApiError, channelHistory, countedMessage, messageLinks, millisTs, openToken, tsMillis } from "./slack";
@@ -44,6 +45,11 @@ const STOPPED = "The import stopped because Slack or Linklog didn't answer. Try 
 const TRANSIENT = new Set(["unreachable", "invalid_response", "internal_error", "fatal_error", "service_unavailable", "request_timeout"]);
 const refusal = (error: string) => REFUSALS[error] ?? `Slack refused to send this channel's messages (${error}).`;
 const log = (event: string, extra: Record<string, string> = {}) => console.warn(JSON.stringify({ event, ...extra }));
+/**
+ * The cause an alert gives a failed call to Slack: it is down, or it refuses us for something we have to fix. Slack's
+ * own error name stays in the logs, since an alert only holds labels of ours.
+ */
+export const slackFault = (error: string) => (TRANSIENT.has(error) ? "slack-unavailable" : "slack-refused");
 
 export class SlackImportWorkflow extends WorkflowEntrypoint<Env, SlackImportParams> {
   override async run(event: WorkflowEvent<SlackImportParams>, step: WorkflowStep) {
@@ -61,15 +67,24 @@ export async function importChannel(env: Env, params: SlackImportParams, step: W
     await runImport(env, params, step, options);
   } catch (error) {
     log("slack_import_failed", { error: error instanceof SlackApiError ? error.error : error instanceof Error ? error.name : "unknown" });
-    await step.do("record-failure", async () => void (await failImport(env.DB, params, STOPPED)));
+    // An error that crossed a Workflow step may have lost its class, so Slack's is told by its message too. Only a
+    // transient one gets here.
+    const slack = error instanceof SlackApiError || (error instanceof Error && /^Slack [\w.]+ failed: /.test(error.message));
+    await step.do("record-failure", () => failImport(env, params, STOPPED, slack ? { cause: "slack-unavailable" } : { error }));
   }
 }
 
-/** Ends this instance's running import as failed. */
-const failImport = (db: D1Database, p: SlackImportParams, reason: string) =>
-  db.prepare("UPDATE slack_imports SET status='failed',reason=?,updated_at=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=? AND status='running'")
+/**
+ * Ends this instance's running import as failed. A `fault` of ours or Slack's is an alert, told only by the write that
+ * ended the import, so a repeated step or a cancelled import tells nothing.
+ */
+async function failImport(env: Env, p: SlackImportParams, reason: string, fault?: { error: unknown } | { cause: string }) {
+  const { meta } = await env.DB
+    .prepare("UPDATE slack_imports SET status='failed',reason=?,updated_at=? WHERE team_id=? AND slack_user_id=? AND channel_id=? AND instance_id=? AND status='running'")
     .bind(reason, new Date().toISOString(), p.teamId, p.slackUserId, p.channelId, importInstanceId(p))
     .run();
+  if (fault && meta.changes) await reportError(env, { kind: "background", subject: "slack/import", ...fault });
+}
 
 async function runImport(env: Env, params: SlackImportParams, step: WorkflowStep, { stepBudget = STEP_BUDGET } = {}) {
   const db = env.DB;
@@ -108,7 +123,7 @@ async function runImport(env: Env, params: SlackImportParams, step: WorkflowStep
         const token = await openToken({ secret: String(env.BETTER_AUTH_SECRET) }, row.bot_token);
         if (!token) {
           log("slack_import_failed", { error: "unreadable_token" });
-          await failImport(db, params, UNREADABLE);
+          await failImport(env, params, UNREADABLE, { cause: "slack-token-unreadable" });
           return { stop: true };
         }
         let result;
@@ -118,7 +133,8 @@ async function runImport(env: Env, params: SlackImportParams, step: WorkflowStep
         } catch (error) {
           if (!(error instanceof SlackApiError) || TRANSIENT.has(error.error)) throw error;
           log("slack_import_failed", { error: error.error });
-          await failImport(db, params, refusal(error.error));
+          // A bot taken out of the channel or a workspace that removed the app is the user's to solve, not a fault.
+          await failImport(env, params, refusal(error.error), Object.hasOwn(REFUSALS, error.error) ? undefined : { cause: slackFault(error.error) });
           return { stop: true };
         }
         if ("retryAfter" in result) return result;

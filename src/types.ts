@@ -291,8 +291,8 @@ export type SlackImport = { channelId: string; status: "running" | "cancelled" |
  */
 export type Alert = {
   id: string;
-  kind: "request" | "job" | "background" | "stalled";
-  /** What failed: a route (`GET /api/library`), a kind of job (`extract/youtube`) or a background task. */
+  kind: "request" | "job" | "background" | "stalled" | "spend" | "unpriced" | "limit";
+  /** What it is about: a route (`GET /api/library`), a kind of job (`extract/youtube`), a background task, a provider's service (`typesafe/jev`) or a limit. */
   subject: string;
   /** Why: an error's type or a job's failure reason. */
   cause: string;
