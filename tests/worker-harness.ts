@@ -25,6 +25,8 @@ type Content = { markdown: string } | { throws: string } | { error: unknown } | 
 // A list is consumed one item per call (the last item sticks), to script transient failures.
 export const fakes: {
   meta: Meta | Meta[];
+  /** Run the real preview against a mocked fetch instead of the fake metadata. */
+  realMeta?: boolean;
   placeholder: boolean;
   content: Content | Content[];
   calls: { meta: number; content: number; browser: number };
@@ -32,6 +34,8 @@ export const fakes: {
   onContent?: () => Promise<void>;
   /** Run the real web adapter against this Browser Rendering answer instead of the fake content. */
   browser?: (action: string, options: Record<string, any>) => Response | Promise<Response>;
+  /** Run the link's real adapter against a mocked fetch. */
+  realAdapter?: boolean;
   /** Make the link's adapter a discovering (social-style) one that throws this error. */
   discoverError?: string;
   /** Make the link's adapter a discovering one that finds this. */
@@ -49,10 +53,12 @@ export const fakes: {
   calls: { meta: 0, content: 0, browser: 0 },
 };
 const next = <T>(v: T | T[]): T => (Array.isArray(v) ? (v.length > 1 ? v.shift()! : v[0]!) : v);
+const realExtractMetadata = metadata.extractMetadata;
 const metadataFake = {
   extractMetadata: async (url: string) => {
     fakes.calls.meta++;
     await fakes.onMeta?.();
+    if (fakes.realMeta) return realExtractMetadata(url);
     const meta = next(fakes.meta);
     if ("throws" in meta) throw new Error(meta.throws);
     // A failed preview is the 403 bot wall unless an explicit HTTP answer is scripted.
@@ -65,8 +71,9 @@ const metadataFake = {
     return { url, domain, title: "status" in meta && meta.title !== undefined ? meta.title : fakes.placeholder ? domain : `Title of ${domain}`, description: ("status" in meta && meta.description) || "", image: null, favicon: null, status: "ready" as const };
   },
 };
+const realAdapterFor = adapters.adapterFor;
 const adaptersFake = {
-  adapterFor: () => fakes.browser ? webAdapter : fakes.discover ? ({ name: "x", discover: async () => fakes.discover!() }) : fakes.discoverError ? ({
+  adapterFor: (url: string) => fakes.realAdapter ? realAdapterFor(url) : fakes.browser ? webAdapter : fakes.discover ? ({ name: "x", discover: async () => fakes.discover!() }) : fakes.discoverError ? ({
     name: "x",
     discover: async () => { throw new Error(fakes.discoverError); },
   }) : ({
@@ -117,7 +124,19 @@ function d1(db: Database) {
 let clock = Date.parse("2026-09-29T12:00:00.000Z");
 export const tick = (ms: number) => setSystemTime(new Date((clock += ms)));
 const spies: { mockRestore(): void }[] = [];
+/** setSystemTime lets real time run on. This stops Date.now() between ticks, until the next setup or resetClock. */
+export const freezeClock = () => void spies.push(spyOn(Date, "now").mockImplementation(() => clock));
 export const resetClock = () => { for (const s of spies.splice(0)) s.mockRestore(); setSystemTime(); };
+
+const UNIT_MS: Record<string, number> = { second: 1000, minute: 60_000 };
+/** A Workflow duration in ms: a number, or text like "5 seconds". */
+function durationMs(value: string | number): number {
+  if (typeof value === "number") return value;
+  const [amount, unit = ""] = value.split(" ");
+  const ms = Number(amount) * UNIT_MS[unit.replace(/s$/, "")]!;
+  if (!Number.isFinite(ms)) throw new Error(`Unknown duration "${value}"`);
+  return ms;
+}
 
 export async function setup(options: { placeholder?: boolean } = {}) {
   for (const s of spies.splice(0)) s.mockRestore();
@@ -130,6 +149,8 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   fakes.onMeta = undefined;
   fakes.onContent = undefined;
   fakes.browser = undefined;
+  fakes.realMeta = undefined;
+  fakes.realAdapter = undefined;
   fakes.failSql = undefined;
   fakes.failSqlOnce = undefined;
   fakes.onSql = undefined;
@@ -203,16 +224,21 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   // Minimal Workflow step: runs callbacks inline with ctx.attempt (1-based), honouring an explicit retry
   // limit and NonRetryableError. It records each retried step's config and attempts. With
   // `engine.timeoutMs`, a step with a timeout races its callback like the engine does (outside the callback).
-  const engine: { timeoutMs?: number } = {};
+  // A wait (retry delay or sleep) takes no real time: it moves the simulated clock and is listed in `waits`.
+  // `engine.restartDuring` names a sleep or a retried step: once its wait is over the engine restarts, one time,
+  // and the workflow runs again from the top with only what the engine stored (results and attempts used).
+  const engine: { timeoutMs?: number; restartDuring?: string } = {};
+  const waits: { name: string; ms: number }[] = [];
+  const wait = (name: string, ms: number) => { waits.push({ name, ms }); tick(ms); };
   const steps: { name: string; retries?: { limit: number; delay: unknown; backoff?: string }; attempts: number }[] = [];
   const step = {
-    do: async (name: string, a: unknown, b?: unknown) => {
+    do: async (name: string, a: unknown, b?: unknown, used = 0, waited: (attempts: number) => Promise<void> = async () => {}) => {
       const fn = (typeof a === "function" ? a : b) as (ctx: unknown) => Promise<unknown>;
       const config = typeof a === "object" ? (a as any) : {};
       const limit = config.retries?.limit ?? 0;
-      const record = { name, retries: config.retries, attempts: 0 };
+      const record = { name, retries: config.retries, attempts: used };
       steps.push(record);
-      for (let i = 0; ; i++) {
+      for (let i = used; ; i++) {
         record.attempts++;
         try {
           const run = fn({ step: { name, count: 1 }, attempt: i + 1, config });
@@ -220,25 +246,48 @@ export async function setup(options: { placeholder?: boolean } = {}) {
           return await Promise.race([run, new Promise((_, reject) => setTimeout(() => reject(Object.assign(
             new Error(`Execution timed out after ${engine.timeoutMs}ms`), { name: "WorkflowTimeoutError" })), engine.timeoutMs))]);
         }
-        catch (e) { if (i >= limit || (e as Error)?.name === "NonRetryableError") throw e; }
+        catch (e) {
+          if (i >= limit || (e as Error)?.name === "NonRetryableError") throw e;
+          wait(name, durationMs(config.retries.delay) * (config.retries.backoff === "exponential" ? 2 ** i : 1));
+          await waited(i + 1);
+        }
       }
     },
-    sleep: async () => {},
+    sleep: async (name: string, duration: string | number) => wait(name, durationMs(duration)),
   };
   const runWorkflow = async (jobId: string) => {
     const wf = new (LinkWorkflow as any)();
     wf.env = env;
+    const results = new Map<string, unknown>(), used = new Map<string, number>();
+    let restart: () => void;
+    // The abandoned run stays suspended, like one whose isolate is gone.
+    const restartIf = async (name: string) => {
+      if (engine.restartDuring !== name) return;
+      engine.restartDuring = undefined;
+      restart();
+      await new Promise(() => {});
+    };
     const ended = () => Object.assign(new Error("Workflow terminated"), { name: "Terminated" });
     const own = {
       do: async (name: string, a: unknown, b?: unknown) => {
         if (stopped.has(jobId)) throw ended();
-        const result = await step.do(name, a, b);
+        if (results.has(name)) return structuredClone(results.get(name));
+        const result = await step.do(name, a, b, used.get(name), (attempts) => (used.set(name, attempts), restartIf(name)));
+        results.set(name, structuredClone(result));
         if (stopped.has(jobId)) throw ended();
         return result;
       },
-      sleep: step.sleep,
+      sleep: async (name: string, duration: string | number) => {
+        if (results.has(name)) return;
+        await step.sleep(name, duration);
+        results.set(name, undefined);
+        await restartIf(name);
+      },
     };
-    try { await wf.run({ payload: { id: jobId } }, own); } catch { /* record-failure already ran */ }
+    for (let restarted = true; restarted;) {
+      const again = new Promise<boolean>((resolve) => (restart = () => resolve(true)));
+      restarted = await Promise.race([again, wf.run({ payload: { id: jobId } }, own).then(() => false, () => false /* record-failure already ran */)]);
+    }
   };
   // One consumer invocation of the Jev queue with these messages, through the Worker's real queue handler.
   // A message neither acknowledged nor retried is acknowledged when the handler returns, and retried when it
@@ -299,5 +348,5 @@ export async function setup(options: { placeholder?: boolean } = {}) {
       job: job ? `${job.status}/${job.step}` : null,
     };
   };
-  return { db, env, api, userId: session.userId, runQueued, runJob, runWorkflow, deliver, drainJev, view, sent, jevSent, deliveries, dropped, queue, steps, engine, r2, workflows };
+  return { db, env, api, userId: session.userId, runQueued, runJob, runWorkflow, deliver, drainJev, view, sent, jevSent, deliveries, dropped, queue, steps, engine, waits, r2, workflows };
 }

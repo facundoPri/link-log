@@ -1,4 +1,5 @@
 import { isPublicPost, tiktokTarget } from "../../src/post-url";
+import { domainOf } from "../../src/url";
 import { extractMetadata, metadataStatement } from "../metadata";
 import { legacyPostShell } from "../content-state";
 import { adapterFor } from "../adapters";
@@ -52,11 +53,17 @@ async function storedMedia(env: Env, linkId: string): Promise<MediaItem[]> {
 
 // Owner decision (FAC-48): preview 2 retries, Browser Rendering → Markdown 1. Blocked, not found and
 // non-HTML answers fail fast. The backoff only runs for transient reasons.
-const PREVIEW_RETRIES = { limit: 2, delay: "5 seconds", backoff: "exponential" } as const;
-const CONTENT_RETRIES = { limit: 1, delay: "10 seconds", backoff: "exponential" } as const;
+// Owner decision (FAC-645): a link waits 25 s at most between requests, the sum of these backoffs, because it
+// holds one of the few Browser slots meanwhile. A site's Retry-After is never cut short to fit: when it is
+// longer than the wait there is, the step ends as rate limited and the site is not asked again.
+const PREVIEW_RETRIES = { limit: 2, delay: 5_000, backoff: "exponential" } as const;
+const CONTENT_RETRIES = { limit: 1, delay: 10_000, backoff: "exponential" } as const;
+type Retries = typeof PREVIEW_RETRIES | typeof CONTENT_RETRIES;
+/** What the step has waited, in all, by the time this attempt starts. */
+const waitedBefore = (retries: Retries, attempt: number) => retries.delay * (2 ** (attempt - 1) - 1);
 // Each attempt gives up before the step's own timeout, so a hang is recorded and classified like any failure.
 export const ATTEMPT_BUDGET_MS = { preview: 20_000, content: 100_000 };
-type Failed = { failed: FailureReason };
+type Failed = { failed: FailureReason; limit?: { retry_after_ms: number; hosts: string[]; attempt: number } };
 
 // One attempt of a retried step. A transient failure with attempts left rethrows so Workflows retries it;
 // the last or a fail-fast failure is returned, so its reason survives the step boundary as data.
@@ -65,11 +72,11 @@ type Failed = { failed: FailureReason };
 async function attempt<R, T = R>(
   { env, job, link }: Pick<JobContext, "env" | "job" | "link">,
   ctx: WorkflowStepContext,
-  at: { step: "preview" | "content"; label: string; limit: number; adapter: string },
+  at: { step: "preview" | "content"; label: string; retries: Retries; adapter: string },
   run: (signal: AbortSignal) => Promise<R>,
   accept: (result: R) => Promise<T> = async (result) => result as unknown as T,
 ): Promise<T | Failed> {
-  const max = at.limit + 1, budget = ATTEMPT_BUDGET_MS[at.step];
+  const max = at.retries.limit + 1, budget = ATTEMPT_BUDGET_MS[at.step];
   const where = { link_id: link.id, job_id: job.id, step: at.step, adapter: at.adapter, url: link.url || link.original_url, max_attempts: max };
   // A previous attempt that never reached its catch was ended by the engine (step timeout or eviction).
   const prior = ctx.attempt > 1
@@ -99,10 +106,11 @@ async function attempt<R, T = R>(
     return await accept(result);
   } catch (error) {
     const failure = classify(error);
-    const final = !failure.retryable || ctx.attempt >= max;
+    const { retry_after_ms = 0, hosts = [] } = failure.detail;
+    const final = !failure.retryable || ctx.attempt >= max || retry_after_ms > at.retries.delay * 2 ** (ctx.attempt - 1);
     logFailure(failure, { ...where, attempt: ctx.attempt, final });
     await env.DB.prepare("UPDATE jobs SET reason=?,attempt=?,attempt_started_at=NULL WHERE id=? AND status='running'").bind(failure.reason, final ? ctx.attempt : ctx.attempt + 1, job.id).run();
-    if (final) return { failed: failure.reason };
+    if (final) return { failed: failure.reason, ...(failure.reason === "rate_limited" && retry_after_ms && { limit: { retry_after_ms, hosts, attempt: ctx.attempt } }) };
     throw failure;
   } finally {
     clearTimeout(timer);
@@ -113,7 +121,7 @@ async function attempt<R, T = R>(
 // write) is a final preview failure too.
 async function fetchPreview({ env, step, job, link }: JobContext) {
   return step.do("resolve-and-preview", { retries: PREVIEW_RETRIES, timeout: "30 seconds" },
-    (ctx) => attempt({ env, job, link }, ctx, { step: "preview", label: "Fetching preview", limit: PREVIEW_RETRIES.limit, adapter: "preview" }, async () => {
+    (ctx) => attempt({ env, job, link }, ctx, { step: "preview", label: "Fetching preview", retries: PREVIEW_RETRIES, adapter: "preview" }, async () => {
       const result = await extractMetadata(link.original_url);
       if (result.status === "failed") throw new LinkFailure(result.failure?.reason ?? "unknown", result.failure?.detail);
       return result;
@@ -172,10 +180,22 @@ export const extractHandler: JobHandler = {
     // A job cancelled meanwhile (FAC-55) stores no content or media and settles nothing: every write below
     // requires the job to be still running, inside the statement itself.
     const running = jobRunning;
+    // A Retry-After that ended the preview also covers content, when content asks the same site: the same address
+    // again, or an address already resolved on a host that is limiting. It may take what the preview did not wait.
+    const limit = preview && "failed" in preview ? preview.limit : undefined;
+    if (limit && !adapter.otherHosts && (link.url === link.original_url || limit.hosts.some((host) => domainOf(`https://${host}`) === domainOf(link.url)))) {
+      const left = waitedBefore(PREVIEW_RETRIES, PREVIEW_RETRIES.limit + 1) - waitedBefore(PREVIEW_RETRIES, limit.attempt);
+      if (limit.retry_after_ms > left) {
+        const failure = new LinkFailure("rate_limited", { technical: "Not requested: the Retry-After the preview got is still running", retry_after_ms: limit.retry_after_ms });
+        await step.do("skip-content", async () => logFailure(failure, { link_id: link.id, job_id: job.id, step: "content", adapter: adapter.name, url: metadata.url, attempt: 1, max_attempts: CONTENT_RETRIES.limit + 1, final: true }));
+        throw failure;
+      }
+      await step.sleep("wait-retry-after", limit.retry_after_ms);
+    }
     const settle = () => step.do("settle-attention", () => settleAttention(env.DB, link.id, { content: "ok", preview: ctx.progress.preview }, job.id));
     if (!adapter.discover) {
       const content = await step.do("extract-content", { retries: CONTENT_RETRIES, timeout: "2 minutes" },
-        (ctx) => attempt({ env, job, link }, ctx, { step: "content", label: "Extracting content", limit: CONTENT_RETRIES.limit, adapter: adapter.name },
+        (ctx) => attempt({ env, job, link }, ctx, { step: "content", label: "Extracting content", retries: CONTENT_RETRIES, adapter: adapter.name },
           async (signal) => {
             const result = await adapter.extract(env, metadata.url, linkJob, signal);
             if (new TextEncoder().encode(result.markdown).length > 2_000_000) throw new LinkFailure("too_large");
