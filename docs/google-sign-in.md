@@ -25,8 +25,8 @@ Google can be disconnected even when nothing else is connected, because an email
 **To take away someone else's access**, in this order:
 
 1. Settings › Account › **Disconnect Google**. Resetting the password doesn't do it.
-2. Settings › API keys: delete the ones you didn't create.
-3. Sign out, and reset the password from the sign-in screen. That ends every open session.
+2. Sign out, and reset the password from the sign-in screen. That ends every open session, theirs included.
+3. Sign in with the new password. Check that Google is still disconnected, and in Settings › API keys delete the ones you didn't create. Until step 2 their session could connect Google again or create another key.
 
 This matters most when the account was made with Google by someone else: an address can lose its inbox while Google still counts it as verified for its old holder. The inbox's owner gets in with an email link and then does the three steps.
 

@@ -425,13 +425,18 @@ describe("what still opens the account", () => {
   });
   test("an account made with Google by someone else: its inbox's owner gets in by email, and closes every other way in", async () => {
     const theirs = cookieOf(await signIn(ANA));
-    const theirKey = await apiKey(theirs);
     const owner = await withEmailLink(ANA.email);
-    const keys = (await (await call("/api/auth/api-key/list", { cookie: owner })).json()) as { apiKeys: { id: string }[] };
-    // The order the doc gives: Google first, so it can't open a session after the reset ends them.
+    // The steps of the doc, in its order.
     expect((await call("/api/auth/unlink-account", { body: { accountId: `google-${ANA.sub}` }, cookie: owner })).status).toBe(200);
-    for (const { id } of keys.apiKeys) expect((await call("/api/auth/api-key/delete", { body: { keyId: id }, cookie: owner })).status).toBe(200);
+    // Their session is still open, so it can make a key until the reset ends it. That is why the keys go last.
+    const theirKey = await apiKey(theirs);
     await reset(ANA.email);
+    const back = cookieOf(await call("/api/auth/sign-in/email", { body: { email: ANA.email, password: NEW_PASSWORD } }));
+    expect((await call("/api/library", { cookie: theirs })).status).toBe(401);
+    expect(providersOf(ANA.email)).toEqual(["credential"]);
+    const { apiKeys } = (await (await call("/api/auth/api-key/list", { cookie: back })).json()) as { apiKeys: { id: string }[] };
+    expect(apiKeys).toHaveLength(1);
+    for (const { id } of apiKeys) expect((await call("/api/auth/api-key/delete", { body: { keyId: id }, cookie: back })).status).toBe(200);
     expect(await ways(ANA.email, ANA, theirs, theirKey)).toEqual({ google: false, oldPassword: false, newPassword: true, emailLink: true, openSession: false, apiKey: false });
   });
 });
