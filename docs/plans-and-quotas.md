@@ -45,7 +45,7 @@ The hourly limits (500 links) and the 100 links per request stay as they are, on
 
 `meter` is `links`, `saved`, `autotags`, `lenses` or `tags`. `resetsAt` is `null` for `saved` and `tags`.
 
-Slack has nobody to answer to. A live message that does not fit is dropped, as the hourly limit already does. An import ends with a reason in Settings, and importing again goes on from there.
+Slack has nobody to answer to. A live message that does not fit is dropped, as the hourly limit already does. An import ends with a reason in Settings, and importing again goes on from there. It doesn't bring back a live message dropped since: an import only reads messages older than the last time Slack was connected or, in a channel imported before, than the last one it handled.
 
 ### Known limits of this part
 
@@ -137,7 +137,7 @@ What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or ta
 
 ## Undecided
 
-Before turning the limits on, only the notice's date, its channel and its final text ([below](#telling-existing-accounts-first)).
+Before turning the limits on, what the notice to existing accounts still needs ([below](#telling-existing-accounts-first)). Until the owner decides it, the limits stay off.
 
 The owner decided the rest on 2026-12-25: Autogroup uses lens evaluations; existing accounts are told first and start on Free with everything they have; a first import has no room of its own; and nothing else in the proposal's table is limited (saved lenses, stored content, API keys, Slack connections, the length of a tag's definition).
 
@@ -154,7 +154,7 @@ Before charging:
 
 It is a separate decision and deploy. Nothing in this part does it.
 
-1. Migration `0040` is applied, and the existing accounts were [told](#telling-existing-accounts-first) at least as long before as the notice says.
+1. Migration `0040` is applied, everything the [notice](#telling-existing-accounts-first) was waiting for is decided and done, and its last check, right before this deploy, lists nobody.
 2. Add the refusal to `docs/upload-api.md`, for API key users.
 3. Set `"PLAN_LIMITS": "1"` in the `vars` of `env.production` in `wrangler.jsonc`, in a PR of its own. Everyone's month starts at zero that day. The library and tag limits count what is already there.
 4. Watch the 403 answers and the reports people send in the first days.
@@ -167,28 +167,61 @@ bunx wrangler d1 execute linklog --local --command "INSERT INTO user_plans(user_
 
 ## Telling existing accounts first
 
-Nothing here was sent, and no code sends it. The owner sends it by hand, once, before the deploy that turns the limits on.
+Nothing here was sent, and no code sends it. The owner sends it by hand, before the deploy that turns the limits on.
 
-**What happens to an account that day.** One without a row in `user_plans` is on Free: there is nothing to migrate. One with a paid plan in force keeps that plan, its month and its limits. Nothing is deleted or locked, also over a limit: its links, content, tags, lens results and Activity read as before, and it can edit, extract again and delete. Links and tags already there count towards what is kept, so over 1,000 links nothing new is saved until some are deleted, and over 10 tags auto-tag doesn't run until there are 10. What it did earlier in the month does not count.
+**What happens to an account when they turn on.** One without a row in `user_plans` is on Free: there is nothing to migrate. One whose paid plan is in force at that moment keeps that plan, its month and its limits. Nothing is deleted or locked, also over a limit: its links, content, tags, lens results and Activity read as before, and it can edit, extract again and delete. Links and tags already there count towards what is kept, so with 1,000 links or more nothing new is saved until there are fewer than 1,000, and over 10 tags auto-tag doesn't run until there are 10. What it did earlier in the month does not count.
 
-**Before sending, the owner decides:**
+**A made-up case, for tests only** (the owner's choice, 2026-12-25): the notice would go out 14 days before the first day of a month, and new accounts would be told of the limits when they sign up, which the app doesn't do today. This case sets no real date, and doesn't decide who is told or how long before. Rehearse it with made-up accounts, with `--local` instead of `--remote` below, and in another folder.
 
-1. **The date**, and how long before it to tell people. Proposed: 14 days, and the first day of a month, so that the first month is a whole one.
-2. **The channel.** Email reaches everyone, but the privacy policy says that Linklog uses the address only for sign-in, verification and password-reset emails. Either the policy adds notices about the service first, or the notice shows in the app, which has no place for one today.
-3. **The text**, below. It has no price and doesn't offer a paid plan, because none can be bought. If one can by then, say so in the second to last paragraph.
+**Not decided. Until the owner decides all of it, the notice isn't sent and the limits aren't turned on:**
 
-**Steps:**
+1. **Using the email address for this.** The owner chose email for this notice (2026-12-25). The published privacy policy says that Linklog uses the address for sign-in, verification and password-reset emails, and a Google account's address only to sign in. It also says that new uses of data people already gave are told "by email or in the app before it applies". Nobody has been told of this one. The owner decides how and to whom that is told, what is enough, and when the new use starts. This notice doesn't count as telling them.
+2. **The moment the limits turn on**, in UTC, and how long before it people are really told. The date in the text is that moment's date in UTC, which can be a day earlier or later where the reader lives.
+3. **Accounts that verify their email after the first round**, new or not. They get the notice later than the rest, some of them with a day or less. The same goes for a paid plan that turns out to end before the limits turn on. Whether that is enough, and what to do if it isn't.
+4. **Paid plans that end after the limits turn on.** Those accounts aren't in this notice, and go to Free on the day their plan ends. Whether, when and how to tell them.
+5. **The text**, below. It has no price and doesn't offer a paid plan, because none can be bought. If one can by then, say so in the second to last paragraph.
 
-1. Count the accounts by group, read-only. It shows no address:
+**Steps, once that is decided:**
+
+1. Check that what was decided in point 1 is done, and that the new use has started. Until then, send nothing. Then compare the numbers in the text with `PLANS` in `worker/plans.ts`, and write the date in it.
+2. Make a folder outside the repository, and an empty list of who was told in it. `ACTIVATION` is the approved moment in UTC, as `YYYY-MM-DDTHH:MM:SSZ`. In any other form the next step fails, but a wrong day or year in that form doesn't: read it twice. Run this again in each new terminal; it keeps the list.
 
    ```sh
-   bunx wrangler d1 execute DB --remote --env production --command "SELECT paid, links>1000 over_links, tags>10 over_tags, count(*) accounts FROM (SELECT EXISTS(SELECT 1 FROM user_plans p WHERE p.user_id=u.id AND p.plan IN ('plus','pro') AND p.started_at<=unixepoch()*1000 AND (p.ends_at IS NULL OR p.ends_at>unixepoch()*1000)) paid, (SELECT count(*) FROM links l WHERE l.user_id=u.id) links, (SELECT count(*) FROM tags t WHERE t.user_id=u.id) tags FROM \"user\" u WHERE u.emailVerified=1) GROUP BY 1,2,3"
+   NOTICE=~/linklog-notice
+   ACTIVATION='YYYY-MM-DDTHH:MM:SSZ'
+   mkdir -p "$NOTICE" && touch "$NOTICE/told.txt"
    ```
 
-2. Compare the numbers in the text with `PLANS` in `worker/plans.ts`, and write the date in it.
-3. Send it to every verified account not on a paid plan, one message per person, never with the addresses in copy. An account over a limit, or with Slack or an API key, also gets its extra paragraphs. The list of addresses is not saved in the repository, a ticket or a chat.
-4. Accounts created after the notice and before the date get it too, the day before.
-5. On the date, [turn the limits on](#turning-it-on). If it is delayed, say so to the same people first: the limits never start before the date they were told.
+3. Read every verified account as it will be at that moment. It is read-only, and has no address. `paid` is 1 only for a plan that has started by then and hasn't ended.
+
+   ```sh
+   bunx wrangler d1 execute DB --remote --env production --json --command "SELECT u.id, p.user_id IS NOT NULL paid, datetime(p.ends_at/1000,'unixepoch') paid_until, (SELECT count(*) FROM links l WHERE l.user_id=u.id)>=1000 full_library, (SELECT count(*) FROM tags t WHERE t.user_id=u.id)>10 over_tags, EXISTS(SELECT 1 FROM slack_connections s WHERE s.user_id=u.id) slack, EXISTS(SELECT 1 FROM apikey k WHERE k.referenceId=u.id AND k.enabled=1) api_key FROM (SELECT CASE WHEN strftime('%Y-%m-%dT%H:%M:%SZ','$ACTIVATION')='$ACTIVATION' THEN unixepoch('$ACTIVATION')*1000 ELSE json('ACTIVATION is not a date') END at) a JOIN \"user\" u LEFT JOIN user_plans p ON p.user_id=u.id AND p.plan IN ('plus','pro') AND p.started_at<=a.at AND (p.ends_at IS NULL OR p.ends_at>a.at) WHERE u.emailVerified=1" > "$NOTICE/accounts.json"
+   ```
+
+4. Count them by group, and list the paid plans that end later (undecided point 4):
+
+   ```sh
+   jq -nc 'input[0].results | group_by([.paid,.full_library,.over_tags])[] | {paid: .[0].paid, full_library: .[0].full_library, over_tags: .[0].over_tags, accounts: length}' "$NOTICE/accounts.json"
+   jq -nc 'input[0].results[] | select(.paid_until) | {id, paid_until}' "$NOTICE/accounts.json"
+   ```
+
+5. List who is on Free at that moment and hasn't been told. An error means that step 3 failed, not that nobody is left.
+
+   ```sh
+   jq -nc --rawfile told "$NOTICE/told.txt" '($told | split("\n") | map(split(" ")[0])) as $ids | input[0].results[] | select(.paid==0) | select(.id | IN($ids[]) | not)' "$NOTICE/accounts.json"
+   ```
+
+6. Send it to each account on that list, one message per person, never with the addresses in copy, with the extra paragraphs that `full_library`, `over_tags`, `slack` and `api_key` say. Read its address by its id when sending. Right after each one, write down that it was told, so that a round cut short doesn't tell anyone twice:
+
+   ```sh
+   echo "<account id> $(date -u +%F)" >> "$NOTICE/told.txt"
+   ```
+
+   The addresses are not saved in the repository, a ticket or a chat.
+7. Repeat steps 3 to 6 until the limits are on. A new round finds whoever signed up, verified their email or lost a paid plan since the last one, and skips who was told. `told.txt` says how long before each account was told.
+8. Right before the deploy, repeat steps 3 to 5 once more. If the list isn't empty, or someone was told later than what the owner decided is enough, don't deploy.
+9. [Turn the limits on](#turning-it-on), never before `ACTIVATION`. If the deploy will be later than that, set `ACTIVATION` to the new moment and repeat step 8, because a paid plan can end in between. If the date in the notice changes, `told.txt` has who heard the old one: rename it, tell those accounts of the new date, and start again from step 2 with an empty list. Nobody counts as told until they know the new date.
+10. Delete the folder when the limits are on.
 
 **The text:**
 
@@ -214,9 +247,9 @@ Nothing here was sent, and no code sends it. The owner sends it by hand, once, b
 >
 > Linklog
 
-Extra paragraph for an account with more than 1,000 links:
+Extra paragraph for an account with 1,000 links or more:
 
-> You have more than 1,000 links today. They all stay. You will be able to save new ones once you have fewer than 1,000.
+> You have 1,000 links or more today. They all stay. You will be able to save new ones once you have fewer than 1,000.
 
 And for one with more than 10 tags:
 
@@ -224,7 +257,7 @@ And for one with more than 10 tags:
 
 For one with Slack connected, because Slack can't answer them:
 
-> You have Slack connected. Once you reach a limit, new links you post there are not saved and Slack doesn't tell you. Settings > Usage shows how many you have left, and importing the channel in Settings > Slack brings in what was missed once there is room.
+> You have Slack connected. Once you reach a limit, new links you post there are not saved and Slack doesn't tell you. Settings > Usage shows how many you have left. Importing the channel later doesn't bring in what was missed.
 
 And for one with an API key:
 
