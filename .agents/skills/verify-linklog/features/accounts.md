@@ -32,6 +32,7 @@ Preconditions:
   A magic link to an email with no account creates one. A magic link to an email with an unverified password account removes that password; the screen says so.
 - **Reset.** Use the forgot-password link, fill `Email`, and click `Send password link`. Open the `reset` link, fill `New password` and `Confirm new password`, and submit. Signing in with the new password works, and a session from before the reset gets 401.
 - **Isolation.** Save `fixture("article", "a-only")` as Demo A. `pageAs(1)` (Demo B) does not list it, `apiAs(1).library()` does not contain it, and `apiAs(1).get(\`/links/${idA}/content\`)` fails.
+- **Sessions.** `journeys/account-sessions.ts` proves isolation, that signing out in one browser leaves the other signed in, and that a signed-out or expired cookie gets 401.
 - **Proof.** Save a `shot` of the auth screen and of each signed-in library with the footer email visible, plus a `note` of the API status codes.
 
 ## Gotchas

@@ -3,7 +3,7 @@
 // confirmed sign-out or a 401 (session already gone).
 // R7: the auth screen stays mounted while Better Auth re-checks an anonymous session.
 import { describe, expect, test } from "bun:test";
-import { gateView, signOutFlow, SignOutError } from "../src/session";
+import { deleteAccountFlow, gateView, signOutFlow, SignOutError } from "../src/session";
 
 describe("sign-out (R3)", () => {
   function deps(signOut: () => Promise<{ error?: { status?: number } | null }>) {
@@ -45,6 +45,44 @@ describe("sign-out (R3)", () => {
     const { calls, deps: d } = deps(async () => ({ error: { status: 401 } }));
     await signOutFlow(d);
     expect(calls).toEqual(["signOut", "cleanup", "clear", "reload"]);
+  });
+});
+
+describe("deleting the account (FAC-629)", () => {
+  type Answer = { slackNotRemoved: string[] };
+  function deps(remove: () => Promise<Answer>) {
+    const calls: string[] = [];
+    return {
+      calls,
+      deps: {
+        remove: async () => (calls.push("remove"), remove()),
+        afterSignOut: async () => void calls.push("cleanup"),
+        clearLocal: () => void calls.push("clear"),
+        announce: (slack: string[]) => void calls.push(`announce ${slack.join()}`),
+        reload: () => void calls.push("reload"),
+      },
+    };
+  }
+
+  test("confirmed: cleans up like a sign-out and leaves word for the sign-in screen", async () => {
+    const { calls, deps: d } = deps(async () => ({ slackNotRemoved: ["Acme"] }));
+    await deleteAccountFlow(d);
+    expect(calls).toEqual(["remove", "cleanup", "clear", "announce Acme", "reload"]);
+  });
+
+  test("refused: shows the server's reason and touches nothing", async () => {
+    const { calls, deps: d } = deps(async () => Promise.reject(Object.assign(new Error("That isn’t the email."), { status: 400 })));
+    await expect(deleteAccountFlow(d)).rejects.toThrow("That isn’t the email.");
+    expect(calls).toEqual(["remove"]);
+  });
+
+  test("no answer: it may have been deleted, so it doesn't claim either; the retry that finds no session cleans up without claiming it", async () => {
+    const { calls, deps: d } = deps(async () => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(deleteAccountFlow(d)).rejects.toThrow(/may already be deleted/);
+    expect(calls).toEqual(["remove"]);
+    d.remove = async () => Promise.reject(Object.assign(new Error("Sign in to continue."), { status: 401 }));
+    await deleteAccountFlow(d);
+    expect(calls.slice(1)).toEqual(["cleanup", "clear", "reload"]);
   });
 });
 

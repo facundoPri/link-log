@@ -29,6 +29,7 @@ export function settingsOptions({ admin, feedback, slack, keys }: { admin: boole
     place("account", "email", "Email", "address user signed in"),
     place("account", "sign-out", "Sign out", "log out leave session"),
     ...(admin ? [place("account", "admin", "Open admin", "server costs alerts everyone")] : []),
+    place("account", "delete-account", "Delete account", "erase remove everything permanently data privacy"),
     place("usage", "links-left", "Links left this hour", "limit quota cap remaining reset"),
     place("usage", "links-saved", "Links saved this month", "source web api slack total"),
     place("usage", "runs", "Runs this month", "extract lens autotag ocr feature"),

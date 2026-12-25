@@ -15,9 +15,10 @@ let db: TestD1, env: Env, r2: FakeR2, call: ReturnType<typeof client>, target: T
 let A: User, B: User;
 
 // Tables with no user column and no foreign key path to `user`. A new table must either reach `user` through
-// a foreign key (then it is covered below) or be listed here on purpose. `verification` holds the email of a
-// pending sign-in link until the 5-minute cron purges it after expiry; the other four hold no user data.
-const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits", "alerts"];
+// a foreign key (then it is covered below) or be listed here on purpose. The deletion handles `verification` (pending
+// sign-in and reset links) and `app_rate_limits` by their own keys; `account_deletions` is its record of the random id
+// whose files are still being swept, so it can't reference the user row. The rest hold no user data.
+const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits", "alerts", "account_deletions"];
 
 type Fk = { id: number; from: string; table: string; to: string };
 const tables = () =>
@@ -143,7 +144,7 @@ describe("which tables hold user data", () => {
       const columns = (db.sqlite.query(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map((c) => c.name);
       const userColumns = columns.filter((c) => /^(user|reference|owner)_?id$/i.test(c));
       const viaFk = new Set(fksOf(table).map((f) => f.from));
-      for (const column of userColumns) if (table !== "user" && !viaFk.has(column)) throw new Error(`${table}.${column} looks like a user column without a foreign key to user`);
+      for (const column of userColumns) if (table !== "user" && table !== "account_deletions" && !viaFk.has(column)) throw new Error(`${table}.${column} looks like a user column without a foreign key to user`);
     }
   });
 });
@@ -237,6 +238,25 @@ describe("deleting an account", () => {
     expect({ keys: keysUnder(`users/${B.userId}/`), counters: db.sqlite.query("SELECT * FROM app_rate_limits WHERE key LIKE '%' || ? ORDER BY key").all(B.userId) }).toEqual(keptB);
     expect(await planFinish(target, A.userId)).toBeNull();
     await expect(planFinish(target, "short")).rejects.toThrow(/does not look like an id/);
+  });
+
+  test("the cron keeps watching the id, and emailed sign-in and reset links go with the account", async () => {
+    const pendingLink = db.sqlite.query("INSERT INTO verification(id,identifier,value,expiresAt,createdAt,updatedAt) VALUES(?,?,?,'2099-01-01','t','t')");
+    pendingLink.run("v1", "magic-link:1", JSON.stringify({ type: "magic-link", email: "A@example.test" }));
+    pendingLink.run("v2", "reset-password:2", A.userId);
+    pendingLink.run("v3", "magic-link:3", JSON.stringify({ type: "magic-link", email: "b@example.test" }));
+    await run("a@example.test");
+    expect(db.sqlite.query("SELECT user_id FROM account_deletions").all()).toEqual([{ user_id: A.userId }]);
+    expect(db.sqlite.query("SELECT id FROM verification").all()).toEqual([{ id: "v3" }]);
+  });
+
+  test("against a database without migration 0039 the plan fails, before Slack or anything else is touched", async () => {
+    await seed(A, "alpha");
+    db.sqlite.exec("DROP TABLE account_deletions");
+    const before = dumpAll();
+    await expect(run("a@example.test")).rejects.toThrow(/account_deletions/);
+    expect(dumpAll()).toEqual(before);
+    expect(uninstalled).toEqual([]);
   });
 
   test("a foreign-key violation that was there before is shown in the plan, not blamed on the deletion", async () => {

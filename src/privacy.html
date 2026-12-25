@@ -86,6 +86,7 @@
 <thead><tr><th>Data</th><th>Kept</th></tr></thead>
 <tbody>
 <tr><td>Account, library, tags, lenses, API keys</td><td>Until you delete them or your account is deleted</td></tr>
+<tr><td>Your account, once you delete it</td><td>Its database rows, sessions and API keys are deleted right away, and its stored files normally within minutes. In our database we keep its random identifier for about an hour, to make sure no file is left. The counters that prevent abuse and the server logs expire as listed below. Backups and the internal records of background jobs that already ran expire within 30 days.</td></tr>
 <tr><td>A link you delete</td><td>Its database rows and stored content are deleted promptly. Its title can stay in Activity until the next 5-minute cleanup after its batch finishes; then it shows "Deleted link". Our usage records keep provider, model and token counts without the link.</td></tr>
 <tr><td>Feedback you send</td><td>Until your account is deleted. A public issue on GitHub stays there after that; ask us if you want it removed</td></tr>
 <tr><td>Page text sent for a tab evaluation</td><td>Deleted as soon as the evaluation finishes; a cleanup every 5 minutes removes any left behind, and unconfirmed ones after 7 days</td></tr>
@@ -100,7 +101,8 @@
 </div>
 
 <h2>Your rights</h2>
-<p>You can ask us to tell you what data we hold about you (we answer within 10 calendar days; access is free at intervals of six months or more, unless you show a legitimate interest), to correct or update it, or to delete it, including your whole account and its stored content (within 5 business days). You can delete links, tags and lenses yourself in the app. Account deletion is not in the app yet: email linklog@facundopri.com from your account's address and we will delete your account and everything in it within 5 business days. We may need to confirm the request comes from you.</p>
+<p>You can ask us to tell you what data we hold about you (we answer within 10 calendar days; access is free at intervals of six months or more, unless you show a legitimate interest), to correct or update it, or to delete it, including your whole account and its stored content (within 5 business days). You can delete links, tags and lenses yourself in the app. You can also delete your whole account yourself, in <strong>Settings, Account, Delete account</strong>: it is deleted right away and can't be undone. You can sign up again with the same email, and you start with an empty account. If you can't sign in, email linklog@facundopri.com from your account's address and we will delete your account and everything in it within 5 business days. We may need to confirm the request comes from you.</p>
+<p>Deleting your account doesn't reach what is no longer on our servers: what the providers above already received to do their work, which they keep under their own terms; a public issue on GitHub made from your feedback; and what the extension keeps on your device, which <strong>Stop reading tabs</strong> or removing the extension deletes.</p>
 <p lang="es">LA AGENCIA DE ACCESO A LA INFORMACIÓN PÚBLICA, en su carácter de Órgano de Control de la Ley N° 25.326, tiene la atribución de atender las denuncias y reclamos que interpongan quienes resulten afectados en sus derechos por incumplimiento de las normas vigentes en materia de protección de datos personales.</p>
 <p class="muted">(In English: the Agencia de Acceso a la Información Pública, the authority under Law 25.326, handles complaints from anyone whose personal data rights have been affected.)</p>
 

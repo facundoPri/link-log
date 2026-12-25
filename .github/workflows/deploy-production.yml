@@ -20,7 +20,7 @@ env:
   CI: 'true'
 
 jobs:
-  # Same steps as check.yml, which runs them on every PR.
+  # Same steps as check.yml, which runs them on every PR (there, private paths are checked on the PR's diff).
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -34,6 +34,10 @@ jobs:
         with:
           bun-version: 1.3.14
       - run: bun install --frozen-lockfile
+      # Every file in the commit, not this push's diff: a manual run has no diff, and the push after a refused one
+      # would not show the file. The deploy job needs this one.
+      - name: No private paths in the commit
+        run: bun scripts/check-private-paths.ts --tracked
       - run: bun run typecheck
       - run: bun run build
       - run: bun test

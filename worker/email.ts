@@ -1,6 +1,6 @@
-import { reportError } from "./alerts";
+import { reportEmailUse, reportError } from "./alerts";
 import type { AppConfig } from "./config";
-import { charge, LIMITS, sha256 } from "./limits";
+import { charge, emailsPerDay, LIMITS, sha256 } from "./limits";
 
 export type AuthEmailKind = "verify" | "magic" | "reset";
 export type AuthEmail = { kind: AuthEmailKind; to: string; url: string };
@@ -48,13 +48,14 @@ export function renderAuthEmail({ kind, to, url }: AuthEmail) {
  * addresses). Logs only kind and outcome: never the address, URL, token or body.
  */
 export function createMailer(env: Env, config: AppConfig, waitUntil: (p: Promise<unknown>) => void) {
-  async function deliver(email: AuthEmail) {
+  const daily = emailsPerDay(config.emailDailyLimit);
+  async function deliver(email: AuthEmail, now: number) {
     const recipient = email.to.trim().toLowerCase();
     // Both budgets or neither: a send refused by one cap must not use up the other.
     const allowed = await charge(env.DB, [
-      { key: "email:day", limit: { window: 86400, max: config.emailDailyLimit }, cost: 1 },
+      { ...daily, cost: 1 },
       { key: `email:to:${await sha256(recipient)}`, limit: LIMITS.emailPerRecipient, cost: 1 },
-    ]);
+    ], now);
     if (!allowed) {
       console.warn(JSON.stringify({ event: "auth_email", kind: email.kind, outcome: "suppressed_limit" }));
       return;
@@ -70,7 +71,13 @@ export function createMailer(env: Env, config: AppConfig, waitUntil: (p: Promise
   }
   return {
     send(email: AuthEmail) {
-      waitUntil(deliver(email).catch(() => console.error(JSON.stringify({ event: "auth_email", kind: email.kind, outcome: "error" }))));
+      const now = Date.now();
+      waitUntil(
+        deliver(email, now)
+          .catch(() => console.error(JSON.stringify({ event: "auth_email", kind: email.kind, outcome: "error" })))
+          // After the email, so it neither delays nor stops it.
+          .then(() => reportEmailUse(env, daily, now)),
+      );
     },
   };
 }

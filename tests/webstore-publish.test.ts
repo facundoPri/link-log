@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { FAKE_TOKEN, type FakeStoreOptions, fakeWebStore, zipFor } from "../scripts/lib/fake-webstore";
-import { accessToken, readConfig, submitToStore } from "../scripts/webstore-publish";
+import { accessToken, latestRelease, readConfig, submitToStore } from "../scripts/webstore-publish";
 
 const KEY = JSON.stringify({ client_email: "ci@example.iam.gserviceaccount.com", private_key: "PRIVATE-KEY-MATERIAL" });
 const full = { CWS_SERVICE_ACCOUNT_KEY: KEY, CWS_PUBLISHER_ID: "pub-1", CWS_ITEM_ID: "item-1" };
@@ -109,7 +109,7 @@ describe("submitToStore: upload, then publish", () => {
     expect(await s.run("0.3.5")).toBe("submitted");
     const order = s.store.calls.map((c) => c.url.split(/[/:]/).pop());
     expect(order.indexOf("upload")).toBeLessThan(order.indexOf("publish"));
-    expect(s.store.store.submitted).toEqual({ state: "PENDING_REVIEW", crxVersion: "0.3.5" });
+    expect(s.store.store.submitted).toEqual({ state: "PENDING_REVIEW", crxVersion: "0.3.5", publishType: "DEFAULT_PUBLISH" });
     expect(s.logs.join("\n")).toContain("0.3.5");
   });
 
@@ -117,6 +117,43 @@ describe("submitToStore: upload, then publish", () => {
     const s = await setup({ published: { state: "PUBLISHED", crxVersion: "0.3.4" }, asyncUploadPolls: 3 });
     expect(await s.run("0.3.5")).toBe("submitted");
     expect(s.publishes()).toBe(1);
+  });
+});
+
+describe("submitToStore: what happens when the review approves the version", () => {
+  test("staged: the store holds it until someone publishes it in the dashboard", async () => {
+    const s = await setup({ published: { state: "PUBLISHED", crxVersion: "0.3.4" } });
+    expect(await s.run("0.3.5", { staged: true })).toBe("submitted");
+    expect(s.store.store.submitted?.publishType).toBe("STAGED_PUBLISH");
+  });
+
+  test("an approved version nobody published yet blocks the next one: publishing now would put it live", async () => {
+    const s = await setup({ published: { state: "PUBLISHED", crxVersion: "0.3.4" }, submitted: { state: "STAGED", crxVersion: "0.3.5" } });
+    for (const staged of [true, false]) expect(await s.run("0.3.6", { staged })).toBe("approved-not-published");
+    expect(s.uploads() + s.publishes()).toBe(0);
+    expect(s.store.store.published?.crxVersion).toBe("0.3.4");
+  });
+
+  test("a version whose submission was cancelled is not sent again", async () => {
+    const s = await setup({ published: { state: "PUBLISHED", crxVersion: "0.3.4" }, submitted: { state: "CANCELLED", crxVersion: "0.3.5" } });
+    expect(await s.run("0.3.5")).toBe("submission-cancelled");
+    expect(s.uploads() + s.publishes()).toBe(0);
+    expect(await s.run("0.3.6")).toBe("submitted");
+  });
+});
+
+describe("latestRelease: the newest stable extension-v* release", () => {
+  const listed = (tagName: string, flags = {}) => ({ tagName, isDraft: false, isPrerelease: false, ...flags });
+
+  test("is the highest version, not the first or the last in the list", () => {
+    expect(latestRelease(["extension-v0.3.9", "extension-v0.3.10", "extension-v0.2.11"].map((t) => listed(t)))).toBe("0.3.10");
+  });
+
+  test("ignores drafts, pre-releases and tags that are not extension-v<x.y.z>", () => {
+    const others = [listed("extension-v0.5.0", { isDraft: true }), listed("extension-v0.4.0", { isPrerelease: true }), listed("web-v9.0.0"), listed("v8.0.0"), listed("extension-v7.0"), listed("extension-v6.0.0-rc.1")];
+    expect(latestRelease([...others, listed("extension-v0.3.6")])).toBe("0.3.6");
+    expect(latestRelease(others)).toBeUndefined();
+    expect(latestRelease([])).toBeUndefined();
   });
 });
 
@@ -138,7 +175,8 @@ describe("submitToStore: running again for the same version", () => {
 
   test("a version approved and staged by the store is left alone", async () => {
     const s = await setup({ published: { state: "PUBLISHED", crxVersion: "0.3.4" }, submitted: { state: "STAGED", crxVersion: "0.3.5" } });
-    expect(await s.run("0.3.5")).toBe("already-submitted");
+    expect(await s.run("0.3.5")).toBe("approved-not-published");
+    expect(s.logs.join("\n")).toContain("Publish it in the Developer Dashboard");
     expect(s.uploads() + s.publishes()).toBe(0);
   });
 

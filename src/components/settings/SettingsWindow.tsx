@@ -5,6 +5,7 @@ import { useTakesFeedback } from "../../feedbackData";
 import { focusInSidebar } from "../../lib/sidebar-focus";
 import type { SettingsRoute, SettingsSection } from "../../lib/settings-route";
 import { ApiKeysSection, useApiKeys, useCreateApiKey } from "./ApiKeysSection";
+import { DeleteAccount } from "./DeleteAccount";
 import { FeedbackSection } from "./FeedbackSection";
 import { LoadSettings } from "./LoadSettings";
 import { searchSettings, SECTIONS, settingsOptions, type SettingsOption } from "./options";
@@ -337,6 +338,8 @@ export function AccountSection({ account, admin, onSignOut, onAdmin }: Pick<Sett
           </Row>
         </>
       )}
+      <Heading>Your data</Heading>
+      <DeleteAccount email={account.email} />
     </>
   );
 }

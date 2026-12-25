@@ -1,10 +1,18 @@
 // Uploads the extension ZIP the GitHub release was built from to the Chrome Web Store and submits it
-// for review (FAC-319). Runs in extension-release.yml after the package job; GitHub stays the source of
-// truth for the artifact, the store lags it by the review.
+// for review (FAC-319). Runs in extension-release.yml after the package job, and in extension-store-sync.yml
+// to catch up once a review ends (FAC-615); GitHub stays the source of truth for the artifact, the store
+// lags it by the review.
 //
 //   bun scripts/webstore-publish.ts --check            writes configured=true|false to $GITHUB_OUTPUT
 //   bun scripts/webstore-publish.ts <zip>              upload + publish (no-op without store secrets)
 //   bun scripts/webstore-publish.ts --dry-run [<zip>]  the same flow against an in-memory fake store
+//   bun scripts/webstore-publish.ts --latest-release=<file>
+//                                                      writes version=<x.y.z> of the newest stable release in
+//                                                      `gh release list --json tagName,isDraft,isPrerelease`
+//
+//   --version=<x.y.z>  the version the ZIP must be (default: apps/extension/package.json's)
+//   --staged           once approved, the store waits for someone to publish it in the dashboard. Without it,
+//                      the store publishes the version by itself on approval.
 //
 // Secrets (repository secrets, passed as env by the workflow step that runs this):
 //   CWS_SERVICE_ACCOUNT_KEY  the service account's JSON key
@@ -14,7 +22,7 @@
 // Nothing here prints a secret, a token or a response that could carry one.
 
 import { appendFileSync } from "node:fs";
-import { isOlderVersion } from "../src/browser/extensionVersion";
+import { isOlderVersion, parseVersion } from "../src/browser/extensionVersion";
 
 export type StoreConfig ={ serviceAccountKey: string; publisherId: string; itemId: string };
 
@@ -51,7 +59,14 @@ export type ItemStatus = {
   lastAsyncUploadState?: string;
   takenDown?: boolean;
 };
-export type Outcome = "submitted" | "already-submitted" | "already-published" | "store-is-newer" | "review-in-progress";
+export type Outcome =
+  | "submitted"
+  | "already-submitted"
+  | "already-published"
+  | "store-is-newer"
+  | "review-in-progress"
+  | "approved-not-published"
+  | "submission-cancelled";
 
 /** A failure with a message meant for the run log: it never carries a secret, token or raw response body. */
 export class StoreError extends Error {}
@@ -124,9 +139,33 @@ export function createStoreClient(fetchFn: Fetch, token: string, publisherId: st
     fetchStatus: () => call<ItemStatus>("fetchStatus", `${API}/v2/${name}:fetchStatus`, { method: "GET" }),
     upload: (zip: Uint8Array<ArrayBuffer>) =>
       call<{ uploadState?: string; crxVersion?: string }>("upload", `${API}/upload/v2/${name}:upload`, { method: "POST", body: zip }),
-    publish: () => call<{ state?: string }>("publish", `${API}/v2/${name}:publish`, { method: "POST" }),
+    publish: (staged: boolean) =>
+      call<{ state?: string }>("publish", `${API}/v2/${name}:publish`, {
+        method: "POST",
+        ...(staged && { headers: { "content-type": "application/json" }, body: JSON.stringify({ publishType: "STAGED_PUBLISH" }) }),
+      }),
     cancelSubmission: () => call<unknown>("cancelSubmission", `${API}/v2/${name}:cancelSubmission`, { method: "POST" }),
   };
+}
+
+const newestVersion = (versions: string[]) => versions.reduce<string | undefined>((a, b) => (!a || isOlderVersion(a, b) ? b : a), undefined);
+
+type Release = { tagName: string; isDraft: boolean; isPrerelease: boolean };
+
+/** The highest version among the stable `extension-v<x.y.z>` releases. */
+export function latestRelease(releases: Release[]): string | undefined {
+  const stable = releases.filter((r) => !r.isDraft && !r.isPrerelease && r.tagName.startsWith("extension-v"));
+  return newestVersion(stable.map((r) => r.tagName.slice("extension-v".length)).filter((v) => parseVersion(v)));
+}
+
+/** The version in the ZIP's own manifest. */
+function zipVersion(path: string): string {
+  const manifest = Bun.spawnSync(["unzip", "-p", path, "manifest.json"]);
+  try {
+    return String(JSON.parse(manifest.stdout.toString()).version);
+  } catch {
+    throw new StoreError(`Could not read manifest.json from ${path}.`);
+  }
 }
 
 const versionOf = (revision?: Revision) => revision?.distributionChannels?.[0]?.crxVersion;
@@ -140,19 +179,23 @@ export function decide(version: string, status: ItemStatus): Exclude<Outcome, "s
   const publishedVersion = versionOf(published);
 
   if (submittedVersion === version) {
-    if (submitted?.state === "PENDING_REVIEW" || submitted?.state === "STAGED") return "already-submitted";
+    if (submitted?.state === "PENDING_REVIEW") return "already-submitted";
     if (submitted?.state === "PUBLISHED" || submitted?.state === "PUBLISHED_TO_TESTERS") return "already-published";
     if (submitted?.state === "REJECTED") {
       throw new StoreError(`The store rejected ${version}. Fix what the Developer Dashboard says and raise the extension version; the same number cannot be submitted again.`);
     }
+    // Someone withdrew it: a scheduled run must not send it again behind their back.
+    if (submitted?.state === "CANCELLED" && publishedVersion !== version) return "submission-cancelled";
   }
   if (publishedVersion === version) return "already-published";
 
   const active = submitted?.state === "PENDING_REVIEW" || submitted?.state === "STAGED" ? submittedVersion : undefined;
-  const newest = [publishedVersion, active].filter((v): v is string => !!v).reduce<string | undefined>((a, b) => (!a || isOlderVersion(a, b) ? b : a), undefined);
+  const newest = newestVersion([publishedVersion, active].filter((v): v is string => !!v));
   if (newest && isOlderVersion(version, newest)) return "store-is-newer";
   // Publishing while another version is in review is not documented; wait for the review instead of guessing.
   if (submitted?.state === "PENDING_REVIEW") return "review-in-progress";
+  // This version or an older one, approved and waiting for someone to publish it. `publish` would put it live.
+  if (submitted?.state === "STAGED") return "approved-not-published";
   return "upload";
 }
 
@@ -163,6 +206,8 @@ export type SubmitOptions = {
   config: StoreConfig;
   version: string;
   zip: Uint8Array<ArrayBuffer>;
+  /** After approval, wait for someone to publish it in the dashboard instead of publishing by itself. */
+  staged?: boolean;
   log?: (line: string) => void;
   sleep?: (ms: number) => Promise<void>;
   /** How many times to ask fetchStatus about an upload the store answered IN_PROGRESS. */
@@ -201,7 +246,7 @@ export async function submitToStore(options: SubmitOptions): Promise<Outcome> {
   }
 
   log(`Submitting ${version} for review.`);
-  const published = await store.publish();
+  const published = await store.publish(options.staged ?? false);
   if (!["PENDING_REVIEW", "STAGED", "PUBLISHED", "PUBLISHED_TO_TESTERS"].includes(published.state ?? "")) {
     throw new StoreError(`Chrome Web Store publish of ${version} returned state ${published.state ?? "(none)"}; see the Developer Dashboard.`);
   }
@@ -220,17 +265,33 @@ export async function submitToStore(options: SubmitOptions): Promise<Outcome> {
 }
 
 const MESSAGES: Record<Exclude<Outcome, "submitted">, (version: string) => string> = {
-  "already-submitted": (v) => `Extension ${v} is already submitted to the Chrome Web Store (in review or approved); nothing to do.`,
+  "already-submitted": (v) => `Extension ${v} is already in review on the Chrome Web Store; nothing to do.`,
   "already-published": (v) => `Extension ${v} is already published on the Chrome Web Store; nothing to do.`,
   "store-is-newer": (v) => `The Chrome Web Store already has a version newer than ${v}; not uploading an older one.`,
   "review-in-progress": (v) =>
-    `Another version is in review on the Chrome Web Store, so ${v} was not uploaded. The store stays behind the GitHub release until that review ends; run this workflow again on main afterwards.`,
+    `Another version is in review on the Chrome Web Store, so ${v} was not uploaded. The store stays behind the GitHub release until that review ends; the scheduled sync (extension-store-sync.yml) submits it afterwards.`,
+  "approved-not-published": (v) =>
+    `The Chrome Web Store approved a version that is waiting to be published, so nothing was sent for ${v}. Publish it in the Developer Dashboard within 30 days of its approval; if it is older than ${v}, the scheduled sync (extension-store-sync.yml) submits ${v} afterwards.`,
+  "submission-cancelled": (v) =>
+    `The Chrome Web Store submission of ${v} was cancelled, so it was not sent again. Submit it from the Developer Dashboard, or raise the extension version.`,
 };
+
+/** The store is behind the GitHub release: the run ends green, with a warning on it. */
+const BEHIND: Outcome[] = ["review-in-progress", "approved-not-published", "submission-cancelled"];
 
 const arg = (args: string[], name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
 
 async function main(args: string[]) {
   if (args.includes("--dry-run")) return dryRun(args);
+
+  const releases = arg(args, "latest-release");
+  if (releases) {
+    const version = latestRelease(await Bun.file(releases).json());
+    if (!version) throw new StoreError("There is no stable extension release (extension-v<x.y.z>) on GitHub.");
+    console.log(`The latest extension release is ${version}.`);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
+    return;
+  }
 
   const configured = readConfig(process.env);
   if (args.includes("--check")) {
@@ -240,23 +301,24 @@ async function main(args: string[]) {
   }
   if (!configured.configured) return void console.log(SKIP_MESSAGE);
 
-  const version: string = (await Bun.file("apps/extension/package.json").json()).version;
+  const version: string = arg(args, "version") ?? (await Bun.file("apps/extension/package.json").json()).version;
   const zipPath = args.find((a) => !a.startsWith("--"));
   if (!zipPath) throw new StoreError("Usage: bun scripts/webstore-publish.ts <path to linklog-extension-<version>.zip>");
   const file = Bun.file(zipPath);
-  if (!(await file.exists())) throw new StoreError(`The extension ZIP ${zipPath} does not exist; the package job's artifact was not downloaded.`);
+  if (!(await file.exists())) throw new StoreError(`The extension ZIP ${zipPath} does not exist; the release's ZIP was not downloaded.`);
+  // Before the store is asked: after an async upload it only shows the version once submitted.
+  const zipped = zipVersion(zipPath);
+  if (zipped !== version) throw new StoreError(`The ZIP is version ${zipped}, expected ${version}; nothing was uploaded.`);
 
-  const outcome = await submitToStore({ fetch, config: configured.config, version, zip: new Uint8Array(await file.arrayBuffer()) });
-  if (outcome === "review-in-progress") console.log(`::warning title=Chrome Web Store behind GitHub::${MESSAGES[outcome](version)}`);
+  const outcome = await submitToStore({ fetch, config: configured.config, version, zip: new Uint8Array(await file.arrayBuffer()), staged: args.includes("--staged") });
+  if (outcome !== "submitted" && BEHIND.includes(outcome)) console.log(`::warning title=Chrome Web Store behind GitHub::${MESSAGES[outcome](version)}`);
 }
 
 /** The whole flow against the in-memory fake store, with a throwaway key: no network, no credentials. */
 async function dryRun(args: string[]) {
-  const { fakeWebStore, zipFor } = await import("./lib/fake-webstore");
-  const pair = (await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign"])) as CryptoKeyPair;
-  const der = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
+  const { fakeWebStore, throwawayServiceAccountKey, zipFor } = await import("./lib/fake-webstore");
   const config: StoreConfig = {
-    serviceAccountKey: JSON.stringify({ client_email: "dry-run@example.invalid", private_key: `-----BEGIN PRIVATE KEY-----\n${der}\n-----END PRIVATE KEY-----\n` }),
+    serviceAccountKey: await throwawayServiceAccountKey(),
     publisherId: "dry-run-publisher",
     itemId: "dry-run-item",
   };
@@ -268,7 +330,7 @@ async function dryRun(args: string[]) {
     submitted: submitted ? { state: "PENDING_REVIEW", crxVersion: submitted } : undefined,
   });
   console.log(`Dry run against a fake store: version ${version}, store has ${published} published${submitted ? ` and ${submitted} in review` : ""}.`);
-  const outcome = await submitToStore({ fetch: store.fetch, config, version, zip: zipFor(version), sleep: async () => {} });
+  const outcome = await submitToStore({ fetch: store.fetch, config, version, zip: zipFor(version), staged: args.includes("--staged"), sleep: async () => {} });
   console.log(`Outcome: ${outcome}. Requests: ${store.calls.map((c) => `${c.method} ${c.url.split("/").pop()}`).join(", ")}.`);
 }
 

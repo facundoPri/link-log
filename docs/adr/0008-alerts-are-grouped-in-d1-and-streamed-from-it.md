@@ -10,4 +10,10 @@ The panel gets changes as server-sent events from the Worker, which looks at D1 
 
 We considered a Durable Object that pushes over WebSockets. It would cut the delay from about a second to a few milliseconds and stop the polling, but it adds a class, a binding and a migration to every environment for a page that one or two people open. We also considered plain polling from the page: it costs a session check per read instead of one per 40 seconds. If many admins watch at once, or a second is too slow, revisit the Durable Object. `seq` works the same behind it.
 
+Costs and limits are alerts too (FAC-177, 2026-12-24). The owner asked for a day that costs too much, provider calls without a price, sign-in emails near their daily cap and the Slack faults that were only logged. They use the same rows, stream and notices. The thresholds are proposals, kept as constants in `src/alerts.ts` until there is data to set them.
+
+- **They are found from what is already stored, by the cron.** No request pays for a sum over the usage table, and one check covers every way a call ends, also when it is cut short and never reports back. The price is a delay of up to 5 minutes. The email cap is the exception: its counter restarts at 00:00 UTC, so it is read once after each sign-in email, by its key.
+- **Cost and the email cap are counted per UTC day,** the day Usage and costs and the cap itself use. A day is one occurrence however often it is checked, and an alert closes after a full UTC day without another. It does not close at midnight, because every day starts at $0 and the alert would be gone before anyone saw it.
+- **A call without a price is marked once it is counted,** in its own `usage_events.rate_snapshot`. A call cut short is settled long after it started, so neither a time nor a total tells which calls are new, and this needs no column. If the table grows until reading two days of it every 5 minutes matters, add a column with a partial index instead.
+
 Alerts live in the same D1 as the product, so they can't report that D1 or the Worker is down. That needs a check from outside.

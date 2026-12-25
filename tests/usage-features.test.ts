@@ -161,20 +161,27 @@ test("a browser call left started when its job settled is priced by recovery at 
   expect(rows.content!.usd).toBeCloseTo(0.0027 + 0.00135, 10);
 });
 
-test("a call that finishes without a price is logged as an error", async () => {
+test("a call that finishes without a price is logged as an error; the fixture provider's, which has none, is not", async () => {
   const s = await setup();
-  Object.assign(s.env as any, { JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1" });
+  const realFetch = globalThis.fetch;
+  Object.assign(s.env as any, { JEV_PROVIDER: "typesafe", TYPESAFE_API_KEY: "test-only" });
   const errors = spyOn(console, "error").mockImplementation(() => {});
   try {
     fakes.browser = renders(1000);
     const id = await save(s, URL_1);
     await runAll(s);
     await s.api("/tags", "POST", { name: "news", description: "News articles" });
+    globalThis.fetch = (async () => new Response("{}", { status: 500 })) as unknown as typeof fetch;
     expect((await s.api("/batches", "POST", { kind: "autotag", ids: [id] })).status).toBe(200);
     await runAll(s);
+    Object.assign(s.env as any, { JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1" });
+    expect((await s.api("/batches", "POST", { kind: "autotag", ids: [id] })).status).toBe(200);
+    await runAll(s);
+    expect(s.db.query("SELECT provider FROM usage_events WHERE service='jev' ORDER BY rowid").all()).toEqual([{ provider: "typesafe" }, { provider: "fixture" }]);
     const logged = errors.mock.calls.map(([line]) => JSON.parse(String(line))).filter((e) => e.event === "usage_unpriced");
-    expect(logged).toEqual([expect.objectContaining({ provider: "fixture", status: "done" })]);
+    expect(logged).toEqual([expect.objectContaining({ provider: "typesafe", status: "failed" })]);
   } finally {
+    globalThis.fetch = realFetch;
     errors.mockRestore();
   }
 });
