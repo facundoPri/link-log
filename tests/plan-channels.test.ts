@@ -115,12 +115,11 @@ describe("saving links", () => {
 
 describe("open tabs", () => {
   const definition = { type: "noul", question: "Relevant?", options: [], levels: [], criteria: { yes: "", no: "" } } as never;
-  const evaluate = async (who: User, requestId: string, keys: string[], { autogroup = false, runSize }: { autogroup?: boolean; runSize?: unknown } = {}) =>
+  const evaluate = async (who: User, requestId: string, keys: string[], autogroup = false) =>
     send(who, "/browser/evaluations", {
       requestId,
       libraryId: (await send(who, "/browser/catalog")).data.libraryId,
       sessionId: "s",
-      ...(runSize !== undefined && { runSize }),
       ...(autogroup
         ? { kind: "autogroup", catalogVersion: "v", destinations: [{ key: "g1", name: "Work", description: "" }] }
         : { kind: "lens", lens: { id: "lens", fingerprint: lensFingerprint(definition) } }),
@@ -144,16 +143,6 @@ describe("open tabs", () => {
     expect((await used(A)).lenses).toBe(200);
   });
 
-  test("a run over more tabs than one request takes is refused by the first one, before any tab runs", async () => {
-    use(db.sqlite, A.userId, "lenses", 170);
-    expect((await evaluate(A, "first", ["a", "b"], { runSize: 50 })).data).toMatchObject({ code: "plan-limit", limit: { meter: "lenses", left: 30, needed: 50 } });
-    expect([count("browser_requests"), queued.length, (await used(A)).lenses]).toEqual([0, 0, 170]);
-    expect((await evaluate(A, "first", ["a", "b"], { runSize: 30 })).status).toBe(201);
-    // Only what is really asked for counts, and a size that is not one changes nothing.
-    expect((await used(A)).lenses).toBe(172);
-    for (const runSize of [-5, 0, "50", null]) expect((await evaluate(A, `odd-${runSize}`, ["a"], { runSize })).status).toBe(201);
-  });
-
   test("a tab cancelled, or whose snapshot can't be stored, gives its evaluation back", async () => {
     await evaluate(A, "req", ["a", "b", "c"]);
     await send(A, "/browser/evaluations/req", { targetKeys: ["b"] }, "DELETE");
@@ -165,7 +154,7 @@ describe("open tabs", () => {
 
   test("autogroup has no monthly limit yet", async () => {
     use(db.sqlite, A.userId, "lenses", 200);
-    expect((await evaluate(A, "group", ["a"], { autogroup: true, runSize: 50 })).status).toBe(201);
+    expect((await evaluate(A, "group", ["a"], true)).status).toBe(201);
     expect((await used(A)).lenses).toBe(200);
   });
 });

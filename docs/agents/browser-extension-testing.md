@@ -136,7 +136,8 @@ Chromium binary. If a port of your slot is held by a run outside the slots, it
 stops and names the listener pids: report them, never kill another run, and stop
 only your own (its background task). `LINKLOG_BROWSER_ONLY=sleeping` runs only
 the native Sleeping-tab lane (about 5 minutes), and `=settings` only the check
-of Settings over the Browser view (about a minute).
+of Settings over the Browser view (about a minute). `=plan` turns plan limits on and
+runs only a lens that reaches one (about two minutes); the full run has them off.
 
 The app's CSS imports Inter from Google Fonts, and a page's `load` waits for it.
 When the machine has no route to that host, every `goto` used to time out at

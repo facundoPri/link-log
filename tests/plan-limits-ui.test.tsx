@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { batchBody, submitInChunks } from "../src/batches";
 import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
-import { linkLimitText, planLimitText } from "../src/lib/link-limit";
+import { linkLimitText, planLimitText, planRefusal } from "../src/lib/link-limit";
 import type { PlanLimit, PlanUsage, Usage } from "../src/types";
 
 const resetsAt = "2027-01-01T00:00:00.000Z";
@@ -39,6 +39,15 @@ describe("reaching a limit", () => {
       title: "Monthly lens limit reached",
       description: `You have used this month's 200 lens evaluations. Your plan has room again after ${local}. Nothing was started.`,
     });
+  });
+  test("a run that would not fit is known before it is asked for, in the same words as the server's refusal", () => {
+    const plan: PlanUsage = { id: "free", name: "Free", resetsAt, limits: [{ meter: "lenses", used: 187, max: 200 }] };
+    expect(planLimitText(planRefusal(plan, "lenses", 27))!.description).toBe(`This needs 27 lens evaluations and your plan has 13 left until ${local}. Nothing was started.`);
+    expect(planRefusal(plan, "lenses", 13)).toBeNull();
+    expect(planRefusal({ ...plan, limits: [{ meter: "lenses", used: 230, max: 200 }] }, "lenses", 0)).toBeNull();
+    expect(planLimitText(planRefusal({ ...plan, limits: [{ meter: "lenses", used: 230, max: 200 }] }, "lenses", 1))!.title).toBe("Monthly lens limit reached");
+    // Plan limits are off, or Usage could not be read: the server decides.
+    expect(planRefusal(undefined, "lenses", 5000)).toBeNull();
   });
   test("a run refused after part of it started does not say that nothing did", () => {
     expect(planLimitText({ ...refused({ meter: "lenses", left: 10, needed: 20 }), started: true })!.description)

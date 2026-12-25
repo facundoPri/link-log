@@ -23,7 +23,7 @@ The hourly limits (500 links) and the 100 links per request stay as they are, on
 - **A unit** is one new link saved, one link auto-tagged, or one lens evaluated on a link or an open tab, however many tags or options it has.
 - **Links** count when they are saved, from any way in: the web, an API key, a live Slack message, a Slack import, or Browser. A duplicate does not count. A link whose extraction fails does, once. Deleting it makes room in the library, not in the month.
 - **Auto-tags and lens evaluations** hold their unit from the moment they are asked for, and give it back if they fail or are cancelled. Automatic retries use nothing more. A manual retry counts only if it works. Repeating one that worked counts again.
-- **A request that does not fit is refused whole**, before any job starts, and says how many fit. A selection of more than 100 links, or a re-evaluation of more tabs than one request takes, is refused by its first request.
+- **A request that does not fit is refused whole**, before any job starts, and says how many fit. A selection of more than 100 links, is refused by its first request, and a re-evaluation of open tabs before any tab loses its answer.
 - **The month** is the UTC calendar month on Free, and runs from the day and time a paid plan started. Work counts in the month it was asked for. Nothing carries over.
 - **Over a limit** (after a plan ends, or from before the limits existed) nothing is deleted. Reading, searching, editing, extracting again and deleting always work.
 - Settings > Usage shows what is used, and so does the message when a limit is reached. Nothing shows in the sidebar, and there is no warning before the limit ([ADR 0010](adr/0010-the-usage-limit-shows-when-it-matters.md)).
@@ -49,8 +49,8 @@ Slack has nobody to answer to. A live message that does not fit is dropped, as t
 ### Known limits of this part
 
 - A paste of more than 100 links goes in several requests. The requests that fit are saved, and the message says how many links were not. The hourly limit does the same today. Save tabs in Browser works like a paste.
-- A lens turned on in Browser fills the window 20 tabs at a time, with no total to check first. The requests that fit run, and the message says that nothing else was started. Tabs opened later are tried again.
-- The first request of a long selection checks the whole of it but holds nothing. If something else uses that room meanwhile, a later request is refused, and the message says so too.
+- A lens turned on in Browser fills the window 20 tabs at a time, with no total to check first. The requests that fit run, and the message says that nothing else was started. The tabs that got no answer in time are tried again when the tabs of the window change, up to 20 marked as failed each time while there is no room.
+- The first request of a long selection checks the whole of it but holds nothing, and neither does the check before a re-evaluation. If something else uses that room meanwhile, a later request is refused, and the message says so too.
 - The tags of an account that already has more than its plan allows are kept, but auto-tag refuses to run until there are few enough.
 - Deleting the account deletes its usage, so signing up again starts a new Free month.
 

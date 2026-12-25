@@ -1,4 +1,4 @@
-import type { PlanLimit, PlanLimitKey } from "../types";
+import type { PlanLimit, PlanLimitKey, PlanUsage } from "../types";
 import { plural } from "./format";
 
 const clock = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit" });
@@ -28,6 +28,16 @@ export function linkLimitText(error: unknown, { saved, existing, left }: LimitCo
     title: "Hourly link limit reached",
     description: `${whatWasSaved({ saved, existing, left })} Save ${left === 1 ? "it" : "them"} again ${retryAfter ? `after ${timeOf(now + retryAfter * 1000)}` : "later"}.`,
   };
+}
+
+/**
+ * The refusal the server would give `needed` units that don't fit, for planLimitText, or null. For work that already
+ * changes something before the server is asked. No plan (its limits are off, or Usage could not be read): it decides.
+ */
+export function planRefusal(plan: PlanUsage | undefined, meter: PlanLimitKey, needed: number) {
+  const limit = plan?.limits.find((l) => l.meter === meter);
+  if (!needed || !limit || limit.used + needed <= limit.max) return null;
+  return { status: 403, data: { code: "plan-limit", limit: { meter, max: limit.max, left: Math.max(0, limit.max - limit.used), needed, resetsAt: plan!.resetsAt } } };
 }
 
 const FULL: Record<PlanLimitKey, string> = {

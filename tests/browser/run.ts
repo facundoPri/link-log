@@ -6,7 +6,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserContext, Page, Worker } from "playwright-core";
-import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
+import { lensFingerprint, PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import { api, API, API_PORT, buildAll, createAccount, EXTENSION, jevCalls, launch, OTHER_APP_PORT, OUT, ROOT, signInRunAccount, SITE, SITE_PORT, startApi, startMarkedApp, startSite, UI, UI_PORT, waitFor } from "./env";
 import { sleepingChecks } from "./sleeping";
 import { portInUse } from "../../scripts/ports";
@@ -23,10 +23,11 @@ if (!process.env.CI && (!process.env.LINKLOG_SLOT || process.env.LINKLOG_SLOT ==
 // docs/browser-validation is the committed evidence and only an explicit value writes there.
 const EVIDENCE = resolve(ROOT, process.env.LINKLOG_BROWSER_EVIDENCE ?? ".cache/browser-validation");
 // LINKLOG_BROWSER_ONLY=sleeping runs only the native Sleeping-tab checks (FAC-163); =settings, only the check of
-// Settings over the Browser view (FAC-648).
+// Settings over the Browser view (FAC-648); =plan, only a lens reaching the monthly limit of a plan (FAC-176), the one
+// lane that turns plan limits on.
 const ONLY = process.env.LINKLOG_BROWSER_ONLY || undefined;
 // Any other value would fall through to the full suite without its setup checks.
-if (ONLY !== undefined && ONLY !== "sleeping" && ONLY !== "settings") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping", "settings" or unset, not "${ONLY}".`);
+if (ONLY !== undefined && ONLY !== "sleeping" && ONLY !== "settings" && ONLY !== "plan") throw new Error(`LINKLOG_BROWSER_ONLY must be "sleeping", "settings", "plan" or unset, not "${ONLY}".`);
 type Check = { area: string; name: string; ok: boolean; detail: string; ms: number };
 const checks: Check[] = [];
 const meta: Record<string, unknown> = { startedAt: new Date().toISOString() };
@@ -363,6 +364,49 @@ async function finish(name: string, close: () => Promise<unknown>) {
   console.log(`\n${checks.length - failed.length}/${checks.length} checks passed. Evidence: ${EVIDENCE}`);
   process.exit(failed.length ? 1 : 0);
 }
+/** A re-evaluation of more tabs than one request takes, with room for some of them: no tab runs, and Browser says why. */
+async function lensOverPlan(ctx: BrowserContext, L: Page, windowId: number) {
+  const used = async () => (await api<{ plan: { limits: { meter: string; used: number }[] } }>("/usage/summary")).plan.limits.find((l) => l.meter === "lenses")!.used;
+  await createTabs(ctx, windowId, Array.from({ length: 25 }, (_, i) => art(i, "jev:yes")));
+  await waitFor("25 tabs listed", async () => (await rowCount(L)) >= 25, 60000);
+  const definition = { type: "noul", question: "Is this page relevant?", options: [], levels: [], criteria: { yes: "", no: "" } } as const;
+  const lens = await createLens({ name: "Plan", type: definition.type, question: definition.question });
+  // Uses most of Free's 200 evaluations through the API, as another browser of the same account would.
+  const { libraryId } = await api<{ libraryId: string }>("/browser/catalog");
+  for (const n of [100, 55])
+    await api("/browser/evaluations", "POST", {
+      requestId: crypto.randomUUID(), libraryId, sessionId: "elsewhere", kind: "lens", lens: { id: lens.id, fingerprint: lensFingerprint(definition as never) },
+      targets: Array.from({ length: n }, (_, i) => ({ targetKey: `${n}-${i}`, url: `${SITE}/a/${i}`, title: "x", capture: { source: "dom", capturedAt: new Date().toISOString(), completeness: "complete", reasons: [], facts: [], markdown: "x" } })),
+    });
+  await L.reload();
+  await L.locator("aside").getByRole("button", { name: /^Browser/ }).click();
+  await waitFor("the tabs after the reload", async () => (await rowCount(L)) >= 25, 30000);
+  await toggleLens(L, "Plan");
+  const answered = () => L.locator(`[data-lens-cell="${lens.id}"]`, { hasText: /Yes|No|Unsure/ }).count();
+  await waitFor("every tab answered", async () => (await answered()) >= 25, 60000);
+  const tabs = await answered();
+  await check("Re-evaluating a window that does not fit on the plan evaluates no tab, and keeps every answer, and says how many fit", async () => {
+    const before = await used();
+    assert(before < 200 && before + tabs > 200, `${before} used and ${tabs} tabs do not reach the limit in part`);
+    await L.locator(`[data-lens-filter="${lens.id}"]`).getByRole("button", { name: /options/ }).click();
+    await L.getByRole("menuitem", { name: "Re-evaluate this window" }).click();
+    const banner = L.getByText(new RegExp(`This needs ${tabs} lens evaluations and your plan has ${200 - before} left until .*Nothing was started`));
+    await banner.waitFor({ timeout: 20000 });
+    await Bun.sleep(3000);
+    assert((await used()) === before, `${before} used before, ${await used()} after`);
+    assert((await answered()) === tabs, `${tabs} answers before, ${await answered()} after`);
+    await shot(L, "fac176-lens-over-plan");
+    return `${tabs} tabs, ${200 - before} evaluations left`;
+  });
+  await check("See usage on that message opens Usage, and the message is gone afterwards", async () => {
+    await L.getByRole("button", { name: "See usage" }).click();
+    const settings = L.getByRole("dialog", { name: "Settings" });
+    await settings.getByRole("heading", { name: "Your plan: Free" }).waitFor({ timeout: 10000 });
+    await L.keyboard.press("Escape");
+    await waitFor("Settings closed", async () => !(await settings.isVisible()));
+    assert(!(await L.getByText(/Nothing was started/).isVisible()), "the message is still there");
+  });
+}
 const QUEUE_LABEL = "Load content queue";
 meta.build = (await Bun.$`git -C ${ROOT} rev-parse --short HEAD`.text()).trim() + ((await Bun.$`git -C ${ROOT} status --porcelain -- apps packages src`.text()).trim() ? " + uncommitted changes" : "");
 
@@ -408,6 +452,19 @@ if (ONLY === "settings") {
     crashed("Settings over Browser", error);
   } finally {
     await finish("settings-run", () => ctx.close());
+  }
+}
+
+if (ONLY === "plan") {
+  section("Plan limits in Browser");
+  try {
+    const L = await openLinklog(ctx, "P");
+    home = L;
+    await lensOverPlan(ctx, L, (await tabOf(ctx, "p=P"))!.windowId);
+  } catch (error) {
+    crashed("Plan limits in Browser", error);
+  } finally {
+    await finish("plan-run", () => ctx.close());
   }
 }
 

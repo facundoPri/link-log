@@ -356,7 +356,11 @@ export function App({
         });
       } catch (e) {
         if (!captureActive.current) return;
-        if (toastLinkLimit(e, { saved: added, existing, left: urls.length - confirmed }, id)) return;
+        if (toastLinkLimit(e, { saved: added, existing, left: urls.length - confirmed }, id)) {
+          // A tag refused at the last moment leaves its links saved, and the refusal does not bring them.
+          void invalidateLibrary();
+          return;
+        }
         toast.error(confirmed ? summary(added, existing) : "Couldn't confirm the save", {
           id,
           description: `${(e as Error).message} You can paste again to retry; links won't be duplicated.`,
@@ -366,7 +370,7 @@ export function App({
         setPendingUrls([...pendingSaves.current.keys()]);
       }
     });
-  }, [showRecentLinks, patchLibrary]);
+  }, [showRecentLinks, patchLibrary, invalidateLibrary]);
 
   const mutate = useCallback(async (path: string, method: WriteMethod, body: unknown = {}) => {
     patchLibrary(await api(path, method, body));

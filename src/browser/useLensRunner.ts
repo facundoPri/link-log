@@ -12,7 +12,9 @@ import {
 import { ackTargets, cancelTargets, evaluationStatusQuery, evaluationTargets, OfflineError, postEvaluation } from "./api";
 import type { BrowserState } from "./useBrowser";
 import { claimRounds } from "./claimRounds";
-import { planLimitText } from "../lib/link-limit";
+import { lensCanRead } from "./sleeping";
+import { usageSummaryQuery } from "../entities";
+import { planLimitText, planRefusal } from "../lib/link-limit";
 import { useInvalidateLibrary } from "../library";
 import type { SessionRun, StartRun } from "../sessionRuns";
 
@@ -83,12 +85,19 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
     [request, invalidateLibrary],
   );
 
+  /** Shows the refusal of a plan's limit, and says whether `res` is one. */
+  const refusedByPlan = useCallback((res: object | null) => {
+    const limit = planLimitText(res);
+    if (limit) setNotice({ text: `${limit.title}. ${limit.description}`, usage: true });
+    return !!limit;
+  }, []);
+
   /**
-   * POSTs one claim; on a lost response the request id stays in the extension for recovery. Answers false when the plan
-   * has no room, so the run ends there. `runSize` as in postEvaluation; `started`: earlier requests of the run went out.
+   * POSTs one claim; on a lost response the request id stays in the extension for recovery. `started`: an earlier claim
+   * of the run was accepted, so a refusal can't say that nothing started.
    */
   const submit = useCallback(
-    async (ref: LensRef, claim: ClaimResult, run?: SessionRun, { runSize, started }: { runSize?: number; started?: boolean } = {}): Promise<void | false> => {
+    async (ref: LensRef, claim: ClaimResult, run?: SessionRun, started = false): Promise<"accepted" | "over-plan" | void> => {
       if (!claim.requestId || !claim.targets.length || !catalog || !hello) return;
       // Claimed before the user cancelled the run: release it as a cancelled batch's targets would end.
       if (run?.cancelled) return void (await request("release", { requestId: claim.requestId, error: "Cancelled.", state: "failed" }));
@@ -99,7 +108,6 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
         sessionId: hello.browserSessionId,
         lens: ref,
         targets: evaluationTargets(claim.targets),
-        ...(runSize && { runSize }),
       };
       let res;
       try {
@@ -111,21 +119,20 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
       }
       if (res.status === 409 && res.data.code === "conflict") {
         const existing = await queryClient.fetchQuery(evaluationStatusQuery(claim.requestId)).catch(() => null);
-        if (existing?.status === 200) await accepted(claim.requestId, existing.data, run);
-        return;
+        if (existing?.status !== 200) return;
+        await accepted(claim.requestId, existing.data, run);
+        return "accepted";
       }
       if (res.status >= 400) {
         await request("release", { requestId: claim.requestId, error: res.data.error || "The evaluation was rejected.", state: "failed" });
         if (res.data.code === "lens-changed") setNotice({ text: "A lens changed on another page. Reload to use its current question." });
         if (res.status === 429) setNotice({ text: res.data.error || "Processing limit reached. Try again later." });
-        const limit = planLimitText({ ...res, started });
-        if (!limit) return;
-        setNotice({ text: `${limit.title}. ${limit.description}`, usage: true });
-        return false;
+        return refusedByPlan({ ...res, started }) ? "over-plan" : undefined;
       }
       await accepted(claim.requestId, res.data, run);
+      return "accepted";
     },
-    [catalog, hello, request, accepted],
+    [catalog, hello, request, accepted, refusedByPlan, queryClient],
   );
 
   /** Claims and POSTs in rounds; an explicit set of tabs is evaluated exactly once per call. */
@@ -133,11 +140,15 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
     async (ref: LensRef, extra: Omit<ClaimArgs, "lens" | "limit" | "tabInstanceIds"> & { tabInstanceIds?: string[] } = {}, run?: SessionRun) => {
       // A plan's limit may have changed since the user last asked: the next refusal says so again.
       if (run) setNotice((n) => (n?.usage ? null : n));
+      let started = false;
       try {
         await claimRounds(
           (tabInstanceIds) => request("claim", { ...extra, lens: ref, limit: 20, tabInstanceIds }, 120_000),
-          // The first request of an explicit set speaks for all of it. Filling a window has no total: what fits runs.
-          (claim, before) => submit(ref, claim, run, { started: before > 0, runSize: extra.tabInstanceIds && !before && claim.skipped ? claim.targets.length + claim.skipped : undefined }),
+          async (claim) => {
+            const outcome = await submit(ref, claim, run, started);
+            started ||= outcome === "accepted";
+            return outcome !== "over-plan";
+          },
           { tabInstanceIds: extra.tabInstanceIds, cancelled: () => !!run?.cancelled },
         );
       } finally {
@@ -289,9 +300,14 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
     dismissNotice: () => setNotice(null),
     /**
      * Explicit retry / re-evaluation (never automatic). Every listed tab is evaluated
-     * exactly once per call, including ones that already have an answer.
+     * exactly once per call, including ones that already have an answer. Claiming a tab drops its answer, so
+     * the plan's room is checked first, for all of them.
      */
     evaluate: async (lens: Lens, tabInstanceIds: string[], source: "dom" | "metadata" = "dom") => {
+      const asked = new Set(tabInstanceIds);
+      const needed = snapshot?.tabs.filter((t) => asked.has(t.tabInstanceId) && (source === "metadata" || lensCanRead(t))).length ?? 0;
+      const usage = await queryClient.fetchQuery({ ...usageSummaryQuery, staleTime: 0 }).catch(() => null);
+      if (refusedByPlan(planRefusal(usage?.plan, "lenses", needed))) return;
       await claimAndSubmit(lensRef(lens), { tabInstanceIds, force: true, source }, startRun());
       await poll();
     },
