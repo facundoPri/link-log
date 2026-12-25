@@ -1,0 +1,189 @@
+// subscription (FAC-176): Settings > Usage from choosing a plan to being on Free again, against the simulated Creem
+// (qa/video/creem-simulator.ts). Demo A, on a desktop: leaves the payment page, has the card declined, pays with a late
+// confirmation, gets Plus only when the signed event arrives, and cancels at the end of the paid month. Demo B, on a
+// phone: Pro for a month that ends in a minute, a failed payment, back to Free, and a plan again. Neither sees the other's.
+// Start with: V up, and again with V up --var PLAN_LIMITS=1. Use a fresh instance each time.
+import type { Page } from "playwright-core";
+import { creemSubscription, postCreemEvent, SIMULATOR_PATH } from "../../../../qa/video/creem-events";
+import { isCreem } from "../../../../qa/video/fake-creem";
+import type { Journey } from "../scripts/journey";
+import { settle, widthSweep } from "../scripts/helpers";
+
+const DAY = 86_400_000;
+
+export default (async (ctx) => {
+  const { page, pageAs, api, apiAs, ui, d1, step, check, shot, aria, note } = ctx;
+  const phone = await pageAs(1), apiB = apiAs(1);
+  await phone.setViewportSize({ width: 390, height: 844 });
+  const asked: string[] = [];
+  for (const p of [page, phone]) await p.context().route((url) => isCreem(url.hostname), (route) => (asked.push(route.request().url()), route.abort()));
+
+  const block = (p: Page) => p.getByRole("region", { name: "Usage" }).locator("[data-option=subscription]");
+  const says = (p: Page, text: string | RegExp) => block(p).getByText(text).first().isVisible();
+  const button = (p: Page, name: string) => block(p).getByRole("button", { name, exact: true });
+  const usage = async (p: Page) => {
+    await p.goto(`${ui}/settings/usage`);
+    await block(p).getByRole("heading", { name: "Subscription" }).waitFor();
+  };
+  const choose = async (p: Page, plan: string) => {
+    await button(p, `Choose ${plan}`).click();
+    await p.getByRole("heading", { name: "Simulated payment" }).waitFor();
+  };
+  const state = (who = api) => who.get("/payments/subscription");
+  /** What Creem does on its side, from the simulator's own page. */
+  const creem = async (fields: Record<string, string>) => {
+    const res = await fetch(ui + SIMULATOR_PATH, { method: "POST", body: new URLSearchParams(fields), redirect: "manual" });
+    if (res.status !== 303) throw new Error(`The simulator answered ${res.status}`);
+  };
+  const refused = (who: typeof api) => who.send("POST", "/payments/checkout", { plan: "pro" }).then(() => false, (e: Error) => e.message.includes("→ 409"));
+  const subscriptionOf = (email: string) => d1('SELECT s.id FROM payment_subscriptions s JOIN "user" u ON u.id=s.user_id WHERE u.email=? ORDER BY s.status_at DESC', email)[0]!.id as string;
+  const limits = !!(await api.get("/usage/summary")).plan;
+  /** With plan limits on, what the plan gives changes with it. */
+  const planIs = async (p: Page, name: string, links: string) => {
+    if (!limits) return check("No limits to show: they are off", async () => (await p.getByRole("heading", { name: /^Your plan/ }).count()) === 0);
+    await check(`The limits below are ${name}'s`, async () => (await p.getByRole("heading", { name: `Your plan: ${name}` }).isVisible()) && (await p.locator("[data-option=plan-links]").innerText()).includes(`of ${links}`));
+  };
+
+  await step("Demo A is on Free: Usage offers Plus and Pro, and the search finds it");
+  await page.goto(`${ui}/settings`);
+  await page.getByRole("combobox", { name: "Search settings" }).fill("upgrade");
+  await page.getByRole("option", { name: /^Subscription/ }).click();
+  await check("Both plans, with what they give and no price", async () => (await button(page, "Choose Plus").isVisible()) && (await button(page, "Choose Pro").isVisible()) && !/\$|USD|Creem/.test(await block(page).innerText()));
+  await planIs(page, "Free", "100");
+  await widthSweep(ctx, "01-free");
+  await aria("01-free");
+
+  await step("The payment page, left without paying: Usage waits, and gives nothing");
+  await choose(page, "Plus");
+  await shot("02-simulated-payment");
+  await page.getByRole("link", { name: "Leave without paying" }).click();
+  await check("It waits for a confirmation", () => says(page, /Waiting for the payment to be confirmed/));
+  await check("No plan can be bought meanwhile", async () => (await button(page, "Choose Plus").count()) === 0);
+  await button(page, "I didn’t pay").click();
+  await check("The plans are back", () => button(page, "Choose Plus").isVisible());
+  await check("API: Free", async () => { const s = await state(); return s.plan === "free" && s.subscription === null; });
+
+  await step("Back with the browser's own button, the page is not left opening");
+  await choose(page, "Plus");
+  await page.goBack();
+  await block(page).getByRole("heading", { name: "Subscription" }).waitFor();
+  await button(page, "I didn’t pay").click();
+  await check("A plan can be chosen", async () => (await button(page, "Choose Plus").getAttribute("aria-disabled")) === "false");
+
+  await step("The card is declined, then paid, with the confirmation still to come");
+  await choose(page, "Plus");
+  await page.getByRole("button", { name: "Decline the card" }).click();
+  await check("The payment page says so", () => page.getByRole("alert").filter({ hasText: "declined" }).isVisible());
+  await check("API: still Free, with no event", async () => (await state()).plan === "free" && d1("SELECT 1 FROM payment_events").length === 0);
+  await page.getByRole("button", { name: "Pay, and confirm later" }).click();
+  await check("Back on Usage, waiting", async () => page.url().startsWith(`${ui}/settings/usage?checkout_id=ch_`) && (await says(page, /Waiting for the payment to be confirmed/)));
+  await check("API: paying gave nothing by itself", async () => (await state()).plan === "free");
+  await settle(page);
+  await shot("03-waiting-for-payment");
+
+  await step("Demo B, on a phone, is on Free: nothing of Demo A's");
+  await usage(phone);
+  await check("The plans, and no wait", async () => (await button(phone, "Choose Pro").isVisible()) && !(await says(phone, /Waiting/)));
+  await settle(phone);
+  await shot("04-phone-free", phone);
+
+  await step("A minute later Demo A's page says not to pay again, and can check again");
+  await check("It says so", () => says(page, /If you paid, don’t pay again/), { timeout: 75_000 });
+  await widthSweep(ctx, "05-late-payment");
+  await button(page, "Check again").click();
+  await check("It waits again", () => says(page, /Waiting for the payment/));
+
+  await step("The subscription starts before its payment: Free, with nothing more to buy");
+  await creem({ action: "next" });
+  await check("Usage says what is missing, without a reload", () => says(page, /payment hasn’t been confirmed yet/));
+  await check("No plan can be chosen, and it can be cancelled", async () => (await button(page, "Choose Pro").count()) === 0 && (await button(page, "Cancel subscription").isVisible()));
+  await check("API: Free with a live subscription, and 409 for another", async () => { const s = await state(); return s.plan === "free" && s.subscription.status === "active" && (await refused(api)); });
+  await widthSweep(ctx, "06-free-with-subscription");
+
+  await step("The payment is confirmed: Plus, with the day it renews");
+  await creem({ action: "next" });
+  await check("Usage says Plus, without a reload", () => says(page, /^Renews on /));
+  await check("A screen reader hears it", async () => /^Plus\. Renews on /.test(await block(page).getByRole("status").innerText()));
+  await planIs(page, "Plus", "1,000");
+  await check("API: Plus for a month", async () => { const s = await state(), left = Date.parse(s.endsAt) - Date.now(); return s.plan === "plus" && left > 29 * DAY && left <= 30 * DAY; });
+  await widthSweep(ctx, "07-plus");
+  await page.reload();
+  await check("The same after a reload, with nothing left waiting", async () => (await says(page, /^Renews on /)) && !(await says(page, /Waiting/)));
+
+  await step("Demo A thinks twice, then cancels: it stays Plus until the paid month ends");
+  const dialog = page.getByRole("alertdialog", { name: "Cancel your subscription?" });
+  await button(page, "Cancel subscription").click();
+  await check("The dialog says until when", () => dialog.getByText(/You keep Plus until .* then your account is on Free\. Nothing you saved is deleted/).isVisible());
+  await widthSweep(ctx, "08-cancel-dialog");
+  await dialog.getByRole("button", { name: "Keep it" }).click();
+  await check("API: nothing was cancelled", async () => (await state()).subscription.status === "active");
+  await check("The keyboard is back on the button", () => button(page, "Cancel subscription").evaluate((el) => el === document.activeElement));
+  await creem({ action: "hold" });
+  await button(page, "Cancel subscription").click();
+  await dialog.getByRole("button", { name: "Cancel subscription" }).click();
+  await check("It waits for the confirmation", async () => (await says(page, /Waiting for the cancellation/)) && (await button(page, "Cancelling…").getAttribute("aria-disabled")) === "true");
+  await check("API: still active until then", async () => (await state()).subscription.status === "active");
+  await settle(page);
+  await shot("09-cancelling");
+  const { endsAt } = await state();
+  await creem({ action: "next" });
+  await check("Usage says it ends, and offers nothing", async () => (await says(page, /^Ends on .*It won’t renew/)) && (await block(page).getByRole("button").count()) === 0);
+  await check("The keyboard is not lost", () => block(page).evaluate((el) => el === document.activeElement));
+  await check("API: Plus until the same day, and 409 for another", async () => { const s = await state(); return s.plan === "plus" && s.endsAt === endsAt && s.subscription.status === "scheduled_cancel" && (await refused(api)); });
+  await planIs(page, "Plus", "1,000");
+  await widthSweep(ctx, "10-ends");
+
+  await step("Demo B, on the phone, pays for a month of Pro that ends in a minute; its next payment fails");
+  await choose(phone, "Pro");
+  await phone.getByLabel("The paid month ends in").selectOption("short");
+  await phone.getByRole("button", { name: "Pay", exact: true }).click();
+  await check("The phone says Pro", async () => (await block(phone).getByText("Pro", { exact: true }).isVisible()) && (await says(phone, /^Renews on /)));
+  await planIs(phone, "Pro", "2,500");
+  await settle(phone);
+  await shot("11-phone-pro", phone);
+  const theirs = subscriptionOf("demo-b@linklog.test"), ends = Date.parse((await state(apiB)).endsAt);
+  await creem({ action: "fail", id: theirs });
+  await phone.reload();
+  await check("It keeps Pro until the paid month ends", () => says(phone, /The last payment didn’t go through\. You keep Pro until/));
+  await shot("12-phone-failed", phone);
+  await check("The paid month was still running", () => Date.now() < ends);
+
+  await step("The month ends with the clock alone: Free, with the subscription still open");
+  await check("API: Free, with no event", async () => (await state(apiB)).plan === "free", { timeout: 75_000 });
+  await phone.reload();
+  await check("Usage says why no plan can be chosen", async () => (await says(phone, /The last payment didn’t go through\. Cancel the subscription to choose a plan again/)) && (await button(phone, "Choose Plus").count()) === 0);
+  await planIs(phone, "Free", "100");
+  await check("API: 409 for another", () => refused(apiB));
+  await settle(phone);
+  await shot("13-phone-free-failed", phone);
+  await button(phone, "Cancel subscription").click();
+  const phoneDialog = phone.getByRole("alertdialog", { name: "Cancel your subscription?" });
+  await check("The dialog says it stops now", () => phoneDialog.getByText(/It stops now/).isVisible());
+  await settle(phone);
+  await shot("14-phone-cancel-now", phone);
+  await phoneDialog.getByRole("button", { name: "Cancel subscription" }).click();
+  await check("The plans are back", () => button(phone, "Choose Plus").isVisible());
+  await check("API: Free, cancelled", async () => { const s = await state(apiB); return s.plan === "free" && s.subscription.status === "canceled"; });
+
+  await step("Demo B chooses a plan again");
+  await choose(phone, "Plus");
+  await phone.getByRole("button", { name: "Pay", exact: true }).click();
+  await check("The phone says Plus", async () => (await block(phone).getByText("Plus", { exact: true }).isVisible()) && (await says(phone, /^Renews on /)));
+
+  await step("An error on the way: the plan was bought in another tab");
+  await creem({ action: "end", id: subscriptionOf("demo-b@linklog.test") });
+  d1("UPDATE user_plans SET ends_at=? WHERE user_id=(SELECT id FROM \"user\" WHERE email='demo-b@linklog.test')", Date.now() - 1000);
+  await phone.reload();
+  await button(phone, "Choose Plus").waitFor();
+  const other = creemSubscription((await apiB.send("POST", "/payments/checkout", { plan: "pro" })).url);
+  await postCreemEvent(ui, other.completed(Date.now()));
+  await button(phone, "Choose Plus").click();
+  await check("It says why, and shows the subscription there is", async () => (await phone.getByRole("alert").filter({ hasText: "already have a subscription" }).isVisible()) && (await button(phone, "Cancel subscription").isVisible()));
+  await settle(phone);
+  await shot("15-phone-already-subscribed", phone);
+
+  await step("Demo A was not touched, and no page asked for a Creem host");
+  await check("API: Demo A is still on Plus, ending the same day", async () => { const s = await state(); return s.plan === "plus" && s.endsAt === endsAt && s.subscription.status === "scheduled_cancel"; });
+  await check("No Creem host", () => asked.length === 0);
+  await note("16-rows", { limits, plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), subscriptions: d1("SELECT plan,status FROM payment_subscriptions"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type") });
+}) satisfies Journey;

@@ -10,11 +10,14 @@ export type Status = "active" | "canceled" | "unpaid" | "paused" | "trialing" | 
 export type CreemEvent = { id: string; eventType: string; created_at: number; object: Record<string, any> };
 type Period = { start: number; end: number };
 
+/** Where the QA Worker serves the payment page (creem-simulator.ts) that stands in for `FAKE_CHECKOUT_ORIGIN`. */
+export const SIMULATOR_PATH = "/api/__qa/creem";
+
 /** What the checkout page behind `checkoutUrl` (fake-creem.ts) was asked for. */
 export function askedOf(checkoutUrl: string) {
   const url = new URL(checkoutUrl);
-  if (url.origin !== FAKE_CHECKOUT_ORIGIN) throw new Error(`Not a fake checkout: ${url.origin}`);
-  return { checkoutId: url.pathname.slice(1), ...(JSON.parse(url.searchParams.get("asked")!) as { product_id: string; request_id: string; success_url: string; metadata: Record<string, string> }) };
+  if (url.origin !== FAKE_CHECKOUT_ORIGIN && !url.pathname.startsWith(`${SIMULATOR_PATH}/`)) throw new Error(`Not a fake checkout: ${url.origin}`);
+  return { checkoutId: url.pathname.split("/").at(-1)!, ...(JSON.parse(url.searchParams.get("asked")!) as { product_id: string; request_id: string; success_url: string; metadata: Record<string, string> }) };
 }
 
 /** Where Creem sends the browser back after paying: the success URL with the ids its quickstart documents. */
@@ -61,8 +64,10 @@ export async function creemSignature(body: string, secret = FAKE_CREEM_ENV.CREEM
   return [...new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(body)))].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** POSTs a signed event to a running instance. */
-export async function postCreemEvent(origin: string, event: unknown, secret?: string) {
+/** A signed event, as Creem would POST it to `origin`. */
+export async function signedEvent(origin: string, event: unknown, secret?: string) {
   const body = JSON.stringify(event);
-  return fetch(`${origin}/api/payments/events`, { method: "POST", headers: { "content-type": "application/json", "creem-signature": await creemSignature(body, secret) }, body });
+  return new Request(`${origin}/api/payments/events`, { method: "POST", headers: { "content-type": "application/json", "creem-signature": await creemSignature(body, secret) }, body });
 }
+/** POSTs a signed event to a running instance. */
+export const postCreemEvent = async (origin: string, event: unknown, secret?: string) => fetch(await signedEvent(origin, event, secret));

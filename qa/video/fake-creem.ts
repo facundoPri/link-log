@@ -1,7 +1,7 @@
 // A fake of Creem's API for the Worker tests and the QA Worker (worker-entry.ts): the two calls worker/creem.ts makes,
-// answered as its documentation describes them (docs/plans-and-quotas.md lists the pages). It keeps no state. Creem has no page here, so
-// `checkout_url` carries what the checkout asked for: a test reads it to build the events that buying would send
-// (creem-events.ts).
+// answered as its documentation describes them (docs/plans-and-quotas.md lists the pages). It keeps no state. `checkout_url`
+// carries what the checkout asked for: a test reads it to build the events that buying would send (creem-events.ts), and
+// the QA Worker opens a page of its own from it (creem-simulator.ts).
 export const FAKE_CREEM_ENV = {
   CREEM_API_KEY: "creem_test_qa-fake-key",
   CREEM_WEBHOOK_SECRET: "qa-fake-creem-webhook-secret",
@@ -32,6 +32,8 @@ export async function fakeCreem(request: Request): Promise<Response> {
   const cancel = /^\/v1\/subscriptions\/([^/]+)\/cancel$/.exec(url.pathname);
   if (request.method === "POST" && cancel) {
     if (body.mode !== "immediate" && body.mode !== "scheduled") return refuse(400, "mode must be immediate or scheduled.");
+    // Its documentation gives no default for what happens at the end, so asking without saying it is a mistake here.
+    if (body.mode === "scheduled" && body.onExecute !== "cancel") return refuse(400, "The fake only cancels: send onExecute.");
     return Response.json({ id: cancel[1], object: "subscription", status: body.mode === "immediate" ? "canceled" : "scheduled_cancel" });
   }
   return refuse(404, "Not found.");

@@ -1,12 +1,12 @@
-// payments (FAC-176, ADR 0016): a subscription's whole life against the fake Creem, on the real local D1. The checkout
-// opens Creem's page (answered here), coming back gives nothing, and only signed events change the plan that Usage shows:
+// payments (FAC-176, ADR 0016): a subscription's whole life against the fake Creem, on the real local D1. Coming back
+// from the checkout gives nothing, and only signed events change the plan that Usage shows:
 // first payment, renewal, upgrade, failed payment, cancellation, refund. Forged, repeated and late events change nothing
 // wrong, Demo B is untouched, and deleting an account cancels its subscription.
 // Start with: V up --var PLAN_LIMITS=1. Use a fresh instance: Demo A must have no subscription.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { creemSubscription, postCreemEvent, returnUrl, type CreemEvent } from "../../../../qa/video/creem-events";
-import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV, isCreem } from "../../../../qa/video/fake-creem";
+import { FAKE_CREEM_ENV, isCreem } from "../../../../qa/video/fake-creem";
 import { waitForMail } from "../../../../scripts/lib/local-mail";
 import type { Journey } from "../scripts/journey";
 import { settle } from "../scripts/helpers";
@@ -29,15 +29,15 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
   };
   const FREE = JSON.stringify({ plan: "free", endsAt: null, subscription: null });
 
-  // Creem's page: it takes the payment and sends the browser back. Creem's real hosts are never asked.
+  // Creem's real hosts are never asked.
   const asked: string[] = [];
   await page.context().route((url) => isCreem(url.hostname), (route) => (asked.push(route.request().url()), route.abort()));
-  await page.context().route(`${FAKE_CHECKOUT_ORIGIN}/**`, (route) => route.fulfill({ status: 302, headers: { location: returnUrl(route.request().url()) } }));
 
   await step("Demo A opens a checkout for Plus and comes back from it: still Free, whatever the address says");
   await check("API: no subscription", async () => JSON.stringify(await state()) === FREE);
   const { url } = await api.send("POST", "/payments/checkout", { plan: "plus" });
-  await page.goto(url);
+  // The payment page and what a person does on it are in subscription.ts. Here the events come by hand, out of order.
+  await page.goto(returnUrl(url));
   await check("The browser is back on Usage with Creem's parameters", () => page.url().startsWith(`${ui}/settings/usage?checkout_id=ch_`));
   await check("Usage says Free", () => usage.getByRole("heading", { name: "Your plan: Free" }).isVisible());
   await check("API: still no subscription", async () => JSON.stringify(await state()) === FREE);
