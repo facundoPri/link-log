@@ -33,6 +33,18 @@ Only Jev kinds log them (`autotag`, `lens`, `query`, `browser-lens`, `browser-au
 
 Jev queue failures log `job_id` and `detail`: `jev_settle_failed` means the job's settlement did not commit (it stays running until a later delivery settles it); `jev_start_next_failed` means it settled but the link's next queued job was not sent (the cron's `recover()` resends it). `recover_unknown_kind` (`job_id`, `kind`) is a queued or running job that recovery skipped because this deploy does not know its batch kind.
 
+### When a queue message is lost
+
+Queues retry a failed delivery 3 times, 15 seconds apart, and then delete the message. There is no dead-letter queue to look in: the job is still in D1 (ADR 0012).
+
+| State | What happens | What to do |
+| --- | --- | --- |
+| `queued`, or `running` in the Jev queue with its runner gone for 15 minutes | The cron sends it again every 5 minutes, up to 100 jobs per run, taking turns between kinds and between queued and running. | Nothing. A `queue/dispatch`, `queue/jev_consume_failed` or `queue/jev_settle_failed` alert says why deliveries fail. |
+| The same, 24 hours after its turn came on its link (or after its Jev call was sent, if there was one) | The cron ends it as `failed` / `Interrupted`, up to 50 per run, logs `job_given_up` (`job_id`, `kind`, `from`) and counts it in a `job` alert. | Fix the cause first. Then its owner runs it again: Retry in Activity for auto-tag and lenses, Extract context on the link for an extraction, the same action again for a browser tab. |
+| `running` in a Workflow | Its Workflow decides. If it ended without settling the job, the next delivery ends it as `Interrupted`. | `wrangler workflows instances describe` with the job id. |
+
+Never set a failed job back to `queued` by hand. If its Jev call was already claimed it can't be sent again, and a Workflow with that id already exists. Running the work again makes a new job. A `cron/give-up` alert means a job could not be ended; the next run tries again.
+
 `feedback_issue_not_published` (`state`, `reason`) is a feedback report whose GitHub issue was not made, or not confirmed. The report is in `/admin/feedback` with the same reason; the line never carries its text.
 
 `invocation_logs` stay off on purpose: auth links carry tokens in the URL. Traces still record each request's `url.full` and `url.path`, and Cloudflare's docs don't say whether `redact_query_string` applies to them, so verify, magic-link and reset tokens may appear in traces of `/api/auth/*` requests for up to 7 days. Only account members can read them; lower `head_sampling_rate` or turn traces off if that is not acceptable.
@@ -48,7 +60,7 @@ Issues, traces and source maps are set in `wrangler.jsonc` (top level and `env.p
 | `request` | An API request ends in an unexpected 500, or in a 502 because Slack did not answer. | An admin resolves it. |
 | `background` | A cron task, a queue delivery, a session check, a sign-in email, a Slack import or a Slack install fails. | An admin resolves it. |
 | `job` | A job fails for a reason that is ours or a provider's (`OUR_REASONS`). Counted in the transaction that settles the job, so once per job. | The same kind of job has worked since, from the same source (from any, if the job died before it chose one), and an hour passed with no such failure. |
-| `stalled` | A job has waited or run for over 20 minutes and none finished in the last 10. Checked by the cron. | A job finishes, or none has waited that long. |
+| `stalled` | A job has waited or run for over 20 minutes and none finished in the last 10. Checked by the cron. | A job finishes, or none has waited that long. An interrupted, given-up or cancelled job did not finish. |
 | `spend` | The estimated cost of a UTC day goes over $5 (`over_limit`), or over $1 and over 3 times the median of the 7 days before (`over_usual`). Checked by the cron. | A full UTC day passed without it. |
 | `unpriced` | A finished provider call has no estimated cost, from the first one: `done` (no rate or no usage), `failed` (no usage) or `interrupted` (cut short, with no earlier call to average). One alert per provider, service and reason. Checked by the cron. | The same service has had a priced call since, and an hour passed with no other. |
 | `limit` | Sign-in emails reach 80% of `AUTH_EMAIL_DAILY_LIMIT` in a UTC day. Checked after each email. | A full UTC day passed without it. |

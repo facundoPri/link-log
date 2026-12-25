@@ -38,5 +38,8 @@ export async function sendJobs(env: Env, jobs: JobToSend[]) {
     const queue = queueFor(env, job);
     byQueue.set(queue, [...(byQueue.get(queue) ?? []), { id: job.id }]);
   }
-  for (const [queue, ids] of byQueue) await queue.sendBatch(ids.map((body) => ({ body })));
+  // Every queue gets its jobs even when another one refuses them; the refusal is still the caller's to handle.
+  const sends = await Promise.allSettled([...byQueue].map(([queue, ids]) => queue.sendBatch(ids.map((body) => ({ body })))));
+  const refused = sends.find((send) => send.status === "rejected");
+  if (refused) throw refused.reason;
 }

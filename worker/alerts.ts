@@ -99,9 +99,10 @@ async function checkJobs(env: Env, now: number) {
   );
 
   // Batches without an owner never run (see recover() in worker/jobs.ts), so they are not waiting for anything.
+  // A job that was cancelled, interrupted or given up did not finish, so it does not show that work is moving.
   const stuck = await env.DB.prepare(
     `SELECT j.id FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status IN ('queued','running') AND j.created_at<? AND b.user_id IS NOT NULL
-     AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.completed_at>? AND d.step<>'Cancelled') ORDER BY j.created_at LIMIT 1`,
+     AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.completed_at>? AND d.step NOT IN ('Cancelled','Interrupted')) ORDER BY j.created_at LIMIT 1`,
   ).bind(at(STALL_AGE_MIN * MINUTE_MS), at(STALL_IDLE_MIN * MINUTE_MS)).first<{ id: string }>();
   if (!stuck) return closeRecovered(env, now, "a.id=?", STALLED);
   await env.DB.prepare(

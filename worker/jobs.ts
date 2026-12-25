@@ -1,5 +1,6 @@
 import type { JobConfig, Pool } from "./handlers";
 import { BATCH_KINDS, parseBatchKind, runsInJevQueue, sendJobs, type BatchKind } from "./job-routing";
+import { ABANDONED_MS, takeOver } from "./jev-queue";
 import { sendNotices } from "./alert-notices";
 import { jobFailureAlert, reportError } from "./alerts";
 import { badRequest } from "./http/context";
@@ -7,7 +8,7 @@ import { batchesTouching, capabilities, parseLensDefinition } from "./store";
 import { jevUnavailable } from "../src/attention";
 import { restoredContentStateSql } from "./content-state";
 import type { Lens, Tag } from "../src/types";
-import { JEV_FAILURE_MESSAGES } from "../src/failures";
+import { JEV_FAILURE_MESSAGES, type JevReason } from "../src/failures";
 import { INTERRUPTED_USAGE } from "./usage";
 const POOL_LIMITS = { browser: 2, jev: 16 } as const;
 export function poolLimit(env: Env, pool: Pool) {
@@ -31,6 +32,14 @@ export const contentMissing = "Content missing. Extract it first.";
 // A link runs one job at a time. A job enqueued while another is queued, running or waiting on the same link
 // waits in D1 (never in the Queue) and starts when the jobs before it settle, oldest first.
 const busy = "status IN ('queued','running','waiting')";
+/**
+ * How long the cron keeps sending a job that never starts, or a Jev job whose answer can't be saved, before it ends
+ * as a failure (ADR 0012). A day, so a daily quota or a long outage passes first.
+ */
+export const GIVE_UP_MS = 24 * 60 * 60_000;
+const NEVER_STARTED = `This could not start for ${GIVE_UP_MS / 3_600_000} hours. Try again.`;
+/** Jobs given up in one cron run, which bounds its D1 queries. The next run takes the rest. */
+const GIVE_UP_PER_RUN = 50;
 /** A link is busy while it has a queued, running or waiting job; one-off link edits wait for it to be idle. */
 export const linkIdle = "NOT EXISTS (SELECT 1 FROM jobs WHERE link_id=? AND status IN ('queued','running','waiting'))";
 /** Jev refused because none of the links in the request has content or an extraction on the way. */
@@ -250,6 +259,64 @@ export async function enqueue(
   }
   return { id, skipped };
 }
+/**
+ * Settles as Interrupted a job that nothing is running, and says whether this call did it. Every write is guarded by
+ * that: a job cancelled or settled meanwhile is left alone, and so is whatever runs on its link now. It is not a final
+ * failure of the link, which goes back to how it was, like a cancelled job's, unless another extraction owns its
+ * queued state. The link's next waiting job is promoted, not sent.
+ */
+async function interrupt(env: Env, job: { id: string; link_id: string | null }, { from, message, reason }: { from: ("queued" | "running")[]; message: string; reason?: JevReason }) {
+  const now = new Date().toISOString();
+  const won = "EXISTS (SELECT 1 FROM jobs WHERE id=? AND step='Interrupted' AND completed_at=?)";
+  const alert = jobFailureAlert(env.DB, { id: job.id, from, reason: reason ?? "interrupted", message, now });
+  const results = await env.DB.batch([
+    ...alert,
+    env.DB.prepare(
+      `UPDATE jobs SET status='failed',step='Interrupted',error=?,reason=coalesce(?,reason),completed_at=? WHERE id=? AND status IN (${from.map((s) => `'${s}'`).join(",")})`,
+    ).bind(message, reason ?? null, now, job.id),
+    env.DB.prepare(
+      `UPDATE links SET content_state=${restoredContentStateSql},content_error=CASE WHEN content_key IS NULL THEN content_error ELSE ? END WHERE id=? AND content_state='queued' AND ${won} AND NOT EXISTS (SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND j.${busy} AND b.kind='extract')`,
+    ).bind(message, job.link_id, job.id, now),
+    env.DB.prepare(`DELETE FROM provider_leases WHERE job_id=? AND ${won}`).bind(job.id, job.id, now),
+    ...(job.link_id ? [promoteWaiting(env.DB, job.link_id, { sql: won, params: [job.id, now] })] : []),
+  ]);
+  return results[alert.length]!.meta.changes > 0;
+}
+/**
+ * Ends the jobs that recovery has been sending for GIVE_UP_MS without result: queued ones that never start, and Jev
+ * ones whose runner is gone and whose answer can't be saved. It needs only D1, so it works with the queues down.
+ * The day counts from the job's turn: it was created, or the job ahead of it on its link ended. It starts over when a
+ * Jev call is sent, so an answer already paid for gets a whole day to be saved, and for a queued job when it last
+ * started. It never does for a running one's `started_at`, which every delivery that takes the job over moves.
+ * A job running in a Workflow is left to dispatch, which asks the Workflow.
+ */
+async function giveUp(env: Env, now: number) {
+  const { results } = await env.DB.prepare(
+    `SELECT j.id,j.link_id,j.status,j.started_at,j.jev_call,b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id
+     WHERE b.user_id IS NOT NULL AND j.created_at<?1
+       AND ((j.status='queued' AND coalesce(j.started_at,0)<?2) OR (j.status='running' AND j.started_at<?3
+         AND NOT EXISTS (SELECT 1 FROM usage_events u WHERE u.id=j.jev_call AND u.created_at>=?1)))
+       AND NOT EXISTS (SELECT 1 FROM jobs a WHERE a.link_id=j.link_id AND a.completed_at>=?1 AND (a.created_at<j.created_at OR (a.created_at=j.created_at AND a.rowid<j.rowid)))
+     ORDER BY j.created_at LIMIT ${GIVE_UP_PER_RUN}`,
+  ).bind(new Date(now - GIVE_UP_MS).toISOString(), now - GIVE_UP_MS, now - ABANDONED_MS)
+    .all<{ id: string; link_id: string | null; status: "queued" | "running"; started_at: number | null; jev_call: string | null; kind: string }>();
+  for (const job of results) {
+    try {
+      // The same claim a delivery makes, so a job is never given up under one that has just taken it over.
+      if (job.status === "running" && !(await takeOver(env.DB, job, now))) continue;
+      const jev = BATCH_KINDS.some((kind) => kind === job.kind && runsInJevQueue(kind));
+      const given = await interrupt(env, job, {
+        from: [job.status],
+        ...(job.jev_call
+          ? { reason: "interrupted", message: JEV_FAILURE_MESSAGES.interrupted }
+          : { reason: jev ? "before_call" : undefined, message: NEVER_STARTED }),
+      });
+      if (given) console.error(JSON.stringify({ event: "job_given_up", job_id: job.id, kind: job.kind.slice(0, 100), from: job.status }));
+    } catch (error) {
+      await reportError(env, { kind: "background", subject: "cron/give-up", error });
+    }
+  }
+}
 export async function recover(env: Env) {
   const now = Date.now();
   // Housekeeping for app counters and expired auth verification rows. Better Auth prunes its own
@@ -261,6 +328,7 @@ export async function recover(env: Env) {
     env.DB.prepare('DELETE FROM "verification" WHERE "expiresAt"<?').bind(new Date(now).toISOString()),
     env.DB.prepare('DELETE FROM "session" WHERE "expiresAt"<?').bind(new Date(now).toISOString()),
   ]);
+  await giveUp(env, now);
   await env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE status='started' AND job_id IN (SELECT id FROM jobs WHERE status IN ('done','failed'))`).run();
   // A waiting job whose predecessor settled without promoting it (a crash in between) starts here.
   await promoteWaiting(env.DB).run();
@@ -268,7 +336,8 @@ export async function recover(env: Env) {
     // Unassigned legacy batches stay untouched until adjudicated; they have no owner to run as.
     // A running job the consumer never started (no started_at) belongs to a Workflow.
     // Known kinds come first, so jobs of a kind this code does not know can't fill the window and starve the rest.
-    `SELECT j.id,b.kind,j.status='running' AND j.started_at IS NULL AS in_workflow FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE b.user_id IS NOT NULL AND j.status IN ('queued','running') ORDER BY b.kind NOT IN (${BATCH_KINDS.map(() => "?").join(",")}),j.created_at LIMIT 100`,
+    // Then each kind and status takes turns, so a hundred long extractions can't keep a lost job from being sent.
+    `SELECT j.id,b.kind,j.status='running' AND j.started_at IS NULL AS in_workflow FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE b.user_id IS NOT NULL AND j.status IN ('queued','running') ORDER BY b.kind NOT IN (${BATCH_KINDS.map(() => "?").join(",")}),row_number() OVER (PARTITION BY b.kind,j.status ORDER BY j.created_at),j.created_at LIMIT 100`,
   ).bind(...BATCH_KINDS).all<{ id: string; kind: string; in_workflow: number }>();
   // A row with a kind this code does not know is skipped and logged, so it never blocks recovering the rest.
   const jobs = rows.results.flatMap((r) => {
@@ -300,30 +369,8 @@ export async function dispatch(batch: MessageBatch<{ id: string }>, env: Env) {
         const status = await instance.status();
         if (!status) throw error;
         if (["errored", "terminated", "complete"].includes(status.status)) {
-          // Every write is guarded by this invocation having settled the job as Interrupted: a job cancelled
-          // (or settled) while the status was read is left alone, and so is whatever runs on its link now.
-          const now = new Date().toISOString();
-          const won = "EXISTS (SELECT 1 FROM jobs WHERE id=? AND step='Interrupted' AND completed_at=?)";
           const message = job.target_id ? "The evaluation was interrupted. Retry it explicitly." : "Extraction was interrupted. Try again.";
-          const alert = jobFailureAlert(env.DB, { id: job.id, from: ["queued", "running"], reason: "interrupted", message, now });
-          const results = await env.DB.batch([
-            ...alert,
-            env.DB.prepare(
-              "UPDATE jobs SET status='failed',step='Interrupted',error=?,completed_at=? WHERE id=? AND status IN ('queued','running')",
-            ).bind(
-              message,
-              now,
-              job.id,
-            ),
-            // Not a final failure: the link goes back to how it was, like a cancelled job, unless another
-            // extraction owns its queued state.
-            env.DB.prepare(
-              `UPDATE links SET content_state=${restoredContentStateSql},content_error=CASE WHEN content_key IS NULL THEN content_error ELSE 'Extraction was interrupted. Try again.' END WHERE id=? AND content_state='queued' AND ${won} AND NOT EXISTS (SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND j.${busy} AND b.kind='extract')`,
-            ).bind(job.link_id, job.id, now),
-            env.DB.prepare(`DELETE FROM provider_leases WHERE job_id=? AND ${won}`).bind(job.id, job.id, now),
-            ...(job.link_id ? [promoteWaiting(env.DB, job.link_id, { sql: won, params: [job.id, now] })] : []),
-          ]);
-          if (results[alert.length]!.meta.changes) await startNext(env, [job.link_id]);
+          if (await interrupt(env, job, { from: ["queued", "running"], message })) await startNext(env, [job.link_id]);
           await sendNotices(env);
         }
       }
