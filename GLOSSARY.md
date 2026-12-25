@@ -99,5 +99,5 @@ _Avoid_: Owner (the user a Link belongs to), superuser
 ## Operations
 
 **Alert**:
-A fault of the service, grouped by what failed and why, that admins see in `/admin/alerts`. It is open until an admin resolves it or, for failed or stalled jobs, until the service recovers. If the fault comes back, the same alert opens again as a new episode. A site that blocks us or a page that no longer exists is not a fault.
+A fault, unusual cost or nearly spent limit of the service, grouped by what it is about and why, that admins see in `/admin/alerts`. It is open until an admin resolves it or, when recovery can be told from what the service records, until it recovers. If it comes back, the same alert opens again as a new episode. A site that blocks us or a page that no longer exists is not a fault.
 _Avoid_: Incident, notification, error log

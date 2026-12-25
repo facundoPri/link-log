@@ -29,6 +29,9 @@ export const LIMITS = {
   feedbackIssues: { window: 86_400, max: 20 },
 } satisfies Record<string, Limit>;
 
+/** Auth emails to everyone per UTC day. The maximum is configuration (`AUTH_EMAIL_DAILY_LIMIT`). */
+export const emailsPerDay = (max: number) => ({ key: "email:day", limit: { window: 86_400, max } satisfies Limit });
+
 export async function consume(db: D1Database, key: string, limit: Limit, cost = 1, now = Date.now()) {
   if (cost > limit.max) return false;
   const windowStart = Math.floor(now / 1000 / limit.window) * limit.window;

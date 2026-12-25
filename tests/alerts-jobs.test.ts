@@ -118,7 +118,8 @@ test("Jev that waited for a page with nothing to read is not an alert", async ()
 
 const MINUTE = 60_000;
 const cron = (s: S) => runCron(s.env);
-const states = async (s: S) => (await alerts(s)).map((a) => [a.subject, a.status, a.resolution, a.episode, a.count]);
+/** Without the alert that a failed Jev call also opens for having no price (tests/alerts-signals.test.ts). */
+const states = async (s: S) => (await alerts(s)).filter((a) => a.kind !== "unpriced").map((a) => [a.subject, a.status, a.resolution, a.episode, a.count]);
 
 test("alerts recover by themselves once the same work succeeds and an hour passes with no failure", async () => {
   const s = await start();
