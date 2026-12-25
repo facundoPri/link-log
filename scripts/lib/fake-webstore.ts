@@ -7,7 +7,7 @@ import { isOlderVersion } from "../../src/browser/extensionVersion";
 export const FAKE_TOKEN = "fake-access-token";
 export const zipFor = (version: string) => new TextEncoder().encode(version);
 
-type Revision = { state: string; crxVersion: string };
+type Revision = { state: string; crxVersion: string; publishType?: string };
 
 export type FakeStoreOptions = {
   published?: Revision;
@@ -77,8 +77,16 @@ export function fakeWebStore(publisherId: string, itemId: string, options: FakeS
     }
     if (url === `${base}/v2/${name}:publish` && method === "POST") {
       if (store.fail?.publish) return error(store.fail.publish.status, store.fail.publish.message);
+      // Publishing while an approved version waits (staged) puts that one live; it doesn't submit the draft.
+      if (store.submitted?.state === "STAGED") {
+        store.published = { state: "PUBLISHED", crxVersion: store.submitted.crxVersion };
+        store.submitted = undefined;
+        return json({ name, itemId, state: "PUBLISHED" });
+      }
       if (!store.draft) return error(400, "No uploaded package to publish.");
-      store.submitted = { state: "PENDING_REVIEW", crxVersion: store.draft };
+      // Without a publishType the store publishes the version by itself once approved (DEFAULT_PUBLISH).
+      const { publishType = "DEFAULT_PUBLISH" } = (init?.body ? JSON.parse(String(init.body)) : {}) as { publishType?: string };
+      store.submitted = { state: "PENDING_REVIEW", crxVersion: store.draft, publishType };
       return json({ name, itemId, state: "PENDING_REVIEW" });
     }
     if (url === `${base}/v2/${name}:cancelSubmission` && method === "POST") {
