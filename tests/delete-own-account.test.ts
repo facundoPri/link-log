@@ -3,6 +3,7 @@
 // late (work in flight, an R2 failure) survives.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { FAKE_SLACK_ENV, fakeSlack } from "../qa/video/fake-slack";
+import { deleteRows } from "../worker/delete-account";
 import { putLinkContent } from "../worker/delete-links";
 import { consumeJevJobs } from "../worker/jev-queue";
 import { dispatch } from "../worker/jobs";
@@ -406,5 +407,63 @@ describe("a failure part way", () => {
     db.sqlite.query("INSERT INTO account_deletions(user_id,deleted_at) VALUES(?,0)").run(A.userId);
     await runCron(env);
     expect(keysOf(A.userId)).toHaveLength(1);
+  });
+
+  describe("an account restored by hand, still listed from its first deletion", () => {
+    const deletedAt = (userId: string) => (db.sqlite.query("SELECT deleted_at FROM account_deletions WHERE user_id=?").get(userId) as { deleted_at: number } | null)?.deleted_at;
+    const listed = (userId: string, at: number) => db.sqlite.query("INSERT INTO account_deletions(user_id,deleted_at) VALUES(?,?)").run(userId, at);
+    const late = () => r2.objects.set(`users/${A.userId}/browser/req/late.md`, "late");
+
+    test("can be deleted again, and its files are swept for a whole new hour", async () => {
+      for (const who of [A, B]) await saveWithContent(who, "mine");
+      listed(A.userId, 0);
+      const start = Date.now();
+      expect((await remove(A.cookie)).status).toBe(200);
+      expect([exists(A.userId), keysOf(A.userId)]).toEqual([false, []]);
+      expect(deletedAt(A.userId)).toBeGreaterThanOrEqual(start);
+
+      late();
+      await runCron(env);
+      expect([keysOf(A.userId), pending()]).toEqual([[], [A.userId]]);
+      late();
+      age(HOUR_MS);
+      await runCron(env);
+      expect([keysOf(A.userId), pending()]).toEqual([[], []]);
+      expect([exists(B.userId), keysOf(B.userId).length]).toEqual([true, 1]);
+    });
+
+    test("a sweep that read the old mark doesn't drop the one renewed meanwhile", async () => {
+      for (const who of [A, B]) await saveWithContent(who, "mine");
+      // The cron reads both marks, and A is deleted while it sweeps the other one.
+      const other = "another-deleted-account";
+      listed(other, 0);
+      listed(A.userId, 1);
+      const list = r2.list.bind(r2);
+      let status = 0;
+      r2.list = async (options) => {
+        if (!status && options?.prefix === `users/${other}/`) {
+          status = -1;
+          status = (await remove(A.cookie)).status;
+        }
+        return list(options);
+      };
+      const start = Date.now();
+      expect(await runCron(env)).toBe(0);
+      expect(status).toBe(200);
+      expect(pending()).toEqual([A.userId]);
+      expect(deletedAt(A.userId)).toBeGreaterThanOrEqual(start);
+      late();
+      await runCron(env);
+      expect([keysOf(A.userId), keysOf(B.userId).length]).toEqual([[], 1]);
+    });
+
+    test("deleting a user who doesn't exist lists nothing and renews nothing", async () => {
+      const gone = "a-user-who-is-gone";
+      await deleteRows(env.DB, { id: gone, email: "gone@example.test" });
+      expect(pending()).toEqual([]);
+      listed(gone, 5);
+      await deleteRows(env.DB, { id: gone, email: "gone@example.test" });
+      expect(deletedAt(gone)).toBe(5);
+    });
   });
 });

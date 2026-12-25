@@ -1,6 +1,8 @@
 // OWNER TOOL: deletes one Linklog account and everything stored for it, on request. Users can do it themselves in
-// Settings › Account (DELETE /api/account); this is for a request that comes by email. Both run the same steps, which
-// live in worker/delete-account.ts.
+// Settings › Account (DELETE /api/account); this is for a request that comes by email. Both share the deletion and the
+// cleanup (Slack, rows, counters, files), which live in worker/delete-account.ts. Unlike the route, this script doesn't
+// stop Workflows in flight: they end on their own, can't write rows for a deleted account, and the Worker's cron sweeps
+// any file they store.
 // Ley 25.326 art. 16 and the privacy policy promise this within 5 business days of an email request.
 //
 // Runbook

@@ -70,7 +70,8 @@ export const deleteRows = (db: D1Database, user: { id: string; email: string }, 
     db.prepare("DELETE FROM browser_targets WHERE request_id IN (SELECT request_id FROM browser_requests WHERE user_id=?)").bind(user.id),
     // The value is the user id (password reset) or JSON with the address as it was typed (sign-in link).
     db.prepare("DELETE FROM verification WHERE value=? OR CASE WHEN json_valid(value) THEN lower(json_extract(value,'$.email'))=? END").bind(user.id, user.email.toLowerCase()),
-    db.prepare("INSERT INTO account_deletions(user_id,deleted_at) SELECT id,? FROM \"user\" WHERE id=?").bind(now, user.id),
+    // Only for a user who exists. One restored by hand may still be listed: the mark is renewed, so its hour starts again.
+    db.prepare('INSERT INTO account_deletions(user_id,deleted_at) SELECT id,? FROM "user" WHERE id=? ON CONFLICT(user_id) DO UPDATE SET deleted_at=excluded.deleted_at').bind(now, user.id),
     db.prepare('DELETE FROM "user" WHERE id=?').bind(user.id),
   ]);
 
@@ -153,7 +154,8 @@ export async function finishAccountDeletions(env: Env, now = Date.now()) {
       // Never the files of a user who exists: only a database restored by hand could hold both.
       if (await env.DB.prepare('SELECT 1 FROM "user" WHERE id=?').bind(user_id).first()) continue;
       await sweep(env, user_id);
-      if (now - deleted_at >= SETTLE_MS) await env.DB.prepare("DELETE FROM account_deletions WHERE user_id=?").bind(user_id).run();
+      // Only the mark this sweep read: a deletion meanwhile renewed it, and needs its own hour.
+      if (now - deleted_at >= SETTLE_MS) await env.DB.prepare("DELETE FROM account_deletions WHERE user_id=? AND deleted_at=?").bind(user_id, deleted_at).run();
     } catch (error) {
       failure ??= error;
     }
