@@ -41,6 +41,21 @@ async function start(options: { slots?: number; vars?: Record<string, string>; e
     if (status >= 300) throw new Error(`import ${status} ${JSON.stringify(data)}`);
     return list;
   };
+  // The account and the page of each slot given, in the order D1 gave them. Two slots given at once start reading in any order.
+  s.db.exec(`CREATE TABLE test_grants(n INTEGER PRIMARY KEY, who TEXT, url TEXT); CREATE TRIGGER test_grant AFTER INSERT ON provider_leases BEGIN
+    INSERT INTO test_grants(who,url) SELECT u.email,l.url FROM jobs j JOIN batches b ON b.id=j.batch_id JOIN user u ON u.id=b.user_id JOIN links l ON l.id=j.link_id WHERE j.id=NEW.job_id; END`);
+  const grants = () => s.db.query<{ who: string; url: string }, []>("SELECT who,url FROM test_grants ORDER BY n").all().map((r) => ({ who: r.who.split("@")[0]!.replace("lifecycle", "ana"), url: r.url }));
+  /** Another account, and how it saves links. */
+  const account = async (name: string) => {
+    const { cookie } = await testSession(s.env, `${name}@example.test`);
+    return async (list: string[]) => {
+      const saved = await client(s.env, "http://localhost")("/api/import", { cookie, origin: "http://localhost", body: { urls: list } });
+      if (saved.status >= 300) throw new Error(`import ${saved.status}`);
+      return list;
+    };
+  };
+  /** How many times each job looked for its slot. */
+  const looks = () => [...flow.instances.values()].map((i) => [...i.stored.keys()].filter((k) => k.startsWith("do:take-slot")).length);
   const job = (url: string) => one<{ id: string; status: string; step: string; link_id: string; batch_id: string }>("SELECT j.* FROM jobs j JOIN links l ON l.id=j.link_id WHERE l.url=? ORDER BY j.rowid DESC LIMIT 1", url);
   const holds = (url: string) => count("provider_leases WHERE job_id=?", job(url).id) === 1;
   const waits = (url: string) => job(url).step === "Waiting for Browser slot" && flow.instances.get(job(url).id)?.status === "waiting";
@@ -50,7 +65,7 @@ async function start(options: { slots?: number; vars?: Record<string, string>; e
     await flow.until(idle, maxMs);
     expect({ leases: count("provider_leases"), waiters: count("provider_waiters") }).toEqual({ leases: 0, waiters: 0 });
   };
-  return { s, flow, reads, pages, peak: () => peak, count, urls, save, job, holds, waits, finish };
+  return { s, flow, reads, pages, peak: () => peak, count, urls, save, account, grants, looks, job, holds, waits, finish };
 }
 
 const readOf = (reads: { url: string; from: number; to: number }[], url: string) => reads.filter((r) => r.url === url);
@@ -63,8 +78,7 @@ test("a freed slot goes to the next job in line at once, without anyone asking f
   expect(t.peak()).toBe(1);
   expect(t.flow.counts.sleep).toBe(0);
   // One look when it arrives and one when it is woken, however long the wait was.
-  const looks = [...t.flow.instances.values()].map((i) => [...i.stored.keys()].filter((k) => k.startsWith("do:take-slot")).length);
-  expect(Math.max(...looks)).toBe(2);
+  expect(Math.max(...t.looks())).toBe(2);
   // Between two pages there are only the steps that save one and prepare the next, never a poll cycle on top.
   const gaps = t.reads.slice(1).map((r, i) => r.from - t.reads[i]!.to);
   expect(Math.max(...gaps)).toBeLessThan(2_000);
@@ -82,6 +96,154 @@ test("jobs get their slot in the order they started waiting, across batches", as
   expect(order.slice(6).sort()).toEqual([...second].sort());
   expect(t.peak()).toBe(2);
   expect(t.reads).toHaveLength(10);
+});
+
+/** Whose page it was, from the URLs these tests use: https://<account><n>.example/a. */
+const owners = (reads: { url: string }[]) => reads.map((r) => /\/\/([a-z]+)/.exec(r.url)![1]!);
+
+/**
+ * These links in the order they were saved, without the two that found both slots free. The queue delivers batches of
+ * 10 side by side, so those two are the first of each batch.
+ */
+const inLine = (given: { url: string }[], list: string[]) => list.filter((u) => !given.slice(0, 2).some((r) => r.url === u));
+
+test("accounts take turns, and each one's links go in the order they arrived", async () => {
+  const t = await start({ slots: 1 });
+  const ana = await t.save(t.urls(6, "ana"));
+  await t.flow.until(() => ana.slice(1).every(t.waits));
+  const bob = await (await t.account("bob"))(t.urls(3, "bob"));
+  await t.finish();
+  // Ana had the slot when Bob arrived and was already next, so Bob's first link waits for that one page.
+  expect(owners(t.reads)).toEqual(["ana", "ana", "bob", "ana", "bob", "ana", "bob", "ana", "ana"]);
+  expect(t.reads.map((r) => r.url).filter((u) => u.includes("ana"))).toEqual(ana);
+  expect(t.reads.map((r) => r.url).filter((u) => u.includes("bob"))).toEqual(bob);
+});
+
+test("one link saved during another account's import does not wait for the import", async () => {
+  const t = await start({ slots: 2 });
+  const ana = await t.save(t.urls(40, "ana"));
+  await t.flow.advance(30_000);
+  const at = t.flow.now();
+  const [bob] = await (await t.account("bob"))(["https://bob.example/a"]) as [string];
+  await t.flow.until(() => t.job(bob).status === "done", MINUTE);
+  expect(readOf(t.reads, bob)[0]!.from - at).toBeLessThan(2 * PAGE_MS + 2_000);
+  expect(t.job(ana[39]!).status).toBe("running");
+  await t.finish();
+  expect(t.grants().map((g) => g.url).filter((u) => u.includes("ana")).slice(2)).toEqual(inLine(t.grants(), ana));
+});
+
+test("while several accounts wait, none gets more than one turn ahead of another, batch after batch", async () => {
+  const t = await start({ slots: 2 });
+  const names = ["ana", "bob", "cruz"], save: Record<string, (list: string[]) => Promise<string[]>> = { ana: t.save, bob: await t.account("bob"), cruz: await t.account("cruz") };
+  const saved: Record<string, string[]> = { ana: [], bob: [], cruz: [] };
+  const more = async (name: string, n: number) => { saved[name]!.push(...await save[name]!(t.urls(n, `${name}b${saved[name]!.length}x`))); };
+  for (const name of names) await more(name, name === "ana" ? 12 : 4);
+  await t.flow.until(() => names.every((n) => saved[n]!.filter((u) => t.waits(u) || t.job(u).status === "done").length >= saved[n]!.length - 2));
+  await t.flow.advance(20_000);
+  for (const name of ["cruz", "ana", "bob"]) await more(name, 3);
+  await t.finish();
+  const order = t.grants().map((g) => g.who);
+  // From when all three wait (the first pages are read while the rest arrive) until one runs out.
+  for (let from = 2; from < 20; from++) for (let to = from + 1; to <= 20; to++) {
+    const turns = names.map((n) => order.slice(from, to).filter((o) => o === n).length);
+    expect(Math.max(...turns) - Math.min(...turns)).toBeLessThanOrEqual(1);
+  }
+  for (const n of names) {
+    const early = t.grants().slice(0, 2).map((g) => g.url), given = t.grants().filter((g) => g.who === n && !early.includes(g.url));
+    expect(given.map((g) => g.url)).toEqual(inLine(t.grants(), saved[n]!));
+  }
+});
+
+test("an account that leaves and comes back gets no extra turns", async () => {
+  const t = await start({ slots: 1 });
+  const ana = await t.save(t.urls(10, "ana"));
+  await t.flow.until(() => ana.slice(1).every(t.waits));
+  const save = await t.account("bob");
+  // Bob saves the next link as soon as the last one is done, so he is out of the line in between.
+  for (let i = 0; i < 4; i++) {
+    const [url] = await save([`https://bob${i}.example/a`]) as [string];
+    await t.flow.until(() => t.job(url).status === "done", MINUTE);
+  }
+  await t.finish();
+  expect(owners(t.reads).join(" ")).not.toContain("bob bob");
+  expect(t.reads.map((r) => r.url).filter((u) => u.includes("ana"))).toEqual(ana);
+});
+
+test("a stream of new accounts does not starve the one that was waiting", async () => {
+  const t = await start({ slots: 1 });
+  const ana = await t.save(t.urls(4, "ana"));
+  await t.flow.until(() => ana.slice(1).every(t.waits));
+  // Two accounts nobody saw before arrive for every page read.
+  for (let i = 0; i < 8; i++) {
+    for (const name of [`new${i}a`, `new${i}b`]) await (await t.account(name))([`https://${name}.example/a`]);
+    const read = t.reads.length;
+    await t.flow.until(() => t.reads.length > read, MINUTE);
+  }
+  const order = owners(t.reads);
+  expect(order.filter((o) => o === "ana").length).toBeGreaterThanOrEqual(3);
+  await t.finish();
+  expect(t.count("jobs WHERE status='done'")).toBe(20);
+});
+
+test("cancelling its next link does not cost an account its turn", async () => {
+  const t = await start({ slots: 1 });
+  const ana = await t.save(t.urls(4, "ana"));
+  await t.flow.until(() => ana.slice(1).every(t.waits));
+  const bob = await (await t.account("bob"))(t.urls(3, "bob"));
+  await t.flow.until(() => t.reads.length === 3 && bob.slice(1).every(t.waits));
+  expect(owners(t.reads)).toEqual(["ana", "ana", "bob"]);
+  expect((await t.s.api(`/jobs/${t.job(ana[2]!).id}`, "DELETE")).status).toBe(200);
+  await t.finish();
+  expect(t.reads.slice(3).map((r) => r.url)).toEqual([ana[3]!, bob[1]!, bob[2]!]);
+});
+
+test("an account whose sites are all full lets the others pass and keeps its turn", async () => {
+  const t = await start({ slots: 2, vars: { BROWSER_SITE_CONCURRENCY: "1" } });
+  const same = Array.from({ length: 4 }, (_, i) => `https://ana.example/${i}`);
+  await t.save(same);
+  await t.flow.until(() => same.slice(1).every(t.waits));
+  const bob = await (await t.account("bob"))(t.urls(4, "bob"));
+  await t.finish();
+  const pages = t.reads.filter((r) => r.url.includes("ana"));
+  expect(pages.map((r) => r.url)).toEqual(same);
+  // One page of the site at a time, one right after the other: its turn did not go to the back while it was blocked.
+  for (let i = 1; i < pages.length; i++) expect(pages[i]!.from - pages[i - 1]!.to).toBeLessThan(PAGE_MS + 2_000);
+  expect(t.reads.map((r) => r.url).filter((u) => u.includes("bob"))).toEqual(bob);
+});
+
+test("a link that failed and is retried goes behind the links its account already had in line", async () => {
+  const t = await start({ slots: 1 });
+  fakes.content = [{ throws: "fetch failed" }, { throws: "fetch failed" }, { markdown: "# page" }];
+  const ana = await t.save(t.urls(4, "ana"));
+  await t.flow.until(() => t.job(ana[0]!).status === "failed" && ana.slice(2).every(t.waits), 2 * MINUTE);
+  const retry = await t.s.api(`/links/${t.job(ana[0]!).link_id}/retry`, "POST", { step: "content" });
+  expect(retry.status).toBeLessThan(300);
+  await t.finish();
+  expect(t.reads.map((r) => r.url)).toEqual([ana[0]!, ana[0]!, ana[1]!, ana[2]!, ana[3]!, ana[0]!]);
+});
+
+test("nothing is kept about the turns of accounts that are not waiting", async () => {
+  const t = await start({ slots: 1 });
+  await t.save(t.urls(3, "ana"));
+  await (await t.account("bob"))(t.urls(2, "bob"));
+  await t.flow.until(() => t.count("provider_turns") === 2);
+  await t.finish();
+  await t.flow.advance(6 * MINUTE);
+  expect(t.count("provider_turns")).toBe(0);
+});
+
+test("a slot the previous Worker frees without telling anyone is found by the next job in seconds", async () => {
+  const t = await start({ slots: 1, engine: { cronMs: null } });
+  const [a, b] = await t.save(t.urls(3)) as [string, string, string];
+  await t.flow.until(() => t.reads.length === 1 && t.waits(b));
+  // While a deploy finishes, a Workflow still on the previous version deletes its slot and that is all it does.
+  t.flow.kill(t.job(a).id);
+  t.s.db.query("DELETE FROM provider_leases WHERE job_id=?").run(t.job(a).id);
+  t.s.db.query("UPDATE jobs SET status='done',step='Done' WHERE id=?").run(t.job(a).id);
+  const at = t.flow.now();
+  await t.flow.until(() => readOf(t.reads, b).length === 1, MINUTE);
+  expect(readOf(t.reads, b)[0]!.from - at).toBeLessThan(20_000);
+  await t.finish();
 });
 
 test("a slot freed between a job's look and its wait still wakes it", async () => {
@@ -118,31 +280,75 @@ for (const fate of ["lost", "refused"] as const) {
     expect(t.peak()).toBe(2);
   });
 
-  test(`with nothing else running, an event that is ${fate} is sent again by the cron`, async () => {
-    const t = await start({ slots: 1 });
-    const [, b, c] = await t.save(t.urls(3)) as [string, string, string];
+  test(`with nothing else running, a job whose event is ${fate} finds its slot on its own`, async () => {
+    const t = await start({ slots: 1, engine: { cronMs: null } });
+    const [, b] = await t.save(t.urls(3)) as [string, string, string];
     let first = true;
     t.flow.hooks.onEvent = () => (first ? (first = false, fate) : "once");
     await t.flow.until(() => !first);
     const since = t.flow.now();
-    // The slot stays the job's own meanwhile: nobody else takes it, and the job is not run without knowing.
-    await t.flow.advance(MINUTE);
+    // The slot is the job's own meanwhile: nobody else takes it.
     expect(t.holds(b)).toBe(true);
-    expect(t.reads).toHaveLength(1);
-    await t.finish();
-    expect(readOf(t.reads, b)[0]!.from - since).toBeLessThan(5 * MINUTE + 3_000);
-    expect(t.reads).toHaveLength(3);
-    expect(t.job(c).status).toBe("done");
+    await t.finish(2 * MINUTE);
+    expect(readOf(t.reads, b)[0]!.from - since).toBeLessThan(20_000);
+    expect(t.reads.map((r) => r.url)).toEqual(t.urls(3));
   });
 }
 
-test("a job whose cron events are lost too starts on its own look, 15 minutes later at most", async () => {
+for (const fate of ["lost", "refused", "late"] as const) for (const cronMs of [null, 5 * MINUTE]) {
+  test(`with every event ${fate} and the cron ${cronMs ? "running" : "stopped"}, the line keeps moving in order`, async () => {
+    const t = await start({ slots: 2, engine: { cronMs } });
+    const list = await t.save(t.urls(12));
+    t.flow.hooks.onEvent = () => fate;
+    // The same 12 pages take about a minute with events. Without this recovery they took 75.
+    await t.finish(3 * MINUTE);
+    expect(t.count("jobs WHERE status='done'")).toBe(12);
+    expect(t.grants().map((g) => g.url).slice(2)).toEqual(inLine(t.grants(), list));
+    expect(t.peak()).toBe(2);
+    expect(Math.max(...t.looks())).toBeLessThanOrEqual(5);
+  });
+}
+
+test("with every event lost, a long line takes a few looks per job and at most three times as long", async () => {
+  const run = async (fate: Delivery) => {
+    const t = await start({ slots: 2 });
+    t.flow.hooks.onEvent = () => fate;
+    await t.save(t.urls(40));
+    await t.finish(60 * MINUTE);
+    expect(t.count("jobs WHERE status='done'")).toBe(40);
+    expect(t.reads).toHaveLength(40);
+    expect(t.peak()).toBe(2);
+    return { ms: Math.max(...t.reads.map((r) => r.to)), looks: t.looks().reduce((a, b) => a + b, 0) / 40 };
+  };
+  const healthy = await run("once"), lost = await run("lost");
+  expect(healthy.looks).toBeLessThan(3);
+  expect(lost.looks).toBeLessThan(6);
+  expect(lost.ms).toBeLessThan(3 * healthy.ms);
+}, 20_000);
+
+test("when the line ahead is cancelled and no event arrives, the last job still uses the slot it was given", async () => {
   const t = await start({ slots: 1, engine: { cronMs: null } });
-  const [, b] = await t.save(t.urls(2)) as [string, string];
+  const list = await t.save(t.urls(80));
+  const [last] = await t.save(["https://last.example/a"]) as [string];
+  await t.flow.until(() => [...list.slice(3), last].every(t.waits));
   t.flow.hooks.onEvent = () => "lost";
-  await t.flow.until(() => t.job(b).status === "done", 16 * MINUTE);
-  await t.finish();
-  expect(t.reads).toHaveLength(2);
+  // It is about to sleep for as long as a job ever does, and everything ahead of it goes away.
+  expect((await t.s.api(`/batches/${t.job(list[0]!).batch_id}`, "DELETE")).status).toBe(200);
+  await t.flow.until(() => t.holds(last), MINUTE);
+  const given = t.flow.now();
+  await t.finish(10 * MINUTE);
+  expect(readOf(t.reads, last)[0]!.from - given).toBeLessThan(4 * MINUTE + 3_000);
+  expect(t.job(last).status).toBe("done");
+});
+
+test("a page that takes minutes does not make the jobs behind it poll", async () => {
+  const t = await start({ slots: 1 });
+  t.pages.ms = 4 * MINUTE;
+  await t.save(t.urls(12));
+  await t.flow.until(() => t.reads.length === 1);
+  await t.flow.advance(3 * MINUTE);
+  // 11 jobs waited 3 minutes. Polling every 2 s made 90 looks each.
+  expect(t.looks().reduce((a, b) => a + b, 0)).toBeLessThan(60);
 });
 
 test("repeated and stale events neither run a page twice nor go over the limit", async () => {
@@ -253,10 +459,8 @@ test("deleting an account gives the slots it held to the other accounts", async 
   const t = await start({ slots: 1, engine: { cronMs: null } });
   const [a] = await t.save(t.urls(1)) as [string];
   await t.flow.until(() => t.reads.length === 1);
-  const other = await testSession(t.s.env, "other@example.test");
-  const saved = await client(t.s.env, "http://localhost")("/api/import", { cookie: other.cookie, origin: "http://localhost", body: { urls: ["https://other.example/a"] } });
-  expect(saved.status).toBeLessThan(300);
-  const b = "https://other.example/a", held = t.job(a).id;
+  const [b] = await (await t.account("other"))(["https://other.example/a"]) as [string];
+  const held = t.job(a).id;
   await t.flow.until(() => t.waits(b));
   await (await deleteOwnAccount(t.s.env, "secret", { id: t.s.userId, email: "lifecycle@example.test" })).cleanup;
   const at = t.flow.now();
@@ -387,11 +591,14 @@ test("a site at its limit lets other sites pass, and gets its turn when its slot
   const others = ["https://one.example/a", "https://two.example/a", "https://three.example/a"];
   const both = async (vars: Record<string, string>) => {
     const t = await start({ slots: 2, vars });
+    let slots = 0;
+    t.flow.hooks.onCommit = () => { slots = Math.max(slots, t.count("provider_leases p JOIN jobs j ON j.id=p.job_id JOIN links l ON l.id=j.link_id WHERE l.domain='www.google.com'")); };
     await t.save([...google, ...others]);
     await t.finish();
     expect(t.count("jobs WHERE status='done'")).toBe(8);
     expect(t.peak()).toBe(2);
     const site = t.reads.filter((r) => r.url.includes("google"));
+    expect(slots).toBe(vars.BROWSER_SITE_CONCURRENCY ? 1 : 2);
     return { at_once: Math.max(...site.map((r) => site.filter((x) => x.from <= r.from && x.to > r.from).length)), start: t.reads.slice(0, 4).map((r) => (r.url.includes("google") ? "google" : "other")).join(" ") };
   };
   // Unset, the default: first come, first served, as many of a site as there are slots.
@@ -401,14 +608,45 @@ test("a site at its limit lets other sites pass, and gets its turn when its slot
   expect(limited.start).toContain("other");
 });
 
+test("each page is billed once, whatever happens to the events and the workflows that wait", async () => {
+  const t = await start({ slots: 2 });
+  const opened: string[] = [];
+  let refused = false;
+  // The real adapter and its metering, against this answer from Browser Rendering.
+  fakes.browser = async (_action, { url }) => {
+    opened.push(url);
+    await t.flow.wait(PAGE_MS);
+    const limited = !refused && url.includes("p3");
+    refused ||= limited;
+    const body = limited ? { success: true, result: "", meta: { status: 429, headers: { "retry-after": "8" } } } : { success: true, result: "# Page" };
+    return new Response(JSON.stringify(body), { headers: { "content-type": "application/json", "x-browser-ms-used": "8000" } });
+  };
+  const fates: Delivery[] = ["twice", "lost", "late", "refused"];
+  let n = 0;
+  t.flow.hooks.onEvent = () => fates[n++ % fates.length]!;
+  // A public address needs no DNS, so nothing leaves the machine.
+  const list = await t.save(Array.from({ length: 10 }, (_, i) => `https://93.184.216.34/p${i}`));
+  await t.flow.until(() => opened.length === 4);
+  // Every workflow that waits, or that was handed a slot and has not opened its page, loses its memory.
+  for (const url of list) if (!opened.includes(url)) t.flow.restart(t.job(url).id);
+  await t.finish(10 * MINUTE);
+  expect(t.count("jobs WHERE status='done'")).toBe(10);
+  // The rate-limited page is read again, inside its own retries. Nothing else is.
+  const calls = (url: string) => (url.includes("p3") ? 2 : 1);
+  for (const url of list) {
+    expect(opened.filter((u) => u === url)).toHaveLength(calls(url));
+    expect(t.count("usage_events WHERE job_id=? AND service='browser-markdown'", t.job(url).id)).toBe(calls(url));
+  }
+});
+
 // Everything at once, repeatable from its seed.
 for (let seed = 1; seed <= 12; seed++) {
   test(`lost, repeated and refused events, restarts and cancels in any order (seed ${seed})`, async () => {
     let x = seed * 2654435761 >>> 0;
     const random = () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 2 ** 32; };
     const t = await start({ slots: 2 });
-    const list = await t.save(t.urls(25));
-    const fates: Delivery[] = ["once", "once", "twice", "lost", "refused"];
+    const list = await t.save(t.urls(15, "ana"));
+    const fates: Delivery[] = ["once", "once", "twice", "late", "lost", "refused"];
     t.flow.hooks.onEvent = () => fates[Math.floor(random() * fates.length)]!;
     const restarted = new Set<string>(), cancelled = new Set<string>();
     t.flow.hooks.onCommit = (id, step) => {
@@ -418,10 +656,11 @@ for (let seed = 1; seed <= 12; seed++) {
     };
     for (let i = 0; i < 5; i++) {
       await t.flow.advance(Math.floor(random() * 20_000));
+      if (i < 3) list.push(...await (await t.account(`other${i}`))(t.urls(1 + Math.floor(random() * 6), `other${i}x`)));
       const url = list[Math.floor(random() * list.length)]!;
       if ((await t.s.api(`/jobs/${t.job(url).id}`, "DELETE")).status === 200) cancelled.add(url);
     }
-    await t.finish(3 * 60 * MINUTE);
+    await t.finish(30 * MINUTE);
     expect(t.peak()).toBeLessThanOrEqual(2);
     for (const url of list) {
       expect(t.job(url)).toMatchObject(cancelled.has(url) ? { status: "failed", step: "Cancelled" } : { status: "done" });

@@ -11,7 +11,7 @@ import type { Link } from "../src/types";
 
 import { sendNotices } from "./alert-notices";
 import { jobFailureAlert } from "./alerts";
-import { SLOT_EVENT, SLOT_RECHECK, releaseSlot, takeSlot } from "./slots";
+import { SLOT_EVENT, releaseSlot, takeSlot } from "./slots";
 import { contentPrefix } from "./store";
 import { contentFailureAttentionSql } from "./attention";
 import { canUsePreview, dropUnusedPreview, readPreview, storePreview, usePreviewStatement } from "./preview-content";
@@ -77,14 +77,14 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
       if (!wanted) return;
       pool = wanted;
       for (let look = 0; ; look++) {
-        const slot = await step.do(`take-slot-${look}`, () => takeSlot(env, wanted, job.id));
+        const slot = await step.do(`take-slot-${look}`, () => takeSlot(env, wanted, job));
         if (slot === "held") return;
         if (slot === "gone") throw new Error("The job is no longer running.");
         try {
           // An event sent before this line is kept until it gets here, so a slot freed since the look is not missed.
-          await step.waitForEvent(`slot-ready-${look}`, { type: SLOT_EVENT, timeout: SLOT_RECHECK });
+          await step.waitForEvent(`slot-ready-${look}`, { type: SLOT_EVENT, timeout: slot.lookAgainMs });
         } catch {
-          // The wait ran out. If it failed at once instead, this keeps the next look from coming in a tight loop.
+          // No event came in time: look anyway. If the wait failed at once instead, this keeps the looks apart.
           await step.sleep(`slot-recheck-${look}`, "2 seconds");
         }
       }

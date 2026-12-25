@@ -22,11 +22,11 @@ type Instance = {
   /** Each restart starts a new run; the code of an older one never continues. */
   run: number;
 };
-/** What happens to one event: delivered once, twice, never (accepted and lost), or refused with an error. */
-export type Delivery = "once" | "twice" | "lost" | "refused";
+/** What happens to one event: delivered once, twice, a minute later, never (accepted and lost), or refused with an error. */
+export type Delivery = "once" | "twice" | "late" | "lost" | "refused";
 
 // Assumed, not measured: how long an event and a queue message take. Workflows starts up to 100 instances a second.
-const EVENT_MS = 50, QUEUE_MS = 100, START_EVERY_MS = 10;
+const EVENT_MS = 50, LATE_MS = 60_000, QUEUE_MS = 100, START_EVERY_MS = 10;
 const UNIT_MS: Record<string, number> = { second: 1000, minute: 60_000, hour: 3_600_000, day: 86_400_000 };
 const durationMs = (value: string | number) => {
   if (typeof value === "number") return value;
@@ -66,7 +66,8 @@ export function virtualWorkflows(s: Harness, options: { stepMs?: number; cronMs?
   const DB = {
     ...real,
     prepare: (sql: string) => (counts.statements++, counts.trips++, real.prepare(sql)),
-    batch: (list: D1PreparedStatement[]) => { counts.trips -= list.length - 1; return real.batch(list); },
+    // A batch is one trip. A statement prepared once can be in it several times.
+    batch: (list: D1PreparedStatement[]) => { const once = new Set(list).size; counts.trips -= once - 1; counts.statements += list.length - once; return real.batch(list); },
   };
 
   function stepOf(instance: Instance) {
@@ -187,7 +188,7 @@ export function virtualWorkflows(s: Harness, options: { stepMs?: number; cronMs?
           counts.events++;
           const delivery = hooks.onEvent?.(id) ?? "once";
           if (delivery === "refused") throw new Error("Network connection lost");
-          for (let i = 0; i < { once: 1, twice: 2, lost: 0 }[delivery]; i++) at(EVENT_MS, () => {
+          for (let i = 0; i < { once: 1, twice: 2, late: 1, lost: 0 }[delivery]; i++) at(delivery === "late" ? LATE_MS : EVENT_MS, () => {
             instance.events.push(event);
             if (instance.waiter?.type === event.type) instance.waiter.wake();
           });

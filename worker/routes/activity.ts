@@ -70,9 +70,9 @@ export const activityRoutes = new Hono<AppEnv>()
       promoteWaiting(env.DB),
       ...leaveSlots(env.DB, "job_id IN (SELECT id FROM jobs WHERE batch_id=? AND step='Cancelled' AND completed_at=?)", [batch.id, now]),
     ]);
+    if (results.at(-2)!.meta.changes) await fillSlots(env);
     // Their Workflows look, find the job cancelled and end now instead of when their wait runs out.
     await wakeJobs(env, idsOf(results.at(-1)!));
-    if (results.at(-2)!.meta.changes) await fillSlots(env);
     const links = await env.DB.prepare("SELECT link_id FROM jobs WHERE batch_id=? AND step='Cancelled' AND completed_at=?").bind(batch.id, now).all<{ link_id: string | null }>();
     await startNext(env, links.results.map(r => r.link_id));
     const linkIds = [...new Set(links.results.flatMap((r) => (r.link_id ? [r.link_id] : [])))];

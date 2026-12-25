@@ -272,9 +272,11 @@ fails at once. When it ended the preview, content on the same site waits it out 
 cover it, and otherwise fails without a request. X posts are read from other hosts, so they go ahead. Each failed attempt is logged as a `link_step_failed` JSON line (step,
 reason, HTTP status, content type, `retry_after_s`, domain, attempt) in Workers Logs. Provider slots are shared through five-minute D1 leases, in two
 pools: Browser Rendering 2 and Jev 16 by default, configurable with
-`BROWSER_CONCURRENCY` and `JEV_CONCURRENCY`. Jobs past the limit wait in line (`provider_waiters`): whoever frees
-a slot gives it to the first of them and wakes its Workflow with an event, and the cron repeats an event that got
-lost (`worker/slots.ts`). `BROWSER_SITE_CONCURRENCY`, unset by default, caps how many Browser slots one site uses
+`BROWSER_CONCURRENCY` and `JEV_CONCURRENCY`. Jobs past the limit wait in line (`provider_waiters`), where
+accounts take turns and each one's jobs go in order: whoever frees a slot gives it to the next one and wakes its
+Workflow with an event. If the event gets lost, the job finds its slot when it looks on its own, in 15 seconds to 4
+minutes depending on its place (`worker/slots.ts`,
+[ADR 0015](docs/adr/0015-browser-slots-are-handed-over-and-accounts-take-turns.md)). `BROWSER_SITE_CONCURRENCY`, unset by default, caps how many Browser slots one site uses
 at once. The preview step times out after 30
 seconds (each attempt gives up after 20) and the Markdown step after two minutes
 (each attempt gives up after 100 seconds). Cron recovers pending jobs, and ends
