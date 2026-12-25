@@ -500,6 +500,21 @@ test("giving up on a job hands its link to the next one, which gets a day of its
   expect(usage(s)).toBe(1);
 });
 
+test("cancelling a job that waits behind another gives the one ahead no extra time", async () => {
+  const s = await start();
+  const id = await save(s, "https://q.example/cancel-behind");
+  await s.runQueued();
+  const extract = (await s.api("/batches", "POST", { kind: "extract", ids: [id] })).data.batchId as string;
+  const tag = (await s.api("/batches", "POST", { kind: "autotag", ids: [id] })).data.batchId as string;
+  s.sent.splice(0);
+  tick(GIVE_UP_MS - 60_000);
+  await s.api(`/jobs/${jobOf(s, tag, id).id}`, "DELETE");
+  expect(jobOf(s, extract, id).status).toBe("queued");
+  tick(61_000);
+  await runCron(s.env);
+  expect(jobOf(s, extract, id)).toMatchObject({ status: "failed", step: "Interrupted" });
+});
+
 test("an extraction still running in its Workflow is never given up, however long it takes", async () => {
   const s = await start();
   const api = workflowApi(s);

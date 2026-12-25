@@ -348,6 +348,76 @@ test("a paid answer that can't be saved is saved later without a second call, or
   expect(s.db.query("SELECT count(*) n FROM usage_events WHERE status='started'").get()).toEqual({ n: 0 });
 });
 
+test("a paid answer from a job that started late is saved, not given up for the job's age", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+  // Its messages were lost for almost a day. Then Jev answers, and saving the answer fails once.
+  tick(GIVE_UP_MS - 5 * 60_000);
+  fakes.failSqlOnce = /INTO tag_evaluations/;
+  await s.drainJev();
+  expect(statuses(s, batch)).toEqual(["running"]);
+  tick(ABANDONED_MS + 1);
+  await runCron(s.env);
+  await s.drainJev();
+  expect(statuses(s, batch)).toEqual(["done"]);
+  expect([calls.n, usage(s)]).toEqual([1, 1]);
+});
+
+for (const [name, state] of [["starts", "queued"], ["takes over", "running"]] as const) {
+  test(`a delivery that ${name} an old job while the cron is giving it up keeps it, and its answer`, async () => {
+    const { s, ids } = await ready(1);
+    const calls = provider();
+    const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+    const { id } = jobRow(s, batch);
+    if (state === "running") {
+      // Paid, but its answer was not saved.
+      fakes.failSqlOnce = /INTO tag_evaluations/;
+      await s.drainJev();
+    }
+    s.jevSent.splice(0);
+    expect(jobRow(s, batch).status).toBe(state);
+    tick(GIVE_UP_MS + 1);
+    // The delivery comes right after the cron chose the job, and saves its answer only once the cron is over.
+    let delivery: Promise<void> | undefined;
+    const reached = Promise.withResolvers<void>(), cronOver = Promise.withResolvers<void>();
+    fakes.onSql = async (sql, phase) => {
+      if (phase === "read" && sql.startsWith("SELECT j.id,j.link_id,j.status,j.started_at") && !delivery) {
+        delivery = s.deliver([{ id: "late", body: { id }, attempts: 1 }]);
+        await reached.promise;
+      } else if (phase === "write" && sql.includes("INTO tag_evaluations")) {
+        reached.resolve();
+        await cronOver.promise;
+      }
+    };
+    await runCron(s.env);
+    expect(jobRow(s, batch).status).toBe("running");
+    cronOver.resolve();
+    await delivery;
+    expect(jobRow(s, batch)).toMatchObject({ status: "done", error: null });
+    expect([calls.n, usage(s)]).toEqual([1, 1]);
+    expect(jobAlerts(s)).toEqual([]);
+  });
+}
+
+test("giving up on jobs is not progress: the stalled alert stays open while others wait", async () => {
+  const { s, ids } = await ready(3);
+  Object.assign(s.env.JEV_JOBS, { sendBatch: async () => { throw new Error("Queue send failed"); } });
+  for (const id of ids) {
+    await s.api("/batches", "POST", { kind: "autotag", ids: [id] });
+    tick(3 * 60 * 60_000);
+  }
+  const stalled = () => s.db.query("SELECT status,episode FROM alerts WHERE kind='stalled'").all();
+  await runCron(s.env);
+  expect(stalled()).toEqual([{ status: "open", episode: 1 }]);
+  tick(GIVE_UP_MS - 9 * 60 * 60_000 + 1);
+  await runCron(s.env);
+  tick(CRON_MS);
+  await runCron(s.env);
+  expect(s.db.query("SELECT status,count(*) n FROM jobs WHERE batch_id IN (SELECT id FROM batches WHERE kind='autotag') GROUP BY status").all()).toEqual([{ status: "failed", n: 1 }, { status: "queued", n: 2 }]);
+  expect(stalled()).toEqual([{ status: "open", episode: 1 }]);
+});
+
 test("a Jev job that has just started is not given up for its age", async () => {
   const { s, ids } = await ready(1);
   const calls = provider();

@@ -2,7 +2,7 @@
 // A recent one is sent again and finishes; one that has waited over a day ends as a failure the owner sees and can retry.
 // `up` runs the cron every 30 seconds, so allow a minute per check. Writes synthetic rows to the instance's D1.
 import type { Journey } from "../scripts/journey";
-import { openActivity, openRun } from "../scripts/helpers";
+import { openActivity } from "../scripts/helpers";
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -49,17 +49,20 @@ export default (async ({ page, api, fixture, step, check, shot, note, d1 }) => {
   await step("The owner sees the failure in Activity, with its reason");
   await page.reload();
   const panel = await openActivity(page);
-  const attention = panel.getByRole("region", { name: "Needs attention" });
-  await check("Needs attention has the run", () => attention.getByText("1 failed").isVisible());
-  await openRun(page, /^Auto-tag/);
-  await check("It says why", () => panel.getByText("This could not start for 24 hours. Try again.").first().isVisible());
+  // Only this journey leaves a run with this reason open, and it retries it at the end.
+  const reason = "This could not start for 24 hours. Try again.";
+  const run = panel.getByRole("region", { name: "Needs attention" }).locator("button[aria-expanded]").filter({ hasText: reason });
+  await check("Needs attention has the run, with its reason", async () => (await run.count()) === 1 && /^Auto-tag/.test(await run.innerText()));
+  await run.click();
+  const retry = panel.getByRole("button", { name: "Retry 1 failed" });
+  await check("The open run lists its link", () => panel.getByText(oldLink.title, { exact: true }).isVisible());
   await shot("01-given-up");
 
   await step("Retry it from Activity");
-  await panel.getByRole("button", { name: "Retry 1 failed" }).click();
-  await check("The retry finishes and nothing needs attention", async () => (await api.get("/open-failures")).failures.length === 0, { timeout: 60_000 });
+  await retry.click();
+  await check("API: the failure is no longer open", async () => !(await api.get("/open-failures")).failures.some((f: { id: string }) => f.id === old.job), { timeout: 60_000 });
   const total = () => d1("SELECT count(*) n FROM usage_events WHERE service='jev' AND link_id=?", oldLink.id)[0]!.n;
   await check("D1: the retried link was sent to Jev once", () => total() === 1);
-  await check("Needs attention is empty", async () => !(await attention.isVisible()));
+  await check("The run left Needs attention", async () => (await run.count()) === 0);
   await shot("02-retried");
 }) satisfies Journey;

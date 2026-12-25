@@ -37,6 +37,7 @@ const busy = "status IN ('queued','running','waiting')";
  * as a failure (ADR 0012). A day, so a daily quota or a long outage passes first.
  */
 export const GIVE_UP_MS = 24 * 60 * 60_000;
+const NEVER_STARTED = `This could not start for ${GIVE_UP_MS / 3_600_000} hours. Try again.`;
 /** Jobs given up in one cron run, which bounds its D1 queries. The next run takes the rest. */
 const GIVE_UP_PER_RUN = 50;
 /** A link is busy while it has a queued, running or waiting job; one-off link edits wait for it to be idle. */
@@ -283,17 +284,20 @@ async function interrupt(env: Env, job: { id: string; link_id: string | null }, 
 }
 /**
  * Ends the jobs that recovery has been sending for GIVE_UP_MS without result: queued ones that never start, and Jev
- * ones whose runner is gone and whose answer can't be saved. It needs only D1, so it works with the queues down. The
- * time counts from the job's turn: a job that waited behind another on its link starts when that one ends. A job in a
- * Workflow is not judged by its age, because dispatch asks the Workflow itself.
+ * ones whose runner is gone and whose answer can't be saved. It needs only D1, so it works with the queues down.
+ * The day counts from the last thing that happened to the job: it was created, the job ahead of it on its link ended,
+ * it started, or its Jev call was sent (`started_at` moves with every delivery that takes the job over). So an answer
+ * already paid for gets a whole day to be saved. A job running in a Workflow is left to dispatch, which asks the Workflow.
  */
 async function giveUp(env: Env, now: number) {
   const { results } = await env.DB.prepare(
     `SELECT j.id,j.link_id,j.status,j.started_at,j.jev_call,b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id
-     WHERE b.user_id IS NOT NULL AND j.created_at<?1 AND (j.status='queued' OR (j.status='running' AND j.started_at<?2))
-       AND NOT EXISTS (SELECT 1 FROM jobs p WHERE p.link_id=j.link_id AND p.completed_at>=?1)
+     WHERE b.user_id IS NOT NULL AND j.created_at<?1
+       AND ((j.status='queued' AND coalesce(j.started_at,0)<?2) OR (j.status='running' AND j.started_at<?3
+         AND CASE WHEN j.jev_call IS NULL THEN j.started_at<?2 ELSE NOT EXISTS (SELECT 1 FROM usage_events u WHERE u.id=j.jev_call AND u.created_at>=?1) END))
+       AND NOT EXISTS (SELECT 1 FROM jobs a WHERE a.link_id=j.link_id AND a.completed_at>=?1 AND (a.created_at<j.created_at OR (a.created_at=j.created_at AND a.rowid<j.rowid)))
      ORDER BY j.created_at LIMIT ${GIVE_UP_PER_RUN}`,
-  ).bind(new Date(now - GIVE_UP_MS).toISOString(), now - ABANDONED_MS)
+  ).bind(new Date(now - GIVE_UP_MS).toISOString(), now - GIVE_UP_MS, now - ABANDONED_MS)
     .all<{ id: string; link_id: string | null; status: "queued" | "running"; started_at: number | null; jev_call: string | null; kind: string }>();
   for (const job of results) {
     try {
@@ -304,7 +308,7 @@ async function giveUp(env: Env, now: number) {
         from: [job.status],
         ...(job.jev_call
           ? { reason: "interrupted", message: JEV_FAILURE_MESSAGES.interrupted }
-          : { reason: jev ? "before_call" : undefined, message: "This could not start for 24 hours. Try again." }),
+          : { reason: jev ? "before_call" : undefined, message: NEVER_STARTED }),
       });
       if (given) console.error(JSON.stringify({ event: "job_given_up", job_id: job.id, kind: job.kind.slice(0, 100), from: job.status }));
     } catch (error) {

@@ -40,7 +40,7 @@ Queues retry a failed delivery 3 times, 15 seconds apart, and then delete the me
 | State | What happens | What to do |
 | --- | --- | --- |
 | `queued`, or `running` in the Jev queue with its runner gone for 15 minutes | The cron sends it again every 5 minutes, up to 100 jobs per run, taking turns between kinds and between queued and running. | Nothing. A `queue/dispatch`, `queue/jev_consume_failed` or `queue/jev_settle_failed` alert says why deliveries fail. |
-| The same, 24 hours after its turn on its link came | The cron ends it as `failed` / `Interrupted`, up to 50 per run, logs `job_given_up` (`job_id`, `kind`, `from`) and counts it in a `job` alert. | Fix the cause first. Then its owner runs it again: Retry in Activity for auto-tag and lenses, Extract context on the link for an extraction, the same action again for a browser tab. |
+| The same, 24 hours after the last thing that happened to it (created, its turn on its link came, started, or its Jev call was sent) | The cron ends it as `failed` / `Interrupted`, up to 50 per run, logs `job_given_up` (`job_id`, `kind`, `from`) and counts it in a `job` alert. | Fix the cause first. Then its owner runs it again: Retry in Activity for auto-tag and lenses, Extract context on the link for an extraction, the same action again for a browser tab. |
 | `running` in a Workflow | Its Workflow decides. If it ended without settling the job, the next delivery ends it as `Interrupted`. | `wrangler workflows instances describe` with the job id. |
 
 Never set a failed job back to `queued` by hand. If its Jev call was already claimed it can't be sent again, and a Workflow with that id already exists. Running the work again makes a new job. A `cron/give-up` alert means a job could not be ended; the next run tries again.
@@ -60,7 +60,7 @@ Issues, traces and source maps are set in `wrangler.jsonc` (top level and `env.p
 | `request` | An API request ends in an unexpected 500, or in a 502 because Slack did not answer. | An admin resolves it. |
 | `background` | A cron task, a queue delivery, a session check or a sign-in email fails. | An admin resolves it. |
 | `job` | A job fails for a reason that is ours or a provider's (`OUR_REASONS`). Counted in the transaction that settles the job, so once per job. | The same kind of job has worked since, from the same source (from any, if the job died before it chose one), and an hour passed with no such failure. |
-| `stalled` | A job has waited or run for over 20 minutes and none finished in the last 10. Checked by the cron. | A job finishes, or none has waited that long. |
+| `stalled` | A job has waited or run for over 20 minutes and none finished in the last 10. Checked by the cron. | A job finishes, or none has waited that long. An interrupted, given-up or cancelled job did not finish. |
 
 A row holds labels from the code (route pattern, error type, job kind, adapter, reason) and the last job's id. Never put a message, URL, title, email or user id in one: `reportError` takes the error and stores only its type or our own error code.
 
