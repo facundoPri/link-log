@@ -252,9 +252,15 @@ describe("repeated, late and out of order", () => {
 
   test("an old event sent again by hand has a new id and time, and still can't undo a later change", async () => {
     const sub = await subscribe(A), first = sub.paid(at(-9), month(-9));
-    await w.deliver(first, sub.is("update", at(-5), month(-9), { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }), sub.is("canceled", at(-2), month(-9)));
+    await w.deliver(first, sub.is("update", at(-5), month(-9), { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }), sub.is("scheduled_cancel", at(-2), month(-9), { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }));
     await w.deliver({ ...first, id: "evt_resent", created_at: at(0) });
-    expect(await w.state(A)).toMatchObject({ plan: "pro", subscription: { plan: "pro", status: "canceled" } });
+    expect(await w.state(A)).toMatchObject({ plan: "pro", subscription: { plan: "pro", status: "scheduled_cancel" } });
+  });
+
+  test("a cancelled subscription never comes back, however new the event that says so", async () => {
+    const sub = await subscribe(A);
+    await w.deliver(sub.paid(at(-9), month(-9)), sub.is("canceled", at(-2), month(-9)), sub.is("expired", at(-1), month(-9)), sub.is("update", at(0), month(-9), { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }));
+    expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { plan: "plus", status: "canceled" } });
   });
 
   /** Every order of `items`. */
