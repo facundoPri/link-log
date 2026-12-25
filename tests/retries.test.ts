@@ -556,7 +556,7 @@ test("whatever the mix of failures: at most 25 s of waits and 3 + 2 requests per
   expect(s.db.query("SELECT count(*) n FROM jobs WHERE status<>'failed'").get()).toEqual({ n: 0 });
 }, 60_000);
 
-test("an engine restart during the wait before content keeps the decision and asks nothing twice", async () => {
+test("an engine restart after the wait before content keeps the decision and asks nothing twice", async () => {
   const s = await realExtraction(() => limited("12"), PAGE);
   s.engine.restartDuring = "wait-retry-after";
   const id = await save(s, LIMITED_URL);
@@ -568,7 +568,7 @@ test("an engine restart during the wait before content keeps the decision and as
   expect(await s.view(id)).toMatchObject({ status: "failed", preview_reason: "rate_limited", content: "ready", job: "done/Done" });
 });
 
-test("an engine restart during a retry wait keeps counting attempts, and a later Retry-After still stops the job", async () => {
+test("an engine restart after a retry wait keeps counting attempts, and a later Retry-After still stops the job", async () => {
   const s = await realExtraction(answers(() => limited("5"), () => limited("3600")), PAGE);
   s.engine.restartDuring = "resolve-and-preview";
   const id = await save(s, LIMITED_URL);
@@ -613,6 +613,74 @@ for (const [label, retryAfter, asked, wait] of [
     expect(waits(s)).toEqual(wait as unknown as [string, number][]);
     expect(await s.view(id)).toMatchObject({ content: "failed", content_reason: asked ? "empty" : "rate_limited", processing: false });
   });
+
+test("the resolved site's own Retry-After, reached again through a shortener, does hold content back", async () => {
+  const s = await realExtraction((url) => (url.startsWith("https://short.example/") ? redirect("https://www.article.example/p") : html("Article")), PAGE);
+  const id = await save(s, "https://short.example/a");
+  await s.runQueued();
+  network!.restore();
+  network = mockNetwork((url) => (url.startsWith("https://short.example/") ? redirect("https://www.article.example/p") : limited("3600")));
+  await reextract(s, id);
+  await s.runQueued();
+  expect(network.requests).toHaveLength(2);
+  expect(fakes.calls.browser).toBe(1); // only the first extraction
+  expect(lastJob(s, id)).toMatchObject({ status: "failed", reason: "rate_limited" });
+});
+
+test("a shortener sent straight to Google's notice holds back a link already resolved to Google", async () => {
+  const s = await realExtraction((url) => (url.startsWith("https://maps.example/") ? redirect("https://www.google.com/maps/place/x") : html("Place")), PAGE);
+  const id = await save(s, "https://maps.example/a");
+  await s.runQueued();
+  network!.restore();
+  network = mockNetwork(() => redirect(SORRY, { "Retry-After": "3600" }));
+  await reextract(s, id);
+  await s.runQueued();
+  expect(network.requests).toHaveLength(1);
+  expect(fakes.calls.browser).toBe(1);
+  expect(lastJob(s, id)).toMatchObject({ status: "failed", reason: "rate_limited" });
+});
+
+// The real social adapters, which don't all read the site the link points to.
+async function socialExtraction(url: string, site: (url: string) => Response) {
+  const s = await realExtraction(site, rendered("must not be read"));
+  fakes.realAdapter = true;
+  const id = await save(s, url);
+  await s.runQueued();
+  return { s, id, hosts: network!.requests.map((r) => new URL(r.url).hostname) };
+}
+
+test("an X post is read from X's public widget, so x.com's Retry-After does not hold it back", async () => {
+  const { s, id, hosts } = await socialExtraction("https://x.com/someone/status/1234567890123456789", (url) => (url.startsWith("https://x.com/") ? limited("3600") : new Response(null, { status: 404 })));
+  expect(hosts).toEqual(["x.com", "cdn.syndication.twimg.com", "publish.x.com"]);
+  expect(waits(s)).toEqual([]);
+  expect((await s.view(id)).content_reason).not.toBe("rate_limited");
+});
+
+test("a TikTok post asks tiktok.com once when its Retry-After does not fit", async () => {
+  const { s, id, hosts } = await socialExtraction("https://www.tiktok.com/@someone/video/7234567890123456789", () => limited("3600"));
+  expect(hosts).toEqual(["www.tiktok.com"]);
+  expect(await s.view(id)).toMatchObject({ content: "failed", content_reason: "rate_limited", processing: false });
+});
+
+test("a YouTube video asks youtube.com once when oEmbed's Retry-After does not fit", async () => {
+  const { s, id, hosts } = await socialExtraction("https://www.youtube.com/watch?v=QAthrottle1", () => limited("3600"));
+  expect(hosts).toEqual(["www.youtube.com"]);
+  expect(await s.view(id)).toMatchObject({ preview_reason: "rate_limited", content: "failed", content_reason: "rate_limited", processing: false });
+});
+
+test("an Instagram post limited with a Retry-After on its own request is not rendered right after", async () => {
+  const { s, id, hosts } = await socialExtraction("https://www.instagram.com/p/Cfixture123/", () => (network!.requests.length === 1 ? html("Instagram") : limited("30")));
+  expect(hosts).toEqual(["www.instagram.com", "www.instagram.com"]);
+  expect(fakes.calls.browser).toBe(0);
+  expect(waits(s)).toEqual([]);
+  expect((await s.view(id)).content_reason).toBe("rate_limited");
+});
+
+test("an Instagram post limited without a Retry-After is still rendered as a fallback", async () => {
+  const { hosts } = await socialExtraction("https://www.instagram.com/p/Cfixture123/", () => (network!.requests.length === 1 ? html("Instagram") : limited()));
+  expect(hosts).toHaveLength(2);
+  expect(fakes.calls.browser).toBe(1);
+});
 
 const pageLimit = (retryAfter: string) => rendered("", { status: 429, headers: { "retry-after": retryAfter } });
 const readerLimit = (retryAfter: string) => () => new Response(JSON.stringify({ success: false, errors: [{ message: "Rate limit exceeded" }] }), { status: 429, headers: { "Retry-After": retryAfter } });

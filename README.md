@@ -258,12 +258,12 @@ human" and similar), it is discarded without a retry and never stored: a link wi
 no content fails with "Got a login page instead of the content." (Needs attention,
 or the preview as content when that setting is on), while a link with content keeps
 the previous version and the failure stays in Activity. Each detection is logged as
-`login_wall_detected` (domain, matched pattern, text length). HTTP 429, or a redirect to Google's `/sorry` notice
-(which the preview never requests), is a rate limit instead: it uses the usual attempts and backoff. A link waits
+`login_wall_detected` (domain, matched pattern, text length). For the preview and Markdown, HTTP 429 or a redirect to Google's
+`/sorry` notice (which the preview never requests) is a rate limit instead: it uses the usual attempts and backoff. A link waits
 25 seconds at most between requests (5 and 10 for the preview, 10 for content), because it holds a Browser slot
 meanwhile, and a valid `Retry-After` is never cut short to fit. When it is longer than the next backoff, the step
 fails at once. When it ended the preview, content on the same site waits it out if the preview's unused seconds
-cover it, and otherwise fails without a request. Each failed attempt is logged as a `link_step_failed` JSON line (step,
+cover it, and otherwise fails without a request. X posts are read from other hosts, so they go ahead. Each failed attempt is logged as a `link_step_failed` JSON line (step,
 reason, HTTP status, content type, `retry_after_s`, domain, attempt) in Workers Logs. Provider slots are shared through five-minute D1 leases, in two
 pools: Browser Rendering 2 and Jev 16 by default, configurable with
 `BROWSER_CONCURRENCY` and `JEV_CONCURRENCY`. The preview step times out after 30

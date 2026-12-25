@@ -80,7 +80,13 @@ async function youtubePreview(input: string, videoId: string): Promise<Metadata 
     endpoint.searchParams.set("format", "json");
     await validateDestination(endpoint, signal);
     const response = await fetch(endpoint, { signal, redirect: "manual" });
-    if (!response.ok) { await response.body?.cancel(); return null; }
+    if (!response.ok) {
+      await response.body?.cancel();
+      // The watch page is the same site: with a Retry-After running it is not a fallback.
+      const failure = responseFailure(response);
+      if (failure?.detail.retry_after_ms) throw new LinkFailure(failure.reason, { ...failure.detail, hosts: [endpoint.hostname] });
+      return null;
+    }
     const reader = response.body?.getReader();
     if (!reader) return null;
     const chunks: Uint8Array[] = [];
@@ -102,17 +108,18 @@ async function youtubePreview(input: string, videoId: string): Promise<Metadata 
     return { url: input, domain: "youtube.com", title: decodeHTML(body.title).trim().slice(0,500), description: "",
       image: safeAsset(typeof body.thumbnail_url === "string" ? body.thumbnail_url : undefined, input),
       favicon: "https://www.youtube.com/favicon.ico", status: "ready" };
-  } catch { return null; }
+  } catch (error) {
+    if (error instanceof LinkFailure && error.detail.retry_after_ms) throw error;
+    return null;
+  }
 }
 
 export async function extractMetadata(input: string): Promise<Metadata> {
   const original = normalizeUrl(input);
-  const videoId = youtubeId(original);
-  if (videoId) {
-    const preview = await youtubePreview(original, videoId);
-    if (preview) return preview;
+  try {
+    const videoId = youtubeId(original);
+    return (videoId && await youtubePreview(original, videoId)) || await pageMetadata(original);
   }
-  try { return await pageMetadata(original); }
   catch (error) { const failure = classify(error); return { ...failedPreview(original, failure.message), failure: { reason: failure.reason, detail: { ...failure.detail, retryable: failure.retryable } } }; }
 }
 
@@ -140,7 +147,7 @@ export async function readPublicPage(input: string) {
       url = new URL(normalizeUrl(new URL(location, url).href));
       // Being sent there is the answer: the notice itself is never requested.
       if (googleRateLimitNotice(url))
-        throw new LinkFailure("rate_limited", { http_status: response.status, technical: "Redirected to Google's rate limit notice", retry_after_ms: retryAfterMs(response.headers.get("retry-after")), host: from });
+        throw new LinkFailure("rate_limited", { http_status: response.status, technical: "Redirected to Google's rate limit notice", retry_after_ms: retryAfterMs(response.headers.get("retry-after")), hosts: [from, url.hostname] });
       if (xId && xPostId(url.href) !== xId)
         throw new LinkFailure("blocked", { technical: "Unexpected X post redirect" });
       const next = tiktokTarget(url);
@@ -156,7 +163,7 @@ export async function readPublicPage(input: string) {
   const failure = responseFailure(response);
   if (failure) {
     await response.body?.cancel();
-    throw new LinkFailure(failure.reason, { ...failure.detail, host: url.hostname });
+    throw new LinkFailure(failure.reason, { ...failure.detail, hosts: [url.hostname] });
   }
   const reader = response.body?.getReader();
   if (!reader) throw new Error("Empty page");

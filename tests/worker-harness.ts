@@ -34,6 +34,8 @@ export const fakes: {
   onContent?: () => Promise<void>;
   /** Run the real web adapter against this Browser Rendering answer instead of the fake content. */
   browser?: (action: string, options: Record<string, any>) => Response | Promise<Response>;
+  /** Run the link's real adapter against a mocked fetch. */
+  realAdapter?: boolean;
   /** Make the link's adapter a discovering (social-style) one that throws this error. */
   discoverError?: string;
   /** Make the link's adapter a discovering one that finds this. */
@@ -69,8 +71,9 @@ const metadataFake = {
     return { url, domain, title: "status" in meta && meta.title !== undefined ? meta.title : fakes.placeholder ? domain : `Title of ${domain}`, description: ("status" in meta && meta.description) || "", image: null, favicon: null, status: "ready" as const };
   },
 };
+const realAdapterFor = adapters.adapterFor;
 const adaptersFake = {
-  adapterFor: () => fakes.browser ? webAdapter : fakes.discover ? ({ name: "x", discover: async () => fakes.discover!() }) : fakes.discoverError ? ({
+  adapterFor: (url: string) => fakes.realAdapter ? realAdapterFor(url) : fakes.browser ? webAdapter : fakes.discover ? ({ name: "x", discover: async () => fakes.discover!() }) : fakes.discoverError ? ({
     name: "x",
     discover: async () => { throw new Error(fakes.discoverError); },
   }) : ({
@@ -147,6 +150,7 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   fakes.onContent = undefined;
   fakes.browser = undefined;
   fakes.realMeta = undefined;
+  fakes.realAdapter = undefined;
   fakes.failSql = undefined;
   fakes.failSqlOnce = undefined;
   fakes.onSql = undefined;
@@ -221,8 +225,8 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   // limit and NonRetryableError. It records each retried step's config and attempts. With
   // `engine.timeoutMs`, a step with a timeout races its callback like the engine does (outside the callback).
   // A wait (retry delay or sleep) takes no real time: it moves the simulated clock and is listed in `waits`.
-  // `engine.restartDuring` names a sleep or a retried step: the engine restarts once while it waits there, and
-  // the workflow runs again from the top with only what the engine stored (results and attempts used).
+  // `engine.restartDuring` names a sleep or a retried step: once its wait is over the engine restarts, one time,
+  // and the workflow runs again from the top with only what the engine stored (results and attempts used).
   const engine: { timeoutMs?: number; restartDuring?: string } = {};
   const waits: { name: string; ms: number }[] = [];
   const wait = (name: string, ms: number) => { waits.push({ name, ms }); tick(ms); };

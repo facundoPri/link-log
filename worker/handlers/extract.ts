@@ -63,7 +63,7 @@ type Retries = typeof PREVIEW_RETRIES | typeof CONTENT_RETRIES;
 const waitedBefore = (retries: Retries, attempt: number) => retries.delay * (2 ** (attempt - 1) - 1);
 // Each attempt gives up before the step's own timeout, so a hang is recorded and classified like any failure.
 export const ATTEMPT_BUDGET_MS = { preview: 20_000, content: 100_000 };
-type Failed = { failed: FailureReason; limit?: { retry_after_ms: number; host: string | null; attempt: number } };
+type Failed = { failed: FailureReason; limit?: { retry_after_ms: number; hosts: string[]; attempt: number } };
 
 // One attempt of a retried step. A transient failure with attempts left rethrows so Workflows retries it;
 // the last or a fail-fast failure is returned, so its reason survives the step boundary as data.
@@ -106,11 +106,11 @@ async function attempt<R, T = R>(
     return await accept(result);
   } catch (error) {
     const failure = classify(error);
-    const { retry_after_ms = 0, host = null } = failure.detail;
+    const { retry_after_ms = 0, hosts = [] } = failure.detail;
     const final = !failure.retryable || ctx.attempt >= max || retry_after_ms > at.retries.delay * 2 ** (ctx.attempt - 1);
     logFailure(failure, { ...where, attempt: ctx.attempt, final });
     await env.DB.prepare("UPDATE jobs SET reason=?,attempt=?,attempt_started_at=NULL WHERE id=? AND status='running'").bind(failure.reason, final ? ctx.attempt : ctx.attempt + 1, job.id).run();
-    if (final) return { failed: failure.reason, ...(failure.reason === "rate_limited" && retry_after_ms && { limit: { retry_after_ms, host, attempt: ctx.attempt } }) };
+    if (final) return { failed: failure.reason, ...(failure.reason === "rate_limited" && retry_after_ms && { limit: { retry_after_ms, hosts, attempt: ctx.attempt } }) };
     throw failure;
   } finally {
     clearTimeout(timer);
@@ -181,9 +181,9 @@ export const extractHandler: JobHandler = {
     // requires the job to be still running, inside the statement itself.
     const running = jobRunning;
     // A Retry-After that ended the preview also covers content, when content asks the same site: the same address
-    // again, or an address already resolved on the host that is limiting. It may take what the preview did not wait.
+    // again, or an address already resolved on a host that is limiting. It may take what the preview did not wait.
     const limit = preview && "failed" in preview ? preview.limit : undefined;
-    if (limit && (link.url === link.original_url || (!!limit.host && domainOf(`https://${limit.host}`) === domainOf(link.url)))) {
+    if (limit && !adapter.otherHosts && (link.url === link.original_url || limit.hosts.some((host) => domainOf(`https://${host}`) === domainOf(link.url)))) {
       const left = waitedBefore(PREVIEW_RETRIES, PREVIEW_RETRIES.limit + 1) - waitedBefore(PREVIEW_RETRIES, limit.attempt);
       if (limit.retry_after_ms > left) {
         const failure = new LinkFailure("rate_limited", { technical: "Not requested: the Retry-After the preview got is still running", retry_after_ms: limit.retry_after_ms });

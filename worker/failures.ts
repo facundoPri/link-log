@@ -7,7 +7,7 @@ export class LinkFailure extends Error {
   readonly retryable: boolean;
   constructor(
     readonly reason: FailureReason,
-    readonly detail: { http_status?: number; content_type?: string | null; technical?: string; retryable?: boolean; retry_after_ms?: number; host?: string } = {},
+    readonly detail: { http_status?: number; content_type?: string | null; technical?: string; retryable?: boolean; retry_after_ms?: number; hosts?: string[] } = {},
   ) {
     super(FAILURE_MESSAGES[reason]);
     this.retryable = detail.retryable ?? RETRYABLE.has(reason);
