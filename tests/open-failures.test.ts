@@ -65,6 +65,27 @@ describe("open failures", () => {
     expect((await call("/api/open-failures")).status).toBe(401);
   });
 
+  test("a run whose last job fails while it is being read answers with that failure, not only with its final counters", async () => {
+    link(A, "l1"); link(A, "l2");
+    const run = batch(A, "autotag", [["l1", "failed"], ["l2", "running"]]);
+    // The job ends right after the failures were read and before the counters are.
+    const prepare = db.prepare.bind(db);
+    let ended = false;
+    db.prepare = ((sql: string) => {
+      if (!ended && /FROM batches/.test(sql) && !/WITH recent/.test(sql) && passed) {
+        ended = true;
+        db.sqlite.query("UPDATE jobs SET status='failed',step='Failed',error='Late.' WHERE id=?").run(`${run}-j1`);
+      }
+      if (/WITH recent/.test(sql)) passed = true;
+      return prepare(sql);
+    }) as typeof db.prepare;
+    let passed = false;
+    const answer = await read(A);
+    expect(ended).toBe(true);
+    expect(answer.batches).toMatchObject([{ id: run, failed: 2, active: 0 }]);
+    expect(answer.failures.map((f) => f.id)).toEqual([`${run}-j0`, `${run}-j1`]);
+  });
+
   test("a cancelled job is not a failure", async () => {
     link(A, "l1");
     batch(A, "autotag", [["l1", "cancelled"]]);

@@ -992,9 +992,12 @@ export function App({
   const inspector = view === "browser" ? browserInspector : libraryInspector;
 
   // Closed from inside, the column takes the focus with it. (A narrow window's sheet gives it back itself.)
+  // Either way what opened it is forgotten, so it can't take the keyboard from what closes next.
   useEffect(() => {
-    if (!activeId && document.activeElement === document.body) focusLinkOpener(linkOpener.current);
-  }, [activeId]);
+    if (activeId || narrow) return;
+    if (document.activeElement === document.body) focusLinkOpener(linkOpener.current);
+    linkOpener.current = null;
+  }, [activeId, narrow]);
 
   const activityPanel = (
     <ActivityPanel
@@ -1299,6 +1302,7 @@ export function App({
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             focusLinkOpener(linkOpener.current);
+            linkOpener.current = null;
           }}
           onOpenAutoFocus={(event) => {
             if (view === "browser") return;

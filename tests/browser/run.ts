@@ -241,9 +241,14 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
     const expected = JSON.stringify({ picked: two, open: String(ids[0]), search: false });
     await waitFor("two tabs selected and one open", async () => JSON.stringify(await state()) === expected);
 
-    // Settings traps the focus: a search that took it would lose it again at once, so the event is what tells.
-    await search.evaluate((el) => el.addEventListener("focus", () => el.setAttribute("data-took-focus", ""), { once: true }));
-    const tookFocus = () => search.evaluate((el) => el.hasAttribute("data-took-focus"));
+    // Settings traps the focus and takes it back at once, maybe before any event: the call on the search is what tells.
+    await search.evaluate((el: HTMLElement) => {
+      el.focus = (options) => {
+        el.setAttribute("data-asked-focus", "");
+        HTMLElement.prototype.focus.call(el, options);
+      };
+    });
+    const askedFocus = () => search.evaluate((el) => el.hasAttribute("data-asked-focus"));
 
     const account = L.locator("[data-account]");
     await account.click();
@@ -257,7 +262,7 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
     await waitFor("Settings closed", async () => !(await settings.isVisible()));
     const after = JSON.stringify(await state());
     assert(after === expected, `before ${expected}, after ${after}`);
-    assert(!(await tookFocus()), "the tabs' search took the focus while Settings was open");
+    assert(!(await askedFocus()), "a key sent the focus to the tabs' search while Settings was open");
     await waitFor("focus back on the account button", () => account.evaluate((el) => el === document.activeElement), 3000);
 
     // The same keys do act once Settings is gone, so the check above can't pass on a dead handler.
@@ -269,7 +274,7 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
     const all = await rowCount(L);
     await waitFor("⌘A selects every row", async () => (await picked()).length === all, 5000);
     await L.keyboard.press("/");
-    await waitFor("/ focuses the search", async () => (await focused()) && (await tookFocus()), 5000);
+    await waitFor("/ focuses the search", async () => (await focused()) && (await askedFocus()), 5000);
     // Leaves the two tabs selected and nothing open, as it found them in the full run.
     await search.evaluate((el) => (el as HTMLElement).blur());
     await L.locator("[data-browser-inspector]").getByRole("button", { name: "Close inspector" }).click();

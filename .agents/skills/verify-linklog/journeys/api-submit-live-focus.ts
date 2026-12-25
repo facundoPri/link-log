@@ -28,6 +28,10 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await check("Activity opens", () => panel.isVisible());
   await page.waitForLoadState("networkidle"); // What opening it reads must not bring the batch sent below.
 
+  // What the page reads of the runs: nothing while hidden, so what it shows later came from the return.
+  let reads = 0;
+  page.on("request", (r) => void (/\/api\/(library|batches)(\?|$)/.test(r.url()) && r.method() === "GET" && reads++));
+
   await step("The user switches to another tab");
   await setVisibility(page, "hidden");
 
@@ -41,10 +45,12 @@ export default (async ({ page, api, fixture, step, check, shot, aria, note }) =>
   await check("API: 202 with a batchId", () => res.status === 202 && accepted.batchId);
   await note("01-submit", { status: res.status, body: accepted });
   await page.waitForTimeout(3000);
-  await check(`While the tab is hidden, Activity doesn't list "${label}" yet`, async () => (await panel.getByText(label).count()) === 0);
+  await check(`While the tab is hidden, Activity doesn't list "${label}" yet, and the page reads nothing`, async () => (await panel.getByText(label).count()) === 0 && reads === 0);
+  await note("runs-listed-before", await panel.locator("button[aria-expanded]").count());
 
   await step("The user comes back to the Linklog tab");
   await setVisibility(page, "visible");
+  await check("Coming back reads the runs again", () => reads > 0, { timeout: 10_000 });
   // The newest run is the first of its group. Earlier shows eight at most, so a count would not always grow.
   const newest = panel.getByRole("region", { name: /^(In progress|Earlier)$/ }).locator("button[aria-expanded]").filter({ hasText: /^Extract context/ }).first();
   await check(`Activity shows "${label}" without a reload`, async () => {

@@ -14,6 +14,7 @@ const BATCHES_ANSWERED = 30;
  * - A lens, while the lens exists.
  * - A tab's, for the days its record is kept (`?2`; the sweep that blanks its `url`, FAC-359, may be behind).
  * A deleted link's job belongs to nothing, and a legacy Ask can't run again. Batches are ordered by rowid, as Retry does.
+ * `moving` says that the batch still had work to do at this moment.
  */
 const OPEN_FAILURES = `WITH recent AS MATERIALIZED (
   SELECT rowid seq,id,kind,json_extract(config,'$.lens.id') lens FROM batches WHERE user_id=?1 ORDER BY created_at DESC LIMIT ${BATCHES_READ}
@@ -28,11 +29,16 @@ const OPEN_FAILURES = `WITH recent AS MATERIALIZED (
     AND (f.kind NOT IN ('extract','preview') OR l.attention_kind IS NOT NULL)
     AND (f.kind NOT IN ('lens','browser-lens') OR EXISTS (SELECT 1 FROM lenses WHERE id=f.lens AND user_id=?1))
 )
-SELECT id,batch_id,error,reason FROM open WHERE seq IN (SELECT DISTINCT seq FROM open ORDER BY seq DESC LIMIT ${BATCHES_ANSWERED}) ORDER BY seq DESC,job_seq`;
+SELECT id,batch_id,error,reason,EXISTS (SELECT 1 FROM jobs WHERE batch_id=open.batch_id AND status IN ('queued','running','waiting')) moving
+FROM open WHERE seq IN (SELECT DISTINCT seq FROM open ORDER BY seq DESC LIMIT ${BATCHES_ANSWERED}) ORDER BY seq DESC,job_seq`;
 
 export async function openFailures(env: Env, userId: string): Promise<OpenFailures> {
   const kept = new Date(Date.now() - retentionDays(env) * 86_400_000).toISOString();
-  const { results } = await env.DB.prepare(OPEN_FAILURES).bind(userId, kept).all<OpenFailure>();
-  const failures = results.map((f) => ({ ...f, error: f.error && withoutBilling(f.error) }));
-  return { batches: await batchesById(env, userId, [...new Set(failures.map((f) => f.batch_id))]), failures };
+  const { results } = await env.DB.prepare(OPEN_FAILURES).bind(userId, kept).all<OpenFailure & { moving: number }>();
+  const batches = await batchesById(env, userId, [...new Set(results.map((f) => f.batch_id))]);
+  // A batch that ended between the two reads: its counters are final, and nobody would ask again for the failure its last
+  // job may have left. An ended batch no longer moves, so this reads again once per batch that ends meanwhile.
+  const ended = new Set(batches.flatMap((b) => (b.active ? [] : [b.id])));
+  if (results.some((f) => f.moving && ended.has(f.batch_id))) return openFailures(env, userId);
+  return { batches, failures: results.map(({ moving: _, ...f }) => ({ ...f, error: f.error && withoutBilling(f.error) })) };
 }
