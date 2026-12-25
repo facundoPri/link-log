@@ -45,12 +45,12 @@ function planOf({ products }: Creem, product: unknown): PaidPlan | null {
   return id === products.plus ? "plus" : id === products.pro ? "pro" : null;
 }
 
-/** 2020, in Unix milliseconds: a smaller number is another unit. */
-const REAL_MS = 1_577_836_800_000;
+/** 2020 and 2100, in Unix milliseconds: a number outside them is in another unit. */
+const REAL_MS = { from: 1_577_836_800_000, to: 4_102_444_800_000 };
 /** The period a payment was for: the transaction's own, or else the subscription's, which may have moved on since. */
 function paidPeriod({ last_transaction: paid, current_period_start_date, current_period_end_date }: Json): Period {
   const own = isObject(paid) && typeof paid.period_start === "number" && typeof paid.period_end === "number" ? { start: paid.period_start, end: paid.period_end } : null;
-  const { start, end } = own && own.start > REAL_MS && own.start < own.end ? own : { start: Date.parse(String(current_period_start_date)), end: Date.parse(String(current_period_end_date)) };
+  const { start, end } = own && own.start > REAL_MS.from && own.start < own.end && own.end < REAL_MS.to ? own : { start: Date.parse(String(current_period_start_date)), end: Date.parse(String(current_period_end_date)) };
   if (!(start < end)) throw new HttpError(500, "The payment has no period.", "payment-unreadable");
   return { start, end };
 }
@@ -97,7 +97,7 @@ export type Applied = "applied" | "unmatched";
 const UNMATCHED_ALERT_MS = 10 * 60_000;
 
 /** An event of a subscription no account has. */
-async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, { subscriptionId, ref, foreign, paid }: News, now: number): Promise<Applied> {
+async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, { subscriptionId, ref, foreign, paid, state }: News, now: number): Promise<Applied> {
   const gone = await env.DB
     .prepare("SELECT 1 FROM payment_cancellations WHERE subscription_id=? UNION ALL SELECT 1 FROM payment_deleted_refs WHERE ref=?")
     .bind(subscriptionId, ref)
@@ -113,7 +113,12 @@ async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, 
       .prepare("INSERT INTO payment_cancellations(subscription_id,requested_at,cancelled_at) VALUES(?1,?2,?2) ON CONFLICT DO UPDATE SET cancelled_at=coalesce(cancelled_at,excluded.cancelled_at)")
       .bind(subscriptionId, now)
       .run();
-  else if (paid || type === "checkout.completed") await env.DB.prepare("INSERT INTO payment_cancellations(subscription_id,requested_at) VALUES(?,?) ON CONFLICT DO NOTHING").bind(subscriptionId, now).run();
+  else if (paid || type === "checkout.completed")
+    // One that charged after it was cancelled was not: it is asked for again. A late event from before asks for nothing.
+    await env.DB
+      .prepare("INSERT INTO payment_cancellations(subscription_id,requested_at) VALUES(?,?) ON CONFLICT DO UPDATE SET cancelled_at=NULL,tried_at=NULL WHERE ? AND cancelled_at<?")
+      .bind(subscriptionId, now, paid ? 1 : 0, state!.at)
+      .run();
   if (paid) await paymentAlert(env, "paid", "deleted_account");
   return "applied";
 }

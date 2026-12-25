@@ -22,4 +22,4 @@ Deleting an account writes down its live subscriptions in the same transaction, 
 - A checkout paid after its account was deleted is cancelled, and an admin gets an alert, because the money was taken and a refund is a person's decision.
 - A checkout is refused while a subscription is live and while there is paid time left, because a new one would charge for those days again. Someone who cancelled at once waits for the paid month to end.
 - With two subscriptions at once, the one paid for longest names the plan, so days of Pro can turn into Plus. It takes two checkouts open at the same time.
-- A plan given by hand with no end is never replaced by a payment. An end date changed by hand in `user_plans` doesn't last: the next event works it out again. To give a subscriber more time, add a period to `payment_periods`.
+- A plan given by hand with no end is never replaced by a payment. An end date changed by hand in `user_plans` doesn't last: the next event works it out again. To give a subscriber more time, add a period to `payment_periods` too (docs/plans-and-quotas.md).

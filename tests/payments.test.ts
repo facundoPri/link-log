@@ -190,10 +190,10 @@ describe("the life of a subscription", () => {
   });
 
   test("transaction dates in another form are not believed: the subscription's are used", async () => {
-    const seconds = (ms: number) => ms / 1000, iso = (ms: number) => new Date(ms).toISOString();
-    for (const [i, form] of [seconds, iso, () => null].entries()) {
+    const seconds = (ms: number) => ms / 1000, micros = (ms: number) => ms * 1000, iso = (ms: number) => new Date(ms).toISOString();
+    for (const [i, form] of [seconds, micros, iso, () => null].entries()) {
       const who = await w.signIn(`form${i}@example.test`), paid = (await subscribe(who)).paid(at(0), month(0));
-      Object.assign(paid.object.last_transaction, { period_start: form(month(0).start), ...(i < 2 ? { period_end: form(month(0).end) } : {}) });
+      Object.assign(paid.object.last_transaction, { period_start: form(month(0).start), ...(i < 3 ? { period_end: form(month(0).end) } : {}) });
       await w.deliver(paid);
       expect(w.planRow(who.userId)).toEqual({ plan: "plus", started_at: month(0).start, ends_at: month(0).end });
     }
@@ -568,6 +568,21 @@ describe("deleting the account", () => {
     await finishCancellations(w.env, Date.now() + 100 * DAY);
     await w.deliver(a.refund(at(-1)), a.is("past_due", at(-1), month(-9)));
     expect(w.rows("SELECT * FROM alerts")).toEqual([]);
+  });
+
+  test("one that goes on charging after it was cancelled is cancelled again, each time", async () => {
+    const a = await subscribe(A);
+    await w.deliver(a.paid(at(-30), month(-30)));
+    w.creem.answer = () => new Response("", { status: 404 });
+    await remove(A, "a@example.test");
+    for (const renewal of [1, 2]) {
+      const asked = cancels().length;
+      await w.deliver(a.paid(at(30 * renewal), month(30 * renewal)));
+      expect(pending()).toEqual([a.id]);
+      await finishCancellations(w.env, at(30 * renewal) + 1);
+      expect(cancels()).toHaveLength(asked + 1);
+    }
+    expect(w.rows("SELECT cause,count FROM alerts")).toEqual([{ cause: "deleted_account", count: 2 }]);
   });
 
   test("Creem's word that it is cancelled counts even before the checkout's own event", async () => {
