@@ -9,10 +9,10 @@ import type { Batch } from "./types";
 
 /**
  * An action this page started. Its batches share one toast, which settles once the run has ended and they all
- * finished. `cancelled` turns true when the user cancels it from that toast: whoever drives the run stops starting
- * more work.
+ * finished. `cancelled` turns true when the user cancels it, from that toast or where the action shows its own Cancel
+ * (`cancel`): whoever drives the run stops starting more work.
  */
-export type SessionRun = { add: (batchId: string) => void; end: () => void; readonly cancelled: boolean };
+export type SessionRun = { add: (batchId: string) => void; end: () => void; cancel: () => void; readonly cancelled: boolean };
 export type StartRun = () => SessionRun;
 
 type Run = {
@@ -139,7 +139,7 @@ export function createRun({
     cancelled: false,
     cancel: () => {
       run.cancelled = true;
-      cancelBatches([...run.batchIds]);
+      if (run.batchIds.length) cancelBatches([...run.batchIds]);
     },
   };
   const session: SessionRun = {
@@ -154,6 +154,7 @@ export function createRun({
       if (run.batchIds.length) void invalidateLibrary();
       changed();
     },
+    cancel: () => run.cancel(),
     get cancelled() {
       return run.cancelled;
     },

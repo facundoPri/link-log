@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { ChevronsUpDown, CircleAlert, Loader2, Sparkles } from "lucide-react";
 import type { BrowserTab } from "@linklog/browser-protocol";
 import type { Destination } from "../../browser/useBrowserWorkspace";
-import type { AutogroupResult, Suggestion } from "../../browser/useBrowserActions";
+import type { AutogroupResult } from "../../browser/useBrowserActions";
+import { whyStopped, type Suggestion } from "../../browser/autogroupRun";
+import { settingsPath } from "../../lib/settings-route";
+import { navigate } from "../../navigation";
 import { cn } from "../../lib/utils";
 import { GROUP_STYLE, groupTitle } from "./groups";
 import { Button } from "@/components/ui/button";
@@ -91,31 +94,37 @@ function DestinationSelect({
 /**
  * Review step: suggestions are proposals; nothing moves until Apply. The run was
  * started by the click that opened this dialog; the dialog only shows its outcome,
- * so re-mounting it (React StrictMode in dev) never asks Jev twice.
+ * so re-mounting it (React StrictMode in dev) never asks Jev twice. Closing it while
+ * it runs cancels the run: its suggestions show nowhere else.
  */
 export function AutogroupDialog({
   tabs,
   destinations,
   run,
+  onCancel,
   onApply,
   onClose,
 }: {
   tabs: BrowserTab[];
   destinations: Destination[];
   run: Promise<AutogroupResult>;
+  /** Stops the run. */
+  onCancel: () => void;
   onApply: (assignments: { tab: BrowserTab; key: string }[], catalogVersion: string) => Promise<void>;
   onClose: () => void;
 }) {
   const [phase, setPhase] = useState<"running" | "review" | "applying" | "error">("running");
-  const [error, setError] = useState("");
+  const [error, setError] = useState({ text: "", usage: false });
+  const [stopped, setStopped] = useState<string>();
   const [choice, setChoice] = useState<Map<number, string>>(new Map());
   const [suggestions, setSuggestions] = useState<Map<number, Suggestion>>(new Map());
   const [version, setVersion] = useState("");
   useEffect(() => {
     let alive = true;
     run
-      .then(({ suggestions, catalogVersion }) => {
+      .then(({ suggestions, catalogVersion, stopped }) => {
         if (!alive) return;
+        setStopped(stopped);
         setSuggestions(suggestions);
         setVersion(catalogVersion);
         setChoice(new Map([...suggestions].map(([tabId, s]) => [tabId, s.key ?? "none"])));
@@ -123,7 +132,7 @@ export function AutogroupDialog({
       })
       .catch((e) => {
         if (!alive) return;
-        setError((e as Error).message);
+        setError(whyStopped(e));
         setPhase("error");
       });
     return () => {
@@ -133,8 +142,12 @@ export function AutogroupDialog({
   const assignments = tabs
     .map((tab) => ({ tab, key: choice.get(tab.tabId) ?? "none" }))
     .filter((a) => a.key !== "none" && destinations.some((d) => d.key === a.key));
+  const close = () => {
+    if (phase === "running") onCancel();
+    onClose();
+  };
   return (
-    <Dialog open onOpenChange={(o) => !o && phase !== "applying" && onClose()}>
+    <Dialog open onOpenChange={(o) => !o && phase !== "applying" && close()}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -153,8 +166,14 @@ export function AutogroupDialog({
         )}
         {phase === "error" && (
           <p role="alert" className="flex items-center gap-2 py-4 text-[13px] text-destructive">
-            <CircleAlert className="size-4" />
-            {error}
+            <CircleAlert className="size-4 shrink-0" />
+            {error.text}
+          </p>
+        )}
+        {phase !== "error" && stopped && (
+          <p role="alert" className="flex items-center gap-2 text-[13px] text-destructive">
+            <CircleAlert className="size-4 shrink-0" />
+            {stopped}
           </p>
         )}
         {(phase === "review" || phase === "applying") && (
@@ -187,9 +206,14 @@ export function AutogroupDialog({
           </div>
         )}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={phase === "applying"}>
+          <Button variant="ghost" onClick={close} disabled={phase === "applying"}>
             Cancel
           </Button>
+          {phase === "error" && error.usage && (
+            <Button variant="outline" onClick={() => { onClose(); navigate(settingsPath("usage")); }}>
+              See usage
+            </Button>
+          )}
           <Button
             disabled={phase !== "review" || !assignments.length}
             onClick={async () => {
@@ -198,7 +222,7 @@ export function AutogroupDialog({
                 await onApply(assignments, version);
                 onClose();
               } catch (e) {
-                setError((e as Error).message);
+                setError(whyStopped(e));
                 setPhase("error");
               }
             }}

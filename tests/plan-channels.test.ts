@@ -152,10 +152,46 @@ describe("open tabs", () => {
     expect((await used(A)).lenses).toBe(2);
   });
 
-  test("autogroup has no monthly limit yet", async () => {
+  test("Autogroup uses one lens evaluation per tab, of the same ones lenses use", async () => {
+    use(db.sqlite, A.userId, "lenses", 196);
+    expect((await evaluate(A, "lens", ["a", "b"])).status).toBe(201);
+    const refused = await evaluate(A, "big", ["a", "b", "c"], true);
+    expect(refused).toMatchObject({ status: 403, data: { code: "plan-limit", limit: { meter: "lenses", max: 200, left: 2, needed: 3 } } });
+    expect(refused.data.error).toContain("2 lens evaluations left");
+    // The whole request was undone: no tab of it runs.
+    expect([count("browser_requests"), count("browser_targets"), r2.objects.size, queued.length]).toEqual([1, 2, 2, 2]);
+    // The same request sent again, at once or later, is the same work.
+    const answers = await Promise.all([1, 2, 3].map(() => evaluate(A, "group", ["a", "b"], true)));
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 200, 201]);
+    expect((await evaluate(A, "group", ["a", "b"], true)).status).toBe(200);
+    expect(await used(A)).toMatchObject({ lenses: 200, links: 0, autotags: 0 });
+    expect((await evaluate(A, "none", ["a"])).status).toBe(403);
+    expect((await used(B)).lenses).toBe(0);
+  });
+
+  test("two Autogroups at once never pass the limit together", async () => {
+    use(db.sqlite, A.userId, "lenses", 197);
+    const answers = await Promise.all(["one", "two", "three"].map((id) => evaluate(A, id, ["a", "b"], true)));
+    expect(answers.map((a) => a.status).sort()).toEqual([201, 403, 403]);
+    expect((await used(A)).lenses).toBe(199);
+  });
+
+  test("a tab Autogroup did not process gives its evaluation back: cancelled, or its snapshot lost", async () => {
+    const { data } = await evaluate(A, "req", ["a", "b", "c"], true);
+    await send(A, "/browser/evaluations/req", { targetKeys: ["b"] }, "DELETE");
+    expect((await used(A)).lenses).toBe(2);
+    await send(A, `/batches/${data.batchId}`, {}, "DELETE");
+    expect((await used(A)).lenses).toBe(0);
+    r2.put = async () => { throw new Error("R2 is down"); };
+    await evaluate(A, "lost", ["d"], true);
+    expect((await used(A)).lenses).toBe(0);
+  });
+
+  test("with plan limits off Autogroup counts and refuses nothing", async () => {
     use(db.sqlite, A.userId, "lenses", 200);
+    env.PLAN_LIMITS = undefined as never;
     expect((await evaluate(A, "group", ["a"], true)).status).toBe(201);
-    expect((await used(A)).lenses).toBe(200);
+    expect(count("jobs", "quota_key IS NOT NULL AND target_id IS NOT NULL")).toBe(0);
   });
 });
 

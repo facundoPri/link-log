@@ -21,9 +21,10 @@ The hourly limits (500 links) and the 100 links per request stay as they are, on
 ## Rules
 
 - **A unit** is one new link saved, one link auto-tagged, or one lens evaluated on a link or an open tab, however many tags or options it has.
-- **Links** count when they are saved, from any way in: the web, an API key, a live Slack message, a Slack import, or Browser. A duplicate does not count. A link whose extraction fails does, once. Deleting it makes room in the library, not in the month.
+- **Autogroup** uses one lens evaluation per tab it asks about, out of the same ones as lenses, however many groups there are. "Don't group" is an answer and counts. A tab that is pinned, already in a group or can't be read is not asked about and uses nothing. Moving the tabs, or not, changes nothing.
+- **Links** count when they are saved, from any way in: the web, an API key, a live Slack message, a Slack import, or Browser. A first import has no room of its own: it uses the month's links like any other save. A duplicate does not count. A link whose extraction fails does, once. Deleting it makes room in the library, not in the month.
 - **Auto-tags and lens evaluations** hold their unit from the moment they are asked for, and give it back if they fail or are cancelled. Automatic retries use nothing more. A manual retry counts only if it works. Repeating one that worked counts again.
-- **A request that does not fit is refused whole**, before any job starts, and says how many fit. A selection of more than 100 links is refused by its first request, and a re-evaluation of open tabs before any tab loses its answer.
+- **A request that does not fit is refused whole**, before any job starts, and says how many fit. A selection of more than 100 links is refused by its first request, a re-evaluation of open tabs before any tab loses its answer, and an Autogroup of several requests before the first one.
 - **The month** is the UTC calendar month on Free, and runs from the day and time a paid plan started. Work counts in the month it was asked for. Nothing carries over.
 - **Over a limit** (after a plan ends, or from before the limits existed) nothing is deleted. Reading, searching, editing, extracting again and deleting always work.
 - Settings > Usage shows what is used, and so does the message when a limit is reached. Nothing shows in the sidebar, and there is no warning before the limit ([ADR 0010](adr/0010-the-usage-limit-shows-when-it-matters.md)).
@@ -50,6 +51,9 @@ Slack has nobody to answer to. A live message that does not fit is dropped, as t
 
 - A paste of more than 100 links goes in several requests. The requests that fit are saved, and the message says how many links were not. The hourly limit does the same today. Save tabs in Browser works like a paste.
 - A lens turned on in Browser fills the window 20 tabs at a time, with no total to check first. The requests that fit run, and the message says that nothing else was started. The tabs that got no answer in time are tried again when the tabs of the window change, up to 20 marked as failed each time while there is no room.
+- An Autogroup goes in several requests when it has more than 100 tabs or their text passes 1.8 MB (about 11 long pages). Its check holds nothing either. If something else takes that room meanwhile, the tabs already asked about keep their suggestions, and the dialog says how many were not asked about and why.
+- Cancelling an Autogroup, which closing its dialog also does, gives back the tabs that had not started. One already sent to the provider counts, as with a lens.
+- An Autogroup request whose answer is lost is sent again under the same id for about 7 seconds, and counts once. If the server is still out of reach after that, the page can't tell whether it was accepted. If it was, its tabs count and their suggestions are not shown.
 - The first request of a long selection checks the whole of it but holds nothing, and neither does the check before a re-evaluation. If something else uses that room meanwhile, a later request is refused, and the message says so too.
 - The tags of an account that already has more than its plan allows are kept, but auto-tag refuses to run until there are few enough.
 - Deleting the account deletes its usage, so signing up again starts a new Free month.
@@ -85,7 +89,7 @@ Quotas read one row per account and nothing else about payments:
 | Any subscription event with the other plan's product, while `active` or `scheduled_cancel` | `plan`: an upgrade or downgrade |
 | `checkout.completed` | nothing: it ties the subscription to its account |
 | `subscription.scheduled_cancel`, `canceled`, `past_due`, `unpaid`, `expired`, `paused`, `trialing`, `active` | no time given or taken: the plan ends at `ends_at` |
-| `refund.created`, `dispute.created` | nothing until item 5 is decided. The event is kept in `payment_events` |
+| `refund.created`, `dispute.created` | nothing until refunds and disputes are [decided](#undecided). The event is kept in `payment_events` |
 
 Each event is applied once, in one transaction with its id. One that nothing ties to an account yet answers `503`, so that Creem sends it again, and becomes an alert after 10 minutes. No card, address, email or amount is stored. Creem gets a random reference of the account, not its id or email.
 
@@ -133,27 +137,24 @@ What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or ta
 
 ## Undecided
 
-Before turning the limits on:
+Before turning the limits on, only the notice's date, its channel and its final text ([below](#telling-existing-accounts-first)).
 
-1. **Autogroup** calls the same provider as a lens and has no monthly limit in the approved table. It is not counted today. Counting it as lens evaluations is one entry in `METER_OF`.
-2. **Accounts that already exist.** Whether they start on Free like the rest, and whether they are told first. Some may already be over a limit.
-3. **A first import** larger than the month's links: whether it gets room of its own.
-4. **The rest of the proposal's table** (saved lenses, stored content, API keys, Slack connections, the length of a tag's definition) is not limited by this part.
+The owner decided the rest on 2026-12-25: Autogroup uses lens evaluations; existing accounts are told first and start on Free with everything they have; a first import has no room of its own; and nothing else in the proposal's table is limited (saved lenses, stored content, API keys, Slack connections, the length of a tag's definition).
 
 Before charging:
 
-5. Yearly payment, grace period, refunds, disputes, and what cancelling early does. None is approved. Until then the paid month stays whole in every case.
-6. Final prices and currency, the terms, and who reviews them. The privacy policy has to name the payment provider.
-7. The provider's answers about the owner's account and payouts.
-8. What Settings and the landing page say about plans, and whether cancelling and changing plans happens in Linklog or in the provider's portal.
-9. Who hears of a refund, a dispute or a payment for a deleted account, and who gives the money back.
-10. A run against Creem's own test mode, with an account and keys of the owner's, for the list in part 2.
+1. Yearly payment, grace period, refunds, disputes, and what cancelling early does. None is approved. Until then the paid month stays whole in every case.
+2. Final prices and currency, the terms, and who reviews them. The privacy policy has to name the payment provider.
+3. The provider's answers about the owner's account and payouts.
+4. What Settings and the landing page say about plans, and whether cancelling and changing plans happens in Linklog or in the provider's portal.
+5. Who hears of a refund, a dispute or a payment for a deleted account, and who gives the money back.
+6. A run against Creem's own test mode, with an account and keys of the owner's, for the list in part 2.
 
 ## Turning it on
 
 It is a separate decision and deploy. Nothing in this part does it.
 
-1. Migration `0040` is applied and items 1 to 4 above are decided.
+1. Migration `0040` is applied, and the existing accounts were [told](#telling-existing-accounts-first) at least as long before as the notice says.
 2. Add the refusal to `docs/upload-api.md`, for API key users.
 3. Set `"PLAN_LIMITS": "1"` in the `vars` of `env.production` in `wrangler.jsonc`, in a PR of its own. Everyone's month starts at zero that day. The library and tag limits count what is already there.
 4. Watch the 403 answers and the reports people send in the first days.
@@ -163,6 +164,65 @@ To try a plan locally without paying:
 ```sh
 bunx wrangler d1 execute linklog --local --command "INSERT INTO user_plans(user_id,plan,started_at) SELECT id,'plus',unixepoch()*1000 FROM user WHERE email='me@example.test'"
 ```
+
+## Telling existing accounts first
+
+Nothing here was sent, and no code sends it. The owner sends it by hand, once, before the deploy that turns the limits on.
+
+**What happens to an account that day.** One without a row in `user_plans` is on Free: there is nothing to migrate. One with a paid plan in force keeps that plan, its month and its limits. Nothing is deleted or locked, also over a limit: its links, content, tags, lens results and Activity read as before, and it can edit, extract again and delete. Links and tags already there count towards what is kept, so over 1,000 links nothing new is saved until some are deleted, and over 10 tags auto-tag doesn't run until there are 10. What it did earlier in the month does not count.
+
+**Before sending, the owner decides:**
+
+1. **The date**, and how long before it to tell people. Proposed: 14 days, and the first day of a month, so that the first month is a whole one.
+2. **The channel.** Email reaches everyone, but the privacy policy says that Linklog uses the address only for sign-in, verification and password-reset emails. Either the policy adds notices about the service first, or the notice shows in the app, which has no place for one today.
+3. **The text**, below. It has no price and doesn't offer a paid plan, because none can be bought. If one can by then, say so in the second to last paragraph.
+
+**Steps:**
+
+1. Count the accounts by group, read-only. It shows no address:
+
+   ```sh
+   bunx wrangler d1 execute linklog --remote --env production --command "SELECT paid, links>1000 over_links, tags>10 over_tags, count(*) accounts FROM (SELECT EXISTS(SELECT 1 FROM user_plans p WHERE p.user_id=u.id AND p.plan IN ('plus','pro') AND p.started_at<=unixepoch()*1000 AND (p.ends_at IS NULL OR p.ends_at>unixepoch()*1000)) paid, (SELECT count(*) FROM links l WHERE l.user_id=u.id) links, (SELECT count(*) FROM tags t WHERE t.user_id=u.id) tags FROM \"user\" u WHERE u.emailVerified=1) GROUP BY 1,2,3"
+   ```
+
+2. Compare the numbers in the text with `PLANS` in `worker/plans.ts`, and write the date in it.
+3. Send it to every verified account not on a paid plan, one message per person, never with the addresses in copy. An account over a limit also gets its extra paragraph. The list of addresses is not saved in the repository, a ticket or a chat.
+4. Accounts created after the notice and before the date get it too, the day before.
+5. On the date, [turn the limits on](#turning-it-on). If it is delayed, say so to the same people first: the limits never start before the date they were told.
+
+**The text:**
+
+> Subject: Linklog will have monthly limits from [date]
+>
+> Hi,
+>
+> From [date], your Linklog account will be on the Free plan, which has limits. Nothing you saved will be deleted, and you don't need to do anything.
+>
+> Each month you will be able to:
+>
+> - save 100 new links, also when you import them
+> - auto-tag 100 links
+> - run 200 lens evaluations: one per link or open tab, also with Autogroup
+>
+> You will be able to keep up to 1,000 links and 10 tags. The monthly limits start over on the first day of each month (UTC). What you do before [date] doesn't count towards them.
+>
+> If you already have more than that, you keep all of it. You can still read, search, edit and delete everything.
+>
+> From that day, Settings > Usage shows what you have used.
+>
+> If you have a question, reply to this email.
+>
+> Linklog
+
+Extra paragraph for an account with more than 1,000 links:
+
+> You have more than 1,000 links today. They all stay. You will be able to save new ones once you have fewer than 1,000.
+
+And for one with more than 10 tags:
+
+> You have more than 10 tags today. They all stay on your links, and you can still add them by hand. Auto-tag will run again once you have 10 or fewer.
+
+"Reply to this email" needs a sender that someone reads: `auth@linklog.facundopri.com` sends the sign-in emails, and the privacy policy gives `linklog@facundopri.com` as the contact.
 
 ## Going back
 

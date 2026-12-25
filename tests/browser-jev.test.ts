@@ -220,3 +220,29 @@ test("Activity jobs show the tab's title, or its URL when the title is empty, an
   const tagged = (s.db.query("SELECT batch_id FROM jobs WHERE link_id=?").get(link!.id) as { batch_id: string }).batch_id;
   expect(await titles(tagged)).toEqual(["https://untitled.example/page"]);
 });
+
+test("FAC-176: an Autogroup tab is one lens evaluation however it is answered, retried or delivered; one that fails is none", async () => {
+  const { s, autogroup, status } = await browserSetup();
+  (s.env as any).PLAN_LIMITS = "1";
+  const lenses = async () => (await s.api("/usage/summary")).data.plan.limits.find((l: { meter: string }) => l.meter === "lenses").used;
+  const calls = provider();
+  const answers = globalThis.fetch;
+  await autogroup("req-ok", keys(3));
+  expect(await lenses()).toBe(3);
+  const [first] = s.jevSent;
+  await s.runQueued();
+  await s.deliver([{ ...first!, attempts: 2 }]);
+  expect([await lenses(), calls.n]).toEqual([3, 3]);
+  // The provider refuses every tab of the next one: nothing was processed.
+  globalThis.fetch = (async () => Response.json({ error: "bad request" }, { status: 400 })) as unknown as typeof fetch;
+  await autogroup("req-fail", keys(2));
+  expect(await lenses()).toBe(5);
+  await s.runQueued();
+  expect((await status("req-fail")).targets.map((t) => t.state)).toEqual(["failed", "failed"]);
+  expect(await lenses()).toBe(3);
+  // Asking again for the same tabs, by hand, uses what works.
+  globalThis.fetch = answers;
+  await autogroup("req-again", keys(2));
+  await s.runQueued();
+  expect(await lenses()).toBe(5);
+});

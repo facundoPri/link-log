@@ -60,7 +60,7 @@ What an account may use: Free, Plus or Pro. It limits what is used each month an
 _Avoid_: Tier, subscription (what the payment provider has)
 
 **Unit**:
-What a monthly limit counts: one new link saved, one link auto-tagged, or one lens evaluated on a link or an open tab. A link counts even if its extraction fails or it is deleted later. An auto-tag or a lens evaluation counts from when it is asked for, and stops counting if it fails or is cancelled.
+What a monthly limit counts: one new link saved, one link auto-tagged, or one lens evaluated on a link or an open tab. A tab Autogroup asks about is a lens evaluation too. A link counts even if its extraction fails or it is deleted later. An auto-tag or a lens evaluation counts from when it is asked for, and stops counting if it fails or is cancelled.
 _Avoid_: Credit, token, run (Usage's runs include failed ones)
 
 **Plan month**:

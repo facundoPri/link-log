@@ -123,6 +123,7 @@ export function BrowserDialogs({ ws, controller }: { ws: BrowserWorkspace; contr
           tabs={dialog.tabs}
           destinations={ws.destinations.slice(0, BROWSER_LIMITS.maxDestinations)}
           run={dialog.run}
+          onCancel={dialog.cancel}
           onApply={ops.applyAutogroup}
           onClose={close}
         />
