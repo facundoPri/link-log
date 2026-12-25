@@ -221,6 +221,8 @@ export type SavedUrl = { id: string; url: string; original_url: string };
 export type Settings = {
   /** Shows the link to `/admin`. The server checks the permission again on every admin request. */
   admin: boolean;
+  /** Only while the server has payments. */
+  payments?: true;
 };
 /** One quota in its current fixed window. */
 export type QuotaUsage = { used: number; max: number; windowSeconds: number; resetsAt: string };
@@ -230,6 +232,14 @@ export type PlanLimitKey = "links" | "saved" | "autotags" | "lenses" | "tags";
 export type PlanLimit = { meter: PlanLimitKey; max: number; left: number; needed: number; resetsAt: string | null };
 /** The plan and what is used of it. `resetsAt`: when the monthly ones start over. */
 export type PlanUsage = { id: string; name: string; resetsAt: string; limits: { meter: PlanLimitKey; used: number; max: number }[] };
+/** What a paid plan gives: `links`, `autotags` and `lenses` a month, `saved` links and `tags` kept. */
+export type PaidPlanOffer = { id: "plus" | "pro"; name: string } & Record<PlanLimitKey, number>;
+/**
+ * The plan in force and the subscription behind it, if any. `endsAt` is null on Free, or for a plan with no known end.
+ * The subscription's status is the provider's own word: it says what will happen next, never what the account may use.
+ * `checkout` is the one payment page the account has. `open`: it can still be paid. If not, a payment is on its way.
+ */
+export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; subscription: { plan: string | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; open: boolean } | null; plans: PaidPlanOffer[] };
 /** How many times one feature ran this month. */
 export type FeatureUsage = { key: string; label: string; runs: number };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */
@@ -237,6 +247,8 @@ export type Usage = {
   quotas: { links: QuotaUsage };
   /** Only while the server applies plan limits. */
   plan?: PlanUsage;
+  /** Only while the server has payments. */
+  payments?: Payments;
   /**
    * `apiKeys` lists keys that added Links this month, under the name stored with those Links (so
    * Revoked and deleted keys stay); absent keys added none.

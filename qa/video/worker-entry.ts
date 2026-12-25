@@ -17,6 +17,8 @@ import { shellMarkdown, tiktokFixture } from "./tiktok";
 import { installQaYoutube } from "./youtube";
 import { shortResponse } from "./youtube-shorts";
 import { xFixture } from "./x-post";
+import { signedEvent } from "./creem-events";
+import { creemSimulator, simulatedCheckout } from "./creem-simulator";
 import { fakeCreem, isCreem } from "./fake-creem";
 import { createFakeGithub } from "./fake-github";
 import { fakeGoogleToken } from "./fake-google";
@@ -30,6 +32,13 @@ const realFetch = globalThis.fetch.bind(globalThis);
 /** The latest env seen, for the retry counters (R2). Bindings are the same for every request. */
 let current: QaEnv | null = null;
 const github = createFakeGithub();
+const CREEM_STATE = "qa/creem.json";
+/** The payment page and the subscriptions it sold. Its events go in through the product's own signed route. */
+const creem = creemSimulator({
+  read: async () => (await current!.CONTENT.get(CREEM_STATE))?.text() ?? null,
+  write: (text) => current!.CONTENT.put(CREEM_STATE, text),
+  deliver: async (event) => (await worker.fetch!((await signedEvent(current!.BETTER_AUTH_URL!, event)) as never, current!, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext)).status,
+});
 const memoryCounters = new Map<string, number>();
 
 function sleep(ms: number, signal?: AbortSignal | null) {
@@ -151,7 +160,10 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   // Creem likewise: whatever the key, no run reaches it.
   if (isCreem(url.hostname)) {
     console.log(JSON.stringify({ event: "qa_fake_creem", path: url.pathname.replace(/sub_\w+/, "sub") }));
-    return fakeCreem(request);
+    const cancel = /\/subscriptions\/([^/]+)\/cancel$/.exec(url.pathname), asked = cancel && ((await request.clone().json()) as { mode: "immediate" | "scheduled" });
+    const answer = await fakeCreem(request, creem.checkouts);
+    if (cancel && asked && answer.ok) await creem.cancelled(cancel[1]!, asked.mode);
+    return answer;
   }
   if (url.hostname === "slack.com" && current?.SLACK_CLIENT_ID?.startsWith("qa-fake")) {
     const method = url.pathname.replace(/^\/api\//, "");
@@ -223,7 +235,7 @@ export class SlackImportWorkflow extends ProductSlackImport {
 export default {
   queue: (batch, env) => (worker.queue as (b: typeof batch, e: Env) => Promise<void>)(batch, qaEnv(env)),
   scheduled: (event, env, ctx) => worker.scheduled!(event, qaEnv(env), ctx),
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     // Harness probe: proves the QA entry (not the product one) is serving.
     if (url.pathname === "/api/__qa/health") return Response.json({ qa: true, fastRetries: env.QA_FAST_RETRIES === "1", jev: env.JEV_PROVIDER });
@@ -234,6 +246,12 @@ export default {
       return env.DB.prepare("SELECT batch_id,job_id,link_id,provider,service,operation,status FROM usage_events ORDER BY created_at DESC").all().then(({ results }) => Response.json({ events: results }));
     // The issues feedback made on the fake GitHub, as anyone on the internet would read them.
     if (url.pathname === "/api/__qa/github-issues") return Response.json({ issues: github.issues });
-    return worker.fetch!(request, qaEnv(env), ctx);
+    const live = qaEnv(env), simulated = await creem.handle(request);
+    if (simulated) return simulated;
+    const response = await worker.fetch!(request, live, ctx);
+    if (url.pathname !== "/api/payments/checkout" || !response.ok) return response;
+    // The page the fake API names is on no real host: the browser gets the one this Worker serves.
+    const { url: page } = (await response.json()) as { url: string };
+    return Response.json({ url: simulatedCheckout(page, live.BETTER_AUTH_URL!) });
   },
 } satisfies ExportedHandler<QaEnv, { id: string }>;

@@ -1,0 +1,141 @@
+// FAC-176: what Settings > Usage says and offers for each state of a subscription, and that it says nothing on a server
+// without payments. What it does with a click, the waiting and the dialog are in the verify-linklog journey subscription.ts.
+import { describe, expect, test } from "bun:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderToStaticMarkup } from "react-dom/server";
+import { searchSettings, settingsOptions } from "../src/components/settings/options";
+import { UsageSection } from "../src/components/settings/UsageSection";
+import { usageSummaryKey } from "../src/entities";
+import { backFromPaying, PAYING_MS } from "../src/lib/back-from-paying";
+import { cancelText, subscriptionView, waitingFor } from "../src/lib/subscription";
+import type { Payments, Usage } from "../src/types";
+
+const endsAt = "2027-01-24T12:00:00.000Z";
+const until = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endsAt));
+const plans: Payments["plans"] = [
+  { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30 },
+  { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50 },
+];
+const payments = (plan: Payments["plan"], status?: string, over: Partial<Payments> = {}): Payments =>
+  ({ plan, endsAt: plan === "free" ? null : endsAt, subscription: status ? { plan: "plus", status } : null, checkout: null, plans, ...over });
+
+const page = (open: boolean, plan: "plus" | "pro" = "plus") => ({ checkout: { plan, open } });
+
+describe("each state", () => {
+  const states: [string, Payments, { name: string; says: RegExp; choose: boolean; cancel: boolean; confirming: boolean; resume?: "plus" | "pro" }][] = [
+    ["Free", payments("free"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
+    ["Free, cancelled before", payments("free", "canceled"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
+    ["Free, with a payment on its way", payments("free", "active"), { name: "Free", says: /^The payment for your subscription hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
+    ["Free, with a payment page open", payments("free", undefined, page(true, "pro")), { name: "Free", says: /^You started a payment for Pro that isn’t confirmed\. Continue it, or check again.*another plan once that payment page expires/, choose: false, cancel: false, confirming: false, resume: "pro" }],
+    ["Free, cancelled before, with a payment page open", payments("free", "canceled", page(true)), { name: "Free", says: /^You started a payment for Plus/, choose: false, cancel: false, confirming: false, resume: "plus" }],
+    ["Free, with a payment being processed", payments("free", undefined, page(false)), { name: "Free", says: /hasn’t been confirmed yet/, choose: false, cancel: false, confirming: true }],
+    ["Free, cancelled before its payment was reported", payments("free", "canceled", page(false)), { name: "Free", says: /hasn’t been confirmed yet/, choose: false, cancel: false, confirming: true }],
+    ["Free, with a payment made and its subscription known", payments("free", "active", page(false)), { name: "Free", says: /hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
+    ["Plus, whatever page was left", payments("plus", "active", page(true)), { name: "Plus", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
+    ["Free, after a failed payment", payments("free", "past_due"), { name: "Free", says: /payment didn’t go through.*Cancel.*choose a plan again/, choose: false, cancel: true, confirming: false }],
+    ["Free, unpaid", payments("free", "unpaid"), { name: "Free", says: /payment didn’t go through/, choose: false, cancel: true, confirming: false }],
+    ["Free, its end not confirmed", payments("free", "scheduled_cancel"), { name: "Free", says: /still open.*Cancel.*choose a plan again/, choose: false, cancel: true, confirming: false }],
+    ["Free, any other status", payments("free", "expired"), { name: "Free", says: /still open/, choose: false, cancel: true, confirming: false }],
+    ["Plus", payments("plus", "active"), { name: "Plus", says: new RegExp(`^Renews on ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Pro", payments("pro", "active"), { name: "Pro", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
+    ["Plus, after a failed payment", payments("plus", "past_due"), { name: "Plus", says: new RegExp(`payment didn’t go through.*You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Plus, to be cancelled", payments("plus", "scheduled_cancel"), { name: "Plus", says: new RegExp(`^Ends on ${until}.*won’t renew`), choose: false, cancel: false, confirming: false }],
+    ["Plus, cancelled", payments("plus", "canceled"), { name: "Plus", says: new RegExp(`^Ends on ${until}.*won’t renew`), choose: false, cancel: false, confirming: false }],
+    ["Plus, any other status", payments("plus", "paused"), { name: "Plus", says: new RegExp(`^You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Plus given by hand", payments("plus", undefined, { endsAt: null }), { name: "Plus", says: /no end date/, choose: false, cancel: false, confirming: false }],
+    ["Plus given by hand until a day", payments("plus"), { name: "Plus", says: new RegExp(`^You keep Plus until ${until}`), choose: false, cancel: false, confirming: false }],
+    ["Plus given by hand, over a subscription", payments("plus", "active", { endsAt: null }), { name: "Plus", says: /no end date/, choose: false, cancel: true, confirming: false }],
+  ];
+  for (const [name, state, { says, resume = null, ...rest }] of states)
+    test(name, () => {
+      const { text, resume: offer, ...view } = subscriptionView(state);
+      expect([view, offer?.id ?? null]).toEqual([rest, resume]);
+      expect(text).toMatch(says);
+    });
+});
+
+test("the page waits for the payment the server knows of, or for the cancellation this tab asked for", () => {
+  const waits = (cancelling: boolean, state: Payments) => waitingFor(cancelling, subscriptionView(state));
+  expect(waits(true, payments("plus", "active"))).toBe("cancel");
+  for (const status of ["scheduled_cancel", "canceled"]) expect(waits(true, payments("plus", status))).toBeNull();
+  expect(waits(true, payments("free", "canceled"))).toBeNull();
+  // Whichever tab paid, but not over a cancellation asked for here.
+  for (const state of [payments("free", "active"), payments("free", undefined, page(false))]) expect(waits(false, state)).toBe("payment");
+  expect(waits(true, payments("free", "active"))).toBe("cancel");
+  // A page nobody paid is nothing to wait for.
+  for (const state of [payments("free"), payments("free", undefined, page(true)), payments("plus", "active"), payments("free", "past_due")]) expect(waits(false, state)).toBeNull();
+});
+
+test("just back from paying there is nothing to pay, even if the provider is behind", () => {
+  const { resume, confirming, choose, text } = subscriptionView(payments("free", undefined, page(true)), true);
+  expect([resume, confirming, choose]).toEqual([null, true, false]);
+  expect(text).toMatch(/hasn’t been confirmed yet/);
+  // With no page open there is nothing to wait for, whatever the address says.
+  expect(subscriptionView(payments("free"), true)).toEqual(subscriptionView(payments("free")));
+});
+
+test("coming back from paying is read from the address once, and lasts a minute whatever the tab does", () => {
+  const kept = new Map<string, string>(), state = { from: "/x" };
+  const tab = (search: string) => {
+    const location = { pathname: "/settings/usage", search };
+    return {
+      location,
+      history: { state, replaceState: (_: unknown, __: string, url?: string | URL | null) => void (location.search = new URL(String(url), "http://x").search) },
+      sessionStorage: { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) },
+    };
+  };
+  expect(backFromPaying(tab(""), 1000)).toBe(0);
+  const back = tab("?checkout_id=ch_1&order_id=ord_1&signature=x"), until = 1000 + PAYING_MS;
+  expect([backFromPaying(back, 1000), back.location.search]).toEqual([until, ""]);
+  // Asked again, reloaded or opened again: the same minute, not another.
+  expect([backFromPaying(back, 2000), backFromPaying(tab(""), until - 1), backFromPaying(tab(""), until)]).toEqual([until, until, 0]);
+  // A clock set back doesn't make it longer.
+  expect(backFromPaying(tab(""), -10 * PAYING_MS)).toBe(0);
+  const blocked = { ...tab("?checkout_id=ch_1"), sessionStorage: { getItem: () => { throw new Error("no"); }, setItem: () => { throw new Error("no"); }, removeItem: () => {} } };
+  expect(backFromPaying(blocked, 1000)).toBe(until);
+});
+
+test("cancelling says what is kept before it is done", () => {
+  expect(cancelText(payments("pro", "active"))).toBe(`You won’t be charged again. You keep Pro until ${until}, and then your account is on Free. Nothing you saved is deleted.`);
+  expect(cancelText(payments("free", "active"))).toContain("If a payment already went through, you keep the month it paid for.");
+  expect(cancelText(payments("plus", "active", { endsAt: null }))).toBe("You won’t be charged again. You keep Plus.");
+});
+
+describe("Settings > Usage", () => {
+  const usage = (payments?: Payments) => {
+    const client = new QueryClient();
+    client.setQueryData<Usage>(usageSummaryKey, {
+      quotas: { links: { used: 3, max: 500, windowSeconds: 3600, resetsAt: "2026-12-24T16:00:00.000Z" } },
+      month: { start: "2026-12-01T00:00:00.000Z", links: 7, web: 7, apiKeys: [], slack: [], features: [] },
+      ...(payments && { payments }),
+    });
+    return renderToStaticMarkup(<QueryClientProvider client={client}><UsageSection /></QueryClientProvider>).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  };
+  test("on Free it offers both plans with what each gives, and no price", () => {
+    const text = usage(payments("free"));
+    for (const part of ["Subscription", "Choose Plus", "Choose Pro", "1,000 new links, 3,000 auto-tags and 4,000 lens evaluations a month", "Keeps up to 50,000 links and 50 tags"]) expect(text).toContain(part);
+    expect(text).not.toMatch(/\$|USD|EUR|Creem|Cancel subscription/);
+  });
+  test("with a payment page open it offers that one, and no way to open another", () => {
+    const text = usage(payments("free", undefined, page(true)));
+    for (const part of ["You started a payment for Plus", "Continue to payment", "Check again"]) expect(text).toContain(part);
+    expect(text).not.toMatch(/Choose (Plus|Pro)|didn’t pay/);
+    // On its way, there is nothing to pay at all.
+    const waiting = usage(payments("free", undefined, page(false)));
+    expect(waiting).toContain("Waiting for the payment to be confirmed");
+    expect(waiting).not.toMatch(/Choose|Continue to payment/);
+  });
+  test("with a plan it says until when, and offers to cancel instead", () => {
+    const text = usage(payments("plus", "active"));
+    for (const part of ["Plus", `Renews on ${until}`, "Cancel subscription"]) expect(text).toContain(part);
+    expect(text).not.toContain("Choose");
+  });
+  test("without payments on the server there is nothing about them, here or in the search", () => {
+    expect(usage()).not.toMatch(/subscri|plan|choose|cancel|renew/i);
+    const options = (on: boolean) => settingsOptions({ admin: false, feedback: false, slack: null, keys: [], google: false, payments: on });
+    for (const query of ["subscription", "upgrade", "billing"]) {
+      expect(searchSettings(options(false), query)).toEqual([]);
+      expect(searchSettings(options(true), query).map((o) => o.title)).toEqual(["Subscription"]);
+    }
+  });
+});
