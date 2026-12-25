@@ -205,7 +205,7 @@ balance is reported as an error; the provider is not switched automatically.
 what production uses) or `us` (processing only in the United States, for 10% more).
 Any other value is refused. `JEV_MODEL` picks the model; without it, `jev-1.13.0`.
 The move to `jev-1.16.0`, how to compare both models locally and how to go back are
-in [docs/research/jev-1-16-transition.md](docs/research/jev-1-16-transition.md).
+in [scripts/jev-compare/README.md](scripts/jev-compare/README.md).
 
 ### Costs, retries and current limits
 

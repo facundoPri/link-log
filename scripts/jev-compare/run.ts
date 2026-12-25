@@ -6,7 +6,7 @@
 //   bun scripts/jev-compare/run.ts --answers <file>      compares recorded answers instead
 //   Add --json for the whole result.
 //
-// See docs/research/jev-1-16-transition.md for the recording's format and what is still to be measured.
+// See README.md here for the recording's format and what is still to be measured.
 import { parseArgs } from "node:util";
 import { compare, MODELS, parseRecording, type Quality } from "./compare";
 import { CASES } from "./dataset";
