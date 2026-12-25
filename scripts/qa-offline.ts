@@ -24,8 +24,9 @@ export async function fontArgs(url = STYLESHEET, timeout = 3000): Promise<string
 const RULES = "--host-resolver-rules=";
 
 /**
- * `args` for a Chromium that can't resolve `hosts` either, whatever asks for them: a link, a redirect, a script. Chromium
- * reads only the last --host-resolver-rules, so the new rules join the ones `args` already has.
+ * `args` for a Chromium that can't resolve `hosts` either, whether a link, a redirect or a script asks for them (behind a
+ * proxy, the proxy resolves them instead). Chromium reads only the last --host-resolver-rules, so the new rules join the
+ * ones `args` already has.
  */
 export function blockHosts(args: string[], hosts: string[]): string[] {
   const had = args.filter((a) => a.startsWith(RULES)).map((a) => a.slice(RULES.length));

@@ -94,7 +94,9 @@ export async function runJourney(file: string, s: Session, dir: string, { headed
   const t0 = Date.now();
   const report: Report = { journey: file, ui: s.ui, commit: s.commit, startedAt: new Date(t0).toISOString(), status: "failed", steps: [], checks: [], artifacts: [] };
   const artifact = (path: string) => report.artifacts.push(relative(dir, path));
-  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed(wantHeaded), args: blockHosts(await fontArgs(), SLACK_HOSTS) });
+  // Without a proxy: one set in the system would resolve the blocked hosts for the browser.
+  const args = [...blockHosts(await fontArgs(), SLACK_HOSTS), "--no-proxy-server"];
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed(wantHeaded), args });
   const contexts: BrowserContext[] = [];
   const signedIn = async (account: number) => {
     const context = await browser.newContext({

@@ -22,10 +22,16 @@ export default (async ({ page, api, ui, step, check, shot, note }) => {
   const toSlack = () => seen.filter((s) => s.host.endsWith("slack.com"));
 
   await step("With no answer set up, Add to Slack goes nowhere: slack.com does not resolve");
-  const gone = await page.goto(`${ui}/api/slack/install`).then(() => "loaded", (e: Error) => e.message);
+  /** Opens an address that must fail, and lets the browser's error page settle so the next goto isn't interrupted. */
+  const failing = async (url: string) => {
+    const message = await page.goto(url).then(() => "loaded", (e: Error) => e.message);
+    if (message !== "loaded") await page.waitForURL("chrome-error://chromewebdata/");
+    return message;
+  };
+  const gone = await failing(`${ui}/api/slack/install`);
   await check("the redirect to Slack fails with ERR_NAME_NOT_RESOLVED", () => gone.includes("ERR_NAME_NOT_RESOLVED"));
   await check("the browser had tried slack.com, and that request failed", () => toSlack().length === 1 && toSlack()[0]!.failure === "net::ERR_NAME_NOT_RESOLVED");
-  const sub = await page.goto("https://hooks.slack.com/").then(() => "loaded", (e: Error) => e.message);
+  const sub = await failing("https://hooks.slack.com/");
   await check("a subdomain does not resolve either", () => sub.includes("ERR_NAME_NOT_RESOLVED"));
   await note("01-blocked", seen);
 
@@ -43,8 +49,7 @@ export default (async ({ page, api, ui, step, check, shot, note }) => {
   await step("A callback with the install's cookie and another state is still refused");
   const count = async () => (await api.get("/slack/connections")).connections.length;
   const before = await count();
-  await page.context().unroute("**/api/slack/install");
-  await page.goto(`${ui}/api/slack/install`).catch(() => {});
+  await page.evaluate(() => fetch("/api/slack/install", { redirect: "manual" }));
   await check("the install left its state cookie", stateCookie);
   await page.goto(`${ui}/api/slack/callback?code=forged&state=forged`);
   await check("lands on ?slack=invalid, with no new connection", async () => result() === "invalid" && (await count()) === before);

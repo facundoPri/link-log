@@ -1,7 +1,7 @@
 // What keeps verify-linklog journeys off the real Slack: "Add to Slack" is answered from the install route's own redirect,
 // which is read and never followed, and the browser can't resolve Slack's hosts if that answer is missing. Nothing here
 // opens a socket; journeys/slack-sealed.ts proves both in a real browser.
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test, type Mock } from "bun:test";
 import { answerSlackAuthorize, SLACK_HOSTS } from "../.agents/skills/verify-linklog/scripts/slack";
 import { fakeSlackCode } from "../qa/video/fake-slack";
 import { blockHosts } from "../scripts/qa-offline";
@@ -17,11 +17,14 @@ const authorize = (over: Record<string, string | undefined> = {}, base = AUTHORI
 };
 const redirect = (location: string) => new Response(null, { status: 302, headers: { location, "set-cookie": NONCE_COOKIE } });
 
-const fetched = spyOn(globalThis, "fetch");
-const errors = spyOn(console, "error");
+let fetched: Mock<typeof fetch>, errors: Mock<typeof console.error>;
+beforeEach(() => {
+  fetched = spyOn(globalThis, "fetch");
+  errors = spyOn(console, "error").mockImplementation(() => {});
+});
 afterEach(() => {
-  fetched.mockReset();
-  errors.mockReset();
+  fetched.mockRestore();
+  errors.mockRestore();
 });
 
 type Fulfilled = { status: number; headers?: Record<string, string>; body?: string | Buffer };
@@ -51,7 +54,6 @@ async function install(response: Response | Error, who: typeof identity | "cance
     if (response instanceof Error) throw response;
     return response;
   }) as unknown as typeof fetch);
-  errors.mockImplementation(() => {});
   await answerSlackAuthorize(context as never, who);
   const got: Fulfilled[] = [];
   expect([...context.routes.keys()]).toEqual(["**/api/slack/install"]);
@@ -94,7 +96,7 @@ test("a later answer replaces the earlier one", async () => {
   expect(new URL(got.headers!.location!).searchParams.get("error")).toBe("access_denied");
 });
 
-test("an install that does not redirect reaches the browser as it is", async () => {
+test("an install that does not redirect reaches the browser with its status and body", async () => {
   const got = await install(Response.json({ error: "Too many attempts" }, { status: 429 }));
   expect(got.status).toBe(429);
   expect(got.headers!["content-type"]).toContain("application/json");
