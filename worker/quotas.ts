@@ -23,8 +23,11 @@ export async function quotaOf(env: Env, userId: string, now = Date.now()): Promi
   return { userId, plan: id, period };
 }
 
-/** The limit a run of this kind uses, if any. `extract` is not here: a link counts when it is saved, not when it is read. */
-export const METER_OF: Partial<Record<BatchKind, Meter>> = { autotag: "autotags", lens: "lenses", "browser-lens": "lenses" };
+/**
+ * The limit a run of this kind uses, if any. `extract` is not here: a link counts when it is saved, not when it is read.
+ * A tab Autogroup asks about is one lens evaluation: it is the same call, with the groups as options.
+ */
+export const METER_OF: Partial<Record<BatchKind, Meter>> = { autotag: "autotags", lens: "lenses", "browser-lens": "lenses", "browser-autogroup": "lenses" };
 
 export const meterKey = (userId: string, meter: Meter, period: Period) => `${userId}:${meter}:${new Date(period.start).toISOString()}`;
 /** The `jobs.quota_key` of a job that counts against `meter`. Null: it counts against nothing. */

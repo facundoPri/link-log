@@ -73,7 +73,7 @@ const Used = ({ used, max, unit = "", note }: { used: number; max: number; unit?
 const PLAN_LIMITS: Record<PlanLimitKey, { label: string; hint: string }> = {
   links: { label: "New links", hint: "Duplicates do not count. A link you delete still does." },
   autotags: { label: "Auto-tags", hint: "One per link. Failed and cancelled ones do not count." },
-  lenses: { label: "Lens evaluations", hint: "One per link or open tab. Failed and cancelled ones do not count." },
+  lenses: { label: "Lens evaluations", hint: "One per link or open tab, also with Autogroup. Failed and cancelled ones do not count." },
   saved: { label: "Links in your library", hint: "Deleting links makes room." },
   tags: { label: "Tags", hint: "Auto-tag checks each link against all of them." },
 };

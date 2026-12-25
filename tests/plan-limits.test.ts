@@ -436,3 +436,94 @@ describe("tags", () => {
     expect(count(s, "jobs", "status='queued'")).toBe(0);
   });
 });
+
+describe("the day the limits are turned on", () => {
+  /** An account from before the limits: 1,203 links, three of them read, auto-tagged and with a lens' answer, and 14 tags. */
+  async function before() {
+    const { s, ids } = await ready(3, { on: false });
+    for (let i = 0; i < 13; i++) await s.api("/tags", "POST", { name: `t${i}` });
+    await s.api("/lenses", "POST", { name: "Useful", type: "noul", question: "Useful?" });
+    const lensId = (s.db.query("SELECT id FROM lenses").get() as { id: string }).id;
+    await autotag(s, ids);
+    await s.runQueued();
+    await s.api("/batches", "POST", { kind: "lens", ids, lensId });
+    await s.runQueued();
+    stock(s.db, s.userId, 1200);
+    return { s, ids, lensId };
+  }
+  const reads = async (s: S, id: string, lensId: string) => ({
+    library: (await s.api("/library")).data,
+    content: (await s.api(`/links/${id}/content`)).data,
+    verdicts: (await s.api(`/lenses/${lensId}/verdicts`)).data,
+    counts: (await s.api("/counts")).data,
+    page: (await s.api("/links?limit=50")).data,
+  });
+  const rows = (s: S) => ["links", "tags", "link_tags", "lenses", "lens_results", "batches", "jobs"].map((t) => [t, count(s, t)]);
+
+  test("an account over the limits is on Free with everything it had: it reads, edits and deletes, and only new work waits", async () => {
+    const { s, ids, lensId } = await before();
+    const id = ids[0]!, was = await reads(s, id, lensId), had = rows(s), files = s.r2.size;
+    s.env.PLAN_LIMITS = "1";
+    expect((await s.api("/usage/summary")).data.plan).toMatchObject({ id: "free", name: "Free" });
+    expect(await reads(s, id, lensId)).toEqual(was);
+    expect(was.library.links).toHaveLength(1203);
+    expect(was.verdicts).toHaveLength(3);
+    // What was done before does not count in the month; what is kept does.
+    expect(await used(s)).toEqual({ links: 0, autotags: 0, lenses: 0, saved: 1203, tags: 14 });
+    // A cron run takes nothing away either.
+    await recover(s.env);
+    expect([rows(s), s.r2.size]).toEqual([had, files]);
+    // New links and tags, and an auto-tag with more tags than Free evaluates, are refused with the reason.
+    expect((await save(s, urls(1, "new"))).data).toMatchObject({ code: "plan-limit", limit: { meter: "saved", left: 0 } });
+    expect((await s.api("/tags", "POST", { name: "new" })).data).toMatchObject({ code: "plan-limit", limit: { meter: "tags" } });
+    expect((await autotag(s, ids)).data).toMatchObject({ code: "plan-limit", limit: { meter: "tags" } });
+    expect(rows(s)).toEqual(had);
+    // The rest goes on: a lens, a Duplicate, extracting again, tagging by hand and deleting.
+    expect((await s.api("/batches", "POST", { kind: "lens", ids, lensId })).status).toBe(200);
+    expect((await save(s, urls(1))).data).toMatchObject({ imported: 0, duplicates: 1 });
+    await s.runQueued();
+    expect((await s.api("/batches", "POST", { kind: "extract", ids: [id] })).status).toBe(200);
+    await s.runQueued();
+    const tag = was.library.tags[0].name;
+    expect((await s.api(`/links/${id}`, "PATCH", { tags: [tag] })).status).toBe(200);
+    expect((await s.api(`/links/${id}`, "DELETE")).status).toBe(200);
+    expect(await used(s)).toMatchObject({ saved: 1202, lenses: 3 });
+  });
+
+  test("a paid plan in force keeps its plan, its month and its limits", async () => {
+    const { s, ids } = await before();
+    const startedAt = Date.now() - 10 * 86_400_000, endsAt = Date.now() + 20 * 86_400_000;
+    subscribe(s.db, s.userId, "plus", startedAt, endsAt);
+    const row = s.db.query("SELECT * FROM user_plans").all();
+    s.env.PLAN_LIMITS = "1";
+    expect((await s.api("/usage/summary")).data.plan).toMatchObject({ id: "plus", name: "Plus" });
+    expect((await save(s, urls(100, "new"))).status).toBe(200);
+    expect((await save(s, urls(1, "more"))).status).toBe(200);
+    expect((await autotag(s, ids)).status).toBe(200);
+    await recover(s.env);
+    expect(s.db.query("SELECT * FROM user_plans").all()).toEqual(row);
+  });
+});
+
+describe("a first import", () => {
+  test("uses the month's links like any other save, with no room of its own", async () => {
+    const s = await start();
+    expect(await used(s)).toMatchObject({ links: 0, saved: 0 });
+    // As the page sends a paste of 240: a hundred at a time, until one is refused.
+    expect((await save(s, urls(100, "first"))).status).toBe(200);
+    expect(await save(s, urls(100, "second"))).toMatchObject({ status: 403, data: { code: "plan-limit", limit: { meter: "links", max: 100, left: 0, needed: 100 } } });
+    expect(await used(s)).toMatchObject({ links: 100, saved: 100 });
+    // Nor does it come back by emptying the library.
+    await s.runQueued();
+    await s.api("/links/delete", "POST", { ids: (s.db.query("SELECT id FROM links").all() as { id: string }[]).map((l) => l.id) });
+    expect((await save(s, urls(1, "again"))).status).toBe(403);
+  });
+
+  test("one larger than the month is refused whole, and what fits can be sent instead", async () => {
+    const s = await start();
+    use(s.db, s.userId, "links", 40);
+    expect((await save(s, urls(80, "first"))).data.limit).toMatchObject({ left: 60, needed: 80 });
+    expect(count(s, "links")).toBe(0);
+    expect((await save(s, urls(60, "first"))).status).toBe(200);
+  });
+});

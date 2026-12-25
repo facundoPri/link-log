@@ -8,6 +8,8 @@ A request that doesn't fit is refused whole. Its jobs are inserted and then coun
 
 Links and tags kept at once are counted from their own tables, in the same way.
 
+Autogroup shares the limit of lens evaluations, one per tab it asks about (decided by the owner in FAC-176, 2026-12-25). It is the same call to the same provider, with the user's groups as options, so a limit of its own would only be one more number to explain. The cost is that a user of Autogroup alone meets a limit named after lenses, so its refusal says what one is before how many are left. Jobs from before that decision, or from before the limits were turned on, carry no key and count as nothing.
+
 ## Considered Options
 
 - **A counter row per account and month.** Cheaper to read, but each of the eight places that end a job would have to give the unit back exactly once, and a missed one is a wrong number nobody can recompute.

@@ -1,6 +1,6 @@
 // The plans and their limits (docs/plans-and-quotas.md). Prices are not here: they belong to the payment provider.
 
-/** What a plan limits per month. Each unit is one job: a link saved, a link auto-tagged, a lens run on a link or a tab. */
+/** What a plan limits per month. Each unit is one job: a link saved, a link auto-tagged, a lens run on a link or a tab, a tab Autogroup asks about. */
 export type Meter = "links" | "autotags" | "lenses";
 type Plan = {
   name: string;

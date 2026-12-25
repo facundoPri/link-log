@@ -20,10 +20,11 @@ import {
 } from "@linklog/browser-protocol";
 import type { Lens, LibraryPatch } from "../types";
 import { useInvalidateLibrary, usePatchLibrary } from "../library";
-import type { StartRun } from "../sessionRuns";
+import type { SessionRun, StartRun } from "../sessionRuns";
 import { plural } from "../lib/format";
 import { toastLinkLimit } from "../saveLimit";
-import { ackTargets, call, evaluationStatusQuery, postEvaluation } from "./api";
+import { ackTargets, call, cancelTargets, evaluationStatusQuery, planRoomQuery, postEvaluation } from "./api";
+import { askForGroups, type Suggestion } from "./autogroupRun";
 import { summarizeOpen } from "./openLinks";
 import type { BrowserWorkspace, Destination } from "./useBrowserWorkspace";
 import type { GroupDraft } from "../components/browser/GroupDialog";
@@ -33,8 +34,8 @@ import { SLEEP_WARNING } from "./sleeping";
 /** The tab as the page saw it: commands refuse it if it navigated since. */
 const ref = (t: BrowserTab): TabRef => ({ tabId: t.tabId, tabInstanceId: t.tabInstanceId, documentRevision: t.documentRevision });
 
-export type Suggestion = { key: string | null; confidence: number | null; error?: string };
-export type AutogroupResult = { suggestions: Map<number, Suggestion>; catalogVersion: string };
+/** By tab id. `stopped`: why the last tabs were not asked about, when others were. */
+export type AutogroupResult = { suggestions: Map<number, Suggestion>; catalogVersion: string; stopped?: string };
 
 export type GroupDialogState = { mode: "create"; tabs: BrowserTab[] } | { mode: "edit"; destination: Destination };
 
@@ -45,8 +46,8 @@ export type BrowserDialog =
   | { kind: "close"; tabs: BrowserTab[] }
   | { kind: "unpin"; destination: Destination }
   | { kind: "clean"; lens: Lens }
-  /** `run` starts on the click that opens the dialog, so it runs exactly once per action. */
-  | { kind: "autogroup"; tabs: BrowserTab[]; run: Promise<AutogroupResult> };
+  /** `run` starts on the click that opens the dialog, so it runs exactly once per action. `cancel` stops it. */
+  | { kind: "autogroup"; tabs: BrowserTab[]; run: Promise<AutogroupResult>; cancel: () => void };
 
 /** One toast per bulk action: how many it did, and each distinct reason it skipped the rest. */
 function summarize(items: ItemResult[], verb: string, note?: string) {
@@ -57,8 +58,6 @@ function summarize(items: ItemResult[], verb: string, note?: string) {
   if (!failed.length) toast.success(`${verb} ${plural(ok, "tab")}`, { description });
   else toast[ok ? "success" : "error"](`${verb} ${ok} of ${plural(items.length, "tab")}`, { description });
 }
-
-const FINAL_STATES = ["done", "failed", "expired", "acked"];
 
 /** Browser actions shared by the sidebar, rows, selection bar and inspector; dialogs render in <BrowserDialogs>. */
 export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clearPicked: (tabIds?: number[]) => void) {
@@ -109,9 +108,10 @@ export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clea
 
   /**
    * Reads the tabs, then asks Jev in as many requests as the per-request target limit and
-   * the body size allow (one Activity batch per request), and merges the suggestions.
+   * the body size allow (one Activity batch per request), and merges the suggestions. A tab that can't be read is not
+   * asked about, so it uses nothing of the plan.
    */
-  const suggest = async (tabs: BrowserTab[]): Promise<AutogroupResult> => {
+  const suggest = async (tabs: BrowserTab[], run: SessionRun): Promise<AutogroupResult> => {
     if (!catalog || !hello) throw new Error("Connect the extension first.");
     const dests = ws.destinations.slice(0, BROWSER_LIMITS.maxDestinations);
     const version = catalogVersion(dests);
@@ -143,43 +143,25 @@ export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clea
           : { key: d.key, name: d.pinned.name, description: d.pinned.description },
       ),
     };
-    const requestIds: string[] = [];
     const parts = chunkByBytes(targets, {
       maxItems: BROWSER_LIMITS.maxTargets,
       maxBytes: BROWSER_LIMITS.maxRequestBytes,
       overhead: jsonBytes({ ...base, requestId: crypto.randomUUID(), targets: [] }),
+    }).map((part): EvaluationRequest => ({ ...base, requestId: crypto.randomUUID(), targets: part }));
+    const answers = await askForGroups(parts, {
+      post: async (body) => {
+        const reply = await postEvaluation(body);
+        if (reply.status < 400) void invalidateLibrary();
+        return reply;
+      },
+      status: (requestId) => queryClient.fetchQuery(evaluationStatusQuery(requestId)),
+      ack: ackTargets,
+      abandon: (requestId, keys) => cancelTargets(requestId, keys).catch(() => {}),
+      plan: () => queryClient.fetchQuery(planRoomQuery).then((usage) => usage.plan, () => undefined),
+      run,
     });
-    const run = startRun();
-    try {
-      for (const part of parts) {
-        const body: EvaluationRequest = { ...base, requestId: crypto.randomUUID(), targets: part };
-        const { status, data } = await postEvaluation(body);
-        if (status >= 400) throw new Error(data.error || "Autogroup failed.");
-        requestIds.push(body.requestId);
-        run.add(data.batchId);
-        void invalidateLibrary();
-      }
-    } finally {
-      run.end();
-    }
-    const open = new Set(requestIds);
-    for (let i = 0; i < 180 && open.size; i++) {
-      for (const requestId of [...open]) {
-        const res = await queryClient.fetchQuery(evaluationStatusQuery(requestId));
-        if (res.status !== 200 || !res.data.targets.every((t) => FINAL_STATES.includes(t.state))) continue;
-        for (const t of res.data.targets) {
-          const tab = byKey.get(t.targetKey)!;
-          if (t.state === "done" && t.answer?.type === "choice")
-            suggestions.set(tab.tabId, { key: t.answer.choice === "none" ? null : t.answer.choice, confidence: t.answer.confidence });
-          else suggestions.set(tab.tabId, { key: null, confidence: null, error: t.error ?? "No suggestion." });
-        }
-        await ackTargets(requestId, res.data.targets.map((t) => t.targetKey));
-        open.delete(requestId);
-      }
-      if (open.size) await new Promise((r) => setTimeout(r, 1000));
-    }
-    if (open.size) throw new Error("Autogroup is taking too long. Check Activity.");
-    return { suggestions, catalogVersion: version };
+    for (const [key, suggestion] of answers.suggestions) suggestions.set(byKey.get(key)!.tabId, suggestion);
+    return { suggestions, catalogVersion: version, stopped: answers.stopped };
   };
 
   /**
@@ -295,9 +277,10 @@ export function useBrowserActions(ws: BrowserWorkspace, startRun: StartRun, clea
         toast(pinned ? "Autogroup skips pinned tabs; they stay in place." : "Autogroup only places tabs that have no group.");
       else {
         if (pinned) toast(`${plural(pinned, "pinned tab")} kept in place`, { description: "Autogroup never groups pinned tabs." });
-        const run = suggest(ungrouped);
+        const session = startRun();
+        const run = suggest(ungrouped, session).finally(session.end);
         run.catch(() => {}); // the dialog shows the error
-        setDialog({ kind: "autogroup", tabs: ungrouped, run });
+        setDialog({ kind: "autogroup", tabs: ungrouped, run, cancel: session.cancel });
       }
     },
     requestClean: (lens: Lens) => setDialog({ kind: "clean", lens }),
