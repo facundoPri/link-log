@@ -2,7 +2,7 @@
 // panel shows a day that costs too much, calls without a price, sign-in emails near their daily cap and a Slack import
 // that broke; each appears on its own, once, is resolved or recovers, and comes back. No email or Slack notice is sent.
 // Needs a fresh instance with Demo A as the admin and a small email cap (`up` already spends 2 of the 5):
-//   verify.ts up --fast-retries --var ADMIN_EMAILS=demo-a@linklog.test --var AUTH_EMAIL_DAILY_LIMIT=5
+//   LINKLOG_RECOVERY_MS=5000 verify.ts up --fast-retries --var ADMIN_EMAILS=demo-a@linklog.test --var AUTH_EMAIL_DAILY_LIMIT=5
 import { settle, widthSweep } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 import { answerSlackAuthorize } from "../scripts/slack";
@@ -10,7 +10,7 @@ import { answerSlackAuthorize } from "../scripts/slack";
 const COST = "A day's estimated cost is too high";
 const EMAILS = "Sign-in emails are close to their daily limit";
 const DAY = 86_400_000;
-/** The cron runs about every 30 s here (every 5 minutes in production). */
+/** Production's cron runs every 5 minutes; here it is LINKLOG_RECOVERY_MS, 30 s when unset. */
 const CRON = { timeout: 75_000 };
 
 export default (async (ctx) => {
@@ -20,10 +20,12 @@ export default (async (ctx) => {
   const resolved = (text: string) => list("Resolved alerts", text);
   const alerts = async () => (await api.get("/admin/alerts")).alerts as { id: string; status: string; count: number; episode: number }[];
   const alert = async (id: string) => (await alerts()).find((a) => a.id === id);
-  /** Two more runs of the cron, so "it did not count again" has something to prove. */
+  /** Two more runs of the cron, so "it did not count again" has something to prove. Each one deletes this old counter. */
   const twoCronRuns = async () => {
-    const before = Date.now();
-    await check("the cron ran twice more", () => Date.now() - before > 65_000, { timeout: 80_000 });
+    for (const run of ["first", "second"]) {
+      d1("INSERT INTO app_rate_limits(key,window_start,count) VALUES('qa-cron',0,1)");
+      await check(`the cron ran again (${run})`, () => d1("SELECT 1 FROM app_rate_limits WHERE key='qa-cron'").length === 0, CRON);
+    }
   };
 
   const owner = d1("SELECT id FROM user WHERE email='demo-a@linklog.test'")[0]!.id as string;
@@ -96,7 +98,7 @@ export default (async (ctx) => {
   d1("UPDATE slack_connections SET bot_token='unreadable' WHERE team_id=?", team);
   await check("the import failed", async () => (await api.get(`/slack/connections/${team}/U_A1/imports`)).imports[0]?.status === "failed", { timeout: 100_000 });
   await page.goto(`${ui}/admin/alerts`);
-  await check("the alert is there", () => open("slack/import is failing in the background").getByText("slack-token-unreadable").isVisible());
+  await check("the alert is there", () => open("slack/import is failing in the background").getByText(/can't read a stored Slack token/).isVisible());
   await settle(page);
   await shot("03-every-signal");
   await aria("03-every-signal");

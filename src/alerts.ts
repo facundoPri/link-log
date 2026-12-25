@@ -46,6 +46,10 @@ const CAUSES: Record<string, string> = {
   "unpriced/failed": "The call failed without saying what it used. Usage and costs is missing what it may have cost.",
   "unpriced/interrupted": "The call was cut short, and no earlier call says what it may have cost. Usage and costs is missing it.",
   "limit/near_daily_limit": `At least ${NEAR_LIMIT_PERCENT}% of the UTC day's emails are used. At the limit nobody gets one until 00:00 UTC.`,
+  "background/slack-unavailable": "Slack did not answer.",
+  "background/slack-refused": "Slack refused the call. Its error name is in the logs.",
+  "background/slack-token-unreadable": "Linklog can't read a stored Slack token. It is sealed with BETTER_AUTH_SECRET.",
+  "background/interrupted": "The run died before it finished.",
 };
 
 /** What is known of the cause, or the cause's own label. */
