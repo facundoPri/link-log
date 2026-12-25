@@ -124,18 +124,20 @@ async function readJsonObject(c: AppContext): Promise<Record<string, unknown>> {
   return body as Record<string, unknown>;
 }
 
-/** Reads sent as a POST, because their input does not fit a URL: each has its own per-user limit instead of the write quota. */
-const READS_BY_POST: Record<string, { key: string; limit: Limit; code: QuotaCode }> = {
-  "/api/links/lookup": { key: "lookups", limit: LIMITS.lookupsPerUser, code: "lookups" },
+/** Requests with their own per-user limit instead of the write quota. */
+const OWN_QUOTA: Record<string, { key: string; limit: Limit; code?: QuotaCode }> = {
+  // A read sent as a POST, because its input does not fit a URL.
+  "POST /api/links/lookup": { key: "lookups", limit: LIMITS.lookupsPerUser, code: "lookups" },
+  "DELETE /api/account": { key: "account-delete", limit: LIMITS.accountDeletesPerUser },
 };
 
 /** Per-user write quota (shared by the private and the public API), then a bounded JSON object body. */
 export const writeQuotaAndBody = createMiddleware<AppEnv>(async (c, next) => {
   if (c.req.method !== "GET" && c.req.method !== "HEAD") {
     const userId = c.get("principal").userId;
-    const read = c.req.method === "POST" ? READS_BY_POST[c.req.path] : undefined;
-    await chargeOrThrow(c.env.DB, [read
-      ? { key: `${read.key}:${userId}`, limit: read.limit, cost: 1, code: read.code }
+    const own = OWN_QUOTA[`${c.req.method} ${c.req.path}`];
+    await chargeOrThrow(c.env.DB, [own
+      ? { key: `${own.key}:${userId}`, limit: own.limit, cost: 1, code: own.code }
       : { key: `writes:${userId}`, limit: LIMITS.writesPerUser, cost: 1, code: "writes" }]);
   }
   c.set("body", await readJsonObject(c));

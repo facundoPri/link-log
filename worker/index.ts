@@ -1,6 +1,7 @@
 import { watchAlerts, reportError } from "./alerts";
 import { createApp } from "./http/app";
 import { cleanupBrowser } from "./browser";
+import { finishAccountDeletions } from "./delete-account";
 import { forgetDeletedLinkTitles } from "./delete-links";
 import { dispatch, recover } from "./jobs";
 import { consumeJevJobs } from "./jev-queue";
@@ -15,7 +16,7 @@ export default {
   fetch: app.fetch,
   queue: (batch, env) => (isJevQueue(batch.queue) ? consumeJevJobs(batch, env) : dispatch(batch, env)),
   async scheduled(_event, env, ctx) {
-    const tasks = { recover, cleanupBrowser, forgetDeletedLinkTitles, watchAlerts };
+    const tasks = { recover, cleanupBrowser, forgetDeletedLinkTitles, finishAccountDeletions, watchAlerts };
     for (const [name, task] of Object.entries(tasks))
       ctx.waitUntil(task(env).catch(async (error: unknown) => {
         await reportError(env, { kind: "background", subject: `cron/${name}`, error });

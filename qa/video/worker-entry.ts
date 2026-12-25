@@ -54,9 +54,12 @@ async function hit(key: string): Promise<number> {
     return n;
   }
   const k = `qa/counters/${encodeURIComponent(key)}`;
-  const n = Number((await (await env.CONTENT.get(k))?.text()) ?? 0) + 1;
-  await env.CONTENT.put(k, String(n));
-  return n;
+  for (;;) {
+    const last = await env.CONTENT.get(k);
+    const n = Number((await last?.text()) ?? 0) + 1;
+    // Null when another call counted in between: read again, so calls made at once all count.
+    if (await env.CONTENT.put(k, String(n), { onlyIf: last ? { etagMatches: last.etag } : new Headers({ "if-none-match": "*" }) })) return n;
+  }
 }
 
 const fill = (text: string, url: URL) => text.replaceAll("{path}", url.pathname.replace(/^\/+/, "") || "/");
