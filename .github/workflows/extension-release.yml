@@ -9,6 +9,7 @@ name: Extension release
 # After the package job (which creates the GitHub release) the store job submits that release's zip to the
 # Chrome Web Store for review (FAC-319), when the CWS_* secrets exist; without them it does nothing.
 # The store lags GitHub by its review, and a rejected update leaves it behind: docs/chrome-web-store-ci.md.
+# A version skipped because another was in review is submitted later by extension-store-sync.yml.
 on:
   push:
     branches: [main]
@@ -134,6 +135,11 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Shared with extension-store-sync.yml, so the two never submit at the same time. Only this job: with a
+    # shared group on the whole workflow, a sync could cancel a release that is waiting its turn.
+    concurrency:
+      group: extension-store
+      cancel-in-progress: false
     permissions:
       contents: read
     steps:
