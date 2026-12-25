@@ -4,6 +4,7 @@
 // row, counter or file of it is left, its sessions and key answer 401, and Demo B is byte for byte as it was. Signing in
 // again with the same address starts an empty account.
 import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PROTOCOL_VERSION } from "@linklog/browser-protocol";
 import { waitForMail } from "../../../../scripts/lib/local-mail";
@@ -11,7 +12,8 @@ import { connectExtension, installExtensionBridge, openSection, settle, widthSwe
 import type { Journey } from "../scripts/journey";
 import { answerSlackAuthorize } from "../scripts/slack";
 
-const RUN = resolve(".cache/verify-linklog/current");
+/** The newest instance: what the journey reads besides D1 (R2, the mail) is in its run directory. */
+const RUN = resolve(readFileSync(".cache/verify-linklog/current", "utf8").trim());
 
 /** A connected extension with no tabs. Every command it gets is kept, across reloads, in localStorage `qa.bridge`. */
 function fakeBridge() {
@@ -46,7 +48,7 @@ export default (async ({ page, apiAs, ui, fixture, step, check, shot, aria, note
     [...new Bun.Glob("**/r2/miniflare-R2BucketObject/*.sqlite").scanSync({ cwd: resolve(RUN, "state"), absolute: true })]
       .filter((f) => !f.endsWith("/metadata.sqlite"))
       .flatMap((f) => {
-        const db = new Database(f, { readonly: true });
+        const db = new Database(f);
         try {
           return (db.query("SELECT key FROM _mf_objects").all() as { key: string }[]).map((r) => r.key);
         } finally {
@@ -117,10 +119,11 @@ export default (async ({ page, apiAs, ui, fixture, step, check, shot, aria, note
   const confirm = dialog.getByRole("button", { name: "Delete account" });
   const open = () => account.getByRole("button", { name: "Delete account" }).click();
   await page.goto(`${ui}/settings/account`);
+  await check("Account has a Delete account button", () => account.getByRole("button", { name: "Delete account" }).isVisible());
   await settle(page);
   await shot("01-account");
   await open();
-  await check("The keyboard is in the confirmation, and nothing can be deleted yet", async () => (await dialog.isVisible()) && (await confirm.isDisabled()));
+  await check("The confirmation opens on Cancel, and nothing can be deleted yet", async () => (await dialog.getByRole("button", { name: "Cancel" }).evaluate((el) => el === document.activeElement)) && (await confirm.isDisabled()));
   for (const claim of ["can’t be undone", "saved content", "signed out everywhere", "API keys stop working", "empty account", "30 days"]) await check(`It says: ${claim}`, () => dialog.getByText(claim).first().isVisible());
   await aria("02-confirmation");
   await widthSweep({ page, check, shot, note } as never, "02-confirmation");
