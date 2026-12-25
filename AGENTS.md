@@ -63,4 +63,4 @@ Every PR that changes `apps/extension/` or `packages/browser-protocol/` raises `
 
 ### Privacy barrier
 
-`bun install` points `core.hooksPath` at `.githooks`, whose pre-commit rejects staged files under `local/`, `fixtures/private/` or the other local-only folders in `scripts/check-private-paths.ts`; CI runs the same script on the PR diff, so never bypass the hook.
+`bun install` points `core.hooksPath` at `.githooks`, whose pre-commit rejects staged files under `local/`, `fixtures/private/` or the other local-only folders in `scripts/check-private-paths.ts`; CI runs the same script on the PR diff and deploys run it on the whole commit, so never bypass the hook.
