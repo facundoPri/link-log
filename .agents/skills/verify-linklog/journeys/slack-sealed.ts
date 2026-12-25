@@ -24,8 +24,9 @@ export default (async ({ page, api, ui, step, check, shot, note }) => {
   await step("With no answer set up, Add to Slack goes nowhere: slack.com does not resolve");
   /** Opens an address that must fail, and lets the browser's error page settle so the next goto isn't interrupted. */
   const failing = async (url: string) => {
+    const errorPage = page.waitForEvent("framenavigated", { predicate: (f) => f.url().startsWith("chrome-error:") }).catch(() => {});
     const message = await page.goto(url).then(() => "loaded", (e: Error) => e.message);
-    if (message !== "loaded") await page.waitForURL("chrome-error://chromewebdata/");
+    if (message !== "loaded") await errorPage;
     return message;
   };
   const gone = await failing(`${ui}/api/slack/install`);

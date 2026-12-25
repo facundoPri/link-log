@@ -94,8 +94,8 @@ export async function runJourney(file: string, s: Session, dir: string, { headed
   const t0 = Date.now();
   const report: Report = { journey: file, ui: s.ui, commit: s.commit, startedAt: new Date(t0).toISOString(), status: "failed", steps: [], checks: [], artifacts: [] };
   const artifact = (path: string) => report.artifacts.push(relative(dir, path));
-  // Without a proxy: one set in the system would resolve the blocked hosts for the browser.
-  const args = [...blockHosts(await fontArgs(), SLACK_HOSTS), "--no-proxy-server"];
+  // Direct, whatever the system's proxy: a proxy would resolve the blocked hosts. The headless shell ignores --no-proxy-server.
+  const args = [...blockHosts(await fontArgs(), SLACK_HOSTS), "--proxy-server=direct://"];
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed(wantHeaded), args });
   const contexts: BrowserContext[] = [];
   const signedIn = async (account: number) => {
