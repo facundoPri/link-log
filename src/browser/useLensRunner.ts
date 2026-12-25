@@ -1,3 +1,4 @@
+import { planLimitText } from "../lib/link-limit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -112,6 +113,8 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
         await request("release", { requestId: claim.requestId, error: res.data.error || "The evaluation was rejected.", state: "failed" });
         if (res.data.code === "lens-changed") setNotice("A lens changed on another page. Reload to use its current question.");
         if (res.status === 429) setNotice(res.data.error || "Processing limit reached. Try again later.");
+        const limit = planLimitText(res);
+        if (limit) setNotice(`${limit.title}. ${limit.description}`);
         return;
       }
       await accepted(claim.requestId, res.data, run);

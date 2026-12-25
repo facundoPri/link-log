@@ -7,6 +7,7 @@ import { BATCH_WORDS } from "../batches";
 import { useBatchJobs, useCancelBatches, useInvalidateBatches } from "../entities";
 import { failureMessage, jobProgress } from "../failures";
 import { isLive, useLibrary, useOpenFailures, usePatchLibrary } from "../library";
+import { toastError } from "../saveLimit";
 import { activityLens } from "../lib/activity-lens";
 import { duration, plural } from "../lib/format";
 import { timeOf } from "../lib/link-limit";
@@ -60,7 +61,7 @@ function useActivityActions() {
       void invalidateBatches();
       toast(message(data));
     } catch (e) {
-      toast.error((e as Error).message);
+      toastError(e);
     }
   };
   return {

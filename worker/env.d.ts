@@ -13,6 +13,8 @@ interface Env {
   JEV_MODEL?: string;
   BROWSER_CONCURRENCY?: string;
   JEV_CONCURRENCY?: string;
+  /** "1" applies each plan's limits (worker/plans.ts). Anything else: there are none. */
+  PLAN_LIMITS?: string;
   // Auth/runtime configuration, validated fail-closed by worker/config.ts.
   BETTER_AUTH_URL?: string;
   BETTER_AUTH_SECRET?: string;

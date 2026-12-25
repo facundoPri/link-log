@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import { useUsageSummary } from "../../entities";
-import { timeOf } from "../../lib/link-limit";
+import { dayAndTimeOf, timeOf } from "../../lib/link-limit";
 import { minutesUntil } from "../../lib/usage-format";
-import type { Usage } from "../../types";
+import type { PlanLimitKey, PlanUsage, Usage } from "../../types";
 import { useApiKeys } from "./ApiKeysSection";
 import { Heading, ReadError, Row } from "./parts";
 import { Badge } from "@/components/ui/badge";
@@ -61,24 +61,54 @@ const sources = ({ web, apiKeys, slack }: Usage["month"], prefixes: ReadonlyMap<
   ...slack.map((w) => ({ id: w.teamId, name: w.name, note: "Slack", n: w.links })),
 ];
 
-/** This hour's one limit and what the month added up to. Amounts of work only: tokens and costs are the admin's (ADR 0006). */
+/** How much of a limit is used, on the right of its row. `note`: a line under it. */
+const Used = ({ used, max, unit = "", note }: { used: number; max: number; unit?: string; note?: string }) => (
+  <div className="w-32 shrink-0 text-right sm:w-56">
+    <p className="text-sm tabular">{num(used)} of {num(max)}{unit}</p>
+    <Bar value={used} max={max} className="mt-1.5" />
+    {note && <p className="mt-1.5 text-xs text-muted-foreground tabular">{note}</p>}
+  </div>
+);
+
+const PLAN_LIMITS: Record<PlanLimitKey, { label: string; hint: string }> = {
+  links: { label: "New links", hint: "Duplicates do not count. A link you delete still does." },
+  autotags: { label: "Auto-tags", hint: "One per link. Failed and cancelled ones do not count." },
+  lenses: { label: "Lens evaluations", hint: "One per link or open tab. Failed and cancelled ones do not count." },
+  saved: { label: "Links in your library", hint: "Deleting links makes room." },
+  tags: { label: "Tags", hint: "Auto-tag checks each link against all of them." },
+};
+
+/** What is used of the plan: first what each month gives back, then what stays until something is deleted. */
+function Plan({ plan }: { plan: PlanUsage }) {
+  const rows = (keys: PlanLimitKey[]) => plan.limits.filter((l) => keys.includes(l.meter)).map(({ meter, used, max }) => (
+    <Row key={meter} id={`plan-${meter}`} {...PLAN_LIMITS[meter]}><Used used={used} max={max} /></Row>
+  ));
+  return (
+    <>
+      <Heading>Your plan: {plan.name}</Heading>
+      <p className="py-1 text-[13px] text-muted-foreground">Monthly limits start over on {dayAndTimeOf(plan.resetsAt)}.</p>
+      {rows(["links", "autotags", "lenses"])}
+      <p className="mt-3 border-t pt-4 text-[13px] text-muted-foreground">Kept at once</p>
+      {rows(["saved", "tags"])}
+    </>
+  );
+}
+
+/** What is used of the plan when the server applies one, this hour's limit and what the month added up to. Amounts of work only: tokens and costs are the admin's (ADR 0006). */
 export function UsageSection() {
   const usage = useUsageSummary();
   const keys = useApiKeys().data;
   if (!usage.data)
     return usage.error ? <div className="mt-8"><ReadError message={usage.error.message} onRetry={() => void usage.refetch()} /></div> : <p className="mt-10 text-sm text-muted-foreground" aria-busy="true">Loading…</p>;
-  const { quotas: { links: quota }, month } = usage.data;
+  const { quotas: { links: quota }, month, plan } = usage.data;
   const left = Math.max(0, quota.max - quota.used);
   const name = monthName.format(new Date(month.start));
   return (
     <>
+      {plan && <Plan plan={plan} />}
       <Heading>This hour</Heading>
       <Row id="links-left" label={left ? `${num(left)} ${left === 1 ? "link" : "links"} left` : "No links left"} hint="The web, your API keys and Slack share this limit. Duplicates do not count.">
-        <div className="w-32 shrink-0 text-right sm:w-56">
-          <p className="text-sm tabular">{num(quota.used)} of {num(quota.max)} saved</p>
-          <Bar value={quota.used} max={quota.max} className="mt-1.5" />
-          <p className="mt-1.5 text-xs text-muted-foreground tabular">Resets at {timeOf(quota.resetsAt)}, in {minutesUntil(quota.resetsAt)} min</p>
-        </div>
+        <Used used={quota.used} max={quota.max} unit=" saved" note={`Resets at ${timeOf(quota.resetsAt)}, in ${minutesUntil(quota.resetsAt)} min`} />
       </Row>
       <div data-option="links-saved">
         <Heading>Links saved in {name}</Heading>
@@ -87,7 +117,7 @@ export function UsageSection() {
       </div>
       <div data-option="runs">
         <Heading>Runs in {name}</Heading>
-        <p className="py-1 text-[13px] text-muted-foreground">What Linklog did for you. Runs have no limit.</p>
+        <p className="py-1 text-[13px] text-muted-foreground">What Linklog did for you.{!plan && " Runs have no limit."}</p>
         <Amounts label="Runs by feature" rows={month.features.map((f) => ({ id: f.key, name: f.label, note: FEATURE_NOTE[f.key], n: f.runs }))} />
       </div>
     </>

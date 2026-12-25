@@ -16,6 +16,7 @@ import {
 import type { Lens } from "../src/types";
 import { addLinks } from "./links";
 import { sendJobs } from "./job-routing";
+import { METER_OF, overLimit, quotaKey, quotaOf, refusal } from "./quotas";
 import { capabilities, json, parseLensDefinition, text } from "./store";
 import { jevUnavailable } from "../src/attention";
 import { withoutBilling } from "../src/failures";
@@ -240,6 +241,7 @@ export async function createEvaluation(env: Env, userId: string, body: Obj): Pro
     config = { lens, destinations: built.map, catalogVersion: req.catalogVersion, browser: true };
     kind = "browser-autogroup";
   }
+  const meter = METER_OF[kind], quota = meter ? await quotaOf(env, userId) : null;
   const now = new Date().toISOString();
   const batchId = crypto.randomUUID();
   const targets = req.targets.map((t) => ({
@@ -262,14 +264,15 @@ export async function createEvaluation(env: Env, userId: string, body: Obj): Pro
           env.DB.prepare(
             "INSERT INTO browser_targets(id,request_id,target_key,url,title,capture_key,capture_meta,created_at) VALUES(?,?,?,?,?,?,?,?)",
           ).bind(t.id, req.requestId, t.targetKey, t.url, t.title, t.captureKey, JSON.stringify(meta), now),
-          env.DB.prepare("INSERT INTO jobs(id,batch_id,target_id,created_at) VALUES(?,?,?,?)").bind(t.jobId, batchId, t.id, now),
+          env.DB.prepare("INSERT INTO jobs(id,batch_id,target_id,created_at,quota_key) VALUES(?,?,?,?,?)").bind(t.jobId, batchId, t.id, now, quotaKey(quota, meter)),
         ];
       }),
+      ...(quota && meter ? [overLimit(env.DB, quota, meter, batchId)] : []),
     ]);
   } catch (error) {
     // Nothing was created: a concurrent duplicate won (or the write failed).
     const again = await receipt();
-    if (!again) throw error;
+    if (!again) throw await refusal(env, error, quota, meter, targets.length);
     return replay(again);
   }
   // Snapshots are written after the receipt so a duplicate can never overwrite them.

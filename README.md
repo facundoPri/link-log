@@ -120,7 +120,7 @@ bunx wrangler deploy --env production --tag "$(git rev-parse --short HEAD)" --me
 
 A queue must exist before the first deploy that consumes it: `bunx wrangler queues create linklog-jev-production`.
 
-Secrets (`bunx wrangler secret put <NAME> --env production`): `BETTER_AUTH_SECRET`, `TYPESAFE_API_KEY`, and optionally `ADMIN_EMAILS` (comma-separated: the accounts that may open `/admin`; without it nobody can). New error alerts show live in `/admin/alerts`; to also send them out, set `ALERT_EMAIL=1` (emails the verified admins) or the secret `ALERT_SLACK_WEBHOOK_URL` (a Slack incoming webhook). Both are off by default. Configuration fails closed: the API answers 503 if any of `BETTER_AUTH_URL`, the secret, `EMAIL_FROM` or the `EMAIL` binding is invalid, and requests for any other host get 403. Remote exposure still calls for hardening egress/DNS against rebinding and paginating the library.
+Secrets (`bunx wrangler secret put <NAME> --env production`): `BETTER_AUTH_SECRET`, `TYPESAFE_API_KEY`, and optionally `ADMIN_EMAILS` (comma-separated: the accounts that may open `/admin`; without it nobody can). New error alerts show live in `/admin/alerts`; to also send them out, set `ALERT_EMAIL=1` (emails the verified admins) or the secret `ALERT_SLACK_WEBHOOK_URL` (a Slack incoming webhook). Both are off by default. `PLAN_LIMITS=1` turns on each plan's limits; it is off, and [docs/plans-and-quotas.md](docs/plans-and-quotas.md) says what has to happen first. Configuration fails closed: the API answers 503 if any of `BETTER_AUTH_URL`, the secret, `EMAIL_FROM` or the `EMAIL` binding is invalid, and requests for any other host get 403. Remote exposure still calls for hardening egress/DNS against rebinding and paginating the library.
 
 ### Feedback (optional)
 

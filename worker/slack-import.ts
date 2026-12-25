@@ -8,6 +8,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { reportError } from "./alerts";
 import { LIMITS, LimitError, chargeOrThrow } from "./limits";
 import { addLinks } from "./links";
+import { PlanLimitError } from "./quotas";
 import { MAX_MESSAGE_LINKS, SlackApiError, channelHistory, countedMessage, messageLinks, millisTs, openToken, tsMillis } from "./slack";
 
 /** One import of one channel. `run` names the import's instances: `<run>-<generation>`. */
@@ -39,6 +40,7 @@ const REFUSALS: Record<string, string> = {
   no_permission: RECONNECT,
 };
 const UNREADABLE = "Linklog can no longer read this Slack connection. Add Linklog to Slack again, then import again.";
+const PLAN_FULL = "Your plan has no room for the next message's links. See Usage. When there is room, import again: it goes on from here.";
 const STOPPED = "The import stopped because Slack or Linklog didn't answer. Try again.";
 // Slack's answers for a failure on its side or on the way: the step retries them, and only when they outlast the
 // retries does the import fail (STOPPED).
@@ -175,6 +177,12 @@ async function runImport(env: Env, params: SlackImportParams, step: WorkflowStep
             await progress(message.ts, unrecorded, saved);
             return { saved };
           } catch (error) {
+            if (error instanceof PlanLimitError) {
+              // It can take weeks to have room again: the import ends, and its checkpoint is where the next one starts.
+              await charged?.release();
+              await failImport(env, params, PLAN_FULL);
+              return { stop: true };
+            }
             if (!(error instanceof LimitError)) throw error;
             await charged?.release();
             return { wait: error.retryAfter ?? 60 };

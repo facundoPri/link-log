@@ -45,6 +45,20 @@ _Avoid_: Task, request
 A failed job that no later batch of the same action on the same link has made up for, and that still has something to do about it. A cancelled job is never one. See [ADR 0009](docs/adr/0009-open-failures-are-computed-on-read.md).
 _Avoid_: Error, unresolved job
 
+## Plans
+
+**Plan**:
+What an account may use: Free, Plus or Pro. It limits what is used each month and how many links and tags the account keeps. An account with no paid plan in force is on Free.
+_Avoid_: Tier, subscription (what the payment provider has)
+
+**Unit**:
+What a monthly limit counts: one new link saved, one link auto-tagged, or one lens evaluated on a link or an open tab. A link counts even if its extraction fails or it is deleted later. An auto-tag or a lens evaluation counts from when it is asked for, and stops counting if it fails or is cancelled.
+_Avoid_: Credit, token, run (Usage's runs include failed ones)
+
+**Plan month**:
+The month a plan's limits count in: the UTC calendar month on Free, or from the day a paid plan started to the same day of the next month. Nothing carries over.
+_Avoid_: Billing period (a yearly payment still has plan months)
+
 ## Programmatic access
 
 **API key**:

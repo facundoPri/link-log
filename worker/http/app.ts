@@ -3,6 +3,7 @@ import { reportError } from "../alerts";
 import { AUTH_BASE_PATH } from "../auth";
 import { NothingToRun } from "../jobs";
 import { LimitError } from "../limits";
+import { PlanLimitError } from "../quotas";
 import { json } from "../store";
 import { accountRoutes } from "../routes/account";
 import { activityRoutes } from "../routes/activity";
@@ -90,6 +91,7 @@ export function createApp() {
   // else is a server fault: a generic 500, logged by type only (messages can quote stored data).
   app.onError((error, c) => {
     if (error instanceof NothingToRun) return json({ error: error.message, skipped: error.skipped }, 400);
+    if (error instanceof PlanLimitError) return json({ error: error.message, code: error.code, limit: error.limit }, error.status);
     const report = () => c.executionCtx.waitUntil(reportError(c.env, { kind: "request", subject: `${c.req.method} ${c.req.routePath}`, error }));
     // A service we depend on (Slack) did not answer: the user gets its message, and it is a fault all the same.
     if (error instanceof HttpError && error.status >= 500) report();

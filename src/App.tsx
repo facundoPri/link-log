@@ -30,7 +30,7 @@ import { openUnavailable, useOpenLinks } from "./browser/openLinks";
 import { BrowserInspector } from "./components/browser/BrowserInspector";
 import { BrowserDialogs } from "./components/browser/BrowserDialogs";
 import { useBrowserActions } from "./browser/useBrowserActions";
-import { toastLinkLimit } from "./saveLimit";
+import { toastError, toastLinkLimit } from "./saveLimit";
 import { cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
 import { actionStates, BULK_ACTIONS, lacksContent, pendingStates, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
@@ -385,7 +385,7 @@ export function App({
       try {
         const { batchIds, skipped } = await submitInChunks<LibraryPatch & BatchReply>(
           ids,
-          (chunk) => api<LibraryPatch & BatchReply>("/batches", "POST", { kind, ids: chunk, lensId }),
+          (chunk, selection) => api<LibraryPatch & BatchReply>("/batches", "POST", { kind, ids: chunk, lensId, ...(selection && kind !== "extract" && { selection }) }),
           (data) => patchLibrary(data),
         );
         onBatches?.(batchIds);
@@ -398,7 +398,7 @@ export function App({
             description: "Extract the content first.",
           });
       } catch (e) {
-        toast.error((e as Error).message);
+        toastError(e);
         throw e;
       } finally {
         setRunning(false);

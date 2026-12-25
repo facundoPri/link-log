@@ -9,6 +9,7 @@ import { jevUnavailable } from "../src/attention";
 import { restoredContentStateSql } from "./content-state";
 import type { Lens, Tag } from "../src/types";
 import { JEV_FAILURE_MESSAGES, type JevReason } from "../src/failures";
+import { assertRoom, assertTagsToRun, METER_OF, overLimit, quotaKey, quotaOf, refusal } from "./quotas";
 import { INTERRUPTED_USAGE } from "./usage";
 const POOL_LIMITS = { browser: 2, jev: 16 } as const;
 export function poolLimit(env: Env, pool: Pool) {
@@ -157,6 +158,20 @@ export async function cancelJob(env: Env, userId: string, id: string) {
   }
   throw badRequest("The job changed meanwhile. Try again.");
 }
+/** Whether an extraction of the link is on its way, so a Jev job on it can wait for its content. */
+const extracting = `EXISTS (SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND j.${busy} AND b.kind='extract')`;
+/**
+ * The page sends a large selection as several batches. This refuses the whole of it before the first one starts when the
+ * plan has no room for every link that would run.
+ */
+export async function assertSelectionFits(env: Env, userId: string, kind: "autotag" | "lens", selection: unknown) {
+  const quota = await quotaOf(env, userId);
+  if (!quota) return;
+  if (!Array.isArray(selection) || selection.some((id) => typeof id !== "string")) throw badRequest("Invalid selection.");
+  const needed = await env.DB.prepare(`SELECT count(*) n FROM links WHERE user_id=? AND id IN (SELECT value FROM json_each(?)) AND (content_key IS NOT NULL OR ${extracting})`)
+    .bind(userId, JSON.stringify(selection)).first<number>("n");
+  await assertRoom(env, quota, METER_OF[kind]!, needed!);
+}
 export async function enqueue(
   env: Env,
   userId: string,
@@ -177,7 +192,7 @@ export async function enqueue(
   }
 
   const links = await env.DB.prepare(
-    `SELECT id,content_key,EXISTS (SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND j.${busy} AND b.kind='extract') extracting,EXISTS (SELECT 1 FROM jobs j WHERE j.link_id=links.id AND j.${busy}) busy FROM links WHERE user_id=? AND id IN (SELECT value FROM json_each(?))`,
+    `SELECT id,content_key,${extracting} extracting,EXISTS (SELECT 1 FROM jobs j WHERE j.link_id=links.id AND j.${busy}) busy FROM links WHERE user_id=? AND id IN (SELECT value FROM json_each(?))`,
   )
     .bind(userId, JSON.stringify(ids))
     .all<{ id: string; content_key: string | null; extracting: number; busy: number }>();
@@ -190,12 +205,14 @@ export async function enqueue(
   if (!jev && links.results.some((l) => l.busy))
     throw badRequest("Some selected links are still processing.");
   ids = ids.filter((id) => !skipped.includes(id));
+  const meter = METER_OF[kind], quota = meter ? await quotaOf(env, userId) : null;
   let config: Config = {};
   if (kind === "autotag") {
     const tags = await env.DB.prepare(
       "SELECT id,name,description,threshold,version FROM tags WHERE user_id=? ORDER BY name",
     ).bind(userId).all<Tag>();
     if (!tags.results.length) throw badRequest("Create at least one tag.");
+    if (quota) assertTagsToRun(quota, tags.results.length);
     config = { tags: tags.results };
   }
   if (kind === "lens") {
@@ -230,8 +247,8 @@ export async function enqueue(
     // Decided inside the transaction, so a concurrent enqueue can't put two active jobs on one link.
     ...ids.map((link_id) =>
       env.DB.prepare(
-        `INSERT INTO jobs(id,batch_id,link_id,status,created_at) SELECT ?,?,?,CASE WHEN ${jev ? '1' : '0'} AND EXISTS (SELECT 1 FROM jobs WHERE link_id=? AND ${busy}) THEN 'waiting' ELSE 'queued' END,? WHERE 1${redone}`,
-      ).bind(crypto.randomUUID(), id, link_id, link_id, now, ...(retryOf ? [retryOf, link_id] : [])),
+        `INSERT INTO jobs(id,batch_id,link_id,status,created_at,quota_key) SELECT ?,?,?,CASE WHEN ${jev ? '1' : '0'} AND EXISTS (SELECT 1 FROM jobs WHERE link_id=? AND ${busy}) THEN 'waiting' ELSE 'queued' END,?,? WHERE 1${redone}`,
+      ).bind(crypto.randomUUID(), id, link_id, link_id, now, quotaKey(quota, meter), ...(retryOf ? [retryOf, link_id] : [])),
     ),
     ...(kind === "extract"
       ? ids.map((link) =>
@@ -241,10 +258,11 @@ export async function enqueue(
           ).bind(link, userId, id),
         )
       : []),
+    ...(quota && meter ? [overLimit(env.DB, quota, meter, id)] : []),
   ]);
   } catch (error) {
     if (!jev && await env.DB.prepare("SELECT 1 FROM jobs WHERE link_id IN (SELECT value FROM json_each(?)) AND status IN ('queued','running','waiting') LIMIT 1").bind(JSON.stringify(ids)).first()) throw badRequest("Some selected links are still processing.");
-    throw error;
+    throw await refusal(env, error, quota, meter, ids.length);
   }
   if (retryOf && !(await env.DB.prepare("SELECT 1 FROM jobs WHERE batch_id=?").bind(id).first())) {
     await env.DB.prepare("DELETE FROM batches WHERE id=? AND NOT EXISTS (SELECT 1 FROM jobs WHERE batch_id=?)").bind(id, id).run();
