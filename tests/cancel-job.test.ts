@@ -456,7 +456,7 @@ test("a slot acquisition in flight when its job is cancelled leaves no lease; th
   expect(await s.view(first)).toMatchObject({ processing: false, attention: false, job: "failed/Cancelled" });
   const second = await save(s, "https://c.example/slot-2");
   await s.runQueued();
-  expect(s.steps.some((x) => x.name.startsWith("waiting-for-slot"))).toBe(false);
+  expect(s.steps.some((x) => x.name.startsWith("take-slot-1"))).toBe(false);
   expect(await s.view(second)).toMatchObject({ content: "ready", job: "done/Done" });
 });
 

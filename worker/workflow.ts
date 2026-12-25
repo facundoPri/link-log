@@ -6,11 +6,12 @@ import {
 import { browserHandlers, handlers, type Pool } from "./handlers";
 import { loadTarget } from "./handlers/browser";
 import { legacyPostShell, preservedContentStateSql } from "./content-state";
-import { accountStop, poolLimit, contentMissing, promoteWaiting, startNext, type Config, type JobRow } from "./jobs";
+import { accountStop, contentMissing, promoteWaiting, startNext, type Config, type JobRow } from "./jobs";
 import type { Link } from "../src/types";
 
 import { sendNotices } from "./alert-notices";
 import { jobFailureAlert } from "./alerts";
+import { SLOT_EVENT, SLOT_RECHECK, releaseSlot, takeSlot } from "./slots";
 import { contentPrefix } from "./store";
 import { contentFailureAttentionSql } from "./attention";
 import { canUsePreview, dropUnusedPreview, readPreview, storePreview, usePreviewStatement } from "./preview-content";
@@ -69,33 +70,23 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
     const progress: { preview?: "ok" | "failed" } = {};
     let stoppedLinks: (string | null)[] = [];
     let failed = false;
-    const acquire = async (pool: Pool | null) => {
-      if (!pool) return;
-      const limit = poolLimit(env, pool);
-      let lease: boolean | null = false;
-      for (let attempt = 0; !lease; attempt++) {
-        lease = await step.do(`provider-slot-${attempt}`, async (): Promise<boolean | null> => {
-          const now = Date.now();
-          await env.DB.prepare(
-            "DELETE FROM provider_leases WHERE expires_at<?",
-          )
-            .bind(now)
-            .run();
-          const result = await env.DB.prepare(
-            // Only a running job takes a slot: a cancelled one never gets its lease back.
-            "INSERT OR IGNORE INTO provider_leases(job_id,pool,expires_at) SELECT ?,?,? WHERE (SELECT count(*) FROM provider_leases WHERE pool=?)<? AND EXISTS (SELECT 1 FROM jobs WHERE id=? AND status='running')",
-          )
-            .bind(job.id, pool, now + 300000, pool, limit, job.id)
-            .run();
-          if (result.meta.changes > 0 || await env.DB.prepare("SELECT job_id FROM provider_leases WHERE job_id=?").bind(job.id).first())
-            return true;
-          // Stop waiting for a slot once the job is no longer running (cancelled).
-          return (await env.DB.prepare("SELECT 1 FROM jobs WHERE id=? AND status='running'").bind(job.id).first()) ? false : null;
-        });
-        if (lease === null) throw new Error("The job is no longer running.");
-        if (!lease) await step.do(`waiting-label-${attempt}`, async () => { await env.DB.prepare("UPDATE jobs SET step=? WHERE id=? AND status='running'").bind(pool === "browser" ? "Waiting for Browser slot" : "Waiting for Jev slot", job.id).run(); });
-        if (!lease)
-          await step.sleep(`waiting-for-slot-${attempt}`, "2 seconds");
+    let pool: Pool | null = null;
+    // The step names differ from the ones of the Workflows that polled for a slot, so one of those that continues on
+    // this code looks for itself instead of reading an old answer.
+    const acquire = async (wanted: Pool | null) => {
+      if (!wanted) return;
+      pool = wanted;
+      for (let look = 0; ; look++) {
+        const slot = await step.do(`take-slot-${look}`, () => takeSlot(env, wanted, job.id));
+        if (slot === "held") return;
+        if (slot === "gone") throw new Error("The job is no longer running.");
+        try {
+          // An event sent before this line is kept until it gets here, so a slot freed since the look is not missed.
+          await step.waitForEvent(`slot-ready-${look}`, { type: SLOT_EVENT, timeout: SLOT_RECHECK });
+        } catch {
+          // The wait ran out. If it failed at once instead, this keeps the next look from coming in a tight loop.
+          await step.sleep(`slot-recheck-${look}`, "2 seconds");
+        }
       }
     };
     try {
@@ -110,11 +101,11 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
         const handler = handlers[job.kind];
         if (!handler) throw new Error(`No handler for job kind "${job.kind}".`);
         const ctx = { env, step, job, link: link!, config, progress };
-        const pool = handler.pool(ctx);
+        const wanted = handler.pool(ctx);
         // Jev that waited for an extraction which ended without content fails here, free: no slot, no provider
         // call, no Needs attention, and no extraction started on its behalf.
-        if (pool === "jev" && !link!.content_key) throw new Error(contentMissing);
-        await acquire(pool);
+        if (wanted === "jev" && !link!.content_key) throw new Error(contentMissing);
+        await acquire(wanted);
         await handler.run(ctx);
       }
       await step.do("complete", async () => {
@@ -192,11 +183,8 @@ export class LinkWorkflow extends WorkflowEntrypoint<Env, { id: string }> {
         return stopped;
       });
     } finally {
-      await step.do("release-provider-slot", async () => {
-        await env.DB.prepare("DELETE FROM provider_leases WHERE job_id=?")
-          .bind(job.id)
-          .run();
-      });
+      const used = pool;
+      if (used) await step.do("release-provider-slot", () => releaseSlot(env, used, job.id));
       const next = [job.link_id, ...stoppedLinks];
       if (next.some(Boolean)) await step.do("start-next", () => startNext(env, next));
       // Last, so a slow destination holds neither the slot nor the link's next job.

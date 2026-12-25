@@ -133,7 +133,7 @@ test("an extraction that fails for good resolves its waiting Jev job as content 
   await s.runQueued(); // the auto-tag fails before taking a slot or calling Jev
   expect(jobOf(s, batch, id)).toMatchObject({ status: "failed", error: "Content missing. Extract it first." });
   expect(usage(s)).toBe(0);
-  expect(s.steps.some((x) => x.name.startsWith("provider-slot"))).toBe(false);
+  expect(s.steps.some((x) => x.name.startsWith("take-slot"))).toBe(false);
   // The link is in Needs attention for its content, not because of the auto-tag; no extraction was started.
   expect(await s.view(id)).toMatchObject({ processing: false, attention: true, attention_kind: "content", attention_reason: "not_found" });
   expect(fakes.calls.content).toBe(1);
