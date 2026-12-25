@@ -84,7 +84,8 @@ export default (async ({ page, apiAs, ui, fixture, step, check, shot, aria, note
   await step("An account made for this run, from an emailed sign-in link");
   const signInLink = async () => {
     const since = Date.now();
-    await page.context().request.post(`${ui}/api/auth/sign-in/magic-link`, { headers: { origin: ui }, data: { email, callbackURL: "/" } });
+    // Three a minute per IP, counted across runs on one instance.
+    await check("A sign-in link is sent", async () => (await page.context().request.post(`${ui}/api/auth/sign-in/magic-link`, { headers: { origin: ui }, data: { email, callbackURL: "/" } })).ok(), { timeout: 75_000 });
     return waitForMail(email, "magic", since);
   };
   await page.context().clearCookies();

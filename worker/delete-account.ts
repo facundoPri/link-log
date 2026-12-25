@@ -135,12 +135,12 @@ export const SETTLE_MS = 60 * 60_000;
  * the deletion works. One that fails doesn't stop the rest; the failure is thrown at the end, so it becomes an alert.
  */
 export async function finishAccountDeletions(env: Env, now = Date.now()) {
-  // An id whose user exists is never swept: only a database restored by hand could hold both.
-  const { results } = await env.DB.prepare('SELECT user_id,deleted_at FROM account_deletions d WHERE NOT EXISTS (SELECT 1 FROM "user" u WHERE u.id=d.user_id) ORDER BY deleted_at')
-    .all<{ user_id: string; deleted_at: number }>();
+  const { results } = await env.DB.prepare("SELECT user_id,deleted_at FROM account_deletions ORDER BY deleted_at").all<{ user_id: string; deleted_at: number }>();
   let failure: unknown;
   for (const { user_id, deleted_at } of results) {
     try {
+      // Never the files of a user who exists: only a database restored by hand could hold both.
+      if (await env.DB.prepare('SELECT 1 FROM "user" WHERE id=?').bind(user_id).first()) continue;
       await sweep(env, user_id);
       if (now - deleted_at >= SETTLE_MS) await env.DB.prepare("DELETE FROM account_deletions WHERE user_id=?").bind(user_id).run();
     } catch (error) {
