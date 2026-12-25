@@ -1,6 +1,8 @@
-import { expect, test } from "bun:test";
-import type { Commands } from "@linklog/browser-protocol";
-import { claimRounds } from "../src/browser/claimRounds";
+import { describe, expect, test } from "bun:test";
+import type { BrowserTab, Commands } from "@linklog/browser-protocol";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
+import { planRoomQuery } from "../src/browser/api";
+import { claimable, claimRounds } from "../src/browser/claimRounds";
 
 type Result = Commands["claim"]["result"];
 
@@ -53,4 +55,27 @@ test("a refused round ends the run", async () => {
   const ext = extension(20);
   await claimRounds(ext.claim, async () => false, { tabInstanceIds: ids });
   expect(ext.evaluations).toHaveLength(20);
+});
+
+describe("the check of the plan's room before a re-evaluation", () => {
+  const tab = (id: string, extra: Partial<BrowserTab> = {}) => ({ tabInstanceId: id, content: "available", capturedAt: null, load: null, ...extra }) as BrowserTab;
+  test("counts the tabs the extension would claim: asked for, readable and not already being evaluated", () => {
+    const tabs = [tab("a"), tab("b"), tab("c", { content: "sleeping" }), tab("d", { content: "sleeping", capturedAt: "t" }), tab("e", { content: "restricted" }), tab("f"), tab("other")];
+    const results = { b: { lens: { state: "queued" } }, f: { lens: { state: "done" }, another: { state: "running" } } } as unknown as Parameters<typeof claimable>[3];
+    const asked = ["a", "b", "c", "d", "e", "f"];
+    expect(claimable(tabs, asked, "lens", results, "dom")).toBe(3); // a, d, f
+    expect(claimable(tabs, ["e", "b"], "lens", results, "metadata")).toBe(1);
+  });
+  test("offline it fails at once instead of waiting for the connection, so the run goes on and says so itself", async () => {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
+    onlineManager.setOnline(false);
+    try {
+      const outcome = new QueryClient().fetchQuery(planRoomQuery).then(() => "answered", () => "failed");
+      expect(await Promise.race([outcome, Bun.sleep(1000).then(() => "waiting")])).toBe("failed");
+    } finally {
+      onlineManager.setOnline(true);
+      globalThis.fetch = real;
+    }
+  });
 });

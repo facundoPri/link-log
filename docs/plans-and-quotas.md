@@ -23,7 +23,7 @@ The hourly limits (500 links) and the 100 links per request stay as they are, on
 - **A unit** is one new link saved, one link auto-tagged, or one lens evaluated on a link or an open tab, however many tags or options it has.
 - **Links** count when they are saved, from any way in: the web, an API key, a live Slack message, a Slack import, or Browser. A duplicate does not count. A link whose extraction fails does, once. Deleting it makes room in the library, not in the month.
 - **Auto-tags and lens evaluations** hold their unit from the moment they are asked for, and give it back if they fail or are cancelled. Automatic retries use nothing more. A manual retry counts only if it works. Repeating one that worked counts again.
-- **A request that does not fit is refused whole**, before any job starts, and says how many fit. A selection of more than 100 links, is refused by its first request, and a re-evaluation of open tabs before any tab loses its answer.
+- **A request that does not fit is refused whole**, before any job starts, and says how many fit. A selection of more than 100 links is refused by its first request, and a re-evaluation of open tabs before any tab loses its answer.
 - **The month** is the UTC calendar month on Free, and runs from the day and time a paid plan started. Work counts in the month it was asked for. Nothing carries over.
 - **Over a limit** (after a plan ends, or from before the limits existed) nothing is deleted. Reading, searching, editing, extracting again and deleting always work.
 - Settings > Usage shows what is used, and so does the message when a limit is reached. Nothing shows in the sidebar, and there is no warning before the limit ([ADR 0010](adr/0010-the-usage-limit-shows-when-it-matters.md)).

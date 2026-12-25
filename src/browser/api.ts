@@ -10,6 +10,7 @@ import {
 import type { WriteMethod } from "../api";
 import type { BrowserTranscript } from "../types";
 import { announceUnauthorized } from "../auth-client";
+import { usageSummaryQuery } from "../entities";
 
 export class OfflineError extends Error {}
 
@@ -50,6 +51,9 @@ export const catalogQuery = queryOptions({
   gcTime: 0, // useBrowser keeps the catalog in its own state; the cache holds no second copy
   networkMode: "always", // an unreachable API throws OfflineError instead of pausing while the browser says offline
 });
+
+/** Usage as it is now, to check the plan's room. Like the catalog, it fails at once while the browser says offline. */
+export const planRoomQuery = { ...usageSummaryQuery, staleTime: 0, networkMode: "always" as const };
 
 /**
  * One evaluation request's status, as `{ status, data }` (the 404/409 branches need the status). Always

@@ -9,11 +9,9 @@ import {
   type LensRecord,
   type LensRef,
 } from "@linklog/browser-protocol";
-import { ackTargets, cancelTargets, evaluationStatusQuery, evaluationTargets, OfflineError, postEvaluation } from "./api";
+import { ackTargets, cancelTargets, evaluationStatusQuery, evaluationTargets, OfflineError, planRoomQuery, postEvaluation } from "./api";
 import type { BrowserState } from "./useBrowser";
-import { claimRounds } from "./claimRounds";
-import { lensCanRead } from "./sleeping";
-import { usageSummaryQuery } from "../entities";
+import { claimable, claimRounds } from "./claimRounds";
 import { planLimitText, planRefusal } from "../lib/link-limit";
 import { useInvalidateLibrary } from "../library";
 import type { SessionRun, StartRun } from "../sessionRuns";
@@ -304,9 +302,8 @@ export function useLensRunner(browser: BrowserState, active: Lens[], allLenses: 
      * the plan's room is checked first, for all of them.
      */
     evaluate: async (lens: Lens, tabInstanceIds: string[], source: "dom" | "metadata" = "dom") => {
-      const asked = new Set(tabInstanceIds);
-      const needed = snapshot?.tabs.filter((t) => asked.has(t.tabInstanceId) && (source === "metadata" || lensCanRead(t))).length ?? 0;
-      const usage = await queryClient.fetchQuery({ ...usageSummaryQuery, staleTime: 0 }).catch(() => null);
+      const needed = claimable(snapshot?.tabs ?? [], tabInstanceIds, lens.id, results, source);
+      const usage = await queryClient.fetchQuery(planRoomQuery).catch(() => null);
       if (refusedByPlan(planRefusal(usage?.plan, "lenses", needed))) return;
       await claimAndSubmit(lensRef(lens), { tabInstanceIds, force: true, source }, startRun());
       await poll();

@@ -1,6 +1,16 @@
-import type { Commands } from "@linklog/browser-protocol";
+import { IN_FLIGHT, type BrowserTab, type Commands, type LensRecord } from "@linklog/browser-protocol";
+import { lensCanRead } from "./sleeping";
 
 type ClaimResult = Commands["claim"]["result"];
+
+/** How many of these tabs an explicit run would claim. Mirrors the extension: one already being evaluated is left alone. */
+export function claimable(tabs: BrowserTab[], tabInstanceIds: string[], lensId: string, results: Record<string, Record<string, LensRecord>>, source: "dom" | "metadata") {
+  const asked = new Set(tabInstanceIds);
+  return tabs.filter((t) => {
+    const record = results[t.tabInstanceId]?.[lensId];
+    return asked.has(t.tabInstanceId) && (source === "metadata" || lensCanRead(t)) && !(record && IN_FLIGHT.includes(record.state));
+  }).length;
+}
 
 /**
  * Claims and submits in rounds (per-request target limit and byte budget). With an
