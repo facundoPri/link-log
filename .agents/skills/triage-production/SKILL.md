@@ -45,7 +45,7 @@ Gotchas no config reveals:
 - A Workflow instance that is `complete` can hold a **failed** job: handlers settle failures in D1 and return normally. Job outcome comes from `jobs`, never from the instance status.
 - Instance id = job id. The instance's "Queued" time is when `dispatch` called `create()`, not when the job was saved.
 - `wrangler workflows instances describe` prints the machine's local time; D1 and `usage_events` are UTC ISO strings.
-- Browser jobs have `target_id` (a `browser_targets` row), not `link_id`. `browser-lens` and `browser-autogroup` use the `jev` pool (`worker/handlers/browser.ts`); slot limits are in `worker/jobs.ts` (`POOL_LIMITS`, overridable by `JEV_CONCURRENCY`/`BROWSER_CONCURRENCY`).
+- Browser jobs have `target_id` (a `browser_targets` row), not `link_id`. `browser-lens` and `browser-autogroup` use the `jev` pool (`worker/handlers/browser.ts`); slot limits are in `worker/slots.ts` (`POOL_LIMITS`, overridable by `JEV_CONCURRENCY`/`BROWSER_CONCURRENCY`).
 - `P sql` refuses anything but one read. `PRAGMA table_info(<table>)` shows a table's columns.
 
 Done when every part of the symptom is **accounted for**: a failure has its error and the step that raised it; a slowdown has a timeline where every second between the user's action and the result falls in a measured segment. A segment you can't measure is a gap (step 5), named as such, never filled by a guess.

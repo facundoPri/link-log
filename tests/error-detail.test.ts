@@ -8,6 +8,7 @@ import { finishUsage } from "../worker/usage";
 import { dropUnusedPreview, storePreview } from "../worker/preview-content";
 import { deleteLinkContent, deleteLinks } from "../worker/delete-links";
 import { stopWorkflow } from "../worker/jobs";
+import { fillSlots, wakeJobs } from "../worker/slots";
 import { resetClock, setup } from "./worker-harness";
 
 // Synthetic values only: what an error could quote from a user.
@@ -135,4 +136,12 @@ test("every fixed `technical` the Worker writes is recognized", async () => {
     }
   expect(scanned).toBeGreaterThan(10);
   expect(missing).toEqual([]);
+});
+
+test("a Browser slot whose job could not be woken, or that could not be handed over, says why", async () => {
+  const s = await setup();
+  await wakeJobs({ ...s.env, PROCESS_LINK: { get: failing("instance.not_found") } } as never, ["job-1"]);
+  expect(logged("slot_wake_failed")).toMatchObject({ job_id: "job-1", detail: "Error: instance.not_found" });
+  await fillSlots({ ...s.env, DB: { ...s.env.DB, batch: failing("D1_ERROR: database is locked") } } as never);
+  expect(logged("slot_fill_deferred").detail).toBe("Error: D1_ERROR; database is locked");
 });

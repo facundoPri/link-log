@@ -1,4 +1,4 @@
-import type { JobConfig, Pool } from "./handlers";
+import type { JobConfig } from "./handlers";
 import { BATCH_KINDS, parseBatchKind, runsInJevQueue, sendJobs, type BatchKind } from "./job-routing";
 import { ABANDONED_MS, takeOver } from "./jev-queue";
 import { sendNotices } from "./alert-notices";
@@ -11,16 +11,8 @@ import { restoredContentStateSql } from "./content-state";
 import type { Lens, Tag } from "../src/types";
 import { JEV_FAILURE_MESSAGES, type JevReason } from "../src/failures";
 import { assertRoom, assertTagsToRun, METER_OF, overLimit, quotaKey, quotaOf, refusal } from "./quotas";
+import { fillSlots, leaveSlots } from "./slots";
 import { INTERRUPTED_USAGE } from "./usage";
-const POOL_LIMITS = { browser: 2, jev: 16 } as const;
-export function poolLimit(env: Env, pool: Pool) {
-  const override = Number(
-    pool === "browser" ? env.BROWSER_CONCURRENCY : env.JEV_CONCURRENCY,
-  );
-  return Number.isFinite(override) && override > 0
-    ? override
-    : POOL_LIMITS[pool];
-}
 export type JobRow = {
   id: string;
   batch_id: string;
@@ -141,7 +133,7 @@ export async function cancelJob(env: Env, userId: string, id: string) {
       ...(extract ? [cancelDependents(env.DB, "e.id=? AND e.completed_at=?", [id, now], now)] : []),
       // A provider call cut short may still be billed; its usage row is priced like recover() does.
       env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE job_id=? AND status='started' AND ${won}`).bind(id, id, now),
-      env.DB.prepare(`DELETE FROM provider_leases WHERE job_id=? AND ${won}`).bind(id, id, now),
+      ...leaveSlots(env.DB, `job_id=? AND ${won}`, [id, id, now]),
       ...(extract
         ? [env.DB.prepare(
             `UPDATE links SET content_state=${restoredContentStateSql} WHERE id=? AND content_state='queued' AND ${won} AND NOT EXISTS (SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND j.status IN ('queued','running','waiting') AND b.kind='extract')`,
@@ -153,6 +145,7 @@ export async function cancelJob(env: Env, userId: string, id: string) {
     if (!results[0]!.meta.changes) continue;
     const dependents = extract ? results[1]!.meta.changes : 0;
     console.log(JSON.stringify({ event: "job_cancelled", job_id: id, batch_id: job.batch_id, kind: job.kind, from: job.status, dependents }));
+    if (job.status === "running" && !runsInJevQueue(kind)) await fillSlots(env);
     if (job.link_id && results.at(-1)!.meta.changes) await startNext(env, [job.link_id]);
     // Its link and the batches the cancel moved, for the answer that reports them (see libraryReply).
     return { from: job.status, dependents, linkId: job.link_id, batches: [...new Set([job.batch_id, ...(job.link_id ? await batchesTouching(env.DB, [job.link_id], now) : [])])] };
@@ -296,7 +289,7 @@ async function interrupt(env: Env, job: { id: string; link_id: string | null }, 
     env.DB.prepare(
       `UPDATE links SET content_state=${restoredContentStateSql},content_error=CASE WHEN content_key IS NULL THEN content_error ELSE ? END WHERE id=? AND content_state='queued' AND ${won} AND NOT EXISTS (SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND j.${busy} AND b.kind='extract')`,
     ).bind(message, job.link_id, job.id, now),
-    env.DB.prepare(`DELETE FROM provider_leases WHERE job_id=? AND ${won}`).bind(job.id, job.id, now),
+    ...leaveSlots(env.DB, `job_id=? AND ${won}`, [job.id, job.id, now]),
     ...(job.link_id ? [promoteWaiting(env.DB, job.link_id, { sql: won, params: [job.id, now] })] : []),
   ]);
   return results[alert.length]!.meta.changes > 0;
@@ -389,7 +382,10 @@ export async function dispatch(batch: MessageBatch<{ id: string }>, env: Env) {
         if (!status) throw error;
         if (["errored", "terminated", "complete"].includes(status.status)) {
           const message = job.target_id ? "The evaluation was interrupted. Retry it explicitly." : "Extraction was interrupted. Try again.";
-          if (await interrupt(env, job, { from: ["queued", "running"], message })) await startNext(env, [job.link_id]);
+          if (await interrupt(env, job, { from: ["queued", "running"], message })) {
+            await fillSlots(env);
+            await startNext(env, [job.link_id]);
+          }
           await sendNotices(env);
         }
       }

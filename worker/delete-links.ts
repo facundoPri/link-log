@@ -2,6 +2,7 @@ import { errorDetail } from "./error-detail";
 import { contentPrefix } from "./store";
 import { stopWorkflow } from "./jobs";
 import { parseBatchKind, runsInJevQueue } from "./job-routing";
+import { fillSlots, leaveSlots } from "./slots";
 import { INTERRUPTED_USAGE } from "./usage";
 
 export const LINK_DELETED = "Cancelled: link deleted";
@@ -33,16 +34,17 @@ export async function deleteLinks(env: Env, userId: string, ids: string[]) {
   }
   const now = new Date().toISOString();
   const cancelled = `job_id IN (SELECT id FROM jobs WHERE ${owned} AND step='Cancelled' AND completed_at=?)`;
-  const [cancel, , , , removed] = await env.DB.batch<{ id: string; batch_id: string }>([
+  const [cancel, , freed, , , removed] = await env.DB.batch<{ id: string; batch_id: string }>([
     env.DB.prepare(
       `UPDATE jobs SET status='failed',step='Cancelled',error=CASE WHEN jev_call IS NOT NULL THEN ? ELSE ? END,reason=NULL,attempt_started_at=NULL,completed_at=? WHERE ${owned} AND status IN ('queued','running','waiting') RETURNING batch_id`,
     ).bind(LINK_DELETED_AFTER_JEV, LINK_DELETED, now, userId, wanted),
     // A provider call cut short may still be billed; its usage row is priced like a cancel does.
     env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE status='started' AND ${cancelled}`).bind(userId, wanted, now),
-    env.DB.prepare(`DELETE FROM provider_leases WHERE ${cancelled}`).bind(userId, wanted, now),
+    ...leaveSlots(env.DB, cancelled, [userId, wanted, now]),
     env.DB.prepare(`UPDATE jobs SET link_title=(SELECT coalesce(title,url) FROM links WHERE links.id=jobs.link_id) WHERE ${owned}`).bind(userId, wanted),
     env.DB.prepare("DELETE FROM links WHERE user_id=? AND id IN (SELECT value FROM json_each(?)) RETURNING id").bind(userId, wanted),
   ]);
+  if (freed!.meta.changes) await fillSlots(env);
   const deleted = removed!.results.map((r) => r.id);
   if (cancel!.meta.changes) console.log(JSON.stringify({ event: "link_delete_cancelled_jobs", links: deleted.length, jobs: cancel!.meta.changes }));
   // The batches whose jobs were cancelled: their counters moved, so a write's answer lists them.
