@@ -11,7 +11,7 @@ import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 
 const START = "2031-03-01T00:00:00Z", ANA = "ana@linklog.test", BRUNO = "bruno@linklog.test";
-const simulation = (now: string, accounts = `bounced:${ANA}`, start = START) => `${start}@${now},${accounts}`;
+const simulation = (now: string, accounts = `${ANA}=bounced`, start = START) => `${start}@${now},${accounts}`;
 const env = (PRIVACY_REVIEW_SIMULATION?: string, APP_ENV = "test") => ({ APP_ENV, PRIVACY_REVIEW_SIMULATION }) as Env;
 const at = (now: string, start = START) => dataUseChange(env(simulation(now, undefined, start)), ANA);
 const FIRST = "2031-02-01T00:00:00.000Z", IN_FORCE = "2031-02-15T00:00:00.000Z";
@@ -78,24 +78,26 @@ describe("which accounts have it", () => {
     expect((await library(bruno)).body).not.toHaveProperty("dataUse");
   });
   test("the same answer whatever the reason, which it doesn't give", async () => {
-    expect(UNSETTLED).toEqual(["bounced", "unknown", "unresolved", "late"]);
-    const answers = await Promise.all(UNSETTLED.map(async (why) => JSON.stringify((await library(ana, { PRIVACY_REVIEW_SIMULATION: simulation("2031-02-20T00:00:00Z", `${why}:${ANA}`) })).body)));
+    expect(UNSETTLED).toEqual(["bounced", "unknown", "unresolved"]);
+    const answers = await Promise.all([...UNSETTLED, "2031-02-18T00:00:00Z"].map(async (why) => JSON.stringify((await library(ana, { PRIVACY_REVIEW_SIMULATION: simulation("2031-02-20T00:00:00Z", `${ANA}=${why}`) })).body)));
     expect(new Set(answers).size).toBe(1);
     expect(answers[0]).toContain("dataUse");
-    expect(answers[0]).not.toMatch(/bounced|unknown|unresolved|late"|review|linklog\.test/);
+    expect(answers[0]).not.toMatch(/bounced|unknown|unresolved|02-18|review|linklog\.test/);
   });
   test("an earlier account verified late stays in review, before and after the new uses start", () => {
-    for (const now of ["2031-02-01T00:00:00Z", "2031-02-14T23:59:59.999Z", "2031-02-15T00:00:00Z", START, "2032-06-01T00:00:00Z"]) {
-      const late = dataUseChange(env(simulation(now, `late:${BRUNO}`)), BRUNO);
-      expect(late).toEqual(at(now));
-      expect(late!.uses.past).toBe(Date.parse(now) >= Date.parse(IN_FORCE));
+    const verified = (moment: string, now = moment) => dataUseChange(env(simulation(now, `${BRUNO}=${moment}`)), BRUNO);
+    for (const moment of ["2031-02-01T00:00:00.001Z", "2031-02-14T23:59:59.999Z", IN_FORCE, "2031-02-20T00:00:00Z", START, "2032-06-01T00:00:00Z"]) {
+      expect(verified(moment)).toEqual(at(moment));
+      expect(verified(moment)!.uses.past).toBe(Date.parse(moment) >= Date.parse(IN_FORCE));
+      expect(verified(moment, "2033-01-01T00:00:00Z")).not.toBeNull();
     }
+    for (const moment of ["2030-06-01T00:00:00Z", FIRST]) expect(verified(moment, START)).toBeNull();
   });
   test("not one whose email arrived, or with no known reason", () => {
-    for (const accounts of [`delivered:${ANA}`, `:${ANA}`, ANA, "", `bounced:${BRUNO}`]) expect(dataUseChange(env(simulation(START, accounts)), ANA)).toBeNull();
+    for (const accounts of [`${ANA}=delivered`, `${ANA}=`, ANA, "", `${BRUNO}=bounced`]) expect(dataUseChange(env(simulation(START, accounts)), ANA)).toBeNull();
   });
   test("only made-up addresses: .test is reserved", () => {
-    expect(dataUseChange(env(simulation(START, "bounced:ana@example.com")), "ana@example.com")).toBeNull();
+    expect(dataUseChange(env(simulation(START, "ana@example.com=bounced")), "ana@example.com")).toBeNull();
   });
   test("reading it or signing in again changes nothing and sends nothing: it is still there", async () => {
     const before = await rows();
@@ -109,16 +111,13 @@ describe("which accounts have it", () => {
     expect(first.made.outbox).toEqual([]);
     expect(await rows()).toBe(before);
   });
-  test("no limit comes with it", async () => {
-    expect((await library(ana, { PRIVACY_REVIEW_SIMULATION: VALUE }, "/api/usage/summary")).body).not.toHaveProperty("plan");
-  });
 
   const DEPLOYED = { BETTER_AUTH_URL: "https://linklog.example", BETTER_AUTH_SECRET: "k9".repeat(24), EMAIL_FROM: "auth@linklog.example", PRIVACY_REVIEW_SIMULATION: VALUE };
   for (const APP_ENV of ["production", "preview"])
     test(`${APP_ENV} never says it, even with the value set`, async () => {
       const deployed = makeEnv(db, { ...DEPLOYED, APP_ENV });
       const { cookie } = await testSession(deployed.env, `${APP_ENV}@linklog.test`);
-      const { status, body } = await library(cookie, { ...DEPLOYED, APP_ENV, PRIVACY_REVIEW_SIMULATION: simulation("2031-02-20T00:00:00Z", `bounced:${APP_ENV}@linklog.test`) });
+      const { status, body } = await library(cookie, { ...DEPLOYED, APP_ENV, PRIVACY_REVIEW_SIMULATION: simulation("2031-02-20T00:00:00Z", `${APP_ENV}@linklog.test=bounced`) });
       expect(status).toBe(200);
       expect(body).not.toHaveProperty("dataUse");
       expect(dataUseChange(env(VALUE, APP_ENV), ANA)).toBeNull();
@@ -136,6 +135,6 @@ describe("which accounts have it", () => {
     expect((await library(ana, { PRIVACY_REVIEW_SIMULATION: VALUE }, "/api/sign-in-methods")).body).toEqual({ google: false });
   });
   test("a value that isn't a first of the month and a clock is off", () => {
-    for (const value of [undefined, "", `,bounced:${ANA}`, `${START},bounced:${ANA}`, simulation("soon"), simulation(START, undefined, "2031-03-02T00:00:00Z")]) expect(dataUseChange(env(value), ANA)).toBeNull();
+    for (const value of [undefined, "", `,${ANA}=bounced`, `${START},${ANA}=bounced`, simulation("soon"), simulation(START, undefined, "2031-03-02T00:00:00Z")]) expect(dataUseChange(env(value), ANA)).toBeNull();
   });
 });

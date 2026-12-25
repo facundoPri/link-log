@@ -16,7 +16,7 @@ export function simulatedSwitch(env: Env, value = env.FREE_PLAN_SIMULATION): Swi
   return start === Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), 1) ? { start, now } : null;
 }
 
-/** When people are told: 14 days before the limits, to the millisecond. */
+/** When people are told of something: 14 days before it starts, to the millisecond. */
 export const noticeOpens = (start: number) => start - 14 * 86_400_000;
 
 /** What the sign-up form says about the Free plan, or null until the notice opens. */

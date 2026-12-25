@@ -14,8 +14,8 @@ export function DataUseNotice({ change: { uses, limits } }: { change: DataUseCha
   const [dismissed, setDismissed] = useState(false);
   if (dismissed) return null;
   const dismiss = (event: MouseEvent<HTMLElement>) => {
-    // The button goes with the notice: the keyboard goes on at the first control below it.
-    event.currentTarget.closest("section")?.nextElementSibling?.querySelector("button")?.focus();
+    // The button goes with the notice: the keyboard (a click with no count) goes on at the first control below it.
+    if (!event.detail) event.currentTarget.closest("section")?.nextElementSibling?.querySelector("button")?.focus();
     setDismissed(true);
   };
   return (
