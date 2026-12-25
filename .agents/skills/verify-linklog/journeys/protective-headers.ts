@@ -2,6 +2,7 @@
 // The dev UI server sends none, so the journey takes every page and asset from the Worker and leaves /api on the UI's
 // origin, where the session is. Saves a link, reads it, plays a video, opens Settings and signs out, and no part of
 // the app is refused by the Content-Security-Policy. Third parties are answered here: nothing leaves the machine.
+// Needs a fresh instance: its YouTube link has one address, so a second run would find it already saved.
 import type { Journey } from "../scripts/journey";
 import { openSection } from "../scripts/helpers";
 

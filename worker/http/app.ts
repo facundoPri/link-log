@@ -22,7 +22,7 @@ import { protectiveHeaders } from "./protective-headers";
 const PUBLIC_API_BASE_PATH = "/api/v1";
 
 /**
- * HTTP layer. Order matters:
+ * HTTP layer. Every /api answer gets the protective headers, a refusal below included. Order matters:
  *  1. /api/* validates config (fail closed) and the host, and binds a per-request auth instance.
  *  2. Better Auth gets the untouched Request for /api/auth/* (its own methods, bodies, callbacks
  *     and CSRF/origin checks) before any app middleware or body parsing.

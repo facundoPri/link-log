@@ -34,6 +34,11 @@ test("a state that is not a number or yes/no is never copied", async () => {
 test("states that don't answer cost one budget in all, not one each", async () => {
   const started = performance.now();
   const hang = () => new Promise(() => {});
-  expect(await failure(diagnosed(async (_step, expect) => expect(false), { a: hang, b: hang, c: hang, alive: async () => true }, 100))).toBe('not met at "start" (a=no answer, b=no answer, c=no answer, alive=yes)');
+  expect(await failure(diagnosed(async (_step, expect) => expect(false), { a: hang, b: hang, c: hang, alive: async () => true }, { stateMs: 100 }))).toBe('not met at "start" (a=no answer, b=no answer, c=no answer, alive=yes)');
   expect(performance.now() - started).toBeLessThan(290);
+});
+
+test("a step that never ends fails too", async () => {
+  expect(await failure(diagnosed(async (step) => { step("storage is empty after Stop"); await new Promise(() => {}); }, { worker: async () => false }, { limitMs: 50 })))
+    .toBe('timed out at "storage is empty after Stop" (worker=no)');
 });

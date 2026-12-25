@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { errorDetail } from "../worker/error-detail";
 import { LinkFailure, logFailure } from "../worker/failures";
-import { JevFailure } from "../worker/ai/jev";
+import { JevFailure, judge } from "../worker/ai/jev";
 import { logJevFailure } from "../worker/handlers/jev-step";
 import { finishUsage } from "../worker/usage";
 import { dropUnusedPreview, storePreview } from "../worker/preview-content";
@@ -110,4 +110,29 @@ test("a provider's answer, which can quote the page or the tab it was sent, stay
   const failure = new JevFailure("sent", "provider_error", undefined, { http_status: 500, technical: `TypeSafe HTTP 500: ${QUOTED}` });
   logJevFailure({ env: {} as Env, failure, job: { id: "j", batch_id: "b", link_id: "l", kind: "lens" }, attempt: 1, maxAttempts: 2, final: true });
   expect(logged("jev_step_failed")).toMatchObject({ reason: "provider_error", http_status: 500, detail: "TypeSafe HTTP 500" });
+});
+
+test("a Jev outcome that can't be saved is logged the same way", async () => {
+  const s = await setup();
+  Object.assign(s.env as object, { JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1" });
+  const id = (await s.api("/links", "POST", { url: "https://detail.example/outcome" })).data.id as string;
+  const job = s.db.query("SELECT id,batch_id,link_id FROM jobs WHERE link_id=?").get(id) as { id: string; batch_id: string; link_id: string };
+  s.db.query("UPDATE jobs SET status='running' WHERE id=?").run(job.id);
+  const prepare = s.env.DB.prepare;
+  (s.env.DB as unknown as { prepare: unknown }).prepare = (sql: string) =>
+    sql.startsWith("UPDATE jobs SET jev_outcome=") ? { bind: () => ({ run: failing("D1_ERROR: SQLITE_BUSY") }) } : prepare(sql);
+  await judge(s.env, { title: "t", content: "c" }, { q: { type: "noul", criteria: "Is it synthetic?" } } as unknown as Parameters<typeof judge>[2], job);
+  expect(logged("jev_outcome_unsaved")).toMatchObject({ job_id: job.id, detail: "Error: D1_ERROR; SQLITE_BUSY" });
+});
+
+test("every fixed `technical` the Worker writes is recognized", async () => {
+  const missing: string[] = [];
+  let scanned = 0;
+  for await (const file of new Bun.Glob("worker/**/*.ts").scan("."))
+    for (const [, sentence] of (await Bun.file(file).text()).matchAll(/technical: "([^"]+)"/g)) {
+      scanned++;
+      if (errorDetail(sentence) !== sentence) missing.push(`${file}: ${sentence}`);
+    }
+  expect(scanned).toBeGreaterThan(10);
+  expect(missing).toEqual([]);
 });

@@ -289,14 +289,16 @@ async function settingsKeys(ctx: BrowserContext, L: Page, windowId: number) {
 /** Withdrawing consent on Connect. On its own profile, so it runs alone too (LINKLOG_BROWSER_ONLY=stop). */
 async function stopReadingTabs() {
   await check("Stop reading tabs on Connect empties the extension's storage, Browser shows consent without a reload, and Accept connects again (FAC-361)", async () => {
-    const fresh = await launch("stop", true, false);
-    const sw = fresh.sw!;
-    let linklog: Page | undefined, connect: Page | undefined;
+    let context: BrowserContext | undefined, worker: Worker | undefined, linklog: Page | undefined, connect: Page | undefined;
     const visible = async (page: Page | undefined, selector: string) => page && page.locator(selector).isVisible();
     const listed = async (page: Page) => (await page.locator("main").innerText()).includes("/stop/0");
     const kept = (page: Page) => page.evaluate(() => (window as unknown as { __kept?: boolean }).__kept === true);
     try {
       return await diagnosed(async (step, expect) => {
+        step("Chromium starts with the extension");
+        const fresh = await launch("stop", true, false);
+        context = fresh.context;
+        const sw = (worker = fresh.sw!);
         const stored = () =>
           sw.evaluate(async () => ({ session: await chrome.storage.session.get(null), local: await chrome.storage.local.get(null) }));
         const granted = () => sw.evaluate(async () => JSON.stringify(((await chrome.permissions.getAll()).origins ?? []).sort()));
@@ -360,10 +362,10 @@ async function stopReadingTabs() {
         await shot(app, "01l-browser-after-accept-again");
         return `Stop: storage {session:{}, local:{}}, content access unchanged, Browser view back on consent without a reload; Accept again listed ${await rowCount(app)} rows in a new browser session`;
       }, {
-        worker: () => sw.evaluate(() => true),
-        consentStored: () => sw.evaluate(async () => (await chrome.storage.local.get("consent")).consent === true),
-        localKeys: () => sw.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).length),
-        sessionKeys: () => sw.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).length),
+        worker: async () => worker?.evaluate(() => true),
+        consentStored: async () => worker?.evaluate(async () => (await chrome.storage.local.get("consent")).consent === true),
+        localKeys: async () => worker?.evaluate(async () => Object.keys(await chrome.storage.local.get(null)).length),
+        sessionKeys: async () => worker?.evaluate(async () => Object.keys(await chrome.storage.session.get(null)).length),
         connectedPages: async () => connect?.evaluate(async () => ((await chrome.runtime.sendMessage({ type: "status" })) as { connectedPages?: number } | null)?.connectedPages),
         connectConsent: () => visible(connect, "#consent"),
         connectPermissions: () => visible(connect, "#permissions"),
@@ -373,7 +375,8 @@ async function stopReadingTabs() {
         pageKept: async () => linklog && kept(linklog),
       });
     } finally {
-      await fresh.context.close();
+      // What failed is already told; closing must not hang the run or replace it.
+      await Promise.race([context?.close().catch(() => {}), Bun.sleep(10_000)]);
     }
   });
 }

@@ -35,20 +35,27 @@ async function read(probe: Probe, budgetMs: number) {
 
 /**
  * Runs a check in named steps. `expect` fails the current step when its condition is false. If the check fails, the
- * probes are read together, each for `budgetMs` at most, and the error says the step, the kind and the states.
+ * probes are read together, each for `stateMs` at most, and the error says the step, the kind and the states. A run
+ * still going after `limitMs` fails as timed out: reading the extension's storage has no timeout of its own.
  */
 export async function diagnosed<T>(
   run: (step: (name: string) => void, expect: (condition: unknown) => void) => Promise<T>,
   probes: Record<string, Probe>,
-  budgetMs = 2000,
+  { stateMs = 2_000, limitMs = 150_000 } = {},
 ): Promise<T> {
   let current = "start";
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await run((name) => void (current = name), (condition) => {
-      if (!condition) throw new Unmet();
-    });
+    return await Promise.race([
+      run((name) => void (current = name), (condition) => {
+        if (!condition) throw new Unmet();
+      }),
+      new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("Timed out waiting for the check")), limitMs))),
+    ]);
   } catch (error) {
-    const states = await Promise.all(Object.entries(probes).map(async ([name, probe]) => `${name}=${await read(probe, budgetMs)}`));
+    const states = await Promise.all(Object.entries(probes).map(async ([name, probe]) => `${name}=${await read(probe, stateMs)}`));
     throw new Error(`${kindOf(error)} at "${current}" (${states.join(", ")})`);
+  } finally {
+    clearTimeout(timer);
   }
 }
