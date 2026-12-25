@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { fakes, resetClock, setup } from "./worker-harness";
 import { FAILURE_MESSAGES } from "../src/failures";
 import { detectLoginWall } from "../worker/adapters/web";
+import { mockNetwork } from "./support/network";
 
 let events: Record<string, unknown>[] = [];
 let spy: ReturnType<typeof spyOn>;
@@ -12,7 +13,8 @@ beforeEach(() => {
     try { events.push(JSON.parse(String(line))); } catch { /* not JSON */ }
   });
 });
-afterEach(() => { spy.mockRestore(); resetClock(); });
+let network: ReturnType<typeof mockNetwork> | undefined;
+afterEach(() => { network?.restore(); network = undefined; spy.mockRestore(); resetClock(); });
 
 type S = Awaited<ReturnType<typeof setup>>;
 const save = async (s: S, url: string) => (await s.api("/links", "POST", { url })).data.id as string;
@@ -139,4 +141,67 @@ test("automatic fallback: a login wall with no content gets the preview as conte
   expect(s.r2.get(link.content_key!)).toBe("Title of 93.184.216.34\n\nWhat the page is about.");
   expect([...s.r2.values()].join()).not.toContain("Log in to continue");
   expect(lastJob(s, id)).toMatchObject({ status: "failed", step: "Used the preview", reason: "login_wall" });
+});
+
+// FAC-645: only Google's own rate-limit notice stops being a wall. The real preview and web adapter run here.
+const reasons = () => events.filter((e) => e.event === "link_step_failed").map((e) => [e.step, e.reason, e.attempt, e.final]);
+
+for (const [label, wall] of [
+  ["a Google sign-in", "https://accounts.google.com/v3/signin/identifier?continue=x"],
+  ["Google's consent page", "https://consent.google.com/m?continue=x"],
+  ["a site's own login", "https://members.example/login"],
+] as const)
+  test(`${label} is still login_wall on both steps, without a retry`, async () => {
+    const s = await setup();
+    fakes.realMeta = true;
+    network = mockNetwork(() => new Response(null, { status: 302, headers: { location: wall } }));
+    fakes.browser = () => Response.json({ success: true, result: "Welcome", meta: { status: 200, title: "Welcome", finalUrl: wall } });
+    const id = await save(s, "https://members.example/article");
+    await s.runQueued();
+    expect(network.requests).toHaveLength(1);
+    expect(fakes.calls.browser).toBe(1);
+    expect(reasons()).toEqual([["preview", "login_wall", 1, true], ["content", "login_wall", 1, true]]);
+    expect(await s.view(id)).toMatchObject({ preview_reason: "login_wall", content_reason: "login_wall", attention: true });
+  });
+
+for (const [label, target] of [
+  ["another site's /sorry page", "https://shop.example/sorry/index"],
+  ["a host that only looks like Google", "https://www.google.com.example/sorry/index"],
+  ["a host that ends like Google", "https://notgoogle.com/sorry/index"],
+  ["another Google path", "https://www.google.com/sorrynotsorry"],
+  ["/sorry in a query", "https://www.google.com/search?q=/sorry/index"],
+] as const)
+  test(`a redirect to ${label} is an ordinary page`, async () => {
+    const s = await setup();
+    fakes.realMeta = true;
+    network = mockNetwork((url) => url === target ? new Response("<title>Real page</title>", { headers: { "content-type": "text/html" } }) : new Response(null, { status: 302, headers: { location: target } }));
+    fakes.browser = () => Response.json({ success: true, result: "# Real page\n\nBody", meta: { status: 200, title: "Real page", finalUrl: target } });
+    const id = await save(s, "https://go.example/out");
+    await s.runQueued();
+    expect(reasons()).toEqual([]);
+    expect(await s.view(id)).toMatchObject({ status: "ready", preview_reason: null, content: "ready", content_reason: null });
+  });
+
+for (const host of ["www.google.com", "google.com"])
+  test(`a saved link to the ${host} notice itself has no page to wait for: login_wall, nothing requested`, async () => {
+    const s = await setup();
+    fakes.realMeta = true;
+    network = mockNetwork(() => { throw new Error("must not be requested"); });
+    fakes.browser = () => { throw new Error("must not be rendered"); };
+    await save(s, `https://${host}/sorry/index?continue=x`);
+    await s.runQueued();
+    expect(network.requests).toEqual([]);
+    expect(fakes.calls.browser).toBe(0);
+    expect(reasons()).toEqual([["preview", "login_wall", 1, true], ["content", "login_wall", 1, true]]);
+  });
+
+test("a 429 that shows wall text is a rate limit: retried once and not reported as a login wall", async () => {
+  const s = await setup();
+  fakes.browser = () => Response.json({ success: true, result: FIXTURES[8]![2], meta: { status: 429, title: "", finalUrl: PUBLIC_URL } });
+  const id = await save(s, PUBLIC_URL);
+  await s.runQueued();
+  expect(fakes.calls.browser).toBe(2);
+  expect(events.filter((e) => e.event === "login_wall_detected")).toEqual([]);
+  expect(reasons()).toEqual([["content", "rate_limited", 1, false], ["content", "rate_limited", 2, true]]);
+  expect(await s.view(id)).toMatchObject({ content_reason: "rate_limited", err: FAILURE_MESSAGES.rate_limited });
 });

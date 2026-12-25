@@ -1,7 +1,12 @@
+/** Google's "unusual traffic" notice, where it sends a client it is rate limiting. */
+export function googleRateLimitNotice(url: URL) {
+  return ["google.com", "www.google.com"].includes(url.hostname) && /^\/sorry(?:\/|$)/.test(url.pathname);
+}
+
 /** Recognize destinations used for access checks, not articles that discuss login. */
 export function accessInterstitial(url: URL) {
   return ["consent.youtube.com", "consent.google.com", "accounts.google.com"].includes(url.hostname) ||
-    (url.hostname === "www.google.com" && url.pathname.startsWith("/sorry/")) ||
+    googleRateLimitNotice(url) ||
     /\/(?:gz\/account-verification|jms\/[^/]+\/lgz\/login|login|signin|sign-in|auth\/login|account\/login|challenge)\/?$/i.test(url.pathname);
 }
 

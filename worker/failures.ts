@@ -7,7 +7,7 @@ export class LinkFailure extends Error {
   readonly retryable: boolean;
   constructor(
     readonly reason: FailureReason,
-    readonly detail: { http_status?: number; content_type?: string | null; technical?: string; retryable?: boolean } = {},
+    readonly detail: { http_status?: number; content_type?: string | null; technical?: string; retryable?: boolean; retry_after_ms?: number } = {},
   ) {
     super(FAILURE_MESSAGES[reason]);
     this.retryable = detail.retryable ?? RETRYABLE.has(reason);
@@ -23,6 +23,16 @@ export function statusReason(status: number): FailureReason {
   return "unknown";
 }
 
+const HTTP_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+/** How long a Retry-After header asks to wait, or undefined when there is none or it is not valid. */
+export function retryAfterMs(value: string | null | undefined): number | undefined {
+  const text = value?.trim() ?? "";
+  if (/^\d{1,9}$/.test(text)) return Number(text) * 1000;
+  // Date.parse alone accepts almost anything, "-30" included.
+  const until = HTTP_DATE.test(text) ? Date.parse(text) : NaN;
+  return Number.isNaN(until) ? undefined : Math.max(0, until - Date.now());
+}
+
 /** Why a final (non-redirect) preview response can't be used, or null when it is an OK HTML page. */
 export function responseFailure(response: Pick<Response, "ok" | "status" | "headers">): LinkFailure | null {
   const content_type = response.headers.get("content-type");
@@ -31,7 +41,10 @@ export function responseFailure(response: Pick<Response, "ok" | "status" | "head
   if (response.headers.get("cf-mitigated")) return new LinkFailure("blocked", http);
   if (!response.ok) {
     const reason = statusReason(response.status);
-    return new LinkFailure(reason, { ...http, retryable: reason === "unknown" ? false : undefined });
+    return new LinkFailure(reason, {
+      ...http, retryable: reason === "unknown" ? false : undefined,
+      retry_after_ms: reason === "rate_limited" ? retryAfterMs(response.headers.get("retry-after")) : undefined,
+    });
   }
   if (!content_type?.includes("text/html")) return new LinkFailure("not_html", http);
   return null;
@@ -42,7 +55,7 @@ export function responseFailure(response: Pick<Response, "ok" | "status" | "head
  * the service's own failures (authentication, render timeouts) are recognized first, and only then is the
  * status read as the destination's. The API status and envelope stay in telemetry.
  */
-export function browserFailure(status: number, error: { code?: number; message?: string } = {}): LinkFailure {
+export function browserFailure(status: number, error: { code?: number; message?: string } = {}, retryAfter: string | null = null): LinkFailure {
   const message = error.message ?? "";
   const technical = `Browser Rendering HTTP ${status}${error.code ? ` code ${error.code}` : ""}${message ? `: ${message}` : ""}`;
   const base = { technical, http_status: status };
@@ -55,7 +68,10 @@ export function browserFailure(status: number, error: { code?: number; message?:
   // 422 is how the API reports a page it could not render; like an unexplained 2xx failure, retry it once.
   if ((status >= 200 && status < 300) || status === 422) return new LinkFailure("unknown", base);
   const reason = statusReason(status);
-  return new LinkFailure(reason, { ...base, retryable: reason === "unknown" ? false : undefined });
+  return new LinkFailure(reason, {
+    ...base, retryable: reason === "unknown" ? false : undefined,
+    retry_after_ms: reason === "rate_limited" ? retryAfterMs(retryAfter) : undefined,
+  });
 }
 
 // Content adapters' own messages that are written for users. Anything else is shown as a plain reason.
@@ -122,6 +138,7 @@ export function logFailure(
     retryable: failure.retryable,
     http_status: failure.detail.http_status ?? null,
     content_type: failure.detail.content_type ?? null,
+    retry_after_s: failure.detail.retry_after_ms === undefined ? null : Math.ceil(failure.detail.retry_after_ms / 1000),
     domain,
     detail: failure.detail.technical?.replace(/https?:\/\/\S+/g, "<url>").slice(0, 300) ?? null,
   }));

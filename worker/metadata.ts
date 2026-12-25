@@ -4,9 +4,9 @@ import ipaddr from "ipaddr.js";
 import { youtubeId } from "./adapters/youtube";
 import { decodeHTML } from "entities";
 import { normalizeUrl, domainOf } from "../src/url";
-import { LinkFailure, responseFailure, classify } from "./failures";
+import { LinkFailure, responseFailure, retryAfterMs, classify } from "./failures";
 import { realTitle } from "../src/metadata-text";
-import { accessInterstitial, accessPageTitle } from "./access-page";
+import { accessInterstitial, accessPageTitle, googleRateLimitNotice } from "./access-page";
 export function publicAddress(address: string): boolean {
   try {
     return ipaddr.process(address).range() === "unicast";
@@ -138,6 +138,9 @@ export async function readPublicPage(input: string) {
       if (!location) throw new Error("Missing destination");
       const xId = xPostId(url.href);
       url = new URL(normalizeUrl(new URL(location, url).href));
+      // Being sent there is the answer: the notice itself is never requested.
+      if (googleRateLimitNotice(url))
+        throw new LinkFailure("rate_limited", { http_status: response.status, technical: "Redirected to Google's rate limit notice", retry_after_ms: retryAfterMs(response.headers.get("retry-after")) });
       if (xId && xPostId(url.href) !== xId)
         throw new LinkFailure("blocked", { technical: "Unexpected X post redirect" });
       const next = tiktokTarget(url);

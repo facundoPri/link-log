@@ -25,6 +25,8 @@ type Content = { markdown: string } | { throws: string } | { error: unknown } | 
 // A list is consumed one item per call (the last item sticks), to script transient failures.
 export const fakes: {
   meta: Meta | Meta[];
+  /** Run the real preview against a mocked fetch instead of the fake metadata. */
+  realMeta?: boolean;
   placeholder: boolean;
   content: Content | Content[];
   calls: { meta: number; content: number; browser: number };
@@ -49,10 +51,12 @@ export const fakes: {
   calls: { meta: 0, content: 0, browser: 0 },
 };
 const next = <T>(v: T | T[]): T => (Array.isArray(v) ? (v.length > 1 ? v.shift()! : v[0]!) : v);
+const realExtractMetadata = metadata.extractMetadata;
 const metadataFake = {
   extractMetadata: async (url: string) => {
     fakes.calls.meta++;
     await fakes.onMeta?.();
+    if (fakes.realMeta) return realExtractMetadata(url);
     const meta = next(fakes.meta);
     if ("throws" in meta) throw new Error(meta.throws);
     // A failed preview is the 403 bot wall unless an explicit HTTP answer is scripted.
@@ -119,6 +123,16 @@ export const tick = (ms: number) => setSystemTime(new Date((clock += ms)));
 const spies: { mockRestore(): void }[] = [];
 export const resetClock = () => { for (const s of spies.splice(0)) s.mockRestore(); setSystemTime(); };
 
+const UNIT_MS: Record<string, number> = { second: 1000, minute: 60_000, hour: 3_600_000 };
+/** A Workflow duration in ms: a number, or text like "5 seconds". */
+function durationMs(value: string | number): number {
+  if (typeof value === "number") return value;
+  const [amount, unit = ""] = value.split(" ");
+  const ms = Number(amount) * UNIT_MS[unit.replace(/s$/, "")]!;
+  if (!Number.isFinite(ms)) throw new Error(`Unknown duration "${value}"`);
+  return ms;
+}
+
 export async function setup(options: { placeholder?: boolean } = {}) {
   for (const s of spies.splice(0)) s.mockRestore();
   spies.push(spyOn(metadata, "extractMetadata").mockImplementation(metadataFake.extractMetadata), spyOn(adapters, "adapterFor").mockImplementation(adaptersFake.adapterFor as typeof adapters.adapterFor));
@@ -130,6 +144,7 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   fakes.onMeta = undefined;
   fakes.onContent = undefined;
   fakes.browser = undefined;
+  fakes.realMeta = undefined;
   fakes.failSql = undefined;
   fakes.failSqlOnce = undefined;
   fakes.onSql = undefined;
@@ -203,7 +218,10 @@ export async function setup(options: { placeholder?: boolean } = {}) {
   // Minimal Workflow step: runs callbacks inline with ctx.attempt (1-based), honouring an explicit retry
   // limit and NonRetryableError. It records each retried step's config and attempts. With
   // `engine.timeoutMs`, a step with a timeout races its callback like the engine does (outside the callback).
+  // A wait (retry delay or sleep) takes no real time: it moves the simulated clock and is listed in `waits`.
   const engine: { timeoutMs?: number } = {};
+  const waits: { name: string; ms: number }[] = [];
+  const wait = (name: string, ms: number) => { waits.push({ name, ms }); tick(ms); };
   const steps: { name: string; retries?: { limit: number; delay: unknown; backoff?: string }; attempts: number }[] = [];
   const step = {
     do: async (name: string, a: unknown, b?: unknown) => {
@@ -220,10 +238,18 @@ export async function setup(options: { placeholder?: boolean } = {}) {
           return await Promise.race([run, new Promise((_, reject) => setTimeout(() => reject(Object.assign(
             new Error(`Execution timed out after ${engine.timeoutMs}ms`), { name: "WorkflowTimeoutError" })), engine.timeoutMs))]);
         }
-        catch (e) { if (i >= limit || (e as Error)?.name === "NonRetryableError") throw e; }
+        catch (e) {
+          if (i >= limit || (e as Error)?.name === "NonRetryableError") throw e;
+          // Like the engine: only an error's name and message are sure to reach a delay function, and the
+          // backoff multiplies what it returns.
+          const { delay, backoff } = config.retries, attempt = i + 1;
+          const base = durationMs(typeof delay !== "function" ? delay
+            : await delay({ ctx: { step: { name, count: 1 }, attempt }, error: Object.assign(new Error((e as Error).message), { name: (e as Error).name }) }));
+          wait(name, base * (backoff === "exponential" ? 2 ** i : backoff === "linear" ? attempt : 1));
+        }
       }
     },
-    sleep: async () => {},
+    sleep: async (name: string, duration: string | number) => wait(name, durationMs(duration)),
   };
   const runWorkflow = async (jobId: string) => {
     const wf = new (LinkWorkflow as any)();
@@ -299,5 +325,5 @@ export async function setup(options: { placeholder?: boolean } = {}) {
       job: job ? `${job.status}/${job.step}` : null,
     };
   };
-  return { db, env, api, userId: session.userId, runQueued, runJob, runWorkflow, deliver, drainJev, view, sent, jevSent, deliveries, dropped, queue, steps, engine, r2, workflows };
+  return { db, env, api, userId: session.userId, runQueued, runJob, runWorkflow, deliver, drainJev, view, sent, jevSent, deliveries, dropped, queue, steps, engine, waits, r2, workflows };
 }
