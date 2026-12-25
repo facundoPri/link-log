@@ -212,7 +212,7 @@ export default (async (ctx) => {
   await shot("16-phone-cancelling-unpaid", phone);
   await button(phone, "Cancelling…").focus();
   await postCreemEvent(ui, other.is("canceled", started + 1, { start: started, end: started + 30 * DAY }));
-  await check("The plans are back, with nothing left of the refusal, and the keyboard is there", async () => (await button(phone, "Choose Plus").isVisible()) && !(await block(phone).getByRole("alert").innerText()) && (await keyboardOn(phone)));
+  await check("The plans are back, with nothing left of the refusal, and the keyboard is there", async () => (await button(phone, "Choose Plus").isVisible()) && (await block(phone).getByRole("alert").count()) === 0 && (await keyboardOn(phone)));
 
   await step("Demo A was not touched, and no page asked for a Creem host");
   await check("API: Demo A is still on Plus, ending the same day", async () => { const s = await state(); return s.plan === "plus" && s.endsAt === endsAt && s.subscription.status === "scheduled_cancel"; });
