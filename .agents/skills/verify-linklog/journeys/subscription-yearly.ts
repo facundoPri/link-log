@@ -64,7 +64,7 @@ export default (async (ctx) => {
   await shot("02-simulated-year");
   const first = pageId(page.url());
   await page.getByRole("link", { name: "Leave without paying" }).click();
-  await check("Usage says what was left", () => says(page, /^You started a payment of USD 50 for Plus, paid yearly, that isn’t confirmed/));
+  await check("Usage says what was left", () => says(page, /^You started a payment of USD\s50 for Plus, paid yearly, that isn’t confirmed/));
   await check("Nothing else can be chosen", async () => (await button(page, "Choose Pro").count()) === 0 && (await block(page).getByRole("radio").count()) === 0);
   await check("API: only a year of Plus is not refused", async () => (await refused()) === "plus month,pro month,pro year");
   await widthSweep(ctx, "03-year-left-open");
@@ -81,7 +81,7 @@ export default (async (ctx) => {
   await paying(page);
   const sale = page.url(), sold = pageId(sale).replace("ch_", "sub_");
   await page.getByRole("button", { name: "Pay, and confirm later" }).click();
-  await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await says(page, /^The payment of USD 100 for Pro, paid yearly, hasn’t been confirmed yet/)) && (await button(page, "Continue to payment").count()) === 0);
+  await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await says(page, /^The payment of USD\s100 for Pro, paid yearly, hasn’t been confirmed yet/)) && (await button(page, "Continue to payment").count()) === 0);
   await check("API: Free, and every way to pay is refused", async () => (await state()).plan === "free" && (await refused()) === NONE);
   await creem({ action: "next" });
   await creem({ action: "next" });
