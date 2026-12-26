@@ -136,8 +136,9 @@ export default (async (ctx) => {
   await step("The year ends with the clock alone: Free, and a month can be chosen");
   await check("API: Free, with no event", async () => (await state(apiB)).plan === "free", { timeout: 75_000 });
   await check("API: the limits of Free", async () => (await limits(apiB)).id === "free" && (await linksOf(apiB)) === 100);
+  await phone.reload();
   // Creem says that it is over; until then the subscription is still open.
-  await check("Usage says that the subscription is still open", async () => { await phone.reload(); return says(phone, /still open/); });
+  await check("Usage says that the subscription is still open", () => says(phone, /still open/));
   await creem({ action: "end", id: d1("SELECT s.id FROM payment_subscriptions s JOIN \"user\" u ON u.id=s.user_id WHERE u.email='demo-b@linklog.test'")[0]!.id as string });
   await phone.reload();
   await button(phone, "Choose Plus").click();
