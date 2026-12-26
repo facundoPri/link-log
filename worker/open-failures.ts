@@ -1,5 +1,5 @@
 import type { OpenFailure, OpenFailures } from "../src/types";
-import { withoutBilling } from "../src/failures";
+import { activityErrors } from "./activity-errors";
 import { retentionDays } from "./browser";
 import { batchesById } from "./store";
 
@@ -17,15 +17,15 @@ const BATCHES_ANSWERED = 30;
  * `moving` says that the batch still had work to do at this moment.
  */
 const OPEN_FAILURES = `WITH recent AS MATERIALIZED (
-  SELECT rowid seq,id,kind,json_extract(config,'$.lens.id') lens FROM batches WHERE user_id=?1 ORDER BY created_at DESC LIMIT ${BATCHES_READ}
+  SELECT rowid seq,id,kind,json_extract(config,'$.lens.id') lens,json_extract(config,'$.autoTagParent') parent FROM batches WHERE user_id=?1 ORDER BY created_at DESC LIMIT ${BATCHES_READ}
 ), ranked AS (
-  SELECT j.id,j.batch_id,j.link_id,j.status,j.error,j.reason,j.rowid job_seq,r.seq,r.kind,r.lens,
+  SELECT j.id,j.batch_id,j.link_id,j.status,j.error,j.reason,j.rowid job_seq,r.seq,r.kind,r.lens,r.parent,
     rank() OVER (PARTITION BY r.kind,r.lens,coalesce(j.link_id,t.url) ORDER BY r.seq DESC) newest
   FROM recent r JOIN jobs j ON j.batch_id=r.id LEFT JOIN browser_targets t ON t.id=j.target_id
   WHERE j.step IS NOT 'Cancelled' AND (j.link_id IS NOT NULL OR (t.url<>'' AND t.created_at>=?2))
 ), open AS MATERIALIZED (
   SELECT f.id,f.batch_id,f.error,f.reason,f.seq,f.job_seq FROM ranked f LEFT JOIN links l ON l.id=f.link_id AND l.user_id=?1
-  WHERE f.newest=1 AND f.status='failed' AND f.kind<>'query'
+  WHERE f.parent IS NULL AND f.newest=1 AND f.status='failed' AND f.kind<>'query'
     AND (f.kind NOT IN ('extract','preview') OR l.attention_kind IS NOT NULL)
     AND (f.kind NOT IN ('lens','browser-lens') OR EXISTS (SELECT 1 FROM lenses WHERE id=f.lens AND user_id=?1))
 ), answered AS MATERIALIZED (
@@ -42,5 +42,5 @@ export async function openFailures(env: Env, userId: string): Promise<OpenFailur
   // job may have left. An ended batch no longer moves, so this reads again once per batch that ends meanwhile.
   const ended = new Set(batches.flatMap((b) => (b.active ? [] : [b.id])));
   if (results.some((f) => f.moving && ended.has(f.batch_id))) return openFailures(env, userId);
-  return { batches, failures: results.map(({ moving: _, ...f }) => ({ ...f, error: f.error && withoutBilling(f.error) })) };
+  return { batches, failures: await activityErrors(env.DB, userId, results.map(({ moving: _, ...f }) => f)) };
 }

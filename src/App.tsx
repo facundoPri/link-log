@@ -32,7 +32,7 @@ import { BrowserInspector } from "./components/browser/BrowserInspector";
 import { BrowserDialogs } from "./components/browser/BrowserDialogs";
 import { useBrowserActions } from "./browser/useBrowserActions";
 import { toastError, toastLinkLimit } from "./saveLimit";
-import { batchBody, cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitInChunks, type BatchReply, type DeleteReply } from "./batches";
+import { cancelledNote, deleteInChunks, deleteLink as deleteOneLink, submitBatches, type DeleteReply } from "./batches";
 import { actionStates, BULK_ACTIONS, lacksContent, pendingStates, runAction, type BulkRunners } from "./bulkActions";
 import { copyLinks } from "./lib/copy-links";
 import { isInput, overlayOpen } from "./lib/overlay";
@@ -203,15 +203,11 @@ export function App({
   const search = useRef<HTMLInputElement>(null);
   // Batches started from the selection surface; the ones that settle with failures get a results card.
   const selectionBatches = useRef(new Set<string>());
-  // "Extract, then auto-tag" is one flow with one results card, on the auto-tag batch: the extract batches are
-  // reported through it, since the auto-tag jobs that fail do so because their extraction did.
-  const extractFlows = useRef(new Map<string, string[]>());
-  const flowExtracts = useRef(new Set<string>());
   const { trackBatch, startRun } = useSessionRuns({
     onActivity: () => setActivityOpen(true),
     onSettled: (batches, failed) => {
       for (const batch of batches) {
-        if (failed ? selectionBatches.current.has(batch.id) : extractFlows.current.has(batch.id)) void showFailures(batch);
+        if (failed && selectionBatches.current.has(batch.id)) void showFailures(batch);
         selectionBatches.current.delete(batch.id);
       }
     },
@@ -263,26 +259,15 @@ export function App({
 
   // The same jobs Activity lists, narrowed to the failed ones, so the selection surface can say why and re-select them.
   const showFailures = async (b: Batch) => {
-    if (flowExtracts.current.has(b.id)) return;
-    const failedOf = async (batchId: string) => {
-      const jobs = await queryClient.fetchQuery({ ...batchJobsOptions(batchId), staleTime: 0 });
-      return jobs
+    try {
+      const jobs = await queryClient.fetchQuery({ ...batchJobsOptions(b.id), staleTime: 0 });
+      const failed = jobs
         .filter((j) => j.status === "failed" && j.step !== "Cancelled" && j.link_id)
         .map((j) => ({
           linkId: j.link_id!,
           title: j.title,
           reason: j.error ?? failureMessage(j.reason) ?? "Something went wrong.",
         }));
-    };
-    try {
-      const upstream = extractFlows.current.get(b.id) ?? [];
-      extractFlows.current.delete(b.id);
-      const [own, ...extracted] = await Promise.all([failedOf(b.id), ...upstream.map(failedOf)]);
-      // The extraction reason wins: the auto-tag job only knows the content is missing.
-      const byLink = new Map(extracted.flat().map((f) => [f.linkId, f]));
-      for (const f of own ?? []) if (!byLink.has(f.linkId)) byLink.set(f.linkId, f);
-      const failed = [...byLink.values()];
-      for (const id of upstream) flowExtracts.current.delete(id);
       if (failed.length)
         setResults((cur) =>
           [...cur.filter((r) => r.batchId !== b.id), { batchId: b.id, kind: b.kind, total: b.total, failed }].slice(-3),
@@ -383,17 +368,11 @@ export function App({
       ids: string[],
       lensId?: string,
       fromSelection = false,
-      /** Called with the new batch ids before they are watched, so a caller can tag them in time. */
-      onBatches?: (batchIds: string[]) => void,
+      extractFirst = false,
     ) => {
       setRunning(true);
       try {
-        const { batchIds, skipped } = await submitInChunks<LibraryPatch & BatchReply>(
-          ids,
-          (chunk, selection) => api<LibraryPatch & BatchReply>("/batches", "POST", batchBody(kind, chunk, lensId, selection)),
-          (data) => patchLibrary(data),
-        );
-        onBatches?.(batchIds);
+        const { batchIds, skipped } = await submitBatches({ kind, ids, lensId, extractFirst }, patchLibrary);
         for (const id of batchIds) {
           if (fromSelection) selectionBatches.current.add(id);
           trackBatch(id);
@@ -608,30 +587,14 @@ export function App({
     setConfirmAutoTag(false);
     setConfirmNoContent(false);
     setExtractFirst(false);
-    const extractIds: string[] = [];
     try {
-      const targets = extract ? noContent.filter((l) => !l.processing).map((l) => l.id) : [];
-      // The auto-tag jobs of these links wait for their extraction and start when it settles.
-      if (targets.length)
-        await runBatch("extract", targets, undefined, true, (ids) => {
-          extractIds.push(...ids);
-          for (const id of ids) flowExtracts.current.add(id);
-        });
-      // "Auto-tag N with content" sends only those N; the server still skips any that changed meanwhile.
-      await runBatch(
-        "autotag",
-        extract ? picked : picked.filter((id) => !noContent.some((l) => l.id === id)),
-        undefined,
-        true,
-        (ids) => {
-          if (extractIds.length) for (const id of ids) extractFlows.current.set(id, extractIds);
-        },
-      );
+      const excluded = new Set(noContent.map(l => l.id));
+      await runBatch("autotag", extract ? picked : picked.filter(id => !excluded.has(id)), undefined, true, extract);
       if (!extract && noContent.length) toast(`Skipped ${noContent.length} ${noContent.length === 1 ? "link" : "links"} without content`, { description: "Extract the content first." });
       setPicked([]);
     } catch {
-      // The flow never started its auto-tag half, so the extraction reports on its own.
-      for (const id of extractIds) flowExtracts.current.delete(id);
+      // Keep the selection available after a refusal. A lost response may already have started work.
+      void invalidateLibrary();
     }
   };
   const proceedAutoTag = (extract: boolean) => {

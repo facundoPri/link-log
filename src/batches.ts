@@ -2,7 +2,7 @@ import { api } from "./api";
 import { plural } from "./lib/format";
 import type { Batch, LibraryPatch } from "./types";
 
-// Sends a selection to POST /api/batches in chunks of 100. For auto-tag and lenses, a chunk whose links all lack
+// Sends a selection to POST /api/batches in chunks of 100. For lenses, a chunk whose links all lack
 // content is refused with the links it skipped; that only leaves those links out and the other chunks still run.
 // Any other error stops, as before. The first of several chunks also names the whole selection, so a plan with no room
 // for all of it refuses before any chunk runs. A refusal after a chunk ran is marked `started`, so nobody says that
@@ -37,6 +37,18 @@ export async function submitInChunks<T extends BatchReply>(
   // Nothing ran at all: the refusal itself is the answer.
   if (!batchIds.length && refused) throw refused;
   return { batchIds, skipped };
+}
+
+/** A selection of up to 50,000 UUIDs fits in one POST (1.95 MB). The Worker chunks queue sends after commit. */
+export async function submitBatches(
+  { kind, ids, lensId, extractFirst }: { kind: "autotag" | "extract" | "lens"; ids: string[]; lensId?: string; extractFirst: boolean },
+  patch: (data: LibraryPatch) => void,
+) {
+  const send = (body: object) => api<LibraryPatch & { batchId: string; skipped: string[] }>("/batches", "POST", body);
+  if (kind !== "autotag") return submitInChunks<LibraryPatch & BatchReply>(ids, (chunk, selection) => send(batchBody(kind, chunk, lensId, selection)), patch);
+  const reply = await send({ kind, ids, autoTagSelection: true, extractFirst });
+  patch(reply);
+  return { batchIds: [reply.batchId], skipped: reply.skipped };
 }
 
 /**

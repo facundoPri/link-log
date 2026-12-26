@@ -106,6 +106,13 @@ export function useSessionRuns({
           action: activity,
           cancel: undefined,
         });
+      else if (batches[0]!.kind === "autotag")
+        toast.error(`Auto-tagged ${total - failed - cancelled} of ${plural(total, words.noun)}`, {
+          id: toastId,
+          description: [`${failed} failed`, cancelled && `${cancelled} cancelled`].filter(Boolean).join(" · "),
+          action: activity,
+          cancel: undefined,
+        });
       else
         toast[failed === total ? "error" : "success"](`${words.done} ${plural(total, words.noun)}`, {
           id: toastId,

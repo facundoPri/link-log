@@ -1,3 +1,4 @@
+import { dispatchChunks, dispatchSelection, saveAutoTagSelection } from "./auto-tag-selection";
 import type { JobConfig } from "./handlers";
 import { BATCH_KINDS, parseBatchKind, runsInJevQueue, sendJobs, type BatchKind } from "./job-routing";
 import { ABANDONED_MS, takeOver } from "./jev-queue";
@@ -11,7 +12,7 @@ import { restoredContentStateSql } from "./content-state";
 import type { Lens, Tag } from "../src/types";
 import { JEV_FAILURE_MESSAGES, type JevReason } from "../src/failures";
 import { assertRoom, assertTagsToRun, METER_OF, overLimit, quotaKey, quotaOf, refusal } from "./quotas";
-import { fillSlots, leaveSlots } from "./slots";
+import { fillSlots, leaveSlots, NOT_STARTED, wakeJobs, idsOf } from "./slots";
 import { INTERRUPTED_USAGE } from "./usage";
 export type JobRow = {
   id: string;
@@ -84,11 +85,7 @@ export async function startNext(env: Env, linkIds: (string | null)[]) {
   const rows = await env.DB.prepare(`SELECT j.id,b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.status='queued' AND j.link_id IN (SELECT value FROM json_each(?))`)
     .bind(JSON.stringify(ids)).all<{ id: string; kind: string }>();
   if (!rows.results.length) return;
-  try {
-    await sendJobs(env, rows.results.map((r) => ({ id: r.id, kind: parseBatchKind(r.kind) })));
-  } catch {
-    console.error("Queue dispatch deferred to outbox recovery");
-  }
+  await dispatchChunks(env, rows.results.map((r) => ({ id: r.id, kind: parseBatchKind(r.kind) })));
 }
 /** The job finished (done, failed or cancelled) before the cancel could stop it. */
 export class JobFinished extends Error {}
@@ -104,6 +101,16 @@ export async function stopWorkflow(env: Env, id: string) {
       throw badRequest("Could not stop this job. Try again.");
   }
 }
+/** Drop only this selection's unstarted extractions. Another action may still need one. */
+export function cancelPrerequisites(db: D1Database, userId: string, parent: string, prerequisite: string, now: string, jobId?: string) {
+  return db.prepare(`UPDATE jobs SET status='failed',step='Cancelled',error='Cancelled',attempt_started_at=NULL,completed_at=?1
+    WHERE batch_id=?2 AND (status='queued' OR ${NOT_STARTED})
+      AND EXISTS (SELECT 1 FROM batches WHERE id=?2 AND user_id=?3 AND kind='extract' AND json_extract(config,'$.autoTagParent')=?4)
+      AND link_id IN (SELECT link_id FROM jobs WHERE batch_id=?4 AND step='Cancelled' AND completed_at=?1 AND (?5 IS NULL OR id=?5))
+      AND NOT EXISTS (SELECT 1 FROM jobs other WHERE other.link_id=jobs.link_id AND other.status='waiting')`)
+    .bind(now, prerequisite, userId, parent, jobId ?? null);
+}
+
 /**
  * Cancels one job (FAC-55). A queued or waiting job is dropped; a running Workflow job has its workflow terminated first.
  * Either way it ends as Cancelled, as if it had never been requested: what already ran is kept, a queued
@@ -114,8 +121,8 @@ export async function stopWorkflow(env: Env, id: string) {
  */
 export async function cancelJob(env: Env, userId: string, id: string) {
   for (let round = 0; round < 3; round++) {
-    const job = await env.DB.prepare("SELECT j.id,j.batch_id,j.link_id,j.status,b.kind FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.id=? AND b.user_id=?")
-      .bind(id, userId).first<JobRow & { kind: string }>();
+    const job = await env.DB.prepare("SELECT j.id,j.batch_id,j.link_id,j.status,b.kind,json_extract(b.config,'$.prerequisite') prerequisite FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.id=? AND b.user_id=?")
+      .bind(id, userId).first<JobRow & { kind: string; prerequisite: string | null }>();
     if (!job) return null;
     const kind = parseBatchKind(job.kind);
     if (job.status === "done" || job.status === "failed") throw new JobFinished("This job already finished.");
@@ -126,15 +133,19 @@ export async function cancelJob(env: Env, userId: string, id: string) {
     const now = new Date().toISOString();
     const won = "EXISTS (SELECT 1 FROM jobs WHERE id=? AND step='Cancelled' AND completed_at=?)";
     const extract = kind === "extract" && !!job.link_id;
+    const prerequisite = kind === "autotag" && job.status === "waiting" && job.link_id ? job.prerequisite : null;
     const results = await env.DB.batch([
       env.DB.prepare(
         `UPDATE jobs SET status='failed',step='Cancelled',error=CASE WHEN jev_call IS NOT NULL THEN ? ELSE 'Cancelled' END,reason=NULL,attempt_started_at=NULL,completed_at=? WHERE id=? AND status IN (${job.status === "running" ? "'running'" : "'queued','waiting'"})`,
       ).bind(JEV_FAILURE_MESSAGES.cancelled_sent, now, id),
       ...(extract ? [cancelDependents(env.DB, "e.id=? AND e.completed_at=?", [id, now], now)] : []),
+      ...(prerequisite ? [cancelPrerequisites(env.DB, userId, job.batch_id, prerequisite, now, id)] : []),
       // A provider call cut short may still be billed; its usage row is priced like recover() does.
       env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE job_id=? AND status='started' AND ${won}`).bind(id, id, now),
-      ...leaveSlots(env.DB, `job_id=? AND ${won}`, [id, id, now]),
-      ...(extract
+      ...leaveSlots(env.DB, prerequisite
+        ? "job_id IN (SELECT id FROM jobs WHERE batch_id=? AND link_id=? AND step='Cancelled' AND completed_at=?)"
+        : `job_id=? AND ${won}`, prerequisite ? [prerequisite, job.link_id, now] : [id, id, now]),
+      ...(extract || prerequisite
         ? [env.DB.prepare(
             `UPDATE links SET content_state=${restoredContentStateSql} WHERE id=? AND content_state='queued' AND ${won} AND NOT EXISTS (SELECT 1 FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.link_id=links.id AND j.status IN ('queued','running','waiting') AND b.kind='extract')`,
           ).bind(job.link_id, id, now)]
@@ -145,6 +156,10 @@ export async function cancelJob(env: Env, userId: string, id: string) {
     if (!results[0]!.meta.changes) continue;
     const dependents = extract ? results[1]!.meta.changes : 0;
     console.log(JSON.stringify({ event: "job_cancelled", job_id: id, batch_id: job.batch_id, kind: job.kind, from: job.status, dependents }));
+    if (prerequisite && results[1]!.meta.changes) {
+      await fillSlots(env);
+      await wakeJobs(env, idsOf(results[4]!));
+    }
     if (job.status === "running" && !runsInJevQueue(kind)) await fillSlots(env);
     if (job.link_id && results.at(-1)!.meta.changes) await startNext(env, [job.link_id]);
     // Its link and the batches the cancel moved, for the answer that reports them (see libraryReply).
@@ -174,11 +189,14 @@ export async function enqueue(
   lensId?: string,
   extract: Pick<Config, "track" | "step"> = {},
   retryOf?: string,
+  selection?: { extractFirst: boolean | Set<string>; waitUntil: (work: Promise<void>) => void },
 ) {
   const jev = kind === "autotag" || kind === "lens";
   ids = [...new Set(ids)];
-  if (!ids.length || ids.length > 100)
-    throw badRequest("Select between 1 and 100 links per batch.");
+  // The selection path writes one set in D1 and dispatches separately. Legacy calls still send one chunk.
+  if (selection && kind === "autotag") {
+    if (!ids.length || ids.length > 50_000) throw badRequest("Select between 1 and 50,000 links.");
+  } else if (!ids.length || ids.length > 100) throw badRequest("Select between 1 and 100 links per batch.");
   const unavailable = !jev ? null : jevUnavailable(capabilities(env));
   if (unavailable) {
     console.error(JSON.stringify({ event: "jev_not_configured", kind, provider: capabilities(env).provider, links: ids.length }));
@@ -193,12 +211,19 @@ export async function enqueue(
   if (links.results.length !== ids.length)
     throw badRequest("One of the links no longer exists.");
   // Jev runs on links with content or with an extraction on the way; it never starts an extraction itself.
-  const skipped = jev ? links.results.filter((l) => !l.content_key && !l.extracting).map((l) => l.id) : [];
+  const missing = jev ? links.results.filter((l) => !l.content_key && !l.extracting) : [];
+  const targets: string[] = [], skipped: string[] = [];
+  const consent = selection?.extractFirst;
+  for (const link of missing) {
+    if (!link.busy && (consent === true || (consent && consent.has(link.id)))) targets.push(link.id);
+    else skipped.push(link.id);
+  }
   if (skipped.length === ids.length)
     throw new NothingToRun(ids.length === 1 ? "This link has no content yet. Extract it first." : "None of the selected links have content yet. Extract them first.", skipped);
   if (!jev && links.results.some((l) => l.busy))
     throw badRequest("Some selected links are still processing.");
-  ids = ids.filter((id) => !skipped.includes(id));
+  const excluded = new Set(skipped);
+  ids = ids.filter((id) => !excluded.has(id));
   const meter = METER_OF[kind], quota = meter ? await quotaOf(env, userId) : null;
   let config: Config = {};
   if (kind === "autotag") {
@@ -207,6 +232,11 @@ export async function enqueue(
     ).bind(userId).all<Tag>();
     if (!tags.results.length) throw badRequest("Create at least one tag.");
     if (quota) assertTagsToRun(quota, tags.results.length);
+    if (selection) {
+      const { id, prerequisite } = await saveAutoTagSelection(env, userId, ids, tags.results, quota, targets, retryOf);
+      selection.waitUntil(dispatchSelection(env, id, prerequisite));
+      return { id, skipped };
+    }
     config = { tags: tags.results };
   }
   if (kind === "lens") {
