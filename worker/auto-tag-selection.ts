@@ -23,7 +23,7 @@ export async function saveAutoTagSelection(
   const statements = [
     db
       .prepare("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'autotag',?,?)")
-      .bind(id, userId, JSON.stringify({ tags, ...(prerequisite && { prerequisite }) }), now),
+      .bind(id, userId, JSON.stringify({ tags }), now),
     db
       .prepare(
         `INSERT INTO jobs(id,batch_id,link_id,status,created_at,quota_key)
@@ -34,7 +34,7 @@ export async function saveAutoTagSelection(
       WHERE ?6 IS NULL OR NOT EXISTS (
         SELECT 1 FROM batches original, jobs j JOIN batches b ON b.id=j.batch_id
         WHERE original.id=?6 AND j.link_id=s.value AND b.user_id=original.user_id
-          AND b.kind='autotag' AND b.rowid>original.rowid AND j.status IN ('queued','running','waiting','done')
+          AND b.kind='autotag' AND b.rowid>original.rowid AND j.step IS NOT 'Cancelled'
       )`,
       )
       .bind(id, JSON.stringify(extract), now, quotaKey(quota, "autotags"), JSON.stringify(ids), retryOf ?? null),
@@ -56,6 +56,13 @@ export async function saveAutoTagSelection(
         .prepare("UPDATE links SET content_state='queued' WHERE user_id=? AND id IN (SELECT link_id FROM jobs WHERE batch_id=?)")
         .bind(userId, prerequisite),
     );
+  // A concurrent selection can already own the extraction. Record the exact job while both
+  // are still in the transaction. An independently started extraction has no autoTagParent.
+  statements.push(db.prepare(`UPDATE jobs SET prerequisite_job_id=(
+    SELECT e.id FROM jobs e JOIN batches p ON p.id=e.batch_id
+    WHERE e.link_id=jobs.link_id AND e.status IN ('queued','running') AND p.user_id=? AND p.kind='extract'
+      AND json_extract(p.config,'$.autoTagParent') IS NOT NULL
+  ) WHERE batch_id=? AND status='waiting'`).bind(userId, id));
   if (quota) statements.push(overLimit(db, quota, "autotags", id));
   if (retryOf || prerequisite)
     statements.push(

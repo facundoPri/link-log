@@ -12,8 +12,8 @@ export async function activityErrors<T extends OpenFailure>(db: D1Database, user
       .prepare(
         `SELECT j.id,e.error,e.reason FROM jobs j
       JOIN batches b ON b.id=j.batch_id AND b.user_id=? AND b.kind='autotag'
-      JOIN batches p ON p.id=json_extract(b.config,'$.prerequisite') AND p.user_id=b.user_id AND p.kind='extract'
-      JOIN jobs e ON e.link_id=j.link_id AND e.batch_id=p.id AND e.status='failed' AND e.step IS NOT 'Cancelled'
+      JOIN jobs e ON e.id=j.prerequisite_job_id AND e.link_id=j.link_id AND e.status='failed' AND e.step IS NOT 'Cancelled'
+      JOIN batches p ON p.id=e.batch_id AND p.user_id=b.user_id AND p.kind='extract'
       WHERE j.id IN (SELECT value FROM json_each(?))`,
       )
       .bind(userId, JSON.stringify(missing))

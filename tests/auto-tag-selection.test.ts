@@ -31,22 +31,31 @@ async function ready(count: number, missing = 0) {
 test("more than thirty sends remain one durable selection across a lost send and cancellation", async () => {
   const s = await ready(3101);
   const sizes: number[] = [];
+  const lost = new Set<string>();
   const send = s.env.JEV_JOBS.sendBatch.bind(s.env.JEV_JOBS);
   s.env.JEV_JOBS.sendBatch = async (messages) => {
     const chunk = [...messages];
     sizes.push(chunk.length);
-    if (sizes.length === 2) throw new Error("offline");
+    if (sizes.length === 2) {
+      for (const message of chunk) lost.add((message.body as { id: string }).id);
+      throw new Error("offline");
+    }
     return send(chunk);
   };
   const { status, data } = await s.submit();
   expect(status).toBe(200);
   expect(sizes).toEqual([...Array(31).fill(100), 1]);
   expect(await s.list()).toMatchObject([{ id: data.batchId, total: 3101, active: 3101 }]);
+  // Simulate the successful sends settling. Recovery now has room for every lost id.
+  s.jevSent.length = 0;
+  s.db.query("UPDATE jobs SET status='done' WHERE id NOT IN (SELECT value FROM json_each(?))").run(JSON.stringify([...lost]));
   await recover(s.env);
+  expect(new Set(s.jevSent.map(m => m.body.id))).toEqual(lost);
+  await s.runJob(s.jevSent[0]!.body.id);
   expect(sizes.length).toBeGreaterThan(32);
   expect(Math.max(...sizes)).toBe(100);
-  expect((await s.api("/batches/" + data.batchId, "DELETE")).data.cancelled).toBe(3101);
-  expect(await s.list()).toMatchObject([{ total: 3101, active: 0, cancelled: 3101 }]);
+  expect((await s.api("/batches/" + data.batchId, "DELETE")).data.cancelled).toBe(99);
+  expect(await s.list()).toMatchObject([{ total: 3101, active: 0, done: 3002, cancelled: 99 }]);
 });
 
 test("a quota refusal leaves neither extraction nor waiting jobs behind", async () => {
@@ -157,4 +166,28 @@ test("a shared extraction survives cancelling its first selection", async () => 
     expect.objectContaining({ id: first.data.batchId, cancelled: 1 }),
     expect.objectContaining({ id: second.data.batchId, done: 1 }),
   ]));
+});
+
+test("the last waiter can cancel the shared extraction", async () => {
+  const s = await ready(1, 1);
+  const first = await s.submit();
+  const second = await s.submit();
+  for (const result of [first, second]) await s.api("/batches/" + result.data.batchId, "DELETE");
+  await s.runQueued();
+  expect(fakes.calls.content).toBe(0);
+  expect(s.db.query("SELECT count(*) n FROM jobs WHERE step='Cancelled'").get()).toEqual({ n: 3 });
+});
+
+test("the newest overlapping failure explains and retries its shared extraction, never an older failure", async () => {
+  const s = await ready(1, 1);
+  const first = await s.submit();
+  const second = await s.submit();
+  fakes.content = { error: new LinkFailure("not_found", { retryable: false }) };
+  await s.runQueued();
+  expect((await s.api("/open-failures")).data.failures).toMatchObject([{ batch_id: second.data.batchId, reason: "not_found" }]);
+  const retry = (id: string) => s.api("/batches/" + id + "/retry", "POST", {});
+  expect((await retry(first.data.batchId)).status).toBe(400);
+  expect((await retry(second.data.batchId)).status).toBe(200);
+  await s.runQueued();
+  expect((await retry(second.data.batchId)).status).toBe(400);
 });

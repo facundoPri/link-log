@@ -102,13 +102,13 @@ export async function stopWorkflow(env: Env, id: string) {
   }
 }
 /** Drop only this selection's unstarted extractions. Another action may still need one. */
-export function cancelPrerequisites(db: D1Database, userId: string, parent: string, prerequisite: string, now: string, jobId?: string) {
+export function cancelPrerequisites(db: D1Database, userId: string, parent: string, now: string, jobId?: string) {
   return db.prepare(`UPDATE jobs SET status='failed',step='Cancelled',error='Cancelled',attempt_started_at=NULL,completed_at=?1
-    WHERE batch_id=?2 AND (status='queued' OR ${NOT_STARTED})
-      AND EXISTS (SELECT 1 FROM batches WHERE id=?2 AND user_id=?3 AND kind='extract' AND json_extract(config,'$.autoTagParent')=?4)
-      AND link_id IN (SELECT link_id FROM jobs WHERE batch_id=?4 AND step='Cancelled' AND completed_at=?1 AND (?5 IS NULL OR id=?5))
+    WHERE id IN (SELECT prerequisite_job_id FROM jobs WHERE batch_id=?2 AND step='Cancelled' AND completed_at=?1 AND (?3 IS NULL OR id=?3))
+      AND (status='queued' OR ${NOT_STARTED})
+      AND EXISTS (SELECT 1 FROM batches WHERE id=jobs.batch_id AND user_id=?4 AND kind='extract' AND json_extract(config,'$.autoTagParent') IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM jobs other WHERE other.link_id=jobs.link_id AND other.status='waiting')`)
-    .bind(now, prerequisite, userId, parent, jobId ?? null);
+    .bind(now, parent, jobId ?? null, userId);
 }
 
 /**
@@ -121,7 +121,7 @@ export function cancelPrerequisites(db: D1Database, userId: string, parent: stri
  */
 export async function cancelJob(env: Env, userId: string, id: string) {
   for (let round = 0; round < 3; round++) {
-    const job = await env.DB.prepare("SELECT j.id,j.batch_id,j.link_id,j.status,b.kind,json_extract(b.config,'$.prerequisite') prerequisite FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.id=? AND b.user_id=?")
+    const job = await env.DB.prepare("SELECT j.id,j.batch_id,j.link_id,j.status,b.kind,j.prerequisite_job_id prerequisite FROM jobs j JOIN batches b ON b.id=j.batch_id WHERE j.id=? AND b.user_id=?")
       .bind(id, userId).first<JobRow & { kind: string; prerequisite: string | null }>();
     if (!job) return null;
     const kind = parseBatchKind(job.kind);
@@ -139,11 +139,11 @@ export async function cancelJob(env: Env, userId: string, id: string) {
         `UPDATE jobs SET status='failed',step='Cancelled',error=CASE WHEN jev_call IS NOT NULL THEN ? ELSE 'Cancelled' END,reason=NULL,attempt_started_at=NULL,completed_at=? WHERE id=? AND status IN (${job.status === "running" ? "'running'" : "'queued','waiting'"})`,
       ).bind(JEV_FAILURE_MESSAGES.cancelled_sent, now, id),
       ...(extract ? [cancelDependents(env.DB, "e.id=? AND e.completed_at=?", [id, now], now)] : []),
-      ...(prerequisite ? [cancelPrerequisites(env.DB, userId, job.batch_id, prerequisite, now, id)] : []),
+      ...(prerequisite ? [cancelPrerequisites(env.DB, userId, job.batch_id, now, id)] : []),
       // A provider call cut short may still be billed; its usage row is priced like recover() does.
       env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE} WHERE job_id=? AND status='started' AND ${won}`).bind(id, id, now),
       ...leaveSlots(env.DB, prerequisite
-        ? "job_id IN (SELECT id FROM jobs WHERE batch_id=? AND link_id=? AND step='Cancelled' AND completed_at=?)"
+        ? "job_id IN (SELECT id FROM jobs WHERE id=? AND link_id=? AND step='Cancelled' AND completed_at=?)"
         : `job_id=? AND ${won}`, prerequisite ? [prerequisite, job.link_id, now] : [id, id, now]),
       ...(extract || prerequisite
         ? [env.DB.prepare(
@@ -189,7 +189,7 @@ export async function enqueue(
   lensId?: string,
   extract: Pick<Config, "track" | "step"> = {},
   retryOf?: string,
-  selection?: { extractFirst: boolean | Set<string>; waitUntil: (work: Promise<void>) => void },
+  selection?: { mayExtract: (linkId: string) => boolean; waitUntil: (work: Promise<void>) => void },
 ) {
   const jev = kind === "autotag" || kind === "lens";
   ids = [...new Set(ids)];
@@ -213,9 +213,8 @@ export async function enqueue(
   // Jev runs on links with content or with an extraction on the way; it never starts an extraction itself.
   const missing = jev ? links.results.filter((l) => !l.content_key && !l.extracting) : [];
   const targets: string[] = [], skipped: string[] = [];
-  const consent = selection?.extractFirst;
   for (const link of missing) {
-    if (!link.busy && (consent === true || (consent && consent.has(link.id)))) targets.push(link.id);
+    if (!link.busy && selection?.mayExtract(link.id)) targets.push(link.id);
     else skipped.push(link.id);
   }
   if (skipped.length === ids.length)

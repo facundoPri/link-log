@@ -35,8 +35,10 @@ type Run = {
 export function useSessionRuns({
   onActivity,
   onSettled,
+  onForgotten,
 }: {
   onActivity: () => void;
+  onForgotten: (id: string) => void;
   /** A run's batches once they all finished; `failed` when some of their jobs failed. */
   onSettled: (batches: Batch[], failed: boolean) => void;
 }) {
@@ -74,6 +76,7 @@ export function useSessionRuns({
       if (!batches.length) {
         if (!run.open && !awaitingListing) {
           runs.current.delete(toastId);
+          for (const id of run.batchIds) onForgotten(id);
           toast.dismiss(toastId);
         }
         continue;

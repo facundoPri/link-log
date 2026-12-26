@@ -205,6 +205,7 @@ export function App({
   const selectionBatches = useRef(new Set<string>());
   const { trackBatch, startRun } = useSessionRuns({
     onActivity: () => setActivityOpen(true),
+    onForgotten: (id) => selectionBatches.current.delete(id),
     onSettled: (batches, failed) => {
       for (const batch of batches) {
         if (failed && selectionBatches.current.has(batch.id)) void showFailures(batch);
