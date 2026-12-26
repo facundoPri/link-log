@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 // helpers in src/api.ts (`apiRead` needs a signal, `api` takes no GET). This test covers what types
 // cannot: a new `fetch` or auth-client read that skips them.
 
-const TRANSPORTS = ["src/api.ts", "src/browser/api.ts"];
+const TRANSPORTS = ["src/api.ts", "src/browser/api.ts", "src/ops/api.ts"];
 // The Bun dev server's proxy to Wrangler, not client code.
 const SERVER_ONLY = ["src/proxy.ts"];
 
@@ -53,7 +53,7 @@ const passesSignal = (call: string) => {
 const apiKeyList = /\bapiKey\s*\.\s*list\s*\(/;
 
 describe("client reads", () => {
-  test("only the two transports call fetch", () => {
+  test("only the transports call fetch", () => {
     const offenders = files.filter((f) => !TRANSPORTS.includes(f) && fetchCalls(read(f)).length > 0);
     expect(offenders).toEqual([]);
   });

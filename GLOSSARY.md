@@ -92,19 +92,19 @@ _Avoid_: Slack integration, Slack account, installation
 ## Feedback
 
 **Report**:
-A bug, an idea or a comment a user sends to the server's admins. It is private, and stays private when a public issue is made about it.
+A bug, an idea or a comment a user sends to the server's operators. It is private, and stays private when a public issue is made about it.
 _Avoid_: Ticket, feedback item
 
 **Inbox**:
-Every report on the server, read and triaged only by admins.
+Every report on the server, read and triaged only by operators.
 _Avoid_: Queue, backlog
 
 **Public issue**:
-The one GitHub issue a report can have, made only of text its author or an admin agreed to publish.
+The one GitHub issue a report can have, made only of text its author or an operator agreed to publish.
 _Avoid_: Ticket, public report
 
 **Sensitive report**:
-A report that can never have a public issue. Its author's mark is final; an admin can undo only their own.
+A report that can never have a public issue. Its author's mark is final; an operator can undo only an operator's.
 
 ## Browser
 
@@ -116,14 +116,16 @@ _Avoid_: Hibernated tab, discarded tab, unloaded tab
 The user's **Accept and connect** on the extension's Connect page, after its disclosure. Until then the extension reads no tab, URL, title or group, and Linklog's Browser view shows "Not connected yet" (ADR 0005). Granting page content is a separate, later step.
 _Avoid_: Opt-in, permission (Chrome's permissions are a different thing)
 
-## Administration
-
-**Admin**:
-A person who runs this Linklog server: signed in with a verified email that its `ADMIN_EMAILS` secret names. Only an Admin opens `/admin` and sees provider costs and tokens (ADR 0006). In the rest of Linklog an Admin is a user like any other.
-_Avoid_: Owner (the user a Link belongs to), superuser
-
 ## Operations
 
+**Operator**:
+A person who runs this Linklog server from its operations web, let in by Cloudflare Access and named in the server's `OPERATOR_EMAILS` (ADR 0018). Only an Operator sees provider costs and tokens (ADR 0006). It is not a kind of Linklog account: an Operator needs none, and one who has it is a user like any other.
+_Avoid_: Admin (only the value stored in the database still says so), Owner (the user a Link belongs to), superuser
+
+**Operations web**:
+The private web, apart from the app, with the Inbox, usage and costs, and the Alerts.
+_Avoid_: Admin panel, back office, `/admin`
+
 **Alert**:
-A fault, unusual cost or nearly spent limit of the service, grouped by what it is about and why, that admins see in `/admin/alerts`. It is open until an admin resolves it or, when recovery can be told from what the service records, until it recovers. If it comes back, the same alert opens again as a new episode. A site that blocks us or a page that no longer exists is not a fault.
+A fault, unusual cost or nearly spent limit of the service, grouped by what it is about and why, that operators see on the operations web. It is open until an operator resolves it or, when recovery can be told from what the service records, until it recovers. If it comes back, the same alert opens again as a new episode. A site that blocks us or a page that no longer exists is not a fault.
 _Avoid_: Incident, notification, error log

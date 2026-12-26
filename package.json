@@ -7,6 +7,7 @@
     "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "dev": "bun run build && bun scripts/dev.ts",
     "build": "bun scripts/build.ts",
+    "dev:ops": "bun run build && LINKLOG_OPS=1 bun scripts/dev.ts",
     "dev:ui": "bun --hot src/index.ts",
     "dev:api": "wrangler dev --ip 127.0.0.1 --port 8787",
     "extension:build": "bun apps/extension/scripts/build.ts",
@@ -23,6 +24,7 @@
     "db:migrate": "wrangler d1 migrations apply linklog --local",
     "preview": "bun run build && wrangler dev --ip 127.0.0.1 --port 8787",
     "demo": "bun run build && bun scripts/demo.ts",
+    "demo:ops": "bun run build && LINKLOG_OPS=1 bun scripts/demo.ts",
     "demo:connected": "LINKLOG_WRANGLER_LOCAL=0 bun run demo",
     "test:e2e": "bun run build && bun scripts/e2e-auth.ts",
     "legacy:adjudicate": "bun scripts/adjudicate-legacy.ts"

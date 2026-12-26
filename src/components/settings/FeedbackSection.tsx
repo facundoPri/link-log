@@ -157,7 +157,7 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
                 value="public"
                 checked={draft.isPublic}
                 onChoose={() => change({ isPublic: true, sensitive: false })}
-                label="Also everyone, as a public issue on GitHub"
+                label="The people who run it, and a public issue on GitHub"
                 help={`Anyone can read the text you choose at github.com/${repo}. You review it before it is published.`}
               />
             </fieldset>

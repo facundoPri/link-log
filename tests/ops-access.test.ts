@@ -6,7 +6,7 @@ import { accessKeys } from "../worker/ops/access";
 import { TestD1 } from "./support/d1";
 import { TEST_ORIGIN, client, makeEnv } from "./support/env";
 import { testApiKey, testSession } from "./support/auth.test-instance";
-import { JWKS, OPERATOR, OPS_ORIGIN, OPS_VARS, TEAM, accessToken, opsClient, useTestKeys } from "./support/ops";
+import { APP_PAGE, JWKS, OPERATOR, OPS_ORIGIN, OPS_VARS, TEAM, accessToken, opsClient, useTestKeys } from "./support/ops";
 
 const USAGE = "/api/ops/usage?from=2026-12-01&to=2026-12-01";
 let db: TestD1;
@@ -71,9 +71,18 @@ describe("who opens the operations web", () => {
     const ops = opsClient(server(over));
     const [page, api] = [await ops("/feedback", init), await ops(USAGE, init)];
     expect(page.status).toBe(api.status);
-    if (page.status !== 200) expect(await page.text()).not.toContain("<!doctype");
+    if (page.status !== 200) expect(await page.text()).not.toContain(APP_PAGE);
     return api.status;
   };
+
+  test("somebody who is refused can read why and leave to sign in as somebody else", async () => {
+    const page = await opsClient(server())("/feedback", { token: await accessToken({ email: "guest@example.test" }) });
+    expect([page.status, page.headers.get("content-type"), page.headers.get("cache-control")]).toEqual([403, "text/html; charset=utf-8", "private, no-cache"]);
+    const text = await page.text();
+    expect(text).toContain("This account is not an operator of this Linklog server.");
+    expect(text).toContain('href="/cdn-cgi/access/logout"');
+    expect(text).not.toContain("guest@example.test");
+  });
 
   test("an operator whose Access token is good", async () => {
     expect(await status({})).toBe(200);

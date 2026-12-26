@@ -120,16 +120,20 @@ bunx wrangler deploy --env production --tag "$(git rev-parse --short HEAD)" --me
 
 A queue must exist before the first deploy that consumes it: `bunx wrangler queues create linklog-jev-production`.
 
-Secrets (`bunx wrangler secret put <NAME> --env production`): `BETTER_AUTH_SECRET`, `TYPESAFE_API_KEY`, and optionally `ADMIN_EMAILS` (comma-separated: the accounts that may open `/admin`; without it nobody can). `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` turn on **Continue with Google**; without both it is off and hidden ([docs/google-sign-in.md](docs/google-sign-in.md)). New error alerts show live in `/admin/alerts`; to also send them out, set `ALERT_EMAIL=1` (emails the verified admins) or the secret `ALERT_SLACK_WEBHOOK_URL` (a Slack incoming webhook). Both are off by default. `PLAN_LIMITS=1` turns on each plan's limits; it is off, and [docs/plans-and-quotas.md](docs/plans-and-quotas.md) says what has to happen first. Configuration fails closed: the API answers 503 if any of `BETTER_AUTH_URL`, the secret, `EMAIL_FROM` or the `EMAIL` binding is invalid, and requests for any other host get 403. Remote exposure still calls for hardening egress/DNS against rebinding and paginating the library.
+Secrets (`bunx wrangler secret put <NAME> --env production`): `BETTER_AUTH_SECRET`, `TYPESAFE_API_KEY`, and optionally the operations web's, below. `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` turn on **Continue with Google**; without both it is off and hidden ([docs/google-sign-in.md](docs/google-sign-in.md)). New alerts show live on the operations web; to also send them out, set `ALERT_EMAIL=1` (emails its operators) or the secret `ALERT_SLACK_WEBHOOK_URL` (a Slack incoming webhook). Both are off by default. `PLAN_LIMITS=1` turns on each plan's limits; it is off, and [docs/plans-and-quotas.md](docs/plans-and-quotas.md) says what has to happen first. Configuration fails closed: the API answers 503 if any of `BETTER_AUTH_URL`, the secret, `EMAIL_FROM` or the `EMAIL` binding is invalid, and requests for any other host get 403. Remote exposure still calls for hardening egress/DNS against rebinding and paginating the library.
+
+### Operations web (optional)
+
+The people who run the server read feedback, usage and costs, and alerts on a private web of their own, behind Cloudflare Access. It is off until it is configured, and nothing in the app opens it. [docs/operations-web.md](docs/operations-web.md) has how to try it locally, connect it and turn it off, and what changes for a server that used `ADMIN_EMAILS` and `/admin`.
 
 ### Feedback (optional)
 
-With an admin in `ADMIN_EMAILS`, **Send feedback** (account menu and Settings) takes bugs and ideas into a private inbox at `/admin/feedback`. Without one, the section and its routes don't exist. To also allow public GitHub issues ([ADR 0007](docs/adr/0007-feedback-is-private-first.md)), set both:
+With an operations web in use (`FEEDBACK_INBOX=1`), **Send feedback** (account menu and Settings) takes bugs and ideas into its private inbox. Without one, the section and its routes don't exist. To also allow public GitHub issues ([ADR 0007](docs/adr/0007-feedback-is-private-first.md)), set both:
 
 - `FEEDBACK_GITHUB_REPO`: the repository, as `owner/name` (a variable in `wrangler.jsonc`, or a secret).
 - `FEEDBACK_GITHUB_TOKEN` (secret): a fine-grained personal access token limited to that repository, with **Issues: read and write** and nothing else. Issues are opened as its owner.
 
-Whoever publishes, the author or an admin, reviews and agrees to the exact text first. Only that text, the kind of report and a random reference go to GitHub.
+Whoever publishes, the author or an operator, reviews and agrees to the exact text first. Only that text, the kind of report and a random reference go to GitHub.
 
 Documentation consulted: [Bun React](https://bun.sh/guides/ecosystem/react), [Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/), [D1 prepared statements](https://developers.cloudflare.com/d1/worker-api/prepared-statements/).
 
@@ -210,7 +214,7 @@ in [scripts/jev-compare/README.md](scripts/jev-compare/README.md).
 ### Costs, retries and current limits
 
 D1's `usage_events` records every provider attempt, reported tokens, model, latency,
-browser time, link, batch and status. Only an admin sees tokens and costs, at `/admin`,
+browser time, link, batch and status. Only an operator sees tokens and costs, on the operations web,
 added up per day, feature and user ([ADR 0006](docs/adr/0006-costs-and-tokens-are-for-admins.md));
 Settings › Usage shows a user their runs per feature. USD rates are configured manually per the provider
 contract and stored with each attempt; without measurement or a rate the cost is

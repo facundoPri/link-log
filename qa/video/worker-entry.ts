@@ -10,7 +10,7 @@
 //  - the YouTube transcript source: two fixture videos (qa/video/youtube.ts) have a transcript and none; other ids fail like an unreachable YouTube;
 //  - the Workflow step: with QA_FAST_RETRIES=1 every retry backoff is 1 s (product timing otherwise). The Slack
 //    import Workflow keeps product timing: a minute between history pages.
-import worker, { LinkWorkflow as ProductWorkflow, SlackImportWorkflow as ProductSlackImport } from "../../worker/index";
+import worker, { LinkWorkflow as ProductWorkflow, Operations as ProductOperations, SlackImportWorkflow as ProductSlackImport } from "../../worker/index";
 import { exceedsFixtureWindow, fixtureJev } from "../../worker/ai/fixture";
 import { FIXTURE_IP, fixtureFor, type BrowserSpec, type PreviewSpec } from "./fixtures";
 import { shellMarkdown, tiktokFixture } from "./tiktok";
@@ -178,6 +178,8 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   }
   if (url.hostname === "oauth2.googleapis.com" && current?.GOOGLE_CLIENT_ID?.startsWith("qa-fake")) return fakeGoogleToken(request, { firstUse: async (code) => (await hit(`google code ${code}`)) === 1 });
   if (url.hostname === "api.github.com" && current?.FEEDBACK_GITHUB_TOKEN?.startsWith("qa-fake")) return github.handle(request);
+  // The keys of the made-up Access on this computer (scripts/local-access.ts).
+  if (url.hostname === "127.0.0.1" && url.href === `${current?.OPS_ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`) return realFetch(input as RequestInfo, init);
   if (current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
   console.log(JSON.stringify({ event: "qa_blocked_fetch", host: url.hostname }));
   throw new TypeError(`QA harness blocked network access to ${url.hostname}`);
@@ -229,6 +231,13 @@ export class LinkWorkflow extends ProductWorkflow {
 export class SlackImportWorkflow extends ProductSlackImport {
   constructor(ctx: ExecutionContext, env: QaEnv) {
     super(ctx as never, qaEnv(env));
+  }
+}
+
+/** What the operations web is bound to, with GitHub answered by the fake. */
+export class Operations extends ProductOperations {
+  constructor(ctx: ExecutionContext, env: QaEnv) {
+    super(ctx, qaEnv(env));
   }
 }
 

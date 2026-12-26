@@ -2,7 +2,8 @@
 // No remote bindings (AI, Browser Rendering): the entry provides a fake BROWSER, so nothing paid can run.
 // qa/video/env.ts copies this into qa/out/ with absolute paths and the run's overrides (vars below).
 {
-  "name": "linklog-qa-video",
+  // The product's name: the operations web's Worker binds to it (wrangler.ops.jsonc).
+  "name": "linklog",
   "main": "./worker-entry.ts",
   "compatibility_date": "2026-09-21",
   "compatibility_flags": ["nodejs_compat"],

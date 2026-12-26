@@ -12,6 +12,9 @@ export const AUDIENCE = "a".repeat(64);
 /** What turns the operations web on, with nobody's real address, and the inbox that takes feedback. */
 export const OPS_VARS = { OPS_URL: OPS_ORIGIN, OPS_ACCESS_TEAM_DOMAIN: TEAM, OPS_ACCESS_AUD: AUDIENCE, OPERATOR_EMAILS: OPERATOR, FEEDBACK_INBOX: "1" };
 
+/** What stands for the built page: only an operator gets it. */
+export const APP_PAGE = '<!doctype html><script src="/app.js"></script>';
+
 const KID = "test-key";
 const { publicKey, privateKey } = await generateKeyPair("RS256", { extractable: true });
 export const JWKS = { keys: [{ ...(await exportJWK(publicKey)), kid: KID, alg: "RS256", use: "sig" }] };
@@ -42,7 +45,7 @@ export function opsClient(env: Env) {
       new Request(OPS_ORIGIN + path, { method, headers, body: init.rawBody ?? (init.body === undefined ? undefined : JSON.stringify(init.body)) }),
       {
         LINKLOG: { fetch: async (request: Request) => new Operations(ctx, env).fetch(request) } as unknown as Fetcher,
-        ASSETS: { fetch: async () => new Response("<!doctype html><title>Linklog operations</title>", { headers: { "content-type": "text/html" } }) } as unknown as Fetcher,
+        ASSETS: { fetch: async () => new Response(APP_PAGE, { headers: { "content-type": "text/html" } }) } as unknown as Fetcher,
       },
     );
     for (let i = 0; i < pending.length; i++) await pending[i];

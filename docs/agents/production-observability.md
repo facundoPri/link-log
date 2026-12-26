@@ -8,7 +8,7 @@ What production (`https://linklog.facundopri.com`, `wrangler.jsonc` → `env.pro
 | --- | --- | --- |
 | D1 `jobs` + `batches` | Outcome of every job (`status`, `step`, `error`, `reason`), when it was saved and settled. The source of truth for success or failure. | `prod.ts sql` / `prod.ts timeline` |
 | D1 `usage_events` | Each provider call: `provider`, `service`, `status`, `duration_ms`, tokens, `estimated_usd`. | `prod.ts sql` |
-| D1 `alerts` | Our faults, unusual costs and nearly spent limits, grouped by what and why, with counts, first and last time and the last job's id. Live in `/admin/alerts`. See "Alerts" below. | `/admin/alerts` / `prod.ts sql` |
+| D1 `alerts` | Our faults, unusual costs and nearly spent limits, grouped by what and why, with counts, first and last time and the last job's id. Live on the operations web (docs/operations-web.md), if it is set up. See "Alerts" below. | Operations web › Alerts / `prod.ts sql` |
 | Workflow instances (`linklog-process-link-production`, id = job id) | When `create()` ran ("Queued"), when it started, each step's start, end, output and error. | `wrangler workflows instances describe` |
 | Workers Logs | `console.log` JSON events, mostly failures (`grep -rhoE 'event: "[a-z_]+"' worker` lists them). | Dashboard → Workers → linklog → Logs. The Observability API answers 403 to Wrangler's OAuth token. |
 | Workers Issues | Errors grouped by cause: uncaught exceptions, failed invocations, 5xx responses and `console.error` lines, with counts, first/last seen and source-mapped stack traces. Only traffic since FAC-219's deploy. | Dashboard → Workers → linklog → Issues. |
@@ -48,7 +48,9 @@ Queues retry a failed delivery 3 times, 15 seconds apart, and then delete the me
 
 Never set a failed job back to `queued` by hand. If its Jev call was already claimed it can't be sent again, and a Workflow with that id already exists. Running the work again makes a new job. A `cron/give-up` alert means a job could not be ended; the next run tries again.
 
-`feedback_issue_not_published` (`state`, `reason`) is a feedback report whose GitHub issue was not made, or not confirmed. The report is in `/admin/feedback` with the same reason; the line never carries its text.
+`feedback_issue_not_published` (`state`, `reason`) is a feedback report whose GitHub issue was not made, or not confirmed. The report is in the operations web's inbox with the same reason; the line never carries its text.
+
+The operations web's own lines, from the `linklog` Worker, never name a person: `ops_config_error` (`missing_or_invalid`) is a configuration that is not complete, so the web is closed. `ops_access_denied` is somebody Access let in who is not in `OPERATOR_EMAILS`. `ops_access_keys_failed` (`errorType`) means the Access keys could not be read and nobody gets in; it also opens the alert `ops/access_keys`, which `prod.ts sql` can read when the web can't.
 
 `invocation_logs` stay off on purpose: auth links carry tokens in the URL. Traces still record each request's `url.full` and `url.path`, and Cloudflare's docs don't say whether `redact_query_string` applies to them, so verify, magic-link and reset tokens, and the one-time code Google sends back, may appear in traces of `/api/auth/*` requests for up to 7 days. Only account members can read them; lower `head_sampling_rate` or turn traces off if that is not acceptable.
 
@@ -60,8 +62,8 @@ Issues, traces and source maps are set in `wrangler.jsonc` (top level and `env.p
 
 | Kind | Opens when | Closes when |
 | --- | --- | --- |
-| `request` | An API request ends in an unexpected 500, or in a 502 because Slack did not answer. | An admin resolves it. |
-| `background` | A cron task, a queue delivery, a session check, a sign-in email, a Slack import or a Slack install fails. | An admin resolves it. |
+| `request` | An API request ends in an unexpected 500, or in a 502 because Slack did not answer. | An operator resolves it. |
+| `background` | A cron task, a queue delivery, a session check, a sign-in email, a Slack import or a Slack install fails. | An operator resolves it. |
 | `job` | A job fails for a reason that is ours or a provider's (`OUR_REASONS`). Counted in the transaction that settles the job, so once per job. | The same kind of job has worked since, from the same source (from any, if the job died before it chose one), and an hour passed with no such failure. |
 | `stalled` | A job has waited or run for over 20 minutes and none finished in the last 10. Checked by the cron. | A job finishes, or none has waited that long. An interrupted, given-up or cancelled job did not finish. |
 | `spend` | The estimated cost of a UTC day goes over $5 (`over_limit`), or over $1 and over 3 times the median of the 7 days before (`over_usual`). Checked by the cron. | A full UTC day passed without it. |

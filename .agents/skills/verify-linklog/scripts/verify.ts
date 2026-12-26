@@ -1,10 +1,11 @@
 // Isolated Linklog instance for verification: the QA Worker from qa/video (fixture DNS, previews, Browser
 // Rendering and Jev; every other outbound fetch refused, so nothing paid runs) on its own ports and state,
 // with two accounts created through the real sign-up + emailed verification flow.
-//   bun .agents/skills/verify-linklog/scripts/verify.ts up [--ui-port N --api-port N] [--fast-retries] [--var K=V]...
+//   bun .agents/skills/verify-linklog/scripts/verify.ts up [--ui-port N --api-port N] [--fast-retries] [--ops] [--var K=V]...
 //   bun .agents/skills/verify-linklog/scripts/verify.ts doctor [--run DIR]
 //   bun .agents/skills/verify-linklog/scripts/verify.ts run <journey.ts> [--run DIR] [--headed]
 //   bun .agents/skills/verify-linklog/scripts/verify.ts down [--run DIR]
+// --ops also runs the operations web (docs/operations-web.md) behind a made-up Cloudflare Access, on the ports after the app's.
 // Runs live in .cache/verify-linklog/<run>/; `down` deletes the instance state and keeps evidence/ and logs/.
 // Heavy-run slots (FAC-572): `up` runs under a lease (LINKLOG_SLOT, <root>/.cache/slot, else a free slot taken as an `auto`
 // lease; exit 75 when none is free), takes its ports from it and gives `serve` the LINKLOG_SLOT marker. `run` and `doctor`
@@ -12,7 +13,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
-import { slotPorts } from "../../../../scripts/ports";
+import { LOCAL_OPERATOR, slotPorts } from "../../../../scripts/ports";
 import { EXIT_BUSY, assertPortsFree, attach, find, release, requireLease, SlotBusy, startTime, touch } from "../../../../scripts/slots";
 
 const ROOT = resolve(realpathSync(import.meta.dir), "../../../..");
@@ -29,9 +30,11 @@ export type Session = {
   runDir: string;
   ui: string;
   api: string;
+  /** The operations web, when the instance was started with --ops. */
+  ops?: string;
   startedAt: number;
   commit: string;
-  options: { fastRetries: boolean; vars: Record<string, string> };
+  options: { fastRetries: boolean; ops?: boolean; vars: Record<string, string> };
   accounts: Account[];
 };
 
@@ -53,6 +56,26 @@ async function portBusy(port: number) {
   } catch {
     return false;
   }
+}
+
+/** Signs in to the made-up Access in front of the operations web, and returns its cookie. */
+export async function signInToOperations(ops: string, email = LOCAL_OPERATOR) {
+  const r = await fetch(`${ops}/cdn-cgi/access/login`, { method: "POST", redirect: "manual", headers: { Origin: ops }, body: new URLSearchParams({ email, next: "/" }) });
+  const cookie = r.headers.get("set-cookie")?.split(";")[0];
+  if (!cookie) throw new Error(`Local Access refused ${email} (${r.status})`);
+  return cookie;
+}
+
+async function untilOperations(ops: string) {
+  const headers = { Cookie: await signInToOperations(ops) };
+  let last = "";
+  for (let i = 0; i < 100; i++) {
+    const r = await fetch(`${ops}/api/ops/session`, { headers }).catch((e: Error) => e);
+    if (r instanceof Response && r.ok) return;
+    last = r instanceof Response ? `${r.status} ${(await r.text()).slice(0, 200)}` : r.message;
+    await Bun.sleep(200);
+  }
+  throw new Error(`The operations web did not answer: ${last}`);
 }
 
 async function sh(cmd: string[]) {
@@ -87,6 +110,10 @@ async function stopGroup(pgid: number) {
     }
   }
 }
+
+/** What an instance listens on. With --ops, the operations web and its Worker take the next port of each. */
+const portsOf = (ui: number, api: number, ops: boolean) => [ui, api, ...(ops ? [ui + 1, api + 1] : [])];
+const sessionPorts = (s: Session) => portsOf(Number(new URL(s.ui).port), Number(new URL(s.api).port), !!s.ops);
 
 const alive = (pid: number) => {
   try {
@@ -169,13 +196,13 @@ async function up() {
       }
       if (!ui) throw new Error("No free port pair between 3400/9100 and 3590/9290. Pass --ui-port and --api-port.");
     }
-    if (lease) assertPortsFree([ui, api, api + 1000]); // before any run dir or process exists
+    if (lease) assertPortsFree([...portsOf(ui, api, flag("--ops")), api + 1000, ...(flag("--ops") ? [api + 1001] : [])]); // before any run dir or process exists
     const runDir = join(BASE, `${stamp()}-${ui}`);
     mkdirSync(join(runDir, "logs"), { recursive: true });
     if (lease) writeFileSync(join(runDir, "slot"), lease.id);
     const log = openSync(join(runDir, "logs/verify.log"), "a");
     const serveScript = process.env.LINKLOG_VERIFY_SERVE || import.meta.path; // the override is for tests
-    const child = spawn(process.execPath, [serveScript, "serve", "--run", runDir, "--ui-port", String(ui), "--api-port", String(api), ...args.filter((a, i) => a === "--fast-retries" || a === "--var" || args[i - 1] === "--var")], {
+    const child = spawn(process.execPath, [serveScript, "serve", "--run", runDir, "--ui-port", String(ui), "--api-port", String(api), ...args.filter((a, i) => a === "--fast-retries" || a === "--ops" || a === "--var" || args[i - 1] === "--var")], {
       cwd: ROOT,
       detached: true,
       // The marker is how cleanup finds every process of this lease, orphans included.
@@ -191,7 +218,7 @@ async function up() {
       if (existsSync(join(runDir, "session.json"))) {
         const s = loadSession(runDir);
         writeFileSync(POINTER, rel(runDir));
-        console.log(`READY ${s.ui}\nrun: ${rel(runDir)}\naccounts: ${s.accounts.map((a) => a.email).join(", ")}\nlogs: ${rel(join(runDir, "logs"))}${lease ? `\nslot: ${lease.id}${lease.forced ? " (forced)" : ""}` : ""}`);
+        console.log(`READY ${s.ui}\n${s.ops ? `operations: ${s.ops}\n` : ""}run: ${rel(runDir)}\naccounts: ${s.accounts.map((a) => a.email).join(", ")}\nlogs: ${rel(join(runDir, "logs"))}${lease ? `\nslot: ${lease.id}${lease.forced ? " (forced)" : ""}` : ""}`);
         process.exit(0);
       }
       if (exited !== null) break;
@@ -216,7 +243,7 @@ async function serve() {
   process.env.QA_API_PORT = opt("--api-port")!;
   process.env.LINKLOG_PERSIST_TO = join(runDir, "state");
   const vars = Object.fromEntries(opts("--var").map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
-  const options = { fastRetries: flag("--fast-retries"), vars };
+  const options = { fastRetries: flag("--fast-retries"), ops: flag("--ops"), vars };
   const { startEnv } = await import(resolve(ROOT, "qa/video/env.ts"));
   const { ensureFixture, FIXTURES } = await import(resolve(ROOT, "scripts/seed-dev-users.ts"));
   const env = await startEnv(options);
@@ -246,12 +273,15 @@ async function serve() {
     // Ready means usable: the proxy answers, the session cookie is accepted, the library loads.
     const library = await fetch(`${env.ui}/api/library`, { headers: { Cookie: accounts[0]!.cookie } });
     if (library.status !== 200) throw new Error(`GET /api/library as ${accounts[0]!.email} → ${library.status}`);
+    // The operations web too: its Worker answers, and finds the app's.
+    if (env.ops) await untilOperations(env.ops);
     const session: Session = {
       pid: process.pid,
       pidStarted: startTime(process.pid) ?? undefined,
       runDir,
       ui: env.ui,
       api: env.api,
+      ops: env.ops,
       startedAt: Date.now(),
       commit: `${await sh(["git", "rev-parse", "--short", "HEAD"])}${(await sh(["git", "status", "--porcelain", "--", ...SOURCES])) ? "+dirty" : ""}`,
       options,
@@ -267,7 +297,7 @@ async function serve() {
   // Nobody may ever run `down` (the agent dies, the worktree is deleted), so serve also stops once its stack is
   // gone. The interval is what keeps serve alive: Bun spins at 100% CPU on a never-resolving await once no
   // handle is left. Two misses in a row, so one slow connect is not a death.
-  const ports = [Number(opt("--ui-port")), Number(opt("--api-port"))];
+  const ports = portsOf(Number(opt("--ui-port")), Number(opt("--api-port")), flag("--ops"));
   let misses = 0;
   const watchdog = setInterval(async () => {
     const gone = !existsSync(join(runDir, "session.json")) || !existsSync(ROOT);
@@ -293,11 +323,12 @@ async function doctor() {
   }
   touchLease(runDir);
   rows.push([alive(s.pid), "process", `serve pid ${s.pid} ${alive(s.pid) ? "alive" : "is gone"}`]);
-  const [uiPort, apiPort] = [Number(new URL(s.ui).port), Number(new URL(s.api).port)];
+  const ports = sessionPorts(s);
   const ours = await groupPids(s.pid);
-  const owners = [...(await listenerPids(uiPort)), ...(await listenerPids(apiPort))];
-  const owned = owners.length >= 2 && owners.every((p) => ours.includes(p));
-  rows.push([owned, "ports", owned ? `UI ${uiPort} and API ${apiPort} are served by this run` : `listeners ${owners.join(", ") || "none"} on ${uiPort}/${apiPort} are not all in process group ${s.pid}`]);
+  const listeners = await Promise.all(ports.map(listenerPids));
+  const owners = listeners.flat();
+  const owned = listeners.every((pids) => pids.length) && owners.every((p) => ours.includes(p));
+  rows.push([owned, "ports", owned ? `${ports.join(", ")} are served by this run` : `listeners ${owners.join(", ") || "none"} on ${ports.join("/")} are not all in process group ${s.pid}`]);
   try {
     const h = (await (await fetch(`${s.ui}/api/__qa/health`)).json()) as { qa?: boolean; jev?: string; fastRetries?: boolean };
     rows.push([!!h.qa, "qa worker", h.qa ? `fixture edges, jev=${h.jev}, fastRetries=${h.fastRetries}` : "health route missing: this is not the QA Worker"]);
@@ -311,6 +342,15 @@ async function doctor() {
     rows.push([anon === 401 && r.status === 200, "auth", `anonymous ${anon}, ${s.accounts[0]!.email} ${r.status}${r.ok ? ` (${links} links)` : ""}`]);
   } catch (e) {
     rows.push([false, "auth", (e as Error).message]);
+  }
+  if (s.ops) {
+    try {
+      const anon = (await fetch(`${s.ops}/api/ops/session`)).status;
+      const operator = (await fetch(`${s.ops}/api/ops/session`, { headers: { Cookie: await signInToOperations(s.ops) } })).status;
+      rows.push([anon === 401 && operator === 200, "operations", `anonymous ${anon}, ${LOCAL_OPERATOR} ${operator}`]);
+    } catch (e) {
+      rows.push([false, "operations", (e as Error).message]);
+    }
   }
   const stale = newestSource(s.startedAt);
   rows.push([!stale, "code", stale ? `${rel(stale.path)} changed after launch: run down, then up` : `no source edits since launch (${s.commit})`]);
@@ -333,7 +373,7 @@ async function down() {
         for (let i = 0; i < 100 && alive(s.pid); i++) await Bun.sleep(200);
       }
       await stopGroup(s.pid);
-      const ports = [Number(new URL(s.ui).port), Number(new URL(s.api).port)];
+      const ports = sessionPorts(s);
       const left = (await Promise.all(ports.map(listenerPids))).flat();
       if (left.length) console.error(`Still listening on ${ports.join("/")}: pids ${left.join(", ")} (outside this run's process group; left alone).`);
     }

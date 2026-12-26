@@ -20,6 +20,11 @@ const PAGE_HEADERS = {
   "Cache-Control": "private, no-cache",
 };
 
+/** Why there is no page, in one of `Operations`' own sentences, and the way to sign in as somebody else. */
+const refusal = (why: string) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Linklog operations</title>
+<body style="font-family:Inter,system-ui,sans-serif;max-width:28rem;margin:20vh auto 0;padding:0 1rem;line-height:1.5;color-scheme:light dark">
+<h1 style="font-size:1.125rem">Linklog operations</h1><p>${why}</p><p><a href="/cdn-cgi/access/logout">Sign out</a></p></body></html>`;
+
 export default {
   async fetch(request: Request, env: WebEnv) {
     const { pathname, origin } = new URL(request.url);
@@ -29,7 +34,7 @@ export default {
     const session = await env.LINKLOG.fetch(new Request(`${origin}/api/ops/session`, { headers: token ? { "cf-access-jwt-assertion": token } : {} }));
     if (!session.ok) {
       const { error } = (await session.json().catch(() => ({}))) as { error?: string };
-      return new Response(error ?? "Linklog operations is not available.", { status: session.status, headers: { ...PAGE_HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
+      return new Response(refusal(error ?? "Linklog operations is not available."), { status: session.status, headers: { ...PAGE_HEADERS, "Content-Type": "text/html; charset=utf-8" } });
     }
     await session.body?.cancel();
     const page = await env.ASSETS.fetch(request);

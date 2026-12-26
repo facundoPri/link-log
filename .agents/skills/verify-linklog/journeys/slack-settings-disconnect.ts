@@ -19,7 +19,7 @@ export default (async ({ page, api, ui, accounts, d1, fixture, step, check, shot
   const workspaceButton = (p: typeof page, name: string) => p.getByRole("button", { name: `Disconnect ${name}` });
   const urls = { before: fixture("article", "disconnect-before"), after: fixture("article", "disconnect-after") };
 
-  // Another workspace whose stored token can't be read, as admin-alert-signals leaves one: its row in the list says almost
+  // Another workspace whose stored token can't be read, as ops-alert-signals leaves one: its row in the list says almost
   // the same as the toast below.
   const unreadableTeam = `T0QU${stamp}`, unreadableName = `QA Unreadable ${stamp}`;
   d1(`INSERT INTO slack_connections(team_id,slack_user_id,user_id,team_name,bot_token,bot_user_id,created_at,installed_at)

@@ -4,6 +4,7 @@
 //   settle(page)                    wait for animations to finish (a dialog closing, a drawer sliding in) instead of a sleep
 //   installExtensionBridge(page, f) inject a fake extension bridge and keep GitHub off the network
 //   connectExtension(page, mode)    check the page is signed in, hand the fake its mode, reload; { openBrowser } opens Browser
+//   onlyLibrary(page)               an address the app doesn't know shows the library and nothing of the operations web
 // The functions marked "in the page" are serialised by Playwright and run in Chromium: they use nothing from this file.
 import type { Page } from "playwright-core";
 import type { JourneyContext } from "./journey";
@@ -135,6 +136,12 @@ export async function connectExtension(page: Page, mode: BridgeMode | null, opts
   await page.evaluate(storeBridgeMode, mode);
   await page.reload();
   if (opts.openBrowser) await page.getByRole("button", { name: /^Browser/ }).click();
+}
+
+/** The page is the library, as at any address the app doesn't know, and holds nothing to run the server with. */
+export async function onlyLibrary(page: Page) {
+  if (!(await page.getByRole("button", { name: "Add link" }).first().isVisible())) return false;
+  return (await page.getByText(/^(Admin|Linklog operations|Usage and costs|Open alerts)$/).count()) === 0;
 }
 
 /** The Activity panel: beside the sidebar on a wide window, in a sheet on a narrow one. */
