@@ -30,7 +30,7 @@ function keepCancelling(cancelling: boolean, userId: string | undefined) {
 const SOON_MS = 3000, LATER_MS = 30_000, LATE_MS = 60_000, ASK_MS = 10_000;
 
 /**
- * Waits for the signed event that confirms a payment or a cancellation. `late`: a minute went by without it. It also asks
+ * Waits for the signed event that confirms a payment, a cancellation or a change of how often it is paid. `late`: a minute went by without it. It also asks
  * the server to look at the payment page left open, when the block shows and when the user wants: `checking`, `failed`,
  * or `unchanged` when the user asked and there was no news.
  */
@@ -109,9 +109,14 @@ export function useConfirmation(payments: Payments) {
     setLate(false);
     void refresh();
   };
+  /** Looks at what came of asking for another interval, and gives its event a minute of its own. */
+  const changed = () => {
+    setLate(false);
+    return refresh();
+  };
   const checkAgain = () => {
     setLate(false);
     void (unsettled ? check(true) : refresh());
   };
-  return { view, waiting, late, checking, failed: unsettled ? failed : null, unchanged, cancelled, refresh, checkAgain };
+  return { view, waiting, late, checking, failed: unsettled ? failed : null, unchanged, cancelled, changed, refresh, checkAgain };
 }

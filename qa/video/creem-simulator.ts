@@ -180,11 +180,11 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
     renewAs: (id, productId, periodEnd) =>
       change(async (state) => {
         const sold = state.sold[id];
-        if (!sold || !renews(sold) || sold.period.end !== periodEnd || periodEnd <= Date.now() || soldAs(productId).name !== soldAs(sold.product).name) return false;
+        if (!sold || !renews(sold) || sold.period.end !== periodEnd || periodEnd <= Date.now() || soldAs(productId).name !== soldAs(sold.product).name) return null;
         if (productId === sold.product) delete sold.next;
         else sold.next = productId;
         await report(state, id, sold, sold.status === "past_due" ? "past_due" : "update");
-        return true;
+        return sold.at;
       }),
   } satisfies FakeSubscriptions & Record<string, unknown>;
 }

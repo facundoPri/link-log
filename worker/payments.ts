@@ -296,8 +296,8 @@ type Current = { id: string; plan: string | null; every: PayEvery; next_every: P
 /** The next payment of a subscription, where how often it is paid can change. Undefined: it can't, or there is no next payment. */
 function renewalOf({ simulated, products }: Creem, sub: Current, now: number): Payments["renewal"] {
   if (!simulated || !RENEWING.includes(sub.status) || products.filter((p) => p.plan === sub.plan).length < 2) return undefined;
-  const unconfirmed = sub.asked_every && sub.asked_at! > sub.status_at;
-  return { every: sub.next_every ?? sub.every, ...(unconfirmed && { asked: sub.asked_every! }), at: sub.paid_until && sub.paid_until > now ? new Date(sub.paid_until).toISOString() : null };
+  const asked = sub.asked_at && sub.asked_at > sub.status_at ? sub.asked_every : null;
+  return { every: sub.next_every ?? sub.every, ...(asked && { asked }), at: sub.paid_until && sub.paid_until > now ? new Date(sub.paid_until).toISOString() : null };
 }
 
 /**
@@ -311,11 +311,16 @@ export async function requestInterval(env: Env, creem: Creem, userId: string, ev
   const product = creem.products.find((p) => p.plan === sub?.plan && p.every === every);
   const refused = () => new HttpError(409, "Your subscription changed since this page showed it. Check what it says now.", "interval-refused");
   if (!sub || !product || renewalOf(creem, sub, now)?.at !== at) throw refused();
-  const write = (asked: PayEvery | null, askedAt: number | null) => env.DB.prepare("UPDATE payment_subscriptions SET asked_every=?,asked_at=? WHERE id=?").bind(asked, askedAt, sub.id).run();
-  await write(every, Math.max(now, sub.status_at + 1));
-  if (await renewAs(sub.id, product, sub.paid_until!)) return;
-  await write(sub.asked_every, sub.asked_at);
-  throw refused();
+  const askedAt = Math.max(now, sub.status_at + 1);
+  await env.DB.prepare("UPDATE payment_subscriptions SET asked_every=?,asked_at=? WHERE id=?").bind(every, askedAt, sub.id).run();
+  const doneAt = await renewAs(sub.id, product, sub.paid_until!);
+  // Another request may have been carried out before this one: only news from when this one was says that it is confirmed.
+  // Refused, what was asked for before is still what may be on its way. Neither touches a request made after this one.
+  await env.DB
+    .prepare("UPDATE payment_subscriptions SET asked_every=?,asked_at=? WHERE id=? AND asked_every=? AND asked_at=?")
+    .bind(...(doneAt ? [every, doneAt] : [sub.asked_every, sub.asked_at]), sub.id, every, askedAt)
+    .run();
+  if (!doneAt) throw refused();
 }
 
 export type SubscriptionState = Pick<Payments, "plan" | "endsAt" | "renewsAt" | "renewal" | "subscription" | "checkout">;

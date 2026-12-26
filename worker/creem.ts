@@ -98,7 +98,8 @@ export async function cancelSubscription(creem: Creem, id: string, when: "now" |
 
 /**
  * Has the simulator charge a subscription for `product` from the end of the period paid on, and nothing now. The product it
- * already has withdraws the change. False: it isn't in force any more, or that period isn't the one under way.
+ * already has withdraws the change. The date it was done, which its event has too, or null when it isn't in force any more or
+ * that period isn't the one under way.
  * This is not Creem's: its documentation only describes changes that take effect at once (docs/plans-and-quotas.md).
  */
 export async function renewAs(id: string, product: Product, periodEnd: number) {
@@ -110,8 +111,11 @@ export async function renewAs(id: string, product: Product, periodEnd: number) {
       redirect: "manual",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok && res.status !== 409) throw new Error(`The simulator answered ${res.status}`);
-    return res.ok;
+    if (res.status === 409) return null;
+    if (!res.ok) throw new Error(`The simulator answered ${res.status}`);
+    const at = Date.parse(((await res.json()) as { updated_at: string }).updated_at);
+    if (!at) throw new Error("The simulator answered without a date");
+    return at;
   } catch (error) {
     throw unavailable("payment_interval_failed", "The change wasn't confirmed. Try again.", error);
   }

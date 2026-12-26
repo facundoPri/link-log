@@ -26,7 +26,7 @@ const LATE: Record<Waiting, string> = {
 
 /** Settings › Usage, only where the server has payments: the plan, choosing one, how often it is paid next, and cancelling. */
 export function Subscription({ payments }: { payments: Payments }) {
-  const { view, waiting, late, checking, failed, unchanged, cancelled, refresh, checkAgain } = useConfirmation(payments);
+  const { view, waiting, late, checking, failed, unchanged, cancelled, changed, refresh, checkAgain } = useConfirmation(payments);
   const { resume, periods } = view;
   /** Why the last change was refused. It stays here, because what offered that change goes. */
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -39,7 +39,7 @@ export function Subscription({ payments }: { payments: Payments }) {
       setRefusal(message(e));
     } finally {
       // Whatever it answered, the server wrote the request down or knows better.
-      await refresh();
+      await changed();
     }
   };
   const here = useRef(false);
@@ -179,7 +179,7 @@ function PeriodsPaid({ periods, intervals, waiting, onChange }: { periods: Perio
             // A renewal meanwhile closes the dialog: open, it would go on to ask about another period.
             return every === now
               ? <Withdraw key={every} waiting={busy} onWithdraw={ask}>Keep {as}</Withdraw>
-              : <AskFirst key={`${every} ${at}`} trigger={`Switch to ${as}`} busyTrigger="Switching…" waiting={busy} title={`Pay ${as} from the next period?`} text={changeText(every, periods)} keep={`Keep ${INTERVAL[now].as}`} confirm={`Switch to ${as}`} onConfirm={ask} />;
+              : <AskFirst key={`${every} ${at}`} trigger={`Switch to ${as}`} busyTrigger="Switching…" waiting={busy} title={`Pay ${as} from the next period?`} text={changeText(every, periods)} keep={asked ? "Close" : `Keep ${INTERVAL[now].as}`} confirm={`Switch to ${as}`} onConfirm={ask} />;
           })}
         </div>
       </Row>
@@ -207,9 +207,11 @@ function useAsk(ask: () => Promise<unknown>) {
 /** Undoes a change that hasn't happened, so it asks nothing first. */
 function Withdraw({ waiting, onWithdraw, children }: { waiting: boolean; onWithdraw: () => Promise<unknown>; children: ReactNode }) {
   const { busy, error, send } = useAsk(onWithdraw);
+  // After a failure it can be tried again at once, although what was asked for may still be on its way.
+  const wait = busy || (waiting && !error);
   return (
     <>
-      <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={busy || waiting} onClick={() => !waiting && void send()}>{(busy || waiting) && <Busy />}{children}</Button>
+      <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={wait} onClick={() => !wait && void send()}>{wait && <Busy />}{children}</Button>
       <p role="alert" className="text-right text-sm text-destructive empty:hidden">{error}</p>
     </>
   );
@@ -249,7 +251,8 @@ function Confirmation({ title, text, keep, confirm, destructive, onConfirm, onBu
       </AlertDialogHeader>
       <p role="alert" className="text-sm text-destructive empty:hidden">{error}</p>
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={busy}>{keep}</AlertDialogCancel>
+        {/* What failed may have been done all the same, so closing keeps nothing. */}
+        <AlertDialogCancel disabled={busy}>{error ? "Close" : keep}</AlertDialogCancel>
         <Button variant={destructive ? "destructive" : "default"} className="aria-disabled:opacity-50" aria-disabled={busy} onClick={() => !busy && void yes()}>{busy && <Busy />}{confirm}</Button>
       </AlertDialogFooter>
     </>

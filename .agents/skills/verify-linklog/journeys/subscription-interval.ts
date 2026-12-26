@@ -121,6 +121,7 @@ export default (async (ctx) => {
   await page.route("**/api/payments/interval", (route) => route.fulfill({ status: 502, json: { error: "The change wasn't confirmed. Try again.", code: "payments-unavailable" } }));
   await change(page, "monthly");
   await check("The error, with the button ready", async () => (await dialog(page, "monthly").getByRole("alert").filter({ hasText: "wasn't confirmed" }).isVisible()) && (await dialog(page, "monthly").getByRole("button", { name: "Switch to monthly" }).getAttribute("aria-disabled")) === "false");
+  await check("It can be closed, and doesn't promise that nothing was made", async () => (await dialog(page, "monthly").getByRole("button", { name: "Close" }).isVisible()) && (await dialog(page, "monthly").getByRole("button", { name: "Keep yearly" }).count()) === 0);
   await settle(page);
   await shot("06-change-failed");
   await page.unroute("**/api/payments/interval");
@@ -141,6 +142,13 @@ export default (async (ctx) => {
 
   await step("Another tab sees it and withdraws it; the first one, left behind, still can say what it wants");
   await button(tab, "Switch to monthly").waitFor({ state: "detached" });
+  // It fails after the server wrote it down, as when the provider's answer is lost.
+  await tab.route("**/api/payments/interval", async (route) => { await creem({ action: "hold" }); await route.fetch(); await route.fulfill({ status: 502, json: { error: "The change wasn't confirmed. Try again.", code: "payments-unavailable" } }); }, { times: 1 });
+  await button(tab, "Keep yearly").click();
+  await check("Withdrawing fails: it says so, and can be tried again at once", async () => (await block(tab).getByRole("alert").filter({ hasText: "wasn't confirmed" }).isVisible()) && (await button(tab, "Keep yearly").getAttribute("aria-disabled")) === "false" && (await says(tab, /You asked for yearly, and it isn’t confirmed yet/)));
+  await creem({ action: "next" });
+  await button(tab, "Keep yearly").waitFor({ state: "detached" });
+  await change(tab, "monthly");
   await button(tab, "Keep yearly").focus();
   await tab.keyboard.press("Enter");
   await check("Withdrawn: a year again, and the keyboard is on the block", async () => (await says(tab, /^Yearly, from /)) && (await button(tab, "Switch to monthly").isVisible()) && (await block(tab).evaluate((el) => el === document.activeElement)));

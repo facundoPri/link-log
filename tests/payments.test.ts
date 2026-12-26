@@ -489,7 +489,6 @@ describe("repeated, late and out of order", () => {
     expect((await w.state(A)).subscription!.status).toBe("canceled");
   });
 
-  /** Every order of `items`. */
   type Sub = ReturnType<typeof creemSubscription>;
   const PRO = { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO };
   // Each in the order it happened, with what it ends in.

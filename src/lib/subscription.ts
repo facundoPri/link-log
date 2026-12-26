@@ -50,7 +50,7 @@ export function subscriptionView({ plan, endsAt, renewsAt, renewal, subscription
   // How it is paid is the subscription's: a plan given by hand has none.
   const paid = endsAt && subscription?.plan === plan && subscription.every;
   const periods = subscription?.plan === plan && subscription.every && renewal?.at ? { now: subscription.every, next: renewal.every, asked: renewal.asked, until: endOf(renewal.at), at: renewal.at, failed: FAILED.includes(status) } : null;
-  const then = periods && periods.next !== periods.now ? `, and from then on it’s paid ${INTERVAL[periods.next].as}` : "";
+  const then = periods && !periods.asked && periods.next !== periods.now ? `, and from then on it’s paid ${INTERVAL[periods.next].as}` : "";
   const until = endsAt && endOf(endsAt), keep = `You keep ${name} until ${until}.`;
   const text = !until
     ? `You have ${name} with no end date.`

@@ -112,7 +112,7 @@ The owner approved it on 2026-12-26 for local tests with the fake Creem, and for
 
 - **Nothing happens when it is chosen.** No page opens, nothing is charged and no time is given. The plan, its end and the month of its limits stay as they are. The page then shows the current period, the next one and the date between them, and says the same after a reload or in another tab.
 - **The provider keeps the change, not Linklog.** Linklog asks for it, and shows it as made only when a signed event says so, as with a cancellation. Whatever order two tabs ask in, both end up showing what the simulator will do.
-- **Until that event, nobody knows, and every tab says so**: what was known, what was asked for since and that it isn't confirmed, also when the request failed or its answer was lost. Both intervals can then be asked for, so a change that may have been made can be taken back. Any newer event about the subscription settles it.
+- **Until that event, nobody knows, and every tab says so**: what was known, what was asked for since and that it isn't confirmed, also when the request failed or its answer was lost. Both intervals can then be asked for, so a change that may have been made can be taken back. An event from when the request was carried out, or later, settles it.
 - **The renewal carries it out.** The simulator charges the other product for a period that starts where the last one ended: one subscription, no gap and no overlap. It then goes on that way. Until that payment's event arrives, the account is on Free as with any late renewal, and can't buy anything else.
 - **It can be withdrawn until the period ends**, by asking for the interval it has. Each request carries the end of the period the user was looking at, checked by Linklog and by the simulator, so that a tab left open since before a renewal can't change the next one. It is then told why, and shown what there is.
 - **Cancelling drops it.** A cancelled subscription has no next payment, and the simulator refuses to renew it.
@@ -179,8 +179,10 @@ By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated 
 ### Known limits of this part
 
 - The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
-- Nobody can change plans or take back a cancellation from Linklog. How often a plan is paid can change only in the simulator. Creem's customer portal does it, and two of its pages give different addresses for the call that opens it.
+- Nobody can change plans or take back a cancellation from Linklog. How often a plan is paid can change only in the simulator. Creem's customer portal can change a plan and take back a cancellation, and two of its pages give different addresses for the call that opens it.
 - A change of interval whose event is lost stays unconfirmed until another event comes: asking again brings one. If the period ends first, the renewal's payment settles it, and it may be for the interval asked for.
+- When a request to change the interval fails and another event about the subscription comes right after, that event is taken as its news, also if it was about something else. The next event corrects it.
+- A plan given by hand with another name hides the interval of the subscription under it, and a change to come. It can still be cancelled.
 - With two subscriptions, which takes Creem being wrong about a page, a change reaches only the one the page shows. Cancelling reaches both.
 - A cancellation asked for again before its event arrives asks Creem again (item 5 above). If Creem answers that with an error, the page says that it wasn't cancelled, until the event arrives.
 - A subscription Creem says it doesn't know can't be cancelled from the page, and no event will end it: someone has to look at it.

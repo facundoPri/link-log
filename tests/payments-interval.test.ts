@@ -249,12 +249,68 @@ describe("repeated requests and other tabs", () => {
     expect(await state()).toEqual(renewed);
   });
 
-  test("the provider has another period than Linklog knows of: it refuses, and what was asked for before stays as it was", async () => {
-    const id = await buy("month"), end = after(START, "month"), sub = creemSubscription(await w.checkout(B), { subscriptionId: id, metadata: false });
-    await w.deliver(sub.paid(START + 1, { start: end, end: after(end, "month") }));
-    expect(await ask("year")).toMatchObject({ status: 409, code: "interval-refused" });
-    expect(changes()).toHaveLength(1);
-    expect((await state()).renewal).toEqual({ every: "month", at: iso(after(end, "month")) });
+  test("the provider refuses: what was asked for before, and isn't confirmed, is still said", async () => {
+    await buy("month");
+    await control("hold");
+    await ask("year");
+    const before = await state();
+    expect(before.renewal).toMatchObject({ every: "month", asked: "year" });
+    w.creem.answer = () => new Response("another period", { status: 409 });
+    expect(await ask("month")).toMatchObject({ status: 409, code: "interval-refused" });
+    expect(await state()).toEqual(before);
+  });
+
+  test("two requests that overlap: the news of the first doesn't confirm the second", async () => {
+    await buy("month");
+    const at = (await state()).renewal!.at;
+    let first = () => {}, second: Promise<unknown> | undefined;
+    // The year is asked for first and takes longer to get there; the month is asked for meanwhile, and its event is lost.
+    w.creem.answer = async (request) => {
+      if (second) return simulated(request);
+      const turn = new Promise<void>((go) => (first = go));
+      setSystemTime(new Date(START + 100));
+      let done: Response;
+      second = (async () => {
+        w.creem.answer = async (later) => {
+          setSystemTime(new Date(START + 200));
+          done = await simulated(request);
+          await control("hold");
+          setSystemTime(new Date(START + 300));
+          return simulated(later);
+        };
+        expect(await ask("month", { at })).toMatchObject({ status: 200 });
+        first();
+      })();
+      await turn;
+      return done!;
+    };
+    expect(await ask("year", { at })).toMatchObject({ status: 200 });
+    await second;
+    expect((await state()).renewal).toEqual({ every: "year", asked: "month", at });
+    await control("next");
+    expect((await state()).renewal).toEqual({ every: "month", at });
+  });
+
+  test("a refusal doesn't erase what another tab asked for meanwhile", async () => {
+    await buy("month");
+    const at = (await state()).renewal!.at;
+    w.creem.answer = async () => {
+      w.creem.answer = simulated;
+      await control("hold");
+      expect(await ask("year", { at })).toMatchObject({ status: 200 });
+      return new Response("refused", { status: 409 });
+    };
+    setSystemTime(new Date(START + 100));
+    expect(await ask("month", { at })).toMatchObject({ status: 409 });
+    expect((await state()).renewal).toEqual({ every: "month", asked: "year", at });
+  });
+
+  test("the provider keeps the change only for the period under way", async () => {
+    const id = await buy("month"), end = after(START, "month");
+    expect(await simulator.renewAs(id, PLUS_YEARLY, end + 1)).toBeNull();
+    travel(end);
+    expect(await simulator.renewAs(id, PLUS_YEARLY, end)).toBeNull();
+    expect(sent.map((e) => e.eventType)).toEqual(["checkout.completed", "subscription.paid"]);
   });
 
   test("nothing is charged for the next period while the paid one runs", async () => {

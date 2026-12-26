@@ -126,6 +126,7 @@ describe("moving to the other interval when the period paid ends", () => {
     for (const part of [`Renews on ${until}.`, `Monthly, from ${until}. You asked for yearly, and it isn’t confirmed yet.`, "Switching…", "Keep monthly", "Waiting for the change to be confirmed"]) expect(text).toContain(part);
     const withdrawing = usage(renewing("month", "year", "active", "month"));
     for (const part of [`Yearly, from ${until}. You asked for monthly, and it isn’t confirmed yet.`, "Keep monthly", "Switch to yearly"]) expect(withdrawing).toContain(part);
+    expect(withdrawing).not.toContain("from then on");
     expect(cancelText(renewing("month", "month", "active", "year"))).toContain("It won’t change to yearly either.");
   });
   test("over, with the renewal not confirmed, it waits for the payment that was chosen", () => {

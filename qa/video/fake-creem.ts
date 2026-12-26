@@ -34,8 +34,8 @@ export type FakeCheckouts = { get(id: string): Awaitable<FakeCheckout | undefine
 /** What whoever runs the fake does about a subscription that Linklog changes. */
 export type FakeSubscriptions = {
   cancelled(id: string, mode: "immediate" | "scheduled"): Awaitable<unknown>;
-  /** Whether it will renew as `productId` when the period that ends at `periodEnd` does. */
-  renewAs(id: string, productId: string, periodEnd: number): Awaitable<boolean>;
+  /** Has it renew as `productId` when the period that ends at `periodEnd` does, and gives the date of that change. Null: it can't. */
+  renewAs(id: string, productId: string, periodEnd: number): Awaitable<number | null>;
 };
 
 const refuse = (status: number, message: string) => Response.json({ trace_id: "qa", status, error: "Error", message: [message] }, { status });
@@ -47,7 +47,8 @@ export async function fakeCreem(request: Request, checkouts: FakeCheckouts, subs
     if (request.method !== "POST" || !id) return refuse(404, "Not found.");
     const { product_id, period_end } = (await request.json()) as { product_id: string; period_end: number };
     if (!Object.hasOwn(FAKE_PRODUCTS, product_id)) return refuse(404, "Product not found.");
-    return !subscriptions || (await subscriptions.renewAs(id, product_id, period_end)) ? Response.json({ id, next_product: product_id }) : refuse(409, "It is not in force, or its period is another.");
+    const at = subscriptions ? await subscriptions.renewAs(id, product_id, period_end) : Date.now();
+    return at ? Response.json({ id, next_product: product_id, updated_at: new Date(at).toISOString() }) : refuse(409, "It is not in force, or its period is another.");
   }
   if (url.host !== "test-api.creem.io") return refuse(403, "The fake only plays the test API.");
   if (request.headers.get("x-api-key") !== FAKE_CREEM_ENV.CREEM_API_KEY) return refuse(401, "Invalid API key.");
