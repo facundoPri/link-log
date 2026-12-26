@@ -49,6 +49,9 @@ describe("what it says", () => {
       expect(said).toContain("Activity and libraries: to count what each account uses of its plan");
     }
   });
+  test("the region that announces it is polite and starts empty: a reader only says what is put in one it already knows", () => {
+    expect(renderToStaticMarkup(<DataUseNotice change={at(FIRST)!} />)).toMatch(/^<p role="status" aria-live="polite" class="sr-only"><\/p><section /);
+  });
   test("not why this account has it, nor whose it is", () => {
     expect(text(at(FIRST)!)).not.toMatch(/review|bounce|verif|deliver|couldn|fail|@|policy|published/i);
   });
