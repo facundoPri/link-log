@@ -50,6 +50,7 @@ export default (async (ctx) => {
   await check("Monthly is chosen, and the limits don't depend on it", async () => (await chosen(page, "monthly")) && (await says(page, /limits are the same, and start over every month/)) && (await says(page, /^Paid every month until you cancel/)));
   await every(page, "monthly").focus();
   await page.keyboard.press("ArrowRight");
+  await check("The arrow goes to Yearly", () => every(page, "yearly").evaluate((el) => el === document.activeElement));
   await page.keyboard.press("Space");
   await check("Yearly is chosen, and it says so", async () => (await chosen(page, "yearly")) && !(await chosen(page, "monthly")) && (await says(page, /^Paid once a year until you cancel/)));
   await check("No price and no discount", async () => !/\$|USD|%|discount|Creem/i.test(await block(page).innerText()));
