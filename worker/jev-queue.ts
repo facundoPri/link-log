@@ -31,6 +31,8 @@ export const takeOver = async (db: D1Database, job: { id: string; started_at: nu
 
 /** A job as the consumer reads it, with its batch's kind, config and owner. */
 type Job = JobRow & {
+  /** Undefined on takeover, when the link must be read again. Null if it was already gone. */
+  startedLink?: Link | null;
   created_at: string;
   attempt: number | null;
   jev_call: string | null;
@@ -40,7 +42,7 @@ type Job = JobRow & {
   config: string;
   user_id: string;
 };
-type JobRead = Omit<Job, "kind" | "user_id"> & { kind: string; user_id: string | null };
+type JobRead = Omit<Job, "kind" | "user_id" | "startedLink"> & { kind: string; user_id: string | null };
 /** The dead runner claimed no call, so nothing was sent: the job is retried like a transient failure before the call. */
 class AbandonedBeforeCall extends JevFailure {
   constructor() {
@@ -63,6 +65,19 @@ export async function consumeJevJobs(batch: MessageBatch<JobMessage>, env: Env) 
   await Promise.all(batch.messages.map((message) => consume(env, message)));
 }
 
+const readLink = (db: D1Database, job: Job) =>
+  db.prepare("SELECT * FROM links WHERE id=? AND user_id=?").bind(job.link_id, job.user_id);
+
+/** Start and read the saved link in one transaction. Only the delivery that won the start uses the link. */
+async function start(db: D1Database, job: Job, now: number) {
+  const claim = db.prepare("UPDATE jobs SET status='running',step='Preparing content',started_at=? WHERE id=? AND status='queued'").bind(now, job.id);
+  if (!job.link_id) return (await claim.run()).meta.changes > 0;
+  const [started, links] = await db.batch<Link>([claim, readLink(db, job)]);
+  if (!started?.meta.changes) return false;
+  job.startedLink = links!.results[0] ?? null;
+  return true;
+}
+
 async function consume(env: Env, message: Message<JobMessage>) {
   try {
     const row = await env.DB.prepare(
@@ -78,7 +93,7 @@ async function consume(env: Env, message: Message<JobMessage>) {
     if (job.status !== "queued" && !abandoned) return message.ack();
     const started = abandoned
       ? await takeOver(env.DB, job, now)
-      : (await env.DB.prepare("UPDATE jobs SET status='running',step='Preparing content',started_at=? WHERE id=? AND status='queued'").bind(now, job.id).run()).meta.changes > 0;
+      : await start(env.DB, job, now);
     if (!started) return message.ack();
     // started_at survives a retry: only the job's first start is logged.
     if (job.started_at === null) logJevJobStarted(job);
@@ -135,11 +150,14 @@ async function evaluate({ env, job, attempt, abandoned }: { env: Env; job: Job; 
     if (abandoned) throw new AbandonedBeforeCall();
     // Jev that waited for an extraction which ended without content fails here, free.
     if (subject.link && !subject.link.content_key) throw new JevFailure("before_call", "before_call", contentMissing);
-    await env.DB.prepare(`UPDATE jobs SET step='Evaluating with Jev',attempt=?,max_attempts=?,attempt_started_at=?,attempt_budget_ms=?${attempt === 1 ? ",reason=NULL" : ""} WHERE id=? AND status='running'`)
+    const step = env.DB.prepare(`UPDATE jobs SET step='Evaluating with Jev',attempt=?,max_attempts=?,attempt_started_at=?,attempt_budget_ms=?${attempt === 1 ? ",reason=NULL" : ""} WHERE id=? AND status='running'`)
       .bind(attempt, attempt > 1 ? MAX_ATTEMPTS : null, attempt > 1 ? Date.now() : null, attempt > 1 ? ATTEMPT_BUDGET_MS : null, job.id).run();
-    const { state, questions } = subject.target
-      ? await browserInput({ env, job, target: subject.target, config })
-      : await classifyInput({ env, job, link: subject.link, config });
+    // Reading a saved link is independent of its progress write. Wait for both even on failure so
+    // a late write cannot overwrite a retry. Browser input can spend quota, so it still waits.
+    const { target } = subject;
+    const { state, questions } = target
+      ? await step.then(() => browserInput({ env, job, target, config }))
+      : await prepareLink(step, classifyInput({ env, job, link: subject.link, config }));
     return { subject, config, result: await judge(env, state, questions, job) };
   } catch (error) {
     const failure = beforeCall(error);
@@ -154,13 +172,20 @@ async function evaluate({ env, job, attempt, abandoned }: { env: Env; job: Job; 
   }
 }
 
+async function prepareLink(step: Promise<D1Result>, content: ReturnType<typeof classifyInput>) {
+  const [progress, input] = await Promise.allSettled([step, content]);
+  if (progress.status === "rejected") throw progress.reason;
+  if (input.status === "rejected") throw input.reason;
+  return input.value;
+}
+
 async function load(env: Env, job: Job): Promise<Subject> {
   if (job.target_id) {
     const target = await loadTarget(env.DB, job.target_id, job.user_id);
     if (!target) throw new JevFailure("before_call", "before_call", "The browser capture no longer exists.");
     return { link: null, target };
   }
-  const link = await env.DB.prepare("SELECT * FROM links WHERE id=? AND user_id=?").bind(job.link_id, job.user_id).first<Link>();
+  const link = job.startedLink === undefined ? await readLink(env.DB, job).first<Link>() : job.startedLink;
   if (!link) throw new JevFailure("before_call", "before_call", "The link no longer exists.");
   return { link, target: null };
 }
@@ -221,7 +246,7 @@ async function requeue(env: Env, id: string, failure: JevFailure, next: number) 
 async function settle(env: Env, job: Job, settlement: Settlement) {
   const now = new Date().toISOString();
   const running = "AND status='running'";
-  let stopped: (string | null)[] = [];
+  let accountStopLinks: (string | null)[] | undefined;
   const statements = [
     env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE},duration_ms=?-strftime('%s',created_at)*1000 WHERE job_id=? AND status='started'`).bind(Date.now(), job.id),
   ];
@@ -237,16 +262,18 @@ async function settle(env: Env, job: Job, settlement: Settlement) {
     );
     if (jev?.reason === "account") {
       const stop = await accountStop({ db: env.DB, job, now, httpStatus: jev.detail.http_status ?? null });
-      stopped = stop.links;
+      accountStopLinks = stop.links;
       statements.push(...stop.statements);
     }
   }
   if (job.link_id) statements.push(promoteWaiting(env.DB, job.link_id));
-  await env.DB.batch(statements);
+  const results = await env.DB.batch(statements);
+  // promoteWaiting is last. An account stop may also have promoted jobs in its own earlier statement.
+  const promoted = job.link_id && results.at(-1)!.meta.changes;
   // The job is settled. A failure from here on leaves the next jobs queued in D1, where recover() resends them.
   try {
     await logJevBatchProgress(env, job);
-    await startNext(env, [job.link_id, ...stopped]);
+    if (promoted || accountStopLinks !== undefined) await startNext(env, [job.link_id, ...(accountStopLinks ?? [])]);
     if ("failed" in settlement) await sendNotices(env);
   } catch (error) {
     await logError(env, "jev_start_next_failed", job.id, error);

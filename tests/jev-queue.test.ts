@@ -469,3 +469,76 @@ test("a job that can't even be given up is an alert, and the cron still recovers
   await runCron(s.env);
   expect([jobRow(s, old).status, jobRow(s, recent).status]).toEqual(["failed", "queued"]);
 });
+
+test("a saved link reads content while the step is written, but cannot call before the write succeeds", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+  const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+  fakes.onSql = async (sql) => {
+    if (sql.startsWith("UPDATE jobs SET step='Evaluating with Jev'")) {
+      entered.resolve();
+      await resume.promise;
+    }
+  };
+  const read = spyOn(s.env.CONTENT, "get");
+  const delivery = s.drainJev();
+  try {
+    const reachedStep = await Promise.race([entered.promise.then(() => true), delivery.then(() => false)]);
+    expect(reachedStep).toBe(true);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(calls.n).toBe(0);
+    expect(usage(s)).toBe(0);
+    expect((await s.api(`/jobs/${jobRow(s, batch).id}`, "DELETE")).status).toBe(200);
+  } finally {
+    resume.resolve();
+    read.mockRestore();
+    await delivery;
+  }
+  expect([calls.n, usage(s)]).toEqual([0, 0]);
+  expect(statuses(s, batch)).toEqual(["failed"]);
+});
+
+test("a standalone auto-tag skips the next-job lookup when nothing was promoted", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  await s.api("/batches", "POST", { kind: "autotag", ids });
+  const reads: string[] = [];
+  fakes.onSql = async (sql, phase) => { if (phase === "read") reads.push(sql); };
+  await s.drainJev();
+  expect(calls.n).toBe(1);
+  expect(reads.some(sql => sql.startsWith("SELECT j.id,b.kind FROM jobs j"))).toBe(false);
+});
+
+test("an unavailable start transaction leaves a link queued without claiming its call", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+  fakes.failSqlOnce = /^SELECT \* FROM links WHERE id=\? AND user_id=\?/;
+  await s.deliver(s.jevSent.splice(0));
+  expect(jobRow(s, batch).status).toBe("queued");
+  expect([calls.n, usage(s)]).toEqual([0, 0]);
+  await s.drainJev();
+  expect(jobRow(s, batch).status).toBe("done");
+  expect([calls.n, usage(s)]).toEqual([1, 1]);
+});
+
+test("auto-tag saves every score across D1 parameter groups and ignores a deleted tag", async () => {
+  const { s, ids } = await ready(1);
+  const calls = provider();
+  for (let i = 1; i < 40; i++)
+    s.db.query("INSERT INTO tags(id,user_id,name,description,threshold,version) VALUES(?,?,?,?,?,?)")
+      .run("t" + i, s.userId, "Topic " + i, "Description " + i, i % 2 ? 0.9 : 0.95, i);
+  const batch = (await s.api("/batches", "POST", { kind: "autotag", ids })).data.batchId as string;
+  s.db.query("DELETE FROM tags WHERE id='t19'").run();
+  await s.drainJev();
+  expect(jobRow(s, batch).status).toBe("done");
+  expect([calls.n, usage(s)]).toEqual([1, 1]);
+  const rows = s.db.query(`SELECT e.tag_id,e.description,e.tag_version,e.probability,lt.origin
+    FROM tag_evaluations e LEFT JOIN link_tags lt USING (link_id,tag_id) WHERE e.link_id=?`).all(ids[0]!);
+  expect(rows).toHaveLength(39);
+  for (let i = 1; i < 40; i++) {
+    if (i === 19) continue;
+    expect(rows).toContainEqual({ tag_id: "t" + i, description: "Description " + i, tag_version: i, probability: 0.9, origin: i % 2 ? "auto" : null });
+  }
+});
