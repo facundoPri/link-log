@@ -126,9 +126,12 @@ async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, 
   return "applied";
 }
 
-/** Whether another period the account paid already covers this one whole: it was charged for time it had. */
+/** Another period the account paid that has this one inside, or the other way round: it was charged twice for that time. */
 const paidTwice = (db: D1Database, userId: string, subscriptionId: string, { start, end }: Period) =>
-  db.prepare("SELECT 1 FROM payment_periods p JOIN payment_subscriptions s ON s.id=p.subscription_id WHERE s.user_id=?1 AND p.starts_at<=?3 AND p.ends_at>=?4 AND (p.subscription_id,p.starts_at,p.ends_at)<>(?2,?3,?4) LIMIT 1").bind(userId, subscriptionId, start, end).first();
+  db.prepare(
+    `SELECT 1 FROM payment_periods p JOIN payment_subscriptions s ON s.id=p.subscription_id
+     WHERE s.user_id=?1 AND (p.subscription_id,p.starts_at,p.ends_at)<>(?2,?3,?4) AND ((p.starts_at<=?3 AND p.ends_at>=?4) OR (p.starts_at>=?3 AND p.ends_at<=?4)) LIMIT 1`,
+  ).bind(userId, subscriptionId, start, end);
 
 /** Applies a verified event. Repeated ones and those about nothing Linklog keeps change nothing. */
 export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, now = Date.now()): Promise<Applied> {
@@ -160,7 +163,7 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
            status_at=max(status_at,excluded.status_at)`,
       ).bind(subscriptionId, sold?.plan ?? null, sold?.every ?? "month", sold ? at : 0, status, at, owner),
     );
-    if (period) statements.push(db.prepare("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) SELECT id,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(period.start, period.end, subscriptionId));
+    if (period) statements.push(db.prepare("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) SELECT id,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(period.start, period.end, subscriptionId), paidTwice(db, owner, subscriptionId, period));
     statements.push(
       // The plan runs from the start of the last stretch paid without a gap to its end, and the subscription paid for longest
       // names it. A plan given by hand, with no end, stays.
@@ -180,11 +183,11 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
   // Once what it sold is known to be paid, the checkout is over.
   statements.push(db.prepare("DELETE FROM payment_checkouts WHERE user_id=? AND subscription_id IN (SELECT subscription_id FROM payment_periods)").bind(owner));
   try {
-    const [recorded, , periodKept] = await db.batch(statements);
+    const [recorded, , periodKept, twice] = await db.batch(statements);
     // The account was deleted since it was read.
     if (!recorded!.meta.changes) return applyWithoutAccount(env, event, news, now);
-    // Money was taken and the account has no more time for it.
-    if (news.paid && !(state?.period && periodKept!.meta.changes && !(await paidTwice(db, owner, subscriptionId, state.period)))) await paymentAlert(env, "paid", state?.sold ? "no_new_time" : "unknown_product");
+    // Money was taken and the account has no more time for it, or not as much as it paid for.
+    if (news.paid && !(state?.period && periodKept!.meta.changes && !twice!.results.length)) await paymentAlert(env, "paid", state?.sold ? "no_new_time" : "unknown_product");
   } catch (error) {
     if (/UNIQUE constraint failed: payment_events\.id/.test(String(error))) return "applied";
     throw error;
@@ -285,8 +288,10 @@ export async function subscriptionState(db: D1Database, userId: string, now = Da
     db.prepare("SELECT plan,every,status FROM payment_checkouts WHERE user_id=?").bind(userId).first<{ plan: PaidPlan; every: PayEvery; status: string }>(),
   ]);
   const { id } = planAt(row, now);
-  const ends = id !== "free" && row?.ends_at ? row.ends_at : null, renews = ends && sub?.paid_until !== ends ? sub?.paid_until : null;
-  return { plan: id, endsAt: ends ? new Date(ends).toISOString() : null, ...(renews && { renewsAt: new Date(renews).toISOString() }), subscription: sub && { plan: sub.plan, every: sub.plan ? sub.every : null, status: sub.status }, checkout: checkout && { plan: checkout.plan, every: checkout.every, open: checkout.status === "pending" } };
+  const ends = id !== "free" && row?.ends_at ? row.ends_at : null;
+  // Creem's own dates aren't kept: the next payment is due when the last period paid ends, and once that is past nobody knows.
+  const renews = ends && sub && ["active", "trialing"].includes(sub.status) && sub.paid_until !== ends ? { renewsAt: sub.paid_until && sub.paid_until > now ? new Date(sub.paid_until).toISOString() : null } : {};
+  return { plan: id, endsAt: ends ? new Date(ends).toISOString() : null, ...renews, subscription: sub && { plan: sub.plan, every: sub.plan ? sub.every : null, status: sub.status }, checkout: checkout && { plan: checkout.plan, every: checkout.every, open: checkout.status === "pending" } };
 }
 
 const PAID_PLANS = (["plus", "pro"] as const).map((id) => {

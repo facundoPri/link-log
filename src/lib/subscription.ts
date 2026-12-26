@@ -45,7 +45,7 @@ export function subscriptionView({ plan, endsAt, renewsAt, subscription, checkou
     : !subscription
       ? keep
       : ACTIVE.includes(status)
-        ? renewsAt ? `Renews on ${endOf(renewsAt)}. ${keep}` : `Renews on ${until}.`
+        ? renewsAt === undefined ? `Renews on ${until}.` : renewsAt ? `Renews on ${endOf(renewsAt)}. ${keep}` : keep
         : ENDING.includes(status)
           ? `Ends on ${until}. It won’t renew. You can choose a plan again then.`
           : FAILED.includes(status)

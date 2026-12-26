@@ -228,13 +228,35 @@ describe("repeated, late and out of order", () => {
     expect(w.rows("SELECT cause FROM alerts")).toEqual([{ cause: "no_new_time" }]);
   });
 
-  test("moved to a month inside a year already paid: it is charged for time it had, so an admin hears of it, and the page says when it charges next", async () => {
-    const now = Date.now(), sub = await buy(), month = paidFrom(now + 10 * DAY, "month");
-    await w.deliver(sub.paid(now, paidFrom(now)));
+  test("moved to a month inside a year already paid: it is charged for time it had, so an admin hears of it in either order, and the page says when it charges next", async () => {
+    const now = Date.now(), month = paidFrom(now + 10 * DAY, "month");
+    for (const [i, who] of [A, B].entries()) {
+      const sub = await buy("plus", "year", who), events = [sub.paid(now, paidFrom(now)), sub.paid(month.start, month, { productId: PLUS })];
+      await w.deliver(...(i ? events.reverse() : events));
+      expect(await w.state(who)).toMatchObject({ plan: "plus", endsAt: iso(paidFrom(now).end), renewsAt: iso(month.end), subscription: { every: "month" } });
+      expect(w.rows("SELECT cause,count FROM alerts")).toEqual([{ cause: "no_new_time", count: i + 1 }]);
+      // That month over and the next payment not heard of, no date is made up. Once cancelled, there is none to give.
+      travel(month.end + 1);
+      expect(await w.state(who)).toMatchObject({ plan: "plus", renewsAt: null });
+      setSystemTime();
+      await w.deliver(sub.is("scheduled_cancel", month.start + 1, month, { productId: PLUS }));
+      expect(await w.state(who)).not.toHaveProperty("renewsAt");
+    }
+  });
+
+  test("two subscriptions of one account paid for the same year are an alert; the same year of two accounts is not", async () => {
+    const now = Date.now(), first = await w.checkout(A, "plus", "year"), one = creemSubscription(first);
+    // It takes Creem being wrong about the first page.
+    w.becomes(first, "expired");
+    const two = creemSubscription(await w.checkout(A, "plus", "year")), theirs = await buy("plus", "year", B);
+    await w.deliver(one.paid(now, paidFrom(now)), theirs.paid(now, paidFrom(now)));
+    expect(w.rows("SELECT * FROM alerts")).toEqual([]);
     expect(await w.state(A)).not.toHaveProperty("renewsAt");
-    await w.deliver(sub.paid(month.start, month, { productId: PLUS }));
-    expect(await w.state(A)).toMatchObject({ plan: "plus", endsAt: iso(paidFrom(now).end), renewsAt: iso(month.end), subscription: { every: "month" } });
-    expect(w.rows("SELECT cause FROM alerts")).toEqual([{ cause: "no_new_time" }]);
+    await w.deliver(two.completed(now + 1), one.is("canceled", now + 2, paidFrom(now)));
+    // The live one has paid for nothing yet, so the end of the other's year is not when it charges.
+    expect(await w.state(A)).toMatchObject({ endsAt: iso(paidFrom(now).end), renewsAt: null, subscription: { status: "active" } });
+    await w.deliver(two.paid(now, paidFrom(now)));
+    expect(w.rows("SELECT cause,count FROM alerts")).toEqual([{ cause: "no_new_time", count: 1 }]);
   });
 
   test("a payment that comes late, between two others or before them, is no such thing", async () => {

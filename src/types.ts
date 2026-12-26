@@ -244,11 +244,11 @@ export type PayEvery = "month" | "year";
  * The plan in force and the subscription behind it, if any. `endsAt` is null on Free, or for a plan with no known end.
  * The subscription's status is the provider's own word: it says what will happen next, never what the account may use.
  * `checkout` is the one payment page the account has. `open`: it can still be paid. If not, a payment is on its way.
- * `renewsAt`: when the subscription's next payment is due, only if it isn't `endsAt`: the provider changed how often it is
- * paid, or there are two.
+ * `renewsAt`: only when a live subscription's next payment isn't due at `endsAt` (the provider changed how often it is paid,
+ * or there are two): when it is, or null if nobody knows.
  * `every`: how often each is paid; at the top, how often a plan can be paid here. Null: the provider has named no plan yet.
  */
-export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; renewsAt?: string; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
+export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; renewsAt?: string | null; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
 /** How many times one feature ran this month. */
 export type FeatureUsage = { key: string; label: string; runs: number };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */
