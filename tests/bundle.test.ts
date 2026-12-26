@@ -30,6 +30,8 @@ test("the payment simulator is not deployed, and no deployed environment has a p
   expect(workerCode).toContain("https://test-api.creem.io/v1");
   for (const needle of SIMULATOR) expect([needle, workerCode.includes(needle)]).toEqual([needle, false]);
   expect(readFileSync("wrangler.jsonc", "utf8")).not.toMatch(/creem/i);
+  // Nor an amount: the test prices are the simulator's configuration, not the product's.
+  for (const file of new Bun.Glob("{src,worker,apps/landing}/**/*.{ts,tsx,html,astro}").scanSync(".")) if (!file.includes("node_modules")) expect([file, /(USD|US\$)[\s\u00a0]?\d/.test(readFileSync(file, "utf8"))]).toEqual([file, false]);
   for (const workflow of readdirSync(".github/workflows")) expect([workflow, /creem/i.test(readFileSync(join(".github/workflows", workflow), "utf8"))]).toEqual([workflow, false]);
 });
 

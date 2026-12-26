@@ -10,6 +10,9 @@ export type Status = "active" | "canceled" | "unpaid" | "paused" | "trialing" | 
 export type CreemEvent = { id: string; eventType: string; created_at: number; object: Record<string, any> };
 type Period = { start: number; end: number };
 
+/** What a product costs, in cents. One that is no plan has no price of its own. */
+const priceOf = (productId: string) => FAKE_PRODUCTS[productId]?.price ?? 100;
+
 /** Where the QA Worker serves the payment page (creem-simulator.ts) that stands in for `FAKE_CHECKOUT_ORIGIN`. */
 export const SIMULATOR_PATH = "/api/__qa/creem";
 
@@ -34,7 +37,8 @@ export function returnUrl(checkoutUrl: string) {
  */
 export function creemSubscription(checkoutUrl: string, { metadata = true, subscriptionId = id("sub") } = {}) {
   const asked = askedOf(checkoutUrl), customer = { id: id("cust"), object: "customer", email: "buyer@example.test", country: "AR" };
-  const product = (productId: string, over = {}) => ({ id: productId, object: "product", name: "Validation", price: 100, currency: "USD", billing_type: "recurring", billing_period: FAKE_PRODUCTS[productId]?.billing_period ?? "every-month", ...over });
+  const product = (productId: string, over = {}) => ({ id: productId, object: "product", name: "Validation", price: priceOf(productId), currency: "USD", billing_type: "recurring", billing_period: FAKE_PRODUCTS[productId]?.billing_period ?? "every-month", ...over });
+  const price = priceOf(asked.product_id);
   const event = (eventType: string, at: number, object: Record<string, any>): CreemEvent => ({ id: id("evt"), eventType, created_at: at, object: { ...object, mode: "test" } });
   /** `next`: the product it renews as, if another. The field is the simulator's own: Creem documents none for a change to come. */
   type Over = { productId?: string; product?: object; updatedAt?: number; next?: string };
@@ -49,13 +53,13 @@ export function creemSubscription(checkoutUrl: string, { metadata = true, subscr
     /** A payment collected, the first or a renewal, for `period`. */
     paid: (at: number, period: Period, over: Over = {}) => event("subscription.paid", at, {
       ...subscription("active", at, period, over),
-      last_transaction: { id: id("tran"), object: "transaction", amount: 100, amount_paid: 121, currency: "USD", type: "invoice", status: "paid", subscription: subscriptionId, customer: null, period_start: period.start, period_end: period.end, created_at: at },
+      last_transaction: { id: id("tran"), object: "transaction", amount: priceOf(over.productId ?? asked.product_id), amount_paid: priceOf(over.productId ?? asked.product_id), currency: "USD", type: "invoice", status: "paid", subscription: subscriptionId, customer: null, period_start: period.start, period_end: period.end, created_at: at },
     }),
     /** Any other event about the subscription: `subscription.<name>`. */
     is: (name: "active" | "update" | "canceled" | "scheduled_cancel" | "past_due" | "unpaid" | "expired" | "paused" | "trialing", at: number, period: Period, over: Over = {}) =>
       event(`subscription.${name}`, at, subscription(name === "update" || name === "expired" ? "active" : name, at, period, over)),
-    refund: (at: number, amount = 121) => event("refund.created", at, { id: id("ref"), object: "refund", status: "succeeded", refund_amount: amount, refund_currency: "USD", reason: "requested_by_customer", transaction: { id: id("tran"), amount_paid: 121, refunded_amount: amount, status: amount < 121 ? "partialRefund" : "refunded" }, subscription: { id: subscriptionId, object: "subscription", status: "canceled", ...(metadata ? { metadata: asked.metadata } : {}) }, customer }),
-    dispute: (at: number) => event("dispute.created", at, { id: id("disp"), object: "dispute", amount: 121, currency: "USD", subscription: { id: subscriptionId, object: "subscription", status: "active", ...(metadata ? { metadata: asked.metadata } : {}) }, customer }),
+    refund: (at: number, amount = price) => event("refund.created", at, { id: id("ref"), object: "refund", status: "succeeded", refund_amount: amount, refund_currency: "USD", reason: "requested_by_customer", transaction: { id: id("tran"), amount_paid: price, refunded_amount: amount, status: amount < price ? "partialRefund" : "refunded" }, subscription: { id: subscriptionId, object: "subscription", status: "canceled", ...(metadata ? { metadata: asked.metadata } : {}) }, customer }),
+    dispute: (at: number) => event("dispute.created", at, { id: id("disp"), object: "dispute", amount: price, currency: "USD", subscription: { id: subscriptionId, object: "subscription", status: "active", ...(metadata ? { metadata: asked.metadata } : {}) }, customer }),
   };
 }
 

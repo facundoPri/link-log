@@ -4,7 +4,7 @@
 // event says what the subscription is now, which decides the plan's name and whether another one can be bought. Events
 // come in any order, so each only adds what it knows (a period paid, the newest status, the newest plan) and the plan is
 // worked out again from all of it.
-import type { Payments, PayEvery } from "../src/types";
+import type { PaidPlanOffer, Payments, PayEvery } from "../src/types";
 import { reportError } from "./alerts";
 import { cancelSubscription, createCheckout, creemConfig, renewAs, retrieveCheckout, type CheckoutStatus, type Creem, type PaidPlan, type Product } from "./creem";
 import { HttpError, badRequest } from "./http/context";
@@ -339,14 +339,15 @@ export async function subscriptionState(db: D1Database, creem: Creem, userId: st
   return { plan: id, endsAt: ends ? new Date(ends).toISOString() : null, ...renews, ...(renewal && { renewal }), subscription: sub && { plan: sub.plan, every: sub.plan ? sub.every : null, status: sub.status }, checkout: checkout && { plan: checkout.plan, every: checkout.every, open: checkout.status === "pending" } };
 }
 
-const PAID_PLANS = (["plus", "pro"] as const).map((id) => {
-  const { name, monthly, savedLinks, tags } = PLANS[id];
-  return { id, name, ...monthly, saved: savedLinks, tags };
-});
+const offers = ({ simulated, products }: Creem): PaidPlanOffer[] =>
+  (["plus", "pro"] as const).map((id) => {
+    const { name, monthly, savedLinks, tags } = PLANS[id];
+    return { id, name, ...monthly, saved: savedLinks, tags, ...(simulated && { price: Object.fromEntries(products.filter((p) => p.plan === id).map((p) => [p.every, p.price])) }) };
+  });
 /** What Settings > Usage shows about payments. Undefined while they are off, and then it shows nothing. */
 export async function paymentsOf(env: Env, userId: string): Promise<Payments | undefined> {
   const creem = creemConfig(env);
-  return creem ? { ...(await subscriptionState(env.DB, creem, userId)), plans: PAID_PLANS, every: [...new Set(creem.products.map((p) => p.every))] } : undefined;
+  return creem ? { ...(await subscriptionState(env.DB, creem, userId)), plans: offers(creem), every: [...new Set(creem.products.map((p) => p.every))] } : undefined;
 }
 
 /**

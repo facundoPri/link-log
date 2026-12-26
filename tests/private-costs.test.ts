@@ -78,7 +78,8 @@ test("no private read answers with tokens, browser time, prices or costs, and ne
     for (const name of Object.keys(OPS_VARS)) delete (s.env as unknown as Record<string, unknown>)[name];
     const user = await s.api(path);
     expect([path, user.status]).toEqual([path, 200]);
-    expect([path, costFields(user.data)]).toEqual([path, []]);
+    // What a plan would cost its user is theirs to read (FAC-176). It says nothing of what Linklog spends.
+    expect([path, costFields(user.data).filter((field) => !/^\$\.payments\.plans\[\d\]\.price$/.test(field))]).toEqual([path, []]);
     Object.assign(s.env as object, OPS_VARS, { OPERATOR_EMAILS: EMAIL });
     expect((await s.api(path)).data).toEqual(user.data);
   }

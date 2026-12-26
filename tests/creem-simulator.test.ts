@@ -1,12 +1,13 @@
 // The payment page and the subscriptions of the simulated Creem (qa/video/creem-simulator.ts), against the real payment
 // routes: everything it does to an account goes in as a signed event.
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { askedOf } from "../qa/video/creem-events";
+import { askedOf, type CreemEvent } from "../qa/video/creem-events";
 import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/creem-simulator";
 import { FAKE_CREEM_ENV, fakeCreem } from "../qa/video/fake-creem";
 import { paymentsWorker, unseal } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000";
+let sent: CreemEvent[] = [];
 let w: Awaited<ReturnType<typeof paymentsWorker>>, A: Awaited<ReturnType<typeof w.signIn>>, simulator: ReturnType<typeof creemSimulator>;
 afterEach(() => {
   unseal();
@@ -16,12 +17,14 @@ beforeEach(async () => {
   w = await paymentsWorker();
   A = await w.signIn("a@example.test");
   let stored: string | null = null;
-  simulator = creemSimulator({ read: async () => stored, write: async (text) => void (stored = text), deliver: async (event) => (await w.send(event)).status });
+  simulator = creemSimulator({ read: async () => stored, write: async (text) => void (stored = text), deliver: async (event) => (sent.push(event), (await w.send(event)).status) });
+  sent = [];
   w.creem.answer = (request) => fakeCreem(request, simulator.checkouts, simulator);
 });
 const post = async (address: string, fields: Record<string, string>) => (await simulator.handle(new Request(address, { method: "POST", body: new URLSearchParams(fields) })))!;
 const open = async (plan = "plus", every?: "month" | "year") => simulatedCheckout(await w.checkout(A, plan, every), ORIGIN);
 const control = (fields: Record<string, string>) => post(ORIGIN + SIMULATOR_PATH, fields);
+const list = async () => (await simulator.handle(new Request(ORIGIN + SIMULATOR_PATH)))!.text();
 const subscription = () => w.rows("SELECT id FROM payment_subscriptions")[0]!.id as string;
 
 test("paying sends the signed events and goes back to where the checkout said", async () => {
@@ -36,6 +39,34 @@ test("paying sends the signed events and goes back to where the checkout said", 
   // A second click pays nothing more.
   await post(address, { action: "pay" });
   expect(w.rows("SELECT * FROM payment_periods")).toHaveLength(1);
+});
+
+test("each page says the total and for how long, and each payment is written down with that amount and no other", async () => {
+  for (const [plan, every, total] of [["plus", "month", 5], ["plus", "year", 50], ["pro", "month", 10], ["pro", "year", 100]] as const) {
+    A = await w.signIn(`${plan}-${every}@example.test`);
+    const address = await open(plan, every), page = await (await simulator.handle(new Request(address)))!.text();
+    expect(page).toContain(`Total today: <strong>USD ${total}</strong>, for a ${every}. Then USD ${total} every ${every} until you cancel.`);
+    await post(address, { action: "decline" });
+    expect(await list()).not.toContain(`Charged: USD ${total} on`);
+    await post(address, { action: "pay" });
+    await post(address, { action: "pay" });
+    expect((await list()).split(`Charged: USD ${total} on`)).toHaveLength(2);
+    expect(sent.at(-1)!.object).toMatchObject({ product: { price: total * 100, currency: "USD" }, last_transaction: { amount: total * 100, amount_paid: total * 100, currency: "USD" } });
+  }
+});
+
+test("a change to come charges nothing until the renewal, and then the other price; a cancelled one has no next charge", async () => {
+  await post(await open("pro"), { action: "pay" });
+  const { endsAt } = await w.state(A), id = subscription();
+  expect(await list()).toContain(`Next charge: USD 10 on ${endsAt}`);
+  await simulator.renewAs(id, FAKE_CREEM_ENV.CREEM_PRODUCT_PRO_YEARLY, Date.parse(endsAt!));
+  expect(await list()).toMatch(new RegExp(`Charged: USD 10 on [^,<]+\\. Next charge: USD 100 on ${endsAt}`));
+  setSystemTime(new Date(endsAt!));
+  await control({ action: "renew", id });
+  expect(await list()).toMatch(/Charged: USD 10 on [^,<]+, USD 100 on [^,<]+\. Next charge: USD 100 on /);
+  expect(sent.at(-1)!.object).toMatchObject({ product: { price: 10_000 }, last_transaction: { amount_paid: 10_000 } });
+  await simulator.cancelled(id, "scheduled");
+  expect(await list()).not.toContain("Next charge");
 });
 
 test("a declined card or leaving gives nothing", async () => {
@@ -115,7 +146,7 @@ test("a subscription renews, fails, is cancelled by Linklog and ends", async () 
 
 test("its page says what a subscription renews as, and offers no renewal of a cancelled one", async () => {
   await post(await open(), { action: "pay" });
-  const list = async () => (await simulator.handle(new Request(ORIGIN + SIMULATOR_PATH)))!.text(), { endsAt } = await w.state(A), id = subscription();
+  const { endsAt } = await w.state(A), id = subscription();
   expect(await list()).toMatch(/Plus every month, active, paid until [^,<]+\n/);
   await simulator.renewAs(id, FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY, Date.parse(endsAt!));
   expect(await list()).toContain(`Plus every month, active, paid until ${endsAt}, then every year`);

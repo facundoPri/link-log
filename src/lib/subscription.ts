@@ -5,14 +5,18 @@ const day = new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day
 const endOf = (at: string) => day.format(new Date(at));
 /** How often it is paid, as a name and inside a sentence. */
 export const INTERVAL = { month: { name: "Monthly", as: "monthly" }, year: { name: "Yearly", as: "yearly" } } satisfies Record<PayEvery, { name: string; as: string }>;
+const usd = new Intl.NumberFormat("en", { style: "currency", currency: "USD", currencyDisplay: "code", trailingZeroDisplay: "stripIfInteger" });
+/** With its currency in letters: "$" is the peso's sign too. */
+const money = (cents: number) => usd.format(cents / 100);
 /** "Plus, paid yearly". */
 const paidAs = (name: string, every: PayEvery) => `${name}, paid ${INTERVAL[every].as}`;
 
 /**
  * The period paid for and the one after it: how often each is paid, and when one gives way to the other. `asked`: what the
  * next one was asked to be, while nothing confirms it. `failed`: the last payment did, so there may be no next one.
+ * `price`: of each. Without both there are no periods to show, because a change is only offered with what it costs.
  */
-export type Periods = { now: PayEvery; next: PayEvery; asked?: PayEvery; until: string; at: string; failed: boolean };
+export type Periods = { now: PayEvery; next: PayEvery; asked?: PayEvery; until: string; at: string; failed: boolean; price: Record<PayEvery, number> };
 /**
  * What Settings says and offers about a subscription. `confirming`: a payment is on its way, but nothing has reported it.
  * `resume`: what the payment page the account has open is for. `periods`: only where how often it is paid can change.
@@ -29,16 +33,22 @@ const ACTIVE = ["active", "trialing"], FAILED = ["past_due", "unpaid"], ENDING =
  */
 export function subscriptionView({ plan, endsAt, renewsAt, renewal, subscription, checkout, plans }: Payments, paying = false): SubscriptionView {
   const status = subscription?.status ?? "canceled", live = status !== "canceled";
+  // The next payment is for what was chosen for it, if that is known.
+  const next = renewal ? (renewal.asked ? null : renewal.every) : subscription?.every;
+  /** " of USD 5", or nothing where the amount isn't known. */
+  const amount = (word: string, id?: string | null, every?: PayEvery | null) => {
+    const cents = every && plans.find((p) => p.id === id)?.price?.[every];
+    return cents ? ` ${word} ${money(cents)}` : "";
+  };
   if (plan === "free") {
     const offer = !live && !paying && checkout?.open && plans.find((p) => p.id === checkout.plan);
     const resume = offer ? { offer, every: checkout!.every } : null;
     const confirming = live ? ACTIVE.includes(status) : !!checkout && !resume;
-    // The payment on its way is the renewal's, so it is for what was chosen for it, if that is known.
-    const bought = live ? subscription && { ...subscription, every: renewal ? (renewal.asked ? null : renewal.every) : subscription.every } : checkout, awaited = plans.find((p) => p.id === bought?.plan);
+    const bought = live ? subscription && { ...subscription, every: next } : checkout, awaited = plans.find((p) => p.id === bought?.plan);
     const text = resume
-      ? `You started a payment for ${paidAs(resume.offer.name, resume.every)}, that isn’t confirmed. Continue it, or check again if you already paid. You can choose again once that payment page expires.`
+      ? `You started a payment${amount("of", resume.offer.id, resume.every)} for ${paidAs(resume.offer.name, resume.every)}, that isn’t confirmed. Continue it, or check again if you already paid. You can choose again once that payment page expires.`
       : confirming
-        ? `The payment for ${awaited && bought?.every ? `${paidAs(awaited.name, bought.every)},` : "your subscription"} hasn’t been confirmed yet. You get your plan as soon as it is.`
+        ? `The payment${awaited && bought?.every ? `${amount("of", awaited.id, bought.every)} for ${paidAs(awaited.name, bought.every)},` : " for your subscription"} hasn’t been confirmed yet. You get your plan as soon as it is.`
         : !live
           ? "Choose a plan to do more each month."
           : FAILED.includes(status)
@@ -46,18 +56,19 @@ export function subscriptionView({ plan, endsAt, renewsAt, renewal, subscription
             : "Your plan ended, but its subscription is still open. Cancel it to choose a plan again.";
     return { name: "Free", text, choose: !live && !checkout, cancel: live, confirming, resume, periods: null };
   }
-  const name = plans.find((p) => p.id === plan)?.name ?? plan;
+  const offer = plans.find((p) => p.id === plan), name = offer?.name ?? plan, { month, year } = offer?.price ?? {};
   // How it is paid is the subscription's: a plan given by hand has none.
   const paid = endsAt && subscription?.plan === plan && subscription.every;
-  const periods = subscription?.plan === plan && subscription.every && renewal?.at ? { now: subscription.every, next: renewal.every, asked: renewal.asked, until: endOf(renewal.at), at: renewal.at, failed: FAILED.includes(status) } : null;
+  const periods = subscription?.plan === plan && subscription.every && renewal?.at && month && year ? { now: subscription.every, next: renewal.every, asked: renewal.asked, until: endOf(renewal.at), at: renewal.at, failed: FAILED.includes(status), price: { month, year } } : null;
   const then = periods && !periods.asked && periods.next !== periods.now ? `, and from then on it’s paid ${INTERVAL[periods.next].as}` : "";
+  const due = subscription?.plan === plan ? amount("for", plan, next) : "";
   const until = endsAt && endOf(endsAt), keep = `You keep ${name} until ${until}.`;
   const text = !until
     ? `You have ${name} with no end date.`
     : !subscription
       ? keep
       : ACTIVE.includes(status)
-        ? renewsAt === undefined ? `Renews on ${until}${then}.` : renewsAt ? `Renews on ${endOf(renewsAt)}${then}. ${keep}` : keep
+        ? renewsAt === undefined ? `Renews on ${until}${due}${then}.` : renewsAt ? `Renews on ${endOf(renewsAt)}${due}${then}. ${keep}` : keep
         : ENDING.includes(status)
           ? `Ends on ${until}. It won’t renew. You can choose a plan again then.`
           : FAILED.includes(status)
@@ -71,15 +82,34 @@ export type Waiting = "payment" | "cancel" | "change";
 /** `cancelling`: this tab asked to cancel. Null: nothing was asked for, or it already happened. */
 export const waitingFor = (cancelling: boolean, { cancel, confirming, periods }: SubscriptionView): Waiting | null => (cancelling && cancel ? "cancel" : confirming ? "payment" : periods?.asked ? "change" : null);
 
-/** What each period is, and until or from when. */
-export const periodsText = ({ now, next, asked, until, failed }: Periods) => ({
-  current: `${INTERVAL[now].name}, until ${until}.`,
-  next: `${INTERVAL[next].name}, ${failed ? "if the payment goes through" : `from ${until}`}.${asked ? ` You asked for ${INTERVAL[asked].as}, and it isn’t confirmed yet.` : ""}`,
+/** What each period is and costs, and until or from when. */
+export const periodsText = ({ now, next, asked, until, failed, price }: Periods) => ({
+  current: `${INTERVAL[now].name} for ${money(price[now])}, until ${until}.`,
+  next: `${INTERVAL[next].name} for ${money(price[next])}, ${failed ? "if the payment goes through" : `from ${until}`}.${asked ? ` You asked for ${INTERVAL[asked].as}, for ${money(price[asked])}, and it isn’t confirmed yet.` : ""}`,
 });
 
-/** What moving to `every` from the next period on does, said before it is done. */
-export const changeText = (every: PayEvery, { until }: Periods) =>
-  `You pay nothing now, and nothing changes until ${until}, when what you paid for ends. From then on you pay ${every === "year" ? "once a year" : "every month"} until you cancel. Your limits stay the same and still start over every month. You can undo this until then.`;
+/** What choosing `every` saves or loses in a year, against the other. Null when a year costs no less than 12 months. */
+function against(every: PayEvery, { month, year }: Record<PayEvery, number>) {
+  const saved = 12 * month - year, monthly = money(12 * month), months = saved / month;
+  if (saved <= 0) return null;
+  if (every === "month") return `12 monthly payments are ${monthly}, which is ${money(saved)} more than a year.`;
+  return `12 monthly payments would be ${monthly}: you save ${money(saved)}${Number.isInteger(months) ? ` (${months} ${months === 1 ? "month" : "months"})` : ""}.`;
+}
+/** What a plan on offer costs, paid `every` month or year. Null where the server doesn't say. */
+export function priceText({ price }: PaidPlanOffer, every: PayEvery) {
+  const { month, year } = price ?? {}, cents = price?.[every];
+  return cents ? { total: `${money(cents)} a ${every}`, saving: every === "year" && month && year ? against(every, { month, year }) : null } : null;
+}
+
+/** What moving to `every` from the next period on does, said before it is done. In paragraphs. */
+export function changeText(every: PayEvery, { now, until, price }: Periods) {
+  const compared = against(every, price);
+  return [
+    `Nothing is charged today, and you keep the ${now} you already paid for.`,
+    `On ${until}, when it ends, you pay ${money(price[every])} for a ${every}, and again every ${every} until you cancel.${compared ? ` ${compared}` : ""}`,
+    "Your limits stay the same and still start over every month. You can undo this until then.",
+  ].join("\n\n");
+}
 
 const num = (n: number) => n.toLocaleString("en");
 export const offerText = ({ links, autotags, lenses, saved, tags }: PaidPlanOffer) =>

@@ -53,18 +53,18 @@ export default (async (ctx) => {
   await check("The arrow goes to Yearly", () => every(page, "yearly").evaluate((el) => el === document.activeElement));
   await page.keyboard.press("Space");
   await check("Yearly is chosen, and it says so", async () => (await chosen(page, "yearly")) && !(await chosen(page, "monthly")) && (await says(page, /^Paid once a year until you cancel/)));
-  await check("No price and no discount", async () => !/\$|USD|%|discount|Creem/i.test(await block(page).innerText()));
+  await check("What a year of each plan costs, and what it saves against 12 months", async () => (await says(page, "USD 50 a year")) && (await says(page, "12 monthly payments would be USD 60: you save USD 10 (2 months).")) && (await says(page, "USD 100 a year")) && (await says(page, "12 monthly payments would be USD 120: you save USD 20 (2 months).")) && !/USD\s\d+ a month|\$|Creem/.test(await block(page).innerText()));
   await widthSweep(ctx, "01-yearly-chosen");
   await aria("01-yearly-chosen");
 
   await step("The page of a year of Plus, left without paying: no other can be opened, for any plan or interval");
   await button(page, "Choose Plus").click();
   await paying(page);
-  await check("It sells a year", () => page.getByText("Linklog Plus, every year.").isVisible());
+  await check("It sells a year, for that total", async () => (await page.getByText("Linklog Plus, every year.").isVisible()) && (await page.getByText("Total today: USD 50, for a year. Then USD 50 every year until you cancel.").isVisible()));
   await shot("02-simulated-year");
   const first = pageId(page.url());
   await page.getByRole("link", { name: "Leave without paying" }).click();
-  await check("Usage says what was left", () => says(page, /^You started a payment for Plus, paid yearly, that isn’t confirmed/));
+  await check("Usage says what was left", () => says(page, /^You started a payment of USD 50 for Plus, paid yearly, that isn’t confirmed/));
   await check("Nothing else can be chosen", async () => (await button(page, "Choose Pro").count()) === 0 && (await block(page).getByRole("radio").count()) === 0);
   await check("API: only a year of Plus is not refused", async () => (await refused()) === "plus month,pro month,pro year");
   await widthSweep(ctx, "03-year-left-open");
@@ -81,7 +81,7 @@ export default (async (ctx) => {
   await paying(page);
   const sale = page.url(), sold = pageId(sale).replace("ch_", "sub_");
   await page.getByRole("button", { name: "Pay, and confirm later" }).click();
-  await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await says(page, /^The payment for Pro, paid yearly, hasn’t been confirmed yet/)) && (await button(page, "Continue to payment").count()) === 0);
+  await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await says(page, /^The payment of USD 100 for Pro, paid yearly, hasn’t been confirmed yet/)) && (await button(page, "Continue to payment").count()) === 0);
   await check("API: Free, and every way to pay is refused", async () => (await state()).plan === "free" && (await refused()) === NONE);
   await creem({ action: "next" });
   await creem({ action: "next" });
@@ -144,7 +144,7 @@ export default (async (ctx) => {
   await phone.reload();
   await button(phone, "Choose Plus").click();
   await paying(phone);
-  await check("A month this time", () => phone.getByText("Linklog Plus, every month.").isVisible());
+  await check("A month this time", async () => (await phone.getByText("Linklog Plus, every month.").isVisible()) && (await phone.getByText("Total today: USD 5, for a month.").isVisible()));
   await phone.getByRole("button", { name: "Pay", exact: true }).click();
   await check("Plus, paid monthly", () => block(phone).getByText("Plus, paid monthly", { exact: true }).isVisible());
   await check("API: it ends in a month", async () => { const row = d1("SELECT started_at,ends_at FROM user_plans WHERE user_id=(SELECT id FROM \"user\" WHERE email='demo-b@linklog.test')")[0] as { started_at: number; ends_at: number }; return row.ends_at === addMonths(row.started_at, 1); });
