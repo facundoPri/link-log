@@ -46,15 +46,17 @@ export function subscriptionView({ plan, endsAt, renewsAt, renewal, subscription
     const resume = offer ? { offer, every: checkout!.every } : null;
     const confirming = live ? ACTIVE.includes(status) : !!checkout && !resume;
     const bought = live ? subscription && { ...subscription, every: next } : checkout, awaited = plans.find((p) => p.id === bought?.plan);
-    const text = resume
-      ? `You started a payment${amount("of", resume.offer.id, resume.every)} for ${paidAs(resume.offer.name, resume.every)}, that isn’t confirmed. Continue it, or check again if you already paid. You can choose again once that payment page expires.`
-      : confirming
-        ? `The payment${awaited && bought?.every ? `${amount("of", awaited.id, bought.every)} for ${paidAs(awaited.name, bought.every)},` : " for your subscription"} hasn’t been confirmed yet. You get your plan as soon as it is.`
-        : !live
-          ? "Choose a plan to do more each month."
-          : FAILED.includes(status)
-            ? "The last payment didn’t go through. Cancel the subscription to choose a plan again."
-            : "Your plan ended, but its subscription is still open. Cancel it to choose a plan again.";
+    const text = live && cancelling
+      ? "You asked to cancel. If a payment already went through, you keep the time it paid for."
+      : resume
+        ? `You started a payment${amount("of", resume.offer.id, resume.every)} for ${paidAs(resume.offer.name, resume.every)}, that isn’t confirmed. Continue it, or check again if you already paid. You can choose again once that payment page expires.`
+        : confirming
+          ? `The payment${awaited && bought?.every ? `${amount("of", awaited.id, bought.every)} for ${paidAs(awaited.name, bought.every)},` : " for your subscription"} hasn’t been confirmed yet. You get your plan as soon as it is.`
+          : !live
+            ? "Choose a plan to do more each month."
+            : FAILED.includes(status)
+              ? "The last payment didn’t go through. Cancel the subscription to choose a plan again."
+              : "Your plan ended, but its subscription is still open. Cancel it to choose a plan again.";
     return { name: "Free", text, choose: !live && !checkout, cancel: live, confirming, resume, periods: null };
   }
   const offer = plans.find((p) => p.id === plan), name = offer?.name ?? plan, { month, year } = offer?.price ?? {};

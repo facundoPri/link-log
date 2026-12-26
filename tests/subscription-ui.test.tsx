@@ -134,6 +134,14 @@ describe("moving to the other interval when the period paid ends", () => {
     // Confirmed, it says what it always says.
     expect(subscriptionView(payments("plus", "scheduled_cancel"), false, true)).toEqual(subscriptionView(payments("plus", "scheduled_cancel")));
   });
+  test("the same on Free, whose payment may have been made or not", () => {
+    for (const state of [payments("free", "active"), payments("free", "past_due"), payments("free", "active", { renewal: { every: "year", at: null } }), payments("free", "active", page(false))]) {
+      const { text, cancel, confirming, choose } = subscriptionView(state, false, true);
+      expect(text).toBe("You asked to cancel. If a payment already went through, you keep the time it paid for.");
+      expect([cancel, choose, confirming]).toEqual([true, false, subscriptionView(state).confirming]);
+    }
+    expect(subscriptionView(payments("free", "canceled"), false, true)).toEqual(subscriptionView(payments("free", "canceled")));
+  });
   test("a change whose price isn't known is not offered: nobody agrees to an amount they can't see", () => {
     for (const state of [{ ...renewing("month", "month"), plans: unpriced }, { ...renewing("month", "month"), plans: unpriced.map((p) => ({ ...p, price: { month: 500 } })) }]) {
       expect(subscriptionView(state).periods).toBeNull();

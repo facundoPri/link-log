@@ -225,7 +225,7 @@ export default (async (ctx) => {
   const theirs = subscriptionOf("demo-b@linklog.test"), ends = Date.parse((await state(apiB)).endsAt);
   await creem({ action: "fail", id: theirs });
   await phone.reload();
-  await check("It keeps Pro until the paid month ends", async () => (await says(phone, /The last payment didn’t go through\. You keep Pro until/) && (await says(phone, /^Monthly for USD\s10, if the payment goes through\.$/)));
+  await check("It keeps Pro until the paid month ends", async () => (await says(phone, /The last payment didn’t go through\. You keep Pro until/)) && (await says(phone, /^Monthly for USD\s10, if the payment goes through\.$/)));
   await shot("13-phone-failed", phone);
   await check("The paid month was still running", () => Date.now() < ends);
 
@@ -284,7 +284,7 @@ export default (async (ctx) => {
   await phoneDialog.getByRole("button", { name: "Cancel subscription" }).click();
   await check("It waits for the cancellation, not for the payment", async () => (await says(phone, /Waiting for the cancellation/)) && !(await says(phone, /Waiting for the payment/)));
   await phone.reload();
-  await check("Still", () => says(phone, /Waiting for the cancellation/));
+  await check("Still, and it promises neither the plan nor a charge", async () => (await says(phone, /Waiting for the cancellation/)) && (await says(phone, /^You asked to cancel\. If a payment already went through, you keep the time it paid for\.$/)) && !/USD|You get your plan/.test(await block(phone).innerText()));
   await settle(phone);
   await shot("18-phone-cancelling-unpaid", phone);
   await button(phone, "Cancelling…").focus();

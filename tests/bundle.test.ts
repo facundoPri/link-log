@@ -31,8 +31,8 @@ test("the payment simulator is not deployed, and no deployed environment has a p
   for (const needle of SIMULATOR) expect([needle, workerCode.includes(needle)]).toEqual([needle, false]);
   expect(readFileSync("wrangler.jsonc", "utf8")).not.toMatch(/creem/i);
   // Nor an amount, written out or in cents: the test prices are the simulator's configuration, not the product's.
-  const AMOUNT = /(USD|US\$)\s?\d|\b(price|month|year)"?:\s*\{?\s*\d{3}/;
-  for (const example of ["USD 5", "price: 500", "price: { month: 500, year: 5000 }", '"year": 5000']) expect(example).toMatch(AMOUNT);
+  const AMOUNT = /(USD|US\$)\s?\d|\b(price|month|year)"?:\s*\{?\s*\d[\d_]{2}/;
+  for (const example of ["USD 5", "price: 500", "price: { month: 500, year: 5000 }", '"year": 5000', "year: 10_000"]) expect(example).toMatch(AMOUNT);
   for (const dir of ["src", "worker", "apps/landing/src"]) {
     const files = [...new Bun.Glob("**/*.{ts,tsx,html,astro,json}").scanSync(dir)];
     expect([dir, files.length > 5]).toEqual([dir, true]);

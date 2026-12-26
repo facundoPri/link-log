@@ -20,7 +20,7 @@ const WAITING: Record<Waiting, string> = {
 };
 const LATE: Record<Waiting, string> = {
   payment: "This is taking longer than usual. Don’t pay again: your plan shows here once the payment is confirmed.",
-  cancel: "The cancellation hasn’t been confirmed yet. You can check again, or cancel again.",
+  cancel: "The cancellation hasn’t been confirmed yet, so you may still be charged. You can check again, or cancel again.",
   change: "The change hasn’t been confirmed yet. You can check again, ask for it again, or keep what you have.",
 };
 
