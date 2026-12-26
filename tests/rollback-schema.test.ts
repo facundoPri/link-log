@@ -21,6 +21,9 @@ const KEPT: Record<string, (sql: string) => string> = {
 };
 
 const migrations = [...new Bun.Glob("migrations/*.sql").scanSync()].map((f) => f.split("/").pop()!.slice(0, 4)).sort();
+// Two branches can each take the next number. The rollbacks above it then compare against the wrong schema.
+test("no two migrations share a number", () => expect(migrations.filter((n, i) => migrations.indexOf(n) !== i)).toEqual([]));
+
 for (const file of [...new Bun.Glob("scripts/migrations/rollback/*.down.sql").scanSync()].sort()) {
   const n = file.split("/").pop()!.slice(0, 4);
   test(`rollback ${n} restores the schema of ${migrations[migrations.indexOf(n) - 1]}`, async () => {

@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
-import { cancelText, offerText, type Waiting } from "../../lib/subscription";
+import { cancelText, offerText, type SubscriptionView, type Waiting } from "../../lib/subscription";
 import { settingsRoute } from "../../lib/settings-route";
-import type { PaidPlanOffer, Payments } from "../../types";
+import type { PaidPlanOffer, PayEvery, Payments } from "../../types";
 import { Heading, Row } from "./parts";
 import { useConfirmation } from "./useConfirmation";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 const message = (e: unknown) => (e as Error).message;
 const Busy = () => <Loader2 aria-hidden className="animate-spin motion-reduce:animate-none" />;
@@ -58,11 +59,11 @@ export function Subscription({ payments }: { payments: Payments }) {
       </Row>
       <p role="status" className="sr-only">{news}</p>
       <Progress waiting={waiting} late={late} checking={!!resume && checking} unchanged={!!resume && unchanged} />
-      {resume && <Resume offer={resume} checking={checking} onCheck={checkAgain} here={here} onAnswered={refresh} />}
+      {resume && <Resume resume={resume} checking={checking} onCheck={checkAgain} here={here} onAnswered={refresh} />}
       {waiting && (late || failed) && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{failed}</p>
       {/* What it says is about these plans on offer: it goes with them. */}
-      {view.choose && <Plans plans={payments.plans} here={here} onAnswered={refresh} />}
+      {view.choose && <Plans plans={payments.plans} intervals={payments.every} here={here} onAnswered={refresh} />}
     </div>
   );
 }
@@ -83,12 +84,12 @@ type PaymentPage = { /** Whether the block that asked is still there. */ here: R
 function usePaymentPage({ here, onAnswered }: PaymentPage) {
   const [opening, setOpening] = useState<PaidPlanOffer["id"] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const open = async (plan: PaidPlanOffer["id"]) => {
+  const open = async (plan: PaidPlanOffer["id"], every: PayEvery) => {
     if (opening) return;
     setOpening(plan);
     setError(null);
     try {
-      const { url } = await api<{ url: string }>("/payments/checkout", "POST", { plan });
+      const { url } = await api<{ url: string }>("/payments/checkout", "POST", { plan, every });
       // Whoever closed Settings, or went to another section, while the payment page was on its way stays, also if they came
       // back. The block outlives the address while Settings fades out, so both count.
       if (here.current && settingsRoute(window.location)?.section === "usage") window.location.assign(url);
@@ -103,12 +104,12 @@ function usePaymentPage({ here, onAnswered }: PaymentPage) {
 }
 
 /** The payment page left open. The server asks the provider before giving it, and never gives another one meanwhile. */
-function Resume({ offer, checking, onCheck, ...page }: PaymentPage & { offer: PaidPlanOffer; checking: boolean; onCheck: () => void }) {
+function Resume({ resume: { offer, every }, checking, onCheck, ...page }: PaymentPage & { resume: NonNullable<SubscriptionView["resume"]>; checking: boolean; onCheck: () => void }) {
   const { opening, error, open } = usePaymentPage(page);
   return (
     <>
       <div className="flex flex-wrap gap-2 py-2">
-        <Button size="sm" className="aria-disabled:opacity-50" aria-disabled={!!opening} onClick={() => void open(offer.id)}>{opening && <Busy />}Continue to payment</Button>
+        <Button size="sm" className="aria-disabled:opacity-50" aria-disabled={!!opening} onClick={() => void open(offer.id, every)}>{opening && <Busy />}Continue to payment</Button>
         <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={checking} onClick={() => !checking && onCheck()}>Check again</Button>
       </div>
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{error}</p>
@@ -116,17 +117,26 @@ function Resume({ offer, checking, onCheck, ...page }: PaymentPage & { offer: Pa
   );
 }
 
-/** The plans on offer. Choosing one opens the payment page. */
-function Plans({ plans, ...page }: PaymentPage & { plans: PaidPlanOffer[] }) {
+const EACH: Record<PayEvery, string> = { month: "Paid every month", year: "Paid once a year" };
+/** The plans on offer, and how often to pay for them where the server sells more than the month. Choosing one opens the payment page. */
+function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOffer[]; intervals: PayEvery[] }) {
   const { opening, error, open } = usePaymentPage(page);
+  const [every, setEvery] = useState<PayEvery>("month");
   return (
     <>
+      {intervals.length > 1 && (
+        <Row label="How often you pay" hint="The limits are the same, and start over every month.">
+          <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" aria-disabled={!!opening} className="shrink-0 aria-disabled:opacity-50" value={every} onValueChange={(next) => next && !opening && setEvery(next as PayEvery)}>
+            {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="text-xs">{each === "year" ? "Yearly" : "Monthly"}</ToggleGroupItem>)}
+          </ToggleGroup>
+        </Row>
+      )}
       {plans.map((offer) => (
         <Row key={offer.id} label={offer.name} hint={offerText(offer)}>
-          <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={!!opening} onClick={() => void open(offer.id)}>{opening === offer.id && <Busy />}Choose {offer.name}</Button>
+          <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={!!opening} onClick={() => void open(offer.id, every)}>{opening === offer.id && <Busy />}Choose {offer.name}</Button>
         </Row>
       ))}
-      <p className="py-1 text-[13px] text-muted-foreground">Paid every month until you cancel. You see the price before you pay.</p>
+      <p className="py-1 text-[13px] text-muted-foreground">{EACH[every]} until you cancel. You see the price before you pay.</p>
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{error}</p>
     </>
   );

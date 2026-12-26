@@ -28,7 +28,7 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
     await settle(page);
   };
   /** Free, with no subscription, and with a payment page open only for the plan given. */
-  const free = async (open: string | null, who = api) => JSON.stringify(await state(who)) === JSON.stringify({ plan: "free", endsAt: null, subscription: null, checkout: open && { plan: open, open: true } });
+  const free = async (open: string | null, who = api) => JSON.stringify(await state(who)) === JSON.stringify({ plan: "free", endsAt: null, subscription: null, checkout: open && { plan: open, every: "month", open: true } });
 
   // Creem's real hosts are never asked.
   const asked: string[] = [];

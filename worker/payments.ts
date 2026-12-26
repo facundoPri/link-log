@@ -4,9 +4,9 @@
 // event says what the subscription is now, which decides the plan's name and whether another one can be bought. Events
 // come in any order, so each only adds what it knows (a period paid, the newest status, the newest plan) and the plan is
 // worked out again from all of it.
-import type { Payments } from "../src/types";
+import type { Payments, PayEvery } from "../src/types";
 import { reportError } from "./alerts";
-import { cancelSubscription, createCheckout, creemConfig, retrieveCheckout, type CheckoutStatus, type Creem, type PaidPlan } from "./creem";
+import { cancelSubscription, createCheckout, creemConfig, retrieveCheckout, type CheckoutStatus, type Creem, type PaidPlan, type Product } from "./creem";
 import { HttpError, badRequest } from "./http/context";
 import { PLANS, planAt, type Period, type PlanRow } from "./plans";
 
@@ -36,14 +36,14 @@ const refOf = (object: Json) => text(isObject(object.metadata) ? object.metadata
 /** Whether it names a product that is not one of the plans. */
 const isForeign = ({ products }: Creem, product: unknown) => {
   const id = idOf(product);
-  return id !== null && id !== products.plus && id !== products.pro;
+  return id !== null && !products.some((p) => p.id === id);
 };
 
-/** The plan a product is sold as. Null for any other product, and for one that is not monthly: no other period is approved. */
-function planOf({ products }: Creem, product: unknown): PaidPlan | null {
-  if (isObject(product) && product.billing_period !== undefined && product.billing_period !== "every-month") return null;
-  const id = idOf(product);
-  return id === products.plus ? "plus" : id === products.pro ? "pro" : null;
+/** What a product sells. Null for any other product, and for one that Creem charges at another interval than it was set up with. */
+function soldAs({ products }: Creem, product: unknown): Product | null {
+  const id = idOf(product), sold = products.find((p) => p.id === id);
+  if (!sold || (isObject(product) && product.billing_period !== undefined && product.billing_period !== `every-${sold.every}`)) return null;
+  return sold;
 }
 
 /** 2020 and 2100, in Unix milliseconds: a number outside them is in another unit. */
@@ -69,17 +69,17 @@ type News = {
   foreign: boolean;
   /** Money was taken. */
   paid: boolean;
-  /** `plan`: the one it puts in force. `period`: the one it paid for. Null: it only has to be written down. */
-  state: { status: string; at: number; plan: PaidPlan | null; period: Period | null } | null;
+  /** `sold`: the plan it puts in force, and how often it is paid. `period`: the time it paid for. Null: it only has to be written down. */
+  state: { status: string; at: number; sold: Product | null; period: Period | null } | null;
 };
 function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News | null {
-  const plan = planOf(creem, object.product), foreign = isForeign(creem, object.product);
+  const sold = soldAs(creem, object.product), foreign = isForeign(creem, object.product);
   if (type === "refund.created" || type === "dispute.created" || type === "checkout.completed") {
     const subscriptionId = idOf(object.subscription), checkout = type === "checkout.completed";
     if (!subscriptionId) return null;
     const ref = refOf(object) ?? (checkout ? !foreign ? text(object.request_id) : null : isObject(object.subscription) ? refOf(object.subscription) : null);
     // A checkout only ties the subscription to the account. Any other event knows more, so it is as old as can be.
-    return { subscriptionId, checkoutId: checkout ? text(object.id) : null, ref, foreign, paid: false, state: checkout ? { status: "active", at: 0, plan, period: null } : null };
+    return { subscriptionId, checkoutId: checkout ? text(object.id) : null, ref, foreign, paid: false, state: checkout ? { status: "active", at: 0, sold, period: null } : null };
   }
   if (!type.startsWith("subscription.")) return null;
   const subscriptionId = text(object.id), status = text(object.status), paid = type === "subscription.paid";
@@ -88,7 +88,7 @@ function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News |
   const updatedAt = Date.parse(String(object.updated_at)), at = Number.isFinite(updatedAt) ? updatedAt : createdAt;
   return {
     subscriptionId, checkoutId: null, ref: refOf(object), foreign, paid,
-    state: { status, at, plan: paid || IN_GOOD_STANDING.includes(status) ? plan : null, period: paid && plan ? paidPeriod(object) : null },
+    state: { status, at, sold: paid || IN_GOOD_STANDING.includes(status) ? sold : null, period: paid && sold ? paidPeriod(object) : null },
   };
 }
 
@@ -126,6 +126,13 @@ async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, 
   return "applied";
 }
 
+/** Another period the account paid that has this one inside, or the other way round: it was charged twice for that time. */
+const paidTwice = (db: D1Database, userId: string, subscriptionId: string, { start, end }: Period) =>
+  db.prepare(
+    `SELECT 1 FROM payment_periods p JOIN payment_subscriptions s ON s.id=p.subscription_id
+     WHERE s.user_id=?1 AND (p.subscription_id,p.starts_at,p.ends_at)<>(?2,?3,?4) AND ((p.starts_at<=?3 AND p.ends_at>=?4) OR (p.starts_at>=?3 AND p.ends_at<=?4)) LIMIT 1`,
+  ).bind(userId, subscriptionId, start, end);
+
 /** Applies a verified event. Repeated ones and those about nothing Linklog keeps change nothing. */
 export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, now = Date.now()): Promise<Applied> {
   const news = newsOf(creem, event);
@@ -143,20 +150,20 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
     db.prepare("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) SELECT ?,user_id,?,?,? FROM payment_accounts WHERE user_id=?").bind(event.id, subscriptionId, event.type, event.createdAt, owner),
   ];
   if (state) {
-    const { status, at, plan, period } = state;
+    const { status, at, sold, period } = state;
     statements.push(
       // The newest wins. Between two of the same date, a fixed choice (the greater word), so that order still doesn't matter.
       // A cancelled subscription never comes back.
       db.prepare(
-        `INSERT INTO payment_subscriptions(id,user_id,plan,plan_at,status,status_at) SELECT ?,user_id,?,?,?,? FROM payment_accounts WHERE user_id=?
+        `INSERT INTO payment_subscriptions(id,user_id,plan,every,plan_at,status,status_at) SELECT ?,user_id,?,?,?,?,? FROM payment_accounts WHERE user_id=?
          ON CONFLICT(id) DO UPDATE SET
-           plan=CASE WHEN plan IS NULL OR (excluded.plan_at,excluded.plan)>(plan_at,plan) THEN coalesce(excluded.plan,plan) ELSE plan END,
+           (plan,every)=(SELECT iif(newer,excluded.plan,plan),iif(newer,excluded.every,every) FROM (SELECT excluded.plan IS NOT NULL AND (plan IS NULL OR (excluded.plan_at,excluded.plan,excluded.every)>(plan_at,plan,every)) newer)),
            plan_at=CASE WHEN excluded.plan IS NULL THEN plan_at ELSE max(plan_at,excluded.plan_at) END,
            status=CASE WHEN excluded.status='canceled' OR (status<>'canceled' AND (excluded.status_at,excluded.status)>(status_at,status)) THEN excluded.status ELSE status END,
            status_at=max(status_at,excluded.status_at)`,
-      ).bind(subscriptionId, plan, plan ? at : 0, status, at, owner),
+      ).bind(subscriptionId, sold?.plan ?? null, sold?.every ?? "month", sold ? at : 0, status, at, owner),
     );
-    if (period) statements.push(db.prepare("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) SELECT id,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(period.start, period.end, subscriptionId));
+    if (period) statements.push(db.prepare("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) SELECT id,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(period.start, period.end, subscriptionId), paidTwice(db, owner, subscriptionId, period));
     statements.push(
       // The plan runs from the start of the last stretch paid without a gap to its end, and the subscription paid for longest
       // names it. A plan given by hand, with no end, stays.
@@ -176,11 +183,11 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
   // Once what it sold is known to be paid, the checkout is over.
   statements.push(db.prepare("DELETE FROM payment_checkouts WHERE user_id=? AND subscription_id IN (SELECT subscription_id FROM payment_periods)").bind(owner));
   try {
-    const [recorded, , periodKept] = await db.batch(statements);
+    const [recorded, , periodKept, twice] = await db.batch(statements);
     // The account was deleted since it was read.
     if (!recorded!.meta.changes) return applyWithoutAccount(env, event, news, now);
-    // Money was taken and the account has no more time for it.
-    if (news.paid && !(state?.period && periodKept!.meta.changes)) await paymentAlert(env, "paid", state?.plan ? "no_new_time" : "unknown_product");
+    // Money was taken and the account has no more time for it, or not as much as it paid for.
+    if (news.paid && !(state?.period && periodKept!.meta.changes && !twice!.results.length)) await paymentAlert(env, "paid", state?.sold ? "no_new_time" : "unknown_product");
   } catch (error) {
     if (/UNIQUE constraint failed: payment_events\.id/.test(String(error))) return "applied";
     throw error;
@@ -188,7 +195,7 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
   return "applied";
 }
 
-type OpenCheckout = { plan: PaidPlan; status: Exclude<CheckoutStatus, "expired">; /** Only while it can be paid. */ url: string | null };
+type OpenCheckout = { plan: PaidPlan; every: PayEvery; status: Exclude<CheckoutStatus, "expired">; /** Only while it can be paid. */ url: string | null };
 /**
  * Asks Creem what became of the checkout the account has open, and writes it down. Null when there is none: it expired,
  * or what it sold is known. That a checkout was paid ties its subscription to the account, but only the signed event
@@ -206,7 +213,7 @@ export async function checkCheckout(env: Env, creem: Creem, userId: string, now 
   else await env.DB.prepare("UPDATE payment_checkouts SET status=?1,status_at=?2 WHERE checkout_id=?3 AND status NOT IN ('completed',?1)").bind(status, now, open.id).run();
   // The same thing `checkout.completed` says, read instead of waited for. That event changes nothing when it comes.
   if (status === "completed") await applyEvent(env, creem, { id: `checked:${open.id}`, type: "checkout.completed", createdAt: now, object: { ...object, metadata: { linklog_ref: open.ref } } }, now);
-  const left = await env.DB.prepare("SELECT plan,status,url FROM payment_checkouts WHERE checkout_id=?").bind(open.id).first<OpenCheckout>();
+  const left = await env.DB.prepare("SELECT plan,every,status,url FROM payment_checkouts WHERE checkout_id=?").bind(open.id).first<OpenCheckout>();
   return left && { ...left, url: left.status === "pending" ? left.url : null };
 }
 
@@ -220,26 +227,26 @@ export async function watchCheckouts(env: Env, now = Date.now()) {
 /** One cancelled with paid time left counts too: a new one would charge for those days again. */
 const SUBSCRIBED = "SELECT 1 FROM payment_subscriptions WHERE user_id=?1 AND status<>'canceled' UNION ALL SELECT 1 FROM user_plans WHERE user_id=?1 AND (ends_at IS NULL OR ends_at>?2)";
 /**
- * The page to pay for `plan`. An account has one at a time, because each could be paid: whoever asks again, from any tab,
+ * The page to pay for what `product` sells. An account has one at a time, because each could be paid: whoever asks again, from any tab,
  * gets the same one until Creem says that it expired. Nothing is given until Creem says it was paid.
  */
-export async function startCheckout(env: Env, creem: Creem, userId: string, plan: PaidPlan, successUrl: string, now = Date.now()) {
+export async function startCheckout(env: Env, creem: Creem, userId: string, product: Product, successUrl: string, now = Date.now()) {
   // It goes round again only when another request got ahead.
   for (let tries = 0; tries < 3; tries++) {
     if (await env.DB.prepare(`${SUBSCRIBED} LIMIT 1`).bind(userId, now).first()) throw new HttpError(409, "You already have a subscription. You can choose a plan again when it ends.", "already-subscribed");
     const open = await checkCheckout(env, creem, userId, now);
     if (open && !open.url) throw new HttpError(409, `Your payment for ${PLANS[open.plan].name} is on its way. Don't pay again: you get your plan as soon as it's confirmed.`, "payment-pending");
-    if (open && open.plan !== plan) throw new HttpError(409, `You already have a payment page open for ${PLANS[open.plan].name}. Continue with it, or wait until it expires to choose another plan.`, "checkout-open");
+    if (open && (open.plan !== product.plan || open.every !== product.every)) throw new HttpError(409, `You already have a payment page open for ${PLANS[open.plan].name}, paid ${open.every}ly. Continue with it, or wait until it expires to choose again.`, "checkout-open");
     if (open) return open.url!;
     const ref = await env.DB
       .prepare("INSERT INTO payment_accounts(user_id,ref) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET ref=ref RETURNING ref")
       .bind(userId, crypto.randomUUID())
       .first<string>("ref");
-    const { id, url } = await createCheckout(creem, { plan, ref: ref!, successUrl });
+    const { id, url } = await createCheckout(creem, { product, ref: ref!, successUrl });
     // The page is given out only once it is the account's: one that nobody was given can't be paid.
     const { meta } = await env.DB
-      .prepare(`INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) SELECT ?1,?3,?4,?5,'pending',?2 WHERE NOT EXISTS (${SUBSCRIBED}) ON CONFLICT DO NOTHING`)
-      .bind(userId, now, id, url, plan)
+      .prepare(`INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,every,status,status_at) SELECT ?1,?3,?4,?5,?6,'pending',?2 WHERE NOT EXISTS (${SUBSCRIBED}) ON CONFLICT DO NOTHING`)
+      .bind(userId, now, id, url, product.plan, product.every)
       .run();
     if (meta.changes) return url;
   }
@@ -247,7 +254,7 @@ export async function startCheckout(env: Env, creem: Creem, userId: string, plan
 }
 
 /**
- * Asks Creem to cancel what the account is subscribed to: at the end of the month paid, or now when there is none. Only
+ * Asks Creem to cancel what the account is subscribed to: at the end of the month or year paid, or now when there is none. Only
  * Creem's event then changes what Linklog shows, so asking again before it arrives asks Creem again.
  */
 export async function requestCancellation(env: Env, creem: Creem, userId: string, now = Date.now()) {
@@ -269,19 +276,22 @@ export async function requestCancellation(env: Env, creem: Creem, userId: string
   throw failed.reason instanceof HttpError ? failed.reason : new HttpError(502, "The subscription wasn't cancelled. Try again.", "payments-unavailable");
 }
 
-export type SubscriptionState = Pick<Payments, "plan" | "endsAt" | "subscription" | "checkout">;
+export type SubscriptionState = Pick<Payments, "plan" | "endsAt" | "renewsAt" | "subscription" | "checkout">;
 /**
  * The plan in force, and the subscription it comes from or that is on its way. Of several, one that may still charge
  * (saying that nothing renews would hide it), else the newest. The checkout is as last heard of: this asks Creem nothing.
  */
 export async function subscriptionState(db: D1Database, userId: string, now = Date.now()): Promise<SubscriptionState> {
-  const [row, subscription, checkout] = await Promise.all([
+  const [row, sub, checkout] = await Promise.all([
     db.prepare("SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=?").bind(userId).first<PlanRow>(),
-    db.prepare("SELECT plan,status FROM payment_subscriptions WHERE user_id=? ORDER BY CASE status WHEN 'canceled' THEN 2 WHEN 'scheduled_cancel' THEN 1 ELSE 0 END,status_at DESC LIMIT 1").bind(userId).first<{ plan: string | null; status: string }>(),
-    db.prepare("SELECT plan,status FROM payment_checkouts WHERE user_id=?").bind(userId).first<{ plan: PaidPlan; status: string }>(),
+    db.prepare("SELECT plan,every,status,(SELECT ends_at FROM payment_periods WHERE subscription_id=s.id ORDER BY starts_at DESC,ends_at DESC LIMIT 1) paid_until FROM payment_subscriptions s WHERE user_id=? ORDER BY CASE status WHEN 'canceled' THEN 2 WHEN 'scheduled_cancel' THEN 1 ELSE 0 END,status_at DESC LIMIT 1").bind(userId).first<{ plan: string | null; every: PayEvery; status: string; paid_until: number | null }>(),
+    db.prepare("SELECT plan,every,status FROM payment_checkouts WHERE user_id=?").bind(userId).first<{ plan: PaidPlan; every: PayEvery; status: string }>(),
   ]);
   const { id } = planAt(row, now);
-  return { plan: id, endsAt: id !== "free" && row?.ends_at ? new Date(row.ends_at).toISOString() : null, subscription, checkout: checkout && { plan: checkout.plan, open: checkout.status === "pending" } };
+  const ends = id !== "free" && row?.ends_at ? row.ends_at : null;
+  // Creem's own dates aren't kept: the next payment is due when the last period paid ends, and once that is past nobody knows.
+  const renews = ends && sub && ["active", "trialing"].includes(sub.status) && sub.paid_until !== ends ? { renewsAt: sub.paid_until && sub.paid_until > now ? new Date(sub.paid_until).toISOString() : null } : {};
+  return { plan: id, endsAt: ends ? new Date(ends).toISOString() : null, ...renews, subscription: sub && { plan: sub.plan, every: sub.plan ? sub.every : null, status: sub.status }, checkout: checkout && { plan: checkout.plan, every: checkout.every, open: checkout.status === "pending" } };
 }
 
 const PAID_PLANS = (["plus", "pro"] as const).map((id) => {
@@ -289,8 +299,10 @@ const PAID_PLANS = (["plus", "pro"] as const).map((id) => {
   return { id, name, ...monthly, saved: savedLinks, tags };
 });
 /** What Settings > Usage shows about payments. Undefined while they are off, and then it shows nothing. */
-export const paymentsOf = async (env: Env, userId: string): Promise<Payments | undefined> =>
-  creemConfig(env) ? { ...(await subscriptionState(env.DB, userId)), plans: PAID_PLANS } : undefined;
+export async function paymentsOf(env: Env, userId: string): Promise<Payments | undefined> {
+  const creem = creemConfig(env);
+  return creem ? { ...(await subscriptionState(env.DB, userId)), plans: PAID_PLANS, every: [...new Set(creem.products.map((p) => p.every))] } : undefined;
+}
 
 /**
  * For the transaction that deletes a user, before their rows go: notes the subscriptions to cancel at Creem, the ones

@@ -7,8 +7,16 @@ export const FAKE_CREEM_ENV = {
   CREEM_WEBHOOK_SECRET: "qa-fake-creem-webhook-secret",
   CREEM_PRODUCT_PLUS: "prod_qaFakePlus",
   CREEM_PRODUCT_PRO: "prod_qaFakePro",
+  CREEM_PRODUCT_PLUS_YEARLY: "prod_qaFakePlusYearly",
+  CREEM_PRODUCT_PRO_YEARLY: "prod_qaFakeProYearly",
 };
-const PRODUCTS = [FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS, FAKE_CREEM_ENV.CREEM_PRODUCT_PRO];
+/** What the fake sells, as Creem keeps it. */
+export const FAKE_PRODUCTS: Record<string, { name: string; billing_period: "every-month" | "every-year" }> = {
+  [FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS]: { name: "Plus", billing_period: "every-month" },
+  [FAKE_CREEM_ENV.CREEM_PRODUCT_PRO]: { name: "Pro", billing_period: "every-month" },
+  [FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY]: { name: "Plus", billing_period: "every-year" },
+  [FAKE_CREEM_ENV.CREEM_PRODUCT_PRO_YEARLY]: { name: "Pro", billing_period: "every-year" },
+};
 /** Not a real host: nothing answers it. */
 export const FAKE_CHECKOUT_ORIGIN = "https://checkout.creem.qa.example";
 
@@ -28,7 +36,7 @@ export async function fakeCreem(request: Request, checkouts: FakeCheckouts): Pro
   if (request.headers.get("x-api-key") !== FAKE_CREEM_ENV.CREEM_API_KEY) return refuse(401, "Invalid API key.");
   const body = (await request.json().catch(() => ({}))) as Record<string, any>;
   if (request.method === "POST" && url.pathname === "/v1/checkouts") {
-    if (!PRODUCTS.includes(body.product_id)) return refuse(404, "Product not found.");
+    if (!Object.hasOwn(FAKE_PRODUCTS, body.product_id)) return refuse(404, "Product not found.");
     const id = `ch_${crypto.randomUUID().replaceAll("-", "")}`;
     const page = new URL(`${FAKE_CHECKOUT_ORIGIN}/${id}`);
     page.searchParams.set("asked", JSON.stringify(body));

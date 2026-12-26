@@ -8,40 +8,50 @@ import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
 import { backFromPaying, PAYING_MS } from "../src/lib/back-from-paying";
 import { cancelText, subscriptionView, waitingFor } from "../src/lib/subscription";
-import type { Payments, Usage } from "../src/types";
+import type { PayEvery, Payments, Usage } from "../src/types";
 
 const endsAt = "2027-01-24T12:00:00.000Z";
-const until = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endsAt));
+const until = new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(endsAt));
 const plans: Payments["plans"] = [
   { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30 },
   { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50 },
 ];
 const payments = (plan: Payments["plan"], status?: string, over: Partial<Payments> = {}): Payments =>
-  ({ plan, endsAt: plan === "free" ? null : endsAt, subscription: status ? { plan: "plus", status } : null, checkout: null, plans, ...over });
+  ({ plan, endsAt: plan === "free" ? null : endsAt, subscription: status ? { plan: plan === "free" ? "plus" : plan, every: "month", status } : null, checkout: null, plans, every: ["month", "year"], ...over });
 
-const page = (open: boolean, plan: "plus" | "pro" = "plus") => ({ checkout: { plan, open } });
+const page = (open: boolean, plan: "plus" | "pro" = "plus", every: PayEvery = "month") => ({ checkout: { plan, every, open } });
+/** The same subscription, paid by the year. */
+const yearly = (plan: Payments["plan"], status: string) => payments(plan, status, { subscription: { plan: plan === "free" ? "plus" : plan, every: "year", status } });
 
 describe("each state", () => {
   const states: [string, Payments, { name: string; says: RegExp; choose: boolean; cancel: boolean; confirming: boolean; resume?: "plus" | "pro" }][] = [
     ["Free", payments("free"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
     ["Free, cancelled before", payments("free", "canceled"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
-    ["Free, with a payment on its way", payments("free", "active"), { name: "Free", says: /^The payment for your subscription hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
-    ["Free, with a payment page open", payments("free", undefined, page(true, "pro")), { name: "Free", says: /^You started a payment for Pro that isn’t confirmed\. Continue it, or check again.*another plan once that payment page expires/, choose: false, cancel: false, confirming: false, resume: "pro" }],
+    ["Free, with a payment on its way", payments("free", "active"), { name: "Free", says: /^The payment for Plus, paid monthly, hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
+    ["Free, with a payment page open", payments("free", undefined, page(true, "pro")), { name: "Free", says: /^You started a payment for Pro, paid monthly, that isn’t confirmed\. Continue it, or check again.*choose again once that payment page expires/, choose: false, cancel: false, confirming: false, resume: "pro" }],
     ["Free, cancelled before, with a payment page open", payments("free", "canceled", page(true)), { name: "Free", says: /^You started a payment for Plus/, choose: false, cancel: false, confirming: false, resume: "plus" }],
     ["Free, with a payment being processed", payments("free", undefined, page(false)), { name: "Free", says: /hasn’t been confirmed yet/, choose: false, cancel: false, confirming: true }],
     ["Free, cancelled before its payment was reported", payments("free", "canceled", page(false)), { name: "Free", says: /hasn’t been confirmed yet/, choose: false, cancel: false, confirming: true }],
     ["Free, with a payment made and its subscription known", payments("free", "active", page(false)), { name: "Free", says: /hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
-    ["Plus, whatever page was left", payments("plus", "active", page(true)), { name: "Plus", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
+    ["Plus, whatever page was left", payments("plus", "active", page(true)), { name: "Plus, paid monthly", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
     ["Free, after a failed payment", payments("free", "past_due"), { name: "Free", says: /payment didn’t go through.*Cancel.*choose a plan again/, choose: false, cancel: true, confirming: false }],
     ["Free, unpaid", payments("free", "unpaid"), { name: "Free", says: /payment didn’t go through/, choose: false, cancel: true, confirming: false }],
     ["Free, its end not confirmed", payments("free", "scheduled_cancel"), { name: "Free", says: /still open.*Cancel.*choose a plan again/, choose: false, cancel: true, confirming: false }],
     ["Free, any other status", payments("free", "expired"), { name: "Free", says: /still open/, choose: false, cancel: true, confirming: false }],
-    ["Plus", payments("plus", "active"), { name: "Plus", says: new RegExp(`^Renews on ${until}`), choose: false, cancel: true, confirming: false }],
-    ["Pro", payments("pro", "active"), { name: "Pro", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
-    ["Plus, after a failed payment", payments("plus", "past_due"), { name: "Plus", says: new RegExp(`payment didn’t go through.*You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
-    ["Plus, to be cancelled", payments("plus", "scheduled_cancel"), { name: "Plus", says: new RegExp(`^Ends on ${until}.*won’t renew`), choose: false, cancel: false, confirming: false }],
-    ["Plus, cancelled", payments("plus", "canceled"), { name: "Plus", says: new RegExp(`^Ends on ${until}.*won’t renew`), choose: false, cancel: false, confirming: false }],
-    ["Plus, any other status", payments("plus", "paused"), { name: "Plus", says: new RegExp(`^You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Plus", payments("plus", "active"), { name: "Plus, paid monthly", says: new RegExp(`^Renews on ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Pro", payments("pro", "active"), { name: "Pro, paid monthly", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
+    ["Plus, after a failed payment", payments("plus", "past_due"), { name: "Plus, paid monthly", says: new RegExp(`payment didn’t go through.*You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Plus, to be cancelled", payments("plus", "scheduled_cancel"), { name: "Plus, paid monthly", says: new RegExp(`^Ends on ${until}.*won’t renew`), choose: false, cancel: false, confirming: false }],
+    ["Plus, cancelled", payments("plus", "canceled"), { name: "Plus, paid monthly", says: new RegExp(`^Ends on ${until}.*won’t renew`), choose: false, cancel: false, confirming: false }],
+    ["Plus, any other status", payments("plus", "paused"), { name: "Plus, paid monthly", says: new RegExp(`^You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Pro by the year", yearly("pro", "active"), { name: "Pro, paid yearly", says: new RegExp(`^Renews on ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Plus by the year, to be cancelled", yearly("plus", "scheduled_cancel"), { name: "Plus, paid yearly", says: new RegExp(`^Ends on ${until}.*won’t renew`), choose: false, cancel: false, confirming: false }],
+    ["Free, its year over and the next one not paid", yearly("free", "past_due"), { name: "Free", says: /payment didn’t go through/, choose: false, cancel: true, confirming: false }],
+    ["Free, with a year being paid", payments("free", undefined, page(false, "pro", "year")), { name: "Free", says: /^The payment for Pro, paid yearly, hasn’t been confirmed yet/, choose: false, cancel: false, confirming: true }],
+    ["Free, with a payment made and its plan not known", payments("free", undefined, { subscription: { plan: null, every: null, status: "active" } }), { name: "Free", says: /^The payment for your subscription hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
+    ["Plus, moved to a month inside a year already paid", payments("plus", "active", { renewsAt: "2026-12-30T12:00:00.000Z" }), { name: "Plus, paid monthly", says: new RegExp(`^Renews on Dec 30, 2026.*\\. You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Plus, with its next payment not known", payments("plus", "active", { renewsAt: null }), { name: "Plus, paid monthly", says: new RegExp(`^You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
+    ["Plus, with the plan of its subscription not known", payments("plus", undefined, { subscription: { plan: null, every: null, status: "active" } }), { name: "Plus", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
     ["Plus given by hand", payments("plus", undefined, { endsAt: null }), { name: "Plus", says: /no end date/, choose: false, cancel: false, confirming: false }],
     ["Plus given by hand until a day", payments("plus"), { name: "Plus", says: new RegExp(`^You keep Plus until ${until}`), choose: false, cancel: false, confirming: false }],
     ["Plus given by hand, over a subscription", payments("plus", "active", { endsAt: null }), { name: "Plus", says: /no end date/, choose: false, cancel: true, confirming: false }],
@@ -49,7 +59,7 @@ describe("each state", () => {
   for (const [name, state, { says, resume = null, ...rest }] of states)
     test(name, () => {
       const { text, resume: offer, ...view } = subscriptionView(state);
-      expect([view, offer?.id ?? null]).toEqual([rest, resume]);
+      expect([view, offer?.offer.id ?? null]).toEqual([rest, resume]);
       expect(text).toMatch(says);
     });
 });
@@ -97,7 +107,7 @@ test("coming back from paying is read from the address once, and lasts a minute 
 
 test("cancelling says what is kept before it is done", () => {
   expect(cancelText(payments("pro", "active"))).toBe(`You won’t be charged again. You keep Pro until ${until}, and then your account is on Free. Nothing you saved is deleted.`);
-  expect(cancelText(payments("free", "active"))).toContain("If a payment already went through, you keep the month it paid for.");
+  expect(cancelText(payments("free", "active"))).toContain("If a payment already went through, you keep the time it paid for.");
   expect(cancelText(payments("plus", "active", { endsAt: null }))).toBe("You won’t be charged again. You keep Plus.");
 });
 
@@ -115,6 +125,20 @@ describe("Settings > Usage", () => {
     const text = usage(payments("free"));
     for (const part of ["Subscription", "Choose Plus", "Choose Pro", "1,000 new links, 3,000 auto-tags and 4,000 lens evaluations a month", "Keeps up to 50,000 links and 50 tags"]) expect(text).toContain(part);
     expect(text).not.toMatch(/\$|USD|EUR|Creem|Cancel subscription/);
+  });
+  test("it is paid by the month unless a year is chosen, and says that the limits don't change", () => {
+    const text = usage(payments("free"));
+    for (const part of ["How often you pay", "The limits are the same, and start over every month.", "Monthly", "Yearly", "Paid every month until you cancel"]) expect(text).toContain(part);
+    // No discount is promised: there is none decided.
+    expect(text).not.toMatch(/discount|free months|%/i);
+    const monthly = usage(payments("free", undefined, { every: ["month"] }));
+    expect(monthly).toContain("Paid every month until you cancel");
+    expect(monthly).not.toMatch(/How often|yearly/i);
+  });
+  test("a page left open for a year is continued as a year", () => {
+    const state = payments("free", undefined, page(true, "pro", "year"));
+    expect(subscriptionView(state).resume).toMatchObject({ offer: { id: "pro" }, every: "year" });
+    expect(usage(state)).toContain("You started a payment for Pro, paid yearly, that isn’t confirmed");
   });
   test("with a payment page open it offers that one, and no way to open another", () => {
     const text = usage(payments("free", undefined, page(true)));

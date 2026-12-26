@@ -50,6 +50,7 @@ describe("off", () => {
     ...Object.fromEntries(Object.keys(FAKE_CREEM_ENV).map((k) => [`without ${k}`, { [k]: undefined }])),
     "with a live key": { CREEM_API_KEY: "creem_live_or_any_other_prefix" },
     "with one product for both plans": { CREEM_PRODUCT_PRO: FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS },
+    "with one product for a month and for a year": { CREEM_PRODUCT_PRO_YEARLY: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO },
   };
   for (const [name, overrides] of Object.entries(off))
     test(`${name}, every route answers 404 and nothing calls out`, async () => {
@@ -92,7 +93,7 @@ describe("what the page is told", () => {
       const { usage, settings } = await shown(s.call, who.cookie);
       expect(settings).toBe(true);
       expect(usage).toEqual({
-        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", status: "active" }, checkout: null,
+        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", every: "month", status: "active" }, checkout: null, every: ["month", "year"],
         plans: [
           { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30 },
           { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50 },
@@ -117,7 +118,7 @@ describe("cancelling", () => {
     expect(asked()).toEqual([[sub.id, AT_THE_END]]);
     expect(await w.state(A)).toEqual(before);
     await w.deliver(sub.is("scheduled_cancel", at(0), month(-9)));
-    expect(await w.state(A)).toEqual({ ...before, subscription: { plan: "plus", status: "scheduled_cancel" } });
+    expect(await w.state(A)).toEqual({ ...before, subscription: { plan: "plus", every: "month", status: "scheduled_cancel" } });
     // Once more, from another tab: it is already done.
     expect((await cancel()).status).toBe(200);
     expect(asked()).toHaveLength(1);
@@ -156,7 +157,7 @@ describe("cancelling", () => {
     expect((await cancel()).status).toBe(502);
     w.creem.answer = undefined;
     await w.deliver(one!.is("scheduled_cancel", at(0), month(-9)));
-    expect((await w.state(A)).subscription).toEqual({ plan: "pro", status: "active" });
+    expect((await w.state(A)).subscription).toEqual({ plan: "pro", every: "month", status: "active" });
     // Again: only the one that is left.
     const before = asked().length;
     expect((await cancel()).status).toBe(200);
@@ -216,7 +217,7 @@ describe("cancelling", () => {
 });
 
 describe("checkout", () => {
-  test("asks Creem's test API for the plan's monthly product, and sends nothing that says who the user is", async () => {
+  test("asks Creem's test API for the plan's monthly product when it doesn't say how often, and sends nothing that says who the user is", async () => {
     const url = await w.checkout(A, "pro");
     expect(w.creem.calls).toHaveLength(1);
     const { method, url: asked, body } = w.creem.calls[0]!;
@@ -233,8 +234,8 @@ describe("checkout", () => {
     expect(other.request_id).not.toBe(first.request_id);
   });
 
-  test("takes only a paid plan: no product, price, account or period from the browser", async () => {
-    for (const body of [{}, { plan: "free" }, { plan: "yearly" }, { plan: "toString" }, { plan: ["plus"] }, { plan: "plus", product_id: "prod_x" }, { plan: "plus", userId: B.userId }, { plan: "plus", period: "year" }])
+  test("takes only a paid plan and how often: no product, price, account or dates from the browser", async () => {
+    for (const body of [{}, { plan: "free" }, { plan: "yearly" }, { plan: "toString" }, { plan: ["plus"] }, { plan: "plus", product_id: "prod_x" }, { plan: "plus", userId: B.userId }, { plan: "plus", period: "year" }, ...["", "monthly", "day", null, ["year"], "constructor"].map((every) => ({ plan: "plus", every })), { every: "year" }])
       expect([body, (await w.call("/api/payments/checkout", { cookie: A.cookie, body })).status]).toEqual([body, 400]);
     expect(w.creem.calls).toEqual([]);
   });
@@ -258,7 +259,7 @@ describe("checkout", () => {
     const back = new URL(returnUrl(await w.checkout(A)));
     expect(back.searchParams.get("checkout_id")).toStartWith("ch_");
     for (const path of [back.pathname + back.search, `/api/payments/subscription${back.search}`]) expect((await w.call(path, { cookie: A.cookie })).status).toBe(200);
-    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "plus", open: true } });
+    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "plus", every: "month", open: true } });
     expect(w.rows("SELECT * FROM user_plans")).toEqual([]);
   });
 
@@ -330,11 +331,11 @@ describe("the life of a subscription", () => {
   test("the first payment gives the plan it bought until the end of the paid month, and Usage applies it", async () => {
     const sub = await subscribe(A, "pro");
     await w.deliver(sub.completed(at(0)));
-    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: { plan: "pro", status: "active" }, checkout: { plan: "pro", open: false } });
+    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: { plan: "pro", every: "month", status: "active" }, checkout: { plan: "pro", every: "month", open: false } });
     await w.deliver(sub.is("active", at(0), month(0)));
     expect((await w.state(A)).plan).toBe("free");
     await w.deliver(sub.paid(at(0), month(0)));
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: new Date(month(0).end).toISOString(), subscription: { plan: "pro", status: "active" }, checkout: null });
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: new Date(month(0).end).toISOString(), subscription: { plan: "pro", every: "month", status: "active" }, checkout: null });
     expect(w.planRow(A.userId)).toEqual({ plan: "pro", started_at: month(0).start, ends_at: month(0).end });
     const usage = (await (await w.call("/api/usage/summary", { cookie: A.cookie })).json()) as { plan: { id: string } };
     expect(usage.plan.id).toBe("pro");
@@ -438,7 +439,7 @@ describe("the life of a subscription", () => {
     expect(w.rows("SELECT * FROM user_plans")).toEqual([]);
   });
 
-  test("a yearly or unknown product gives nothing, and an admin hears that it was paid", async () => {
+  test("a product charged at another interval than it was set up with, or an unknown one, gives nothing, and an admin hears that it was paid", async () => {
     const sub = await subscribe(A);
     for (const over of [{ product: { billing_period: "every-year" } }, { productId: "prod_other" }]) await w.deliver(sub.paid(at(0), month(0), over));
     expect(w.rows("SELECT * FROM user_plans")).toEqual([]);
@@ -470,7 +471,7 @@ describe("repeated, late and out of order", () => {
     const sub = await subscribe(A), first = sub.paid(at(-9), month(-9));
     await w.deliver(first, sub.is("update", at(-5), month(-9), { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }), sub.is("scheduled_cancel", at(-2), month(-9), { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }));
     await w.deliver({ ...first, id: "evt_resent", created_at: at(0) });
-    expect(await w.state(A)).toMatchObject({ plan: "pro", subscription: { plan: "pro", status: "scheduled_cancel" } });
+    expect(await w.state(A)).toMatchObject({ plan: "pro", subscription: { plan: "pro", every: "month", status: "scheduled_cancel" } });
   });
 
   test("without the subscription's own date, the event's says which news is newer", async () => {
@@ -583,7 +584,7 @@ describe("repeated, late and out of order", () => {
     expect(w.planRow(A.userId)).toEqual({ plan: "pro", started_at: month(-9).start, ends_at: month(-2).end });
     // Both cancelled: the state shows the newest.
     await w.deliver(pro.is("canceled", at(-0.5), month(-2)));
-    expect((await w.state(A)).subscription).toEqual({ plan: "pro", status: "canceled" });
+    expect((await w.state(A)).subscription).toEqual({ plan: "pro", every: "month", status: "canceled" });
   });
 
   test("with two paid for equally long, it is Pro", async () => {
@@ -597,7 +598,7 @@ describe("whose subscription it is", () => {
   test("a payment changes only the account whose checkout it was", async () => {
     const [a, b] = [await subscribe(A), await subscribe(B, "pro")];
     await w.deliver(a.paid(at(0), month(0)));
-    expect(await w.state(B)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "pro", open: true } });
+    expect(await w.state(B)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "pro", every: "month", open: true } });
     await w.deliver(b.paid(at(0), month(0)), a.is("canceled", at(1), month(0)));
     expect(await w.state(B)).toMatchObject({ plan: "pro", subscription: { status: "active" } });
   });
@@ -619,11 +620,17 @@ describe("whose subscription it is", () => {
   });
 
   test("what the user reads has no id of the provider's, and the database no email, name or country of the buyer's", async () => {
-    const sub = await subscribe(A), events = [sub.completed(at(0)), sub.paid(at(0), month(0)), sub.refund(at(0))];
+    // The ids are Creem's to choose, and any can have the digits of the amount in it.
+    const sub = await subscribe(A, "plus", { subscriptionId: "sub_121a0121" }), events = [sub.completed(at(0)), sub.paid(at(0), month(0)), sub.refund(at(0))].map((e, i) => ({ ...e, id: `evt_121${i}f121` }));
     await w.deliver(...events);
     expect(JSON.stringify(await w.state(A))).not.toMatch(/sub_|cust_|evt_|ch_|prod_/);
     const stored = JSON.stringify(["payment_accounts", "payment_subscriptions", "payment_periods", "payment_events", "payment_cancellations", "user_plans"].map((t) => w.rows(`SELECT * FROM ${t}`)));
-    expect(stored).not.toMatch(/buyer@|cust_|tran_|"AR"|121/);
+    expect(stored).toContain("evt_1210f121");
+    // Each is in what Creem sent, so it would be seen here if it were kept: alone, or inside a copy of the event.
+    for (const secret of [/buyer@/, /cust_/, /tran_/, /\bAR\b/, /\b121\b/]) {
+      expect(JSON.stringify([JSON.stringify(events)])).toMatch(secret);
+      expect(stored).not.toMatch(secret);
+    }
   });
 });
 

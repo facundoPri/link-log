@@ -7,7 +7,7 @@
 // A page is paid once: Creem's documentation gives a checkout one order, and a status that ends in completed or expired.
 import { askedOf, creemSubscription, returnUrl, SIMULATOR_PATH, type CreemEvent } from "./creem-events";
 import { addMonths } from "../../worker/plans";
-import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV, type FakeCheckout, type FakeCheckouts } from "./fake-creem";
+import { FAKE_CHECKOUT_ORIGIN, FAKE_PRODUCTS, type FakeCheckout, type FakeCheckouts } from "./fake-creem";
 
 export { SIMULATOR_PATH };
 
@@ -18,7 +18,11 @@ type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sol
 
 /** The address of the payment page, on this instance, of a checkout the fake API opened. */
 export const simulatedCheckout = (checkoutUrl: string, origin: string) => checkoutUrl.replace(FAKE_CHECKOUT_ORIGIN, origin + SIMULATOR_PATH);
-const planName = (productId: string) => (productId === FAKE_CREEM_ENV.CREEM_PRODUCT_PRO ? "Pro" : "Plus");
+const soldAs = (productId: string) => {
+  const { name, billing_period } = FAKE_PRODUCTS[productId]!, yearly = billing_period === "every-year";
+  return { name, every: yearly ? "year" : "month", months: yearly ? 12 : 1 };
+};
+const planName = (productId: string) => `${soldAs(productId).name} every ${soldAs(productId).every}`;
 
 const page = (title: string, body: string, status = 200) =>
   new Response(
@@ -61,13 +65,15 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
     const checkout = url.origin + url.pathname + url.search;
     if (!url.searchParams.has("asked")) return page("Not a simulated checkout", "", 404);
     const { checkoutId, product_id, success_url } = askedOf(checkout), id = checkoutId.replace("ch_", "sub_");
+    const { name, every, months } = soldAs(product_id);
     const form = request.method === "POST" ? await request.formData() : null, action = form?.get("action");
     if (action === "pay" || action === "later" || action === "processing" || action === "slow") {
       await change(async (state) => {
         const known = state.checkouts[checkoutId];
         if (known?.status !== "pending" || state.sold[id]) return;
-        const now = Date.now(), end = form!.get("month") === "short" ? now + MINUTE : addMonths(now, 1);
-        const sold: Sold = { checkout, period: { start: end === now + MINUTE ? addMonths(end, -1) : now, end }, status: "active" };
+        // A short one is about to end, not shorter: it started its month or year ago.
+        const now = Date.now(), period = form!.get("time") === "short" ? { start: addMonths(now + MINUTE, -months), end: now + MINUTE } : { start: now, end: addMonths(now, months) };
+        const sold: Sold = { checkout, period, status: "active" };
         state.sold[id] = sold;
         if (action !== "pay") state.holding = true;
         const events = eventsOf(id, sold);
@@ -83,9 +89,9 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
     if (paid || status !== "pending") return goTo(returnUrl(checkout));
     return page(
       "Simulated payment",
-      `<p>Linklog ${planName(product_id)}, every month. This page stands in for the payment provider in local tests. No money moves.</p>
+      `<p>Linklog ${name}, every ${every}. This page stands in for the payment provider in local tests. No money moves.</p>
 ${action === "decline" ? '<p role="alert">The card was declined. Nothing was charged.</p>' : ""}
-<form method="post"><label>The paid month ends in <select name="month"><option value="full">A month</option><option value="short">1 minute</option></select></label>
+<form method="post"><label>The paid ${every} ends in <select name="time"><option value="full">A ${every}</option><option value="short">1 minute</option></select></label>
 ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("processing", "Pay, and leave it processing")}${button("slow", "Pay, and still say it wasn't")}${button("decline", "Decline the card")}</form>
 <p><a href="${new URL(success_url).pathname}">Leave without paying</a></p>`,
     );
@@ -110,7 +116,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
         if (!sold) return;
         const events = eventsOf(id, sold), now = Date.now();
         if (action === "renew") {
-          sold.period = { start: sold.period.end, end: addMonths(sold.period.end, 1) };
+          sold.period = { start: sold.period.end, end: addMonths(sold.period.end, soldAs(askedOf(sold.checkout).product_id).months) };
           sold.status = "active";
           await send(state, events.paid(now, sold.period));
         } else if (action === "fail" || action === "end") {

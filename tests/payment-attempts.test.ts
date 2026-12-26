@@ -44,25 +44,25 @@ describe("a payment Creem hasn't confirmed", () => {
     const url = await w.checkout(A);
     w.becomes(url, "processing");
     for (const plan of ["plus", "pro"]) expect(await choose(plan)).toMatchObject({ status: 409, code: "payment-pending" });
-    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "plus", open: false } });
+    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "plus", every: "month", open: false } });
     // The card was declined after all: the same page can be paid.
     w.becomes(url, "pending");
     expect(await choose()).toEqual({ status: 200, url });
-    expect(await w.state(A)).toMatchObject({ checkout: { plan: "plus", open: true } });
+    expect(await w.state(A)).toMatchObject({ checkout: { plan: "plus", every: "month", open: true } });
   });
 
   test("checking asks Creem: a paid one shows its subscription at once, and gives no plan until the signed event", async () => {
     const url = await w.checkout(A, "pro"), sub = creemSubscription(url), start = Date.now();
-    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "pro", open: true } });
+    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "pro", every: "month", open: true } });
     w.paidAt(url, sub);
     expect([await check(), await check()]).toEqual([200, 200]);
     expect(w.creem.calls.at(-1)).toMatchObject({ method: "GET", url: `https://test-api.creem.io/v1/checkouts?checkout_id=${askedOf(url).checkoutId}` });
     expect(w.creem.inits.at(-1)).toEqual({ redirect: "manual", limited: true });
-    const waiting = { ...FREE, subscription: { plan: "pro", status: "active" }, checkout: { plan: "pro", open: false } };
+    const waiting = { ...FREE, subscription: { plan: "pro", every: "month", status: "active" }, checkout: { plan: "pro", every: "month", open: false } };
     expect(await w.state(A)).toEqual(waiting);
     // The events come late, in any order, and count once.
     await w.deliver(sub.paid(start, from(start)), sub.completed(start), sub.paid(start, from(start)));
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: new Date(from(start).end).toISOString(), subscription: { plan: "pro", status: "active" }, checkout: null });
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: new Date(from(start).end).toISOString(), subscription: { plan: "pro", every: "month", status: "active" }, checkout: null });
     expect(w.rows("SELECT id FROM payment_subscriptions")).toEqual([{ id: sub.id }]);
   });
 
@@ -72,7 +72,7 @@ describe("a payment Creem hasn't confirmed", () => {
     await check();
     expect((await w.call("/api/payments/cancel", { cookie: A.cookie, body: {} })).status).toBe(200);
     await w.deliver(sub.is("canceled", start + 1, from(start)));
-    expect(await w.state(A)).toMatchObject({ ...FREE, subscription: { status: "canceled" }, checkout: { plan: "plus", open: false } });
+    expect(await w.state(A)).toMatchObject({ ...FREE, subscription: { status: "canceled" }, checkout: { plan: "plus", every: "month", open: false } });
     expect(await choose("pro")).toMatchObject({ status: 409, code: "payment-pending" });
     await w.deliver(sub.paid(start, from(start)));
     expect(await w.state(A)).toMatchObject({ plan: "plus", checkout: null });
@@ -121,7 +121,7 @@ describe("a payment page left behind", () => {
     setSystemTime(new Date(Date.now() + 5 * DAY));
     expect([await choose(), await choose()]).toEqual([{ status: 200, url }, { status: 200, url }]);
     expect(await check()).toBe(200);
-    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "plus", open: true } });
+    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "plus", every: "month", open: true } });
     expect(created()).toBe(1);
   });
 
@@ -133,7 +133,7 @@ describe("a payment page left behind", () => {
     w.becomes(url, "expired");
     const next = await choose("pro");
     expect([next.status, askedOf(next.url!).checkoutId === askedOf(url).checkoutId]).toEqual([200, false]);
-    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "pro", open: true } });
+    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "pro", every: "month", open: true } });
   });
 
   test("Creem doesn't have to say its address again", async () => {
@@ -250,7 +250,7 @@ describe("when Creem's answer is lost", () => {
     for (const answer of answers) {
       w.creem.answer = answer;
       expect([(await choose()).status, await check()]).toEqual([502, 502]);
-      expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "plus", open: true } });
+      expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "plus", every: "month", open: true } });
     }
     w.creem.answer = undefined;
     expect(await choose()).toEqual({ status: 200, url });
@@ -264,8 +264,8 @@ describe("whose it is", () => {
     expect([theirs.status, theirs.url === url]).toEqual([200, false]);
     w.paidAt(url, creemSubscription(url));
     await check(B);
-    expect(await w.state(B)).toEqual({ ...FREE, checkout: { plan: "pro", open: true } });
-    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "plus", open: true } });
+    expect(await w.state(B)).toEqual({ ...FREE, checkout: { plan: "pro", every: "month", open: true } });
+    expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "plus", every: "month", open: true } });
   });
 
   test("checking takes nothing from the browser, and with nothing open asks Creem nothing", async () => {

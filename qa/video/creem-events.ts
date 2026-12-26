@@ -1,7 +1,7 @@
 // Creem's webhook events, with the fields of its documented samples (https://docs.creem.io/code/webhooks) that say
 // something about a subscription, and signed the way Creem signs them: the hex HMAC-SHA256 of the raw body. For the
 // Worker tests and the verify-linklog journeys. Every id, date and amount is made up.
-import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV } from "./fake-creem";
+import { FAKE_CHECKOUT_ORIGIN, FAKE_CREEM_ENV, FAKE_PRODUCTS } from "./fake-creem";
 
 const id = (prefix: string) => `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 22)}`;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -34,7 +34,7 @@ export function returnUrl(checkoutUrl: string) {
  */
 export function creemSubscription(checkoutUrl: string, { metadata = true, subscriptionId = id("sub") } = {}) {
   const asked = askedOf(checkoutUrl), customer = { id: id("cust"), object: "customer", email: "buyer@example.test", country: "AR" };
-  const product = (productId: string, over = {}) => ({ id: productId, object: "product", name: "Validation", price: 100, currency: "USD", billing_type: "recurring", billing_period: "every-month", ...over });
+  const product = (productId: string, over = {}) => ({ id: productId, object: "product", name: "Validation", price: 100, currency: "USD", billing_type: "recurring", billing_period: FAKE_PRODUCTS[productId]?.billing_period ?? "every-month", ...over });
   const event = (eventType: string, at: number, object: Record<string, any>): CreemEvent => ({ id: id("evt"), eventType, created_at: at, object: { ...object, mode: "test" } });
   type Over = { productId?: string; product?: object; updatedAt?: number };
   const subscription = (status: Status, at: number, period: Period, { productId = asked.product_id, product: over, updatedAt = at }: Over = {}) => ({
