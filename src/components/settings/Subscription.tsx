@@ -127,7 +127,7 @@ function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOff
       {intervals.length > 1 && (
         <Row label="How often you pay" hint="The limits are the same, and start over every month.">
           <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" className="shrink-0" value={every} onValueChange={(next) => next && !opening && setEvery(next as PayEvery)}>
-            {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="capitalize">{EVERY[each]}</ToggleGroupItem>)}
+            {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="text-xs capitalize">{EVERY[each]}</ToggleGroupItem>)}
           </ToggleGroup>
         </Row>
       )}
