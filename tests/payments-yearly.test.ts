@@ -128,7 +128,7 @@ describe("the life of a year", () => {
     await w.deliver(sub.completed(start));
     expect(await w.state(A)).toMatchObject({ plan: "free", subscription: { plan: "pro", every: "year", status: "active" }, checkout: { plan: "pro", every: "year", open: false } });
     await w.deliver(sub.paid(start, first));
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: "2028-03-10T15:00:00.000Z", subscription: { plan: "pro", every: "year", status: "active" }, checkout: null });
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: "2028-03-10T15:00:00.000Z", subscription: { plan: "pro", every: "year", status: "active" }, checkout: null, renewal: { every: "year", at: "2028-03-10T15:00:00.000Z" } });
 
     // Nothing paid when the year ends: it is Free from that moment, and the renewal brings the plan back for its own year.
     const at = (ms: number) => {

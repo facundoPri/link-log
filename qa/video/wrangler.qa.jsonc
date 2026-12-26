@@ -59,6 +59,7 @@
     "CREEM_PRODUCT_PLUS": "prod_qaFakePlus",
     "CREEM_PRODUCT_PRO": "prod_qaFakePro",
     "CREEM_PRODUCT_PLUS_YEARLY": "prod_qaFakePlusYearly",
-    "CREEM_PRODUCT_PRO_YEARLY": "prod_qaFakeProYearly"
+    "CREEM_PRODUCT_PRO_YEARLY": "prod_qaFakeProYearly",
+    "CREEM_SIMULATOR": "1"
   }
 }

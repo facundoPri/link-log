@@ -244,9 +244,11 @@ export type PayEvery = "month" | "year";
  * `checkout` is the one payment page the account has. `open`: it can still be paid. If not, a payment is on its way.
  * `renewsAt`: only when a live subscription's next payment isn't due at `endsAt` (the provider changed how often it is paid,
  * or there are two): when it is, or null if nobody knows.
+ * `renewal`: how often the subscription is paid from its next payment on, and when that is: at the end of the period paid, or
+ * null if nobody knows. Only where how often it is paid can change, and while it renews.
  * `every`: how often each is paid; at the top, how often a plan can be paid here. Null: the provider has named no plan yet.
  */
-export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; renewsAt?: string | null; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
+export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; renewsAt?: string | null; renewal?: { every: PayEvery; at: string | null }; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
 /** How many times one feature ran this month. */
 export type FeatureUsage = { key: string; label: string; runs: number };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */

@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { askedOf } from "../qa/video/creem-events";
 import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/creem-simulator";
-import { fakeCreem } from "../qa/video/fake-creem";
+import { FAKE_CREEM_ENV, fakeCreem } from "../qa/video/fake-creem";
 import { paymentsWorker, unseal } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000";
@@ -14,7 +14,7 @@ beforeEach(async () => {
   A = await w.signIn("a@example.test");
   let stored: string | null = null;
   simulator = creemSimulator({ read: async () => stored, write: async (text) => void (stored = text), deliver: async (event) => (await w.send(event)).status });
-  w.creem.answer = (request) => fakeCreem(request, simulator.checkouts);
+  w.creem.answer = (request) => fakeCreem(request, simulator.checkouts, simulator);
 });
 const post = async (address: string, fields: Record<string, string>) => (await simulator.handle(new Request(address, { method: "POST", body: new URLSearchParams(fields) })))!;
 const open = async (plan = "plus", every?: "month" | "year") => simulatedCheckout(await w.checkout(A, plan, every), ORIGIN);
@@ -104,6 +104,18 @@ test("a subscription renews, fails, is cancelled by Linklog and ends", async () 
   expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "scheduled_cancel" } });
   await control({ action: "end", id });
   expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "canceled" } });
+});
+
+test("its page says what a subscription renews as, and offers no renewal of a cancelled one", async () => {
+  await post(await open(), { action: "pay" });
+  const list = async () => (await simulator.handle(new Request(ORIGIN + SIMULATOR_PATH)))!.text(), { endsAt } = await w.state(A), id = subscription();
+  expect(await list()).toMatch(/Plus every month, active, paid until [^,<]+\n/);
+  await simulator.renewAs(id, FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY, Date.parse(endsAt!));
+  expect(await list()).toContain(`Plus every month, active, paid until ${endsAt}, then every year`);
+  await simulator.cancelled(id, "scheduled");
+  expect([(await list()).includes("then every year"), (await list()).includes(">Renew<"), (await list()).includes("End it")]).toEqual([false, false, true]);
+  await control({ action: "renew", id });
+  expect(await w.state(A)).toMatchObject({ endsAt, subscription: { status: "scheduled_cancel" } });
 });
 
 test("a month bought on a day the next one doesn't have ends on its last day, like the plan's own", async () => {
