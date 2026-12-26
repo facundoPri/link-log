@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type MouseEvent } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { X } from "lucide-react";
 import type { DataUseChange } from "../types";
 import { Button } from "@/components/ui/button";
@@ -8,21 +8,28 @@ const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UT
 /**
  * Tells about new uses of account data, above the library and Browser. The server sends it only in a local simulation
  * (worker/privacy-review-simulation.ts). Dismissing it hides it until the page opens again, and nothing records it.
- * A screen reader hears of it once each time it appears, when it is done speaking, and the focus stays where it is.
- * `covered`: Settings is open over it, so that waits.
+ * A polite live region announces it once each time it appears, and the focus stays where it is.
  */
-export function DataUseNotice({ change: { uses, limits }, covered }: { change: DataUseChange; covered: boolean }) {
+export function DataUseNotice({ change: { uses, limits } }: { change: DataUseChange }) {
   const title = useId();
+  const region = useRef<HTMLParagraphElement>(null);
   const [dismissed, setDismissed] = useState(false);
   const [announcement, setAnnouncement] = useState<"due" | "now" | "done">("due");
   useEffect(() => {
-    if (announcement === "done" || (announcement === "due" && covered)) return;
-    // Readers miss what a region is born with, so the text comes a moment after it. Then it goes: a dialog that closes over a
-    // region with text can have it read again.
-    const next = announcement === "due" ? (["now", 500] as const) : (["done", 5000] as const);
-    const timer = setTimeout(() => setAnnouncement(next[0]), next[1]);
-    return () => clearTimeout(timer);
-  }, [announcement, covered]);
+    if (announcement === "due") {
+      // A moment after the region, because readers can miss the text one is born with. In a tab nobody is on, or behind a
+      // dialog that was open when the notice came (Settings, the menu), it waits: there it would reach nobody.
+      const timer = setInterval(() => {
+        if (!document.hidden && !region.current?.closest('[aria-hidden="true"]')) setAnnouncement("now");
+      }, 500);
+      return () => clearInterval(timer);
+    }
+    if (announcement === "now") {
+      // The heading says the same, so who reads the page later finds it once.
+      const timer = setTimeout(() => setAnnouncement("done"), 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [announcement]);
   if (dismissed) return null;
   const heading = `Linklog ${uses.past ? "started" : "starts"} using account data in two new ways on ${date.format(new Date(uses.at))} (UTC)`;
   const dismiss = (event: MouseEvent<HTMLElement>) => {
@@ -32,9 +39,9 @@ export function DataUseNotice({ change: { uses, limits }, covered }: { change: D
   };
   return (
     <>
-    {/* With `aria-live` written out, an open dialog doesn't hide it (Radix leaves those alone). */}
-    <p role="status" aria-live="polite" className="sr-only">
-      {announcement === "now" && `${heading}. The full notice is at the top of the page.`}
+    {/* `aria-live` written out: a dialog that opens from now on doesn't hide it (Radix), so closing it can't bring the text back as new. */}
+    <p ref={region} role="status" aria-live="polite" className="sr-only">
+      {announcement === "now" && `${heading}. The full notice is at the start of the main content.`}
     </p>
     <section aria-labelledby={title} className="flex shrink-0 items-start gap-2 border-b bg-muted/50 py-2.5 pr-2.5 pl-4 text-[13px] leading-5 text-muted-foreground">
       <div className="min-w-0 flex-1">

@@ -16,7 +16,7 @@ const RUN = resolve(readFileSync(".cache/verify-linklog/current", "utf8").trim()
 const MAIL = resolve(RUN, ".wrangler/tmp/email");
 const LATE = "late@linklog.test";
 
-/** In the page: every text put in a live region, with what decides whether a screen reader is told of it. */
+/** In the page: every text put in a live region, and whether the region was polite, exposed and already there. No screen reader runs: this is what one would be given. */
 type Said = { text: string; polite: boolean; hidden: boolean; known: boolean };
 function recordLiveRegions() {
   const said: Said[] = ((window as unknown as { said: Said[] }).said = []);
@@ -26,9 +26,8 @@ function recordLiveRegions() {
       const text = region.textContent!.trim(), before = last.get(region);
       last.set(region, text);
       if (!text || text === before) continue;
-      const live = region.getAttribute("aria-live") ?? (region.getAttribute("role") === "alert" ? "assertive" : "polite");
       // `known`: the region was there, empty or with something else, before this text.
-      said.push({ text, polite: live === "polite", hidden: !!region.closest('[aria-hidden="true"], [inert]'), known: before !== undefined });
+      said.push({ text, polite: region.getAttribute("aria-live") === "polite", hidden: !!region.closest('[aria-hidden="true"], [inert]'), known: before !== undefined });
     }
   }).observe(document, { childList: true, subtree: true, characterData: true });
 }
@@ -54,14 +53,15 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
   for (const on of [page, bruno]) await on.addInitScript(recordLiveRegions);
   /** What this load of the page announced about the notice. */
   const saidOf = (on: Page) => on.evaluate(() => (window as unknown as { said: Said[] }).said.filter((s) => /account data/.test(s.text)));
-  const HEARD = "Linklog started using account data in two new ways on February 15, 2031 (UTC). The full notice is at the top of the page.";
+  const HEARD = "Linklog started using account data in two new ways on February 15, 2031 (UTC). The full notice is at the start of the main content.";
+  /** Longer than it takes to announce: for what must not be said (again). */
+  const listen = (on = page) => on.waitForTimeout(1500);
   const once = async (text = HEARD) => {
+    await listen();
     const said = await saidOf(page);
     return said.length === 1 && said[0]!.text === text && said[0]!.polite && !said[0]!.hidden && said[0]!.known;
   };
-  /** Longer than it takes to announce: for what must not be said (again). */
-  const listen = (on = page) => on.waitForTimeout(1500);
-  /** The live regions with text in Chromium's accessibility tree, which is what it hands to a screen reader. */
+  /** The live regions with text in Chromium's accessibility tree, which is what it gives a screen reader. */
   const cdp = await page.context().newCDPSession(page);
   const exposed = async () => {
     const { nodes } = await cdp.send("Accessibility.getFullAXTree");
@@ -124,7 +124,6 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
   await page.getByRole("dialog", { name: "Settings" }).waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Settings" }).waitFor({ state: "detached" });
-  await listen();
   await check("Not another view, Browser, a new read of the library, Settings or the widths before", async () => (await notice.isVisible()) && (await once()));
 
   await step("Demo B, on the same server, doesn't have it");
@@ -147,7 +146,6 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
   await check("Nothing was sent or kept in the browser", async () => writes.length === 0 && (await stored()) === before);
   await page.getByRole("button", { name: /^Browser/ }).first().click();
   await check("It doesn't come back in Browser", async () => (await page.getByRole("heading", { name: /^Browser/ }).first().isVisible()) && (await notice.count()) === 0);
-  await listen();
   await check("Closing it announced nothing", () => once());
   await visit(page);
   await check("The next visit has it again: dismissing isn't being told", () => notice.isVisible());
@@ -174,30 +172,61 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
   await check("It is there again", () => notice.isVisible());
   await check("And announced once more, to who signed in", () => once());
 
-  await step("Under Settings it waits, and on a phone it is the same");
+  await step("Where it would reach nobody it waits, and on a phone it is the same");
   await visit(page, "/settings/account");
   await listen();
   await check("Nothing while Settings covers it", async () => (await page.getByRole("dialog", { name: "Settings" }).isVisible()) && (await saidOf(page)).length === 0);
   await page.keyboard.press("Escape");
   await check("Once when Settings closes", () => once());
+  /** Opens the page and gives back what lets the library, and the notice with it, arrive. */
+  const beforeItArrives = async () => {
+    let arrive = () => {};
+    const coming = new Promise<void>((done) => (arrive = done));
+    await page.route("**/api/library?links=0", async (route) => (await coming, route.continue()));
+    await page.goto(ui);
+    await toggle.waitFor();
+    return arrive;
+  };
+  const arrived = () => page.locator("h2", { hasText: "using account data" }).waitFor({ state: "attached" }).then(() => page.unroute("**/api/library?links=0"));
   await page.setViewportSize({ width: 390, height: 820 });
-  await visit(page);
-  await check("At 390 px, once", () => once());
+  const menu = page.getByRole("dialog", { name: "Menu" });
+  const underMenu = await beforeItArrives();
   await toggle.click();
-  await page.getByRole("dialog", { name: "Menu" }).waitFor();
+  await menu.waitFor();
+  underMenu();
+  await arrived();
+  await listen();
+  await check("Nothing while the menu, open since before, covers it", async () => (await menu.isVisible()) && (await saidOf(page)).length === 0);
   await page.keyboard.press("Escape");
+  await check("Once when the menu closes", () => once());
+  await visit(page);
+  await toggle.click();
+  await menu.waitFor();
+  await check("A menu opened after it leaves the region exposed, so closing it brings nothing back", async () => (await exposed()).some((s) => s.text === HEARD));
+  await page.keyboard.press("Escape");
+  await check("And it was announced once", () => once());
+  const inBackground = await beforeItArrives();
+  await page.evaluate(() => Object.defineProperty(document, "hidden", { configurable: true, get: () => true }));
+  inBackground();
+  await arrived();
   await listen();
-  await check("Opening and closing the menu doesn't repeat it", () => once());
-  let arrive = () => {};
-  const coming = new Promise<void>((done) => (arrive = done));
-  await page.route("**/api/library?links=0", async (route) => (await coming, route.continue()));
-  await page.goto(ui);
-  await toggle.waitFor();
-  arrive();
-  await dismiss.press("Enter");
+  await check("Nothing in a tab nobody is on", async () => (await saidOf(page)).length === 0);
+  await page.evaluate(() => delete (document as { hidden?: boolean }).hidden);
+  await check("Once when they come to it", () => once());
+  const closedAtOnce = await beforeItArrives();
+  await page.evaluate(() => {
+    const seen = new MutationObserver(() => {
+      const button = document.querySelector<HTMLElement>('[aria-label="Dismiss notice"]');
+      if (button) seen.disconnect(), button.click();
+    });
+    seen.observe(document, { childList: true, subtree: true });
+  });
+  const read = libraryRead(page);
+  closedAtOnce();
+  await (await read).finished();
   await listen();
+  await check("Closed before it was announced, it says nothing", async () => (await toggle.isVisible()) && (await notice.count()) === 0 && (await saidOf(page)).length === 0);
   await page.unroute("**/api/library?links=0");
-  await check("Closed before it was announced, it says nothing", async () => (await notice.count()) === 0 && (await saidOf(page)).length === 0);
   await page.setViewportSize({ width: 1280, height: 820 });
 
   await step("The same account at other moments");
@@ -218,7 +247,7 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
     await check(`${name.slice(3)}: ${uses ? `${uses} / ${limits}` : "nothing"}`, async () =>
       uses ? (await notice.textContent())!.includes(`Linklog ${uses} using`) && (await notice.textContent())!.includes(`Plan limits ${limits} on March 1, 2031`) : (await toggle.isVisible()) && (await notice.count()) === 0,
     );
-    await listen();
+    if (!uses) await listen();
     await check(`${name.slice(3)}: announced ${uses ? "once, in the same words" : "nothing"}`, async () => (uses ? once(HEARD.replace("started", uses)) : (await saidOf(page)).length === 0));
     await shot(name);
     await page.unroute("**/api/library?links=0");
@@ -251,10 +280,11 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
   await page.unroute("**/api/library?links=0");
   await check("No limit is on: Usage has no plan", async () => !("plan" in ((await page.evaluate(() => fetch("/api/usage/summary").then((r) => r.json()))) as object)));
 
-  await step("Accounts that take turns on one page, without loading it again");
+  await step("Accounts that take turns in one tab, with their passwords");
   await visit(page);
   await check("Announced once to the first", () => once());
-  // Password sign-ins are few a minute, and `up` made some: this is late in the journey on purpose.
+  // `up` and this journey may have used up this minute's sign-ins.
+  d1('DELETE FROM "rateLimit"');
   const swap = async (from: string, to: { email: string; password: string }) => {
     await page.getByRole("button", { name: from }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
@@ -265,9 +295,9 @@ export default (async ({ page, pageAs, apiAs, api, accounts, ui, step, check, sh
     await listen();
   };
   await swap(LATE, accounts[1]!);
-  await check("Demo B, not in review, sees nothing and hears nothing more", async () => (await toggle.isVisible()) && (await notice.count()) === 0 && (await once()));
+  await check("Demo B, not in review, has nothing, and nothing is announced", async () => (await toggle.isVisible()) && (await notice.count()) === 0 && (await saidOf(page)).length === 0);
   await swap(accounts[1]!.email, { email: LATE, password: "correct horse battery" });
-  await check("The first one, back, has it and hears it again, once", async () => (await notice.isVisible()) && (await saidOf(page)).filter((s) => s.text === HEARD && s.polite && !s.hidden && s.known).length === 2 && (await saidOf(page)).length === 2);
+  await check("The first one, back, has it, announced once", async () => (await notice.isVisible()) && (await once()));
   await shot("13-signed-in-again");
 
   await step("Nothing was sent or kept about it");

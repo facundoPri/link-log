@@ -1151,7 +1151,7 @@ export function App({
       </Sheet>
       {activityDocked && <div className="w-[340px] shrink-0 border-r animate-in fade-in-0 slide-in-from-left-1 duration-150 ease-out-strong motion-reduce:animate-none">{activityPanel}</div>}
       <main className="@container flex min-w-0 flex-1 flex-col">
-        {library.dataUse && <DataUseNotice change={library.dataUse} covered={covered} />}
+        {library.dataUse && <DataUseNotice change={library.dataUse} />}
         {view === "browser" ? (
           <BrowserView
             ws={ws}
