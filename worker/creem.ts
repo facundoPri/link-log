@@ -9,10 +9,18 @@ import type { PayEvery } from "../src/types";
 export type PaidPlan = Exclude<PlanId, "free">;
 /** What one of Creem's products sells: a plan, charged every month or every year. */
 export type Product = { id: string; plan: PaidPlan; every: PayEvery };
-export type Creem = { apiKey: string; webhookSecret: string; products: Product[] };
+export type Creem = {
+  apiKey: string;
+  webhookSecret: string;
+  products: Product[];
+  /** The simulator (qa/video) plays Creem, so what only the simulator can do is on offer too. */
+  simulated: boolean;
+};
 
 /** The test API, the only one this code can call. Live charging needs a change here, not only a key. */
 const API = "https://test-api.creem.io/v1";
+/** For what Creem has no documented call for. A `.invalid` name never resolves, so it reaches nobody but the simulator. */
+const SIMULATOR = "https://creem-simulator.invalid/v1";
 const TIMEOUT_MS = 10_000;
 
 /**
@@ -28,7 +36,7 @@ export function creemConfig(env: Env): Creem | null {
   const products = [...product("plus", "month", env.CREEM_PRODUCT_PLUS), ...product("pro", "month", env.CREEM_PRODUCT_PRO), ...product("plus", "year", env.CREEM_PRODUCT_PLUS_YEARLY), ...product("pro", "year", env.CREEM_PRODUCT_PRO_YEARLY)];
   const monthly = products.filter((p) => p.every === "month").length, yearly = products.length - monthly;
   if (!apiKey?.startsWith("creem_test_") || !webhookSecret || monthly !== 2 || yearly === 1 || new Set(products.map((p) => p.id)).size < products.length) return null;
-  return { apiKey, webhookSecret, products };
+  return { apiKey, webhookSecret, products, simulated: env.CREEM_SIMULATOR === "1" };
 }
 
 const call = ({ apiKey }: Creem, path: string, init: RequestInit) =>
@@ -41,7 +49,7 @@ const call = ({ apiKey }: Creem, path: string, init: RequestInit) =>
   });
 const post = (creem: Creem, path: string, body: unknown) => call(creem, path, { method: "POST", body: JSON.stringify(body) });
 
-/** Every failure to open or look up a checkout says the same: nothing is known, so nothing changes. */
+/** Every failure of these calls says the same: nothing is known, so nothing changes. */
 function unavailable(event: string, message: string, error: unknown) {
   console.error(JSON.stringify({ event, error: error instanceof Error ? error.message.slice(0, 80) : "unknown" }));
   return new HttpError(502, message, "payments-unavailable");
@@ -86,6 +94,31 @@ export async function cancelSubscription(creem: Creem, id: string, when: "now" |
   const res = await post(creem, `/subscriptions/${encodeURIComponent(id)}/cancel`, when === "now" ? { mode: "immediate" } : { mode: "scheduled", onExecute: "cancel" });
   if (!res.ok && res.status !== 404) throw new Error(`Creem answered ${res.status} to a cancellation.`);
   return res.status !== 404;
+}
+
+/**
+ * Has the simulator charge a subscription for `product` from the end of the period paid on, and nothing now. The product it
+ * already has withdraws the change. The date it was done, which its event has too, or null when it isn't in force any more or
+ * that period isn't the one under way.
+ * This is not Creem's: its documentation only describes changes that take effect at once (docs/plans-and-quotas.md).
+ */
+export async function renewAs(id: string, product: Product, periodEnd: number) {
+  try {
+    const res = await fetch(`${SIMULATOR}/subscriptions/${encodeURIComponent(id)}/next-product`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product_id: product.id, period_end: periodEnd }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (res.status === 409) return null;
+    if (!res.ok) throw new Error(`The simulator answered ${res.status}`);
+    const at = Date.parse(((await res.json()) as { updated_at: string }).updated_at);
+    if (!at) throw new Error("The simulator answered without a date");
+    return at;
+  } catch (error) {
+    throw unavailable("payment_interval_failed", "The change wasn't confirmed. Try again.", error);
+  }
 }
 
 /** Whether `signature` is the hex HMAC-SHA256 of the exact bytes received. crypto.subtle.verify compares in constant time. */

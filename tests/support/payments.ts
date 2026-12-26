@@ -10,6 +10,9 @@ import { guardedFetch } from "./no-provider-network";
 /** Every file that calls `paymentsWorker` runs this after each test. A hook here would only reach the first of them. */
 export const unseal = () => void (globalThis.fetch = guardedFetch);
 
+/** Every order of `items`. */
+export const orders = <T,>(items: T[]): T[][] => (items.length < 2 ? [items] : items.flatMap((x, i) => orders(items.toSpliced(i, 1)).map((rest) => [x, ...rest])));
+
 export type CreemCall = { method: string; url: string; body: any };
 /** How each call was made, beside `calls`: a redirect must not take the key elsewhere, and none may hang. */
 export type CreemInit = { redirect?: string; limited: boolean };
@@ -48,7 +51,7 @@ export async function paymentsWorker(overrides: Record<string, unknown> = {}) {
   };
   /** The checkout behind `url` was paid: Creem knows it, and has sent nothing yet. */
   const paidAt = (url: string, sub: ReturnType<typeof creemSubscription>) => becomes(url, "completed", { subscription: sub.completed(Date.now()).object.subscription });
-  const state = async (who: { cookie: string }) => (await (await call("/api/payments/subscription", { cookie: who.cookie })).json()) as { plan: string; endsAt: string | null; subscription: { plan: string; every: string | null; status: string } | null; checkout: { plan: string; every: string; open: boolean } | null };
+  const state = async (who: { cookie: string }) => (await (await call("/api/payments/subscription", { cookie: who.cookie })).json()) as { plan: string; endsAt: string | null; subscription: { plan: string; every: string | null; status: string } | null; checkout: { plan: string; every: string; open: boolean } | null; renewal?: { every: string; asked?: string; at: string | null } };
   const rows = (sql: string, ...params: (string | number)[]) => db.sqlite.query(sql).all(...params) as Record<string, unknown>[];
   const planRow = (userId: string) => (rows("SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=?", userId)[0] ?? null) as { plan: string; started_at: number; ends_at: number | null } | null;
   return { db, env, call, signIn, send, deliver, checkout, becomes, paidAt, state, rows, planRow, creem };

@@ -7,7 +7,7 @@ import { searchSettings, settingsOptions } from "../src/components/settings/opti
 import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
 import { backFromPaying, PAYING_MS } from "../src/lib/back-from-paying";
-import { cancelText, subscriptionView, waitingFor } from "../src/lib/subscription";
+import { cancelText, changeText, subscriptionView, waitingFor } from "../src/lib/subscription";
 import type { PayEvery, Payments, Usage } from "../src/types";
 
 const endsAt = "2027-01-24T12:00:00.000Z";
@@ -22,6 +22,10 @@ const payments = (plan: Payments["plan"], status?: string, over: Partial<Payment
 const page = (open: boolean, plan: "plus" | "pro" = "plus", every: PayEvery = "month") => ({ checkout: { plan, every, open } });
 /** The same subscription, paid by the year. */
 const yearly = (plan: Payments["plan"], status: string) => payments(plan, status, { subscription: { plan: plan === "free" ? "plus" : plan, every: "year", status } });
+
+/** The same, where how often it is paid can change: `next` from the end of what was paid on. */
+const renewing = (now: PayEvery, next: PayEvery, status = "active", asked?: PayEvery) =>
+  payments("plus", status, { subscription: { plan: "plus", every: now, status }, renewal: { every: next, at: endsAt, ...(asked && { asked }) } });
 
 describe("each state", () => {
   const states: [string, Payments, { name: string; says: RegExp; choose: boolean; cancel: boolean; confirming: boolean; resume?: "plus" | "pro" }][] = [
@@ -58,8 +62,8 @@ describe("each state", () => {
   ];
   for (const [name, state, { says, resume = null, ...rest }] of states)
     test(name, () => {
-      const { text, resume: offer, ...view } = subscriptionView(state);
-      expect([view, offer?.offer.id ?? null]).toEqual([rest, resume]);
+      const { text, resume: offer, periods, ...view } = subscriptionView(state);
+      expect([view, offer?.offer.id ?? null, periods]).toEqual([rest, resume, null]);
       expect(text).toMatch(says);
     });
 });
@@ -74,6 +78,68 @@ test("the page waits for the payment the server knows of, or for the cancellatio
   expect(waits(true, payments("free", "active"))).toBe("cancel");
   // A page nobody paid is nothing to wait for.
   for (const state of [payments("free"), payments("free", undefined, page(true)), payments("plus", "active"), payments("free", "past_due")]) expect(waits(false, state)).toBeNull();
+});
+
+describe("moving to the other interval when the period paid ends", () => {
+  const usage = (state: Payments) => settingsUsage(state);
+  test("with nothing chosen it says that both periods are the same, and offers the other", () => {
+    for (const [now, other] of [["month", "year"], ["year", "month"]] as const) {
+      const text = usage(renewing(now, now)), [is, not] = now === "month" ? ["Monthly", "yearly"] : ["Yearly", "monthly"];
+      for (const part of [`Renews on ${until}.`, `Current period ${is}, until ${until}`, `Next period ${is}, from ${until}`, `Switch to ${not}`]) expect(text).toContain(part);
+      expect(text).not.toMatch(/Keep (monthly|yearly)|from then on/);
+      expect(subscriptionView(renewing(now, now)).periods).toEqual({ now, next: now, asked: undefined, until, at: endsAt, failed: false });
+      expect(changeText(other, subscriptionView(renewing(now, now)).periods!)).toStartWith(`You pay nothing now, and nothing changes until ${until}`);
+    }
+  });
+  test("once chosen, what it is now, what comes next and from when, and how to undo it", () => {
+    for (const [now, next] of [["month", "year"], ["year", "month"]] as const) {
+      const text = usage(renewing(now, next));
+      for (const part of [`Plus, paid ${now}ly`, `Renews on ${until}, and from then on it’s paid ${next}ly.`, `${now === "month" ? "Monthly" : "Yearly"}, until ${until}`, `${next === "month" ? "Monthly" : "Yearly"}, from ${until}`, `Keep ${now}ly`]) expect(text).toContain(part);
+      expect(text).not.toMatch(/Switch to|Choose/);
+      expect(cancelText(renewing(now, next))).toContain(`You won’t be charged again. It won’t change to ${next}ly either. You keep Plus until ${until}`);
+      expect(cancelText(renewing(now, now))).not.toContain("either");
+    }
+  });
+  test("it promises no price, and says that nothing is paid now and what stays", () => {
+    const { periods } = subscriptionView(renewing("month", "month"));
+    expect(changeText("year", periods!)).toContain("From then on you pay once a year until you cancel. Your limits stay the same and still start over every month. You can undo this until then.");
+    expect(changeText("month", periods!)).toContain("From then on you pay every month until you cancel.");
+    expect(changeText("year", periods!)).not.toMatch(/\$|USD|%|save|discount|Creem/i);
+  });
+  test("a cancelled one, one under another plan given by hand and a server that can't change it show no next period", () => {
+    for (const state of [payments("plus", "scheduled_cancel"), payments("plus", "active"), payments("pro", "active", { endsAt: null, subscription: { plan: "plus", every: "month", status: "active" }, renewal: { every: "month", at: endsAt } }), payments("plus", "active", { renewal: { every: "year", at: null } })]) {
+      expect(subscriptionView(state).periods).toBeNull();
+      expect(usage(state)).not.toMatch(/Current period|Next period|Switch to|Keep monthly/);
+    }
+  });
+  test("a change that will be charged shows also under a plan given by hand with no end", () => {
+    const text = usage({ ...renewing("month", "year"), endsAt: null });
+    for (const part of ["You have Plus with no end date", `Yearly, from ${until}`, "Keep monthly"]) expect(text).toContain(part);
+  });
+  test("after a failed payment the next period is not certain, and the change can still be withdrawn", () => {
+    const text = usage(renewing("month", "year", "past_due"));
+    expect(text).toContain("Next period Yearly, if the payment goes through.");
+    expect(text).toContain("Keep monthly");
+  });
+  test("asked for and not confirmed, in any tab: it says so, and it can be taken back", () => {
+    const text = usage(renewing("month", "month", "active", "year"));
+    for (const part of [`Renews on ${until}.`, `Monthly, from ${until}. You asked for yearly, and it isn’t confirmed yet.`, "Switching…", "Keep monthly", "Waiting for the change to be confirmed"]) expect(text).toContain(part);
+    const withdrawing = usage(renewing("month", "year", "active", "month"));
+    for (const part of [`Yearly, from ${until}. You asked for monthly, and it isn’t confirmed yet.`, "Keep monthly", "Switch to yearly"]) expect(withdrawing).toContain(part);
+    expect(withdrawing).not.toContain("from then on");
+    expect(cancelText(renewing("month", "month", "active", "year"))).toContain("It won’t change to yearly either.");
+  });
+  test("over, with the renewal not confirmed, it waits for the payment that was chosen", () => {
+    expect(subscriptionView(payments("free", "active", { renewal: { every: "year", at: null } })).text).toStartWith("The payment for Plus, paid yearly, hasn’t been confirmed yet");
+  });
+  test("over, with what was asked for not confirmed either, it doesn't say how the payment is", () => {
+    expect(subscriptionView(payments("free", "active", { renewal: { every: "month", asked: "year", at: null } })).text).toStartWith("The payment for your subscription hasn’t been confirmed yet");
+  });
+  test("the page waits while the server says that a change isn't confirmed, but not over a cancellation", () => {
+    expect(waitingFor(false, subscriptionView(renewing("month", "month", "active", "year")))).toBe("change");
+    expect(waitingFor(true, subscriptionView(renewing("month", "month", "active", "year")))).toBe("cancel");
+    for (const state of [renewing("month", "year"), renewing("month", "month"), payments("plus", "scheduled_cancel")]) expect(waitingFor(false, subscriptionView(state))).toBeNull();
+  });
 });
 
 test("just back from paying there is nothing to pay, even if the provider is behind", () => {
@@ -111,16 +177,18 @@ test("cancelling says what is kept before it is done", () => {
   expect(cancelText(payments("plus", "active", { endsAt: null }))).toBe("You won’t be charged again. You keep Plus.");
 });
 
+function settingsUsage(payments?: Payments) {
+  const client = new QueryClient();
+  client.setQueryData<Usage>(usageSummaryKey, {
+    quotas: { links: { used: 3, max: 500, windowSeconds: 3600, resetsAt: "2026-12-24T16:00:00.000Z" } },
+    month: { start: "2026-12-01T00:00:00.000Z", links: 7, web: 7, apiKeys: [], slack: [], features: [] },
+    ...(payments && { payments }),
+  });
+  return renderToStaticMarkup(<QueryClientProvider client={client}><UsageSection /></QueryClientProvider>).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+}
+
 describe("Settings > Usage", () => {
-  const usage = (payments?: Payments) => {
-    const client = new QueryClient();
-    client.setQueryData<Usage>(usageSummaryKey, {
-      quotas: { links: { used: 3, max: 500, windowSeconds: 3600, resetsAt: "2026-12-24T16:00:00.000Z" } },
-      month: { start: "2026-12-01T00:00:00.000Z", links: 7, web: 7, apiKeys: [], slack: [], features: [] },
-      ...(payments && { payments }),
-    });
-    return renderToStaticMarkup(<QueryClientProvider client={client}><UsageSection /></QueryClientProvider>).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-  };
+  const usage = settingsUsage;
   test("on Free it offers both plans with what each gives, and no price", () => {
     const text = usage(payments("free"));
     for (const part of ["Subscription", "Choose Plus", "Choose Pro", "1,000 new links, 3,000 auto-tags and 4,000 lens evaluations a month", "Keeps up to 50,000 links and 50 tags"]) expect(text).toContain(part);

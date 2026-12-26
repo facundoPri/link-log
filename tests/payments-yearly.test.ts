@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { askedOf, creemSubscription, type CreemEvent } from "../qa/video/creem-events";
 import { FAKE_CREEM_ENV } from "../qa/video/fake-creem";
 import { addMonths, planAt } from "../worker/plans";
-import { paymentsWorker, unseal } from "./support/payments";
+import { orders, paymentsWorker, unseal } from "./support/payments";
 
 const DAY = 86_400_000;
 type Worker = Awaited<ReturnType<typeof paymentsWorker>>;
@@ -40,8 +40,6 @@ const buy = async (plan = "plus", every: Every = "year", who = A) => {
   return sub;
 };
 const created = () => w.creem.calls.filter((c) => c.method === "POST" && c.url.endsWith("/checkouts"));
-/** Every order of `items`. */
-const orders = <T,>(items: T[]): T[][] => (items.length < 2 ? [items] : items.flatMap((x, i) => orders(items.toSpliced(i, 1)).map((rest) => [x, ...rest])));
 
 describe("choosing how often to pay", () => {
   test("each plan and interval is a product of its own, and Creem learns nothing more", async () => {
@@ -128,7 +126,7 @@ describe("the life of a year", () => {
     await w.deliver(sub.completed(start));
     expect(await w.state(A)).toMatchObject({ plan: "free", subscription: { plan: "pro", every: "year", status: "active" }, checkout: { plan: "pro", every: "year", open: false } });
     await w.deliver(sub.paid(start, first));
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: "2028-03-10T15:00:00.000Z", subscription: { plan: "pro", every: "year", status: "active" }, checkout: null });
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: "2028-03-10T15:00:00.000Z", subscription: { plan: "pro", every: "year", status: "active" }, checkout: null, renewal: { every: "year", at: "2028-03-10T15:00:00.000Z" } });
 
     // Nothing paid when the year ends: it is Free from that moment, and the renewal brings the plan back for its own year.
     const at = (ms: number) => {

@@ -7,12 +7,13 @@
 // A page is paid once: Creem's documentation gives a checkout one order, and a status that ends in completed or expired.
 import { askedOf, creemSubscription, returnUrl, SIMULATOR_PATH, type CreemEvent } from "./creem-events";
 import { addMonths } from "../../worker/plans";
-import { FAKE_CHECKOUT_ORIGIN, FAKE_PRODUCTS, type FakeCheckout, type FakeCheckouts } from "./fake-creem";
+import { FAKE_CHECKOUT_ORIGIN, FAKE_PRODUCTS, type FakeCheckout, type FakeCheckouts, type FakeSubscriptions } from "./fake-creem";
 
 export { SIMULATOR_PATH };
 
 const MINUTE = 60_000;
-type Sold = { checkout: string; period: { start: number; end: number }; status: string };
+/** `product`: what it is charged as. `next`: what it renews as, if another. `at`: the date of its last event. */
+type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; next?: string; at: number };
 /** `holding`: events wait in `held` until they are sent one by one. */
 type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
 
@@ -22,6 +23,8 @@ const soldAs = (productId: string) => {
   const { name, billing_period } = FAKE_PRODUCTS[productId]!, yearly = billing_period === "every-year";
   return { name, every: yearly ? "year" : "month", months: yearly ? 12 : 1 };
 };
+/** One that was cancelled is never charged again. */
+const renews = ({ status }: Sold) => status === "active" || status === "past_due";
 const planName = (productId: string) => `${soldAs(productId).name} every ${soldAs(productId).every}`;
 
 const page = (title: string, body: string, status = 200) =>
@@ -55,6 +58,12 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
     }
   };
   const eventsOf = (id: string, { checkout }: Sold) => creemSubscription(checkout, { subscriptionId: id });
+  /** What it is now, as an event, each dated after the last: two of the same date would have no newest. */
+  const report = (state: State, id: string, sold: Sold, event: "paid" | "update" | "past_due" | "canceled" | "scheduled_cancel") => {
+    sold.at = Math.max(Date.now(), sold.at + 1);
+    const events = eventsOf(id, sold), over = { productId: sold.product, next: sold.next };
+    return send(state, event === "paid" ? events.paid(sold.at, sold.period, over) : events.is(event, sold.at, sold.period, over));
+  };
 
   const checkouts: FakeCheckouts = {
     get: (id) => change(async (state) => state.checkouts[id]),
@@ -73,7 +82,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
         if (known?.status !== "pending" || state.sold[id]) return;
         // A short one is about to end, not shorter: it started its month or year ago.
         const now = Date.now(), period = form!.get("time") === "short" ? { start: addMonths(now + MINUTE, -months), end: now + MINUTE } : { start: now, end: addMonths(now, months) };
-        const sold: Sold = { checkout, period, status: "active" };
+        const sold: Sold = { checkout, period, status: "active", product: product_id, at: now };
         state.sold[id] = sold;
         if (action !== "pay") state.holding = true;
         const events = eventsOf(id, sold);
@@ -114,14 +123,23 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
         if (action === "expire" && open?.status === "pending" && !state.sold[id.replace("ch_", "sub_")]) return void (open.status = "expired");
         const sold = state.sold[id];
         if (!sold) return;
-        const events = eventsOf(id, sold), now = Date.now();
-        if (action === "renew") {
-          sold.period = { start: sold.period.end, end: addMonths(sold.period.end, soldAs(askedOf(sold.checkout).product_id).months) };
+        if (action === "end") {
+          sold.status = "canceled";
+          delete sold.next;
+          await report(state, id, sold, "canceled");
+        } else if (!renews(sold)) {
+          return;
+        } else if (action === "renew") {
+          // No provider charges for a period while the one before it is running.
+          if (sold.period.end > Date.now()) return;
+          sold.product = sold.next ?? sold.product;
+          delete sold.next;
+          sold.period = { start: sold.period.end, end: addMonths(sold.period.end, soldAs(sold.product).months) };
           sold.status = "active";
-          await send(state, events.paid(now, sold.period));
-        } else if (action === "fail" || action === "end") {
-          sold.status = action === "fail" ? "past_due" : "canceled";
-          await send(state, events.is(sold.status as "past_due" | "canceled", now, sold.period));
+          await report(state, id, sold, "paid");
+        } else if (action === "fail") {
+          sold.status = "past_due";
+          await report(state, id, sold, "past_due");
         }
       });
       return goTo(SIMULATOR_PATH);
@@ -129,9 +147,9 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
     const { checkouts, sold, holding, held } = await change(async (state) => state);
     const pages = Object.values(checkouts).filter((c) => c.status === "pending" && !sold[c.id.replace("ch_", "sub_")]).map(({ id, product }) =>
       `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
-    const rows = Object.entries(sold).map(([id, { checkout, period, status }]) =>
-      `<li>${planName(askedOf(checkout).product_id)}, ${status}, paid until ${new Date(period.end).toISOString()}
-<form method="post"><input type="hidden" name="id" value="${id}">${button("renew", "Renew")}${button("fail", "Fail the payment")}${button("end", "End it")}</form></li>`);
+    const rows = Object.entries(sold).map(([id, one]) =>
+      `<li>${planName(one.product)}, ${one.status}, paid until ${new Date(one.period.end).toISOString()}${one.next ? `, then every ${soldAs(one.next).every}` : ""}
+<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${button("end", "End it")}</form></li>`);
     return page(
       "Simulated subscriptions",
       `<ul>${[...pages, ...rows].join("") || "<li>None yet</li>"}</ul>
@@ -150,12 +168,23 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       return url.pathname.startsWith(`${SIMULATOR_PATH}/`) ? checkoutPage(request, url) : null;
     },
     /** Linklog cancelled a subscription. One this didn't sell (a journey made its events by hand) says nothing. */
-    cancelled: (id: string, mode: "immediate" | "scheduled") =>
+    cancelled: (id, mode) =>
       change(async (state) => {
         const sold = state.sold[id];
         if (!sold) return;
         sold.status = mode === "immediate" ? "canceled" : "scheduled_cancel";
-        await send(state, eventsOf(id, sold).is(sold.status as "canceled" | "scheduled_cancel", Date.now(), sold.period));
+        delete sold.next;
+        await report(state, id, sold, sold.status as "canceled" | "scheduled_cancel");
       }),
-  };
+    /** What it already is withdraws the change. Each time is reported, so that asking again makes up for a lost event. */
+    renewAs: (id, productId, periodEnd) =>
+      change(async (state) => {
+        const sold = state.sold[id];
+        if (!sold || !renews(sold) || sold.period.end !== periodEnd || periodEnd <= Date.now() || soldAs(productId).name !== soldAs(sold.product).name) return null;
+        if (productId === sold.product) delete sold.next;
+        else sold.next = productId;
+        await report(state, id, sold, sold.status === "past_due" ? "past_due" : "update");
+        return sold.at;
+      }),
+  } satisfies FakeSubscriptions & Record<string, unknown>;
 }

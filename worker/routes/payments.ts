@@ -3,6 +3,8 @@
 //                                   already open if there is. Without `every`, a month
 //   POST /payments/check          → asks Creem what became of that page. Takes nothing: it is the user's own
 //   POST /payments/cancel         → asks Creem to cancel, at the end of the month or year paid. Takes nothing: it is the user's own
+//   POST /payments/interval       → has the plan paid `{ every: "month" | "year", at }` from `at`, the end of the period paid, on. Only
+//                                   with the simulator: Creem documents no such change
 //   GET  /payments/subscription   → the plan in force and the subscription behind it
 // Public, signed by Creem (paymentEventRoutes, mounted before the private API):
 //   POST /payments/events         → what happened to a subscription. The only thing that can give a plan
@@ -11,7 +13,7 @@ import { Hono } from "hono";
 import { creemConfig, creemSigned } from "../creem";
 import { HttpError, badRequest, ownerOf, type AppContext, type AppEnv } from "../http/context";
 import { MAX_BODY_BYTES, readBoundedBytes } from "../http/middleware";
-import { applyEvent, checkCheckout, readEvent, requestCancellation, startCheckout, subscriptionState } from "../payments";
+import { applyEvent, checkCheckout, readEvent, requestCancellation, requestInterval, startCheckout, subscriptionState } from "../payments";
 import { json } from "../store";
 
 function requireCreem(c: AppContext) {
@@ -43,9 +45,17 @@ export const paymentRoutes = new Hono<AppEnv>()
     await requestCancellation(c.env, creem, ownerOf(c));
     return json({ requested: true });
   })
+  .post("/payments/interval", async (c) => {
+    const creem = requireCreem(c), { every, at, ...rest } = c.get("body");
+    if (!creem.simulated) throw new HttpError(404, "Not found.");
+    const known = creem.products.find((p) => p.every === every)?.every;
+    if (!known || typeof at !== "string" || !Number.isFinite(Date.parse(at)) || Object.keys(rest).length) throw badRequest("Send only `every`, one of the intervals on offer, and `at`, the end of the period paid.");
+    await requestInterval(c.env, creem, ownerOf(c), known, at);
+    return json({ requested: true });
+  })
   .get("/payments/subscription", async (c) => {
-    requireCreem(c);
-    return json(await subscriptionState(c.env.DB, ownerOf(c)));
+    const creem = requireCreem(c);
+    return json(await subscriptionState(c.env.DB, creem, ownerOf(c)));
   });
 
 export const paymentEventRoutes = new Hono<AppEnv>().post("/payments/events", async (c) => {

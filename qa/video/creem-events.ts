@@ -36,11 +36,12 @@ export function creemSubscription(checkoutUrl: string, { metadata = true, subscr
   const asked = askedOf(checkoutUrl), customer = { id: id("cust"), object: "customer", email: "buyer@example.test", country: "AR" };
   const product = (productId: string, over = {}) => ({ id: productId, object: "product", name: "Validation", price: 100, currency: "USD", billing_type: "recurring", billing_period: FAKE_PRODUCTS[productId]?.billing_period ?? "every-month", ...over });
   const event = (eventType: string, at: number, object: Record<string, any>): CreemEvent => ({ id: id("evt"), eventType, created_at: at, object: { ...object, mode: "test" } });
-  type Over = { productId?: string; product?: object; updatedAt?: number };
-  const subscription = (status: Status, at: number, period: Period, { productId = asked.product_id, product: over, updatedAt = at }: Over = {}) => ({
+  /** `next`: the product it renews as, if another. The field is the simulator's own: Creem documents none for a change to come. */
+  type Over = { productId?: string; product?: object; updatedAt?: number; next?: string };
+  const subscription = (status: Status, at: number, period: Period, { productId = asked.product_id, product: over, updatedAt = at, next }: Over = {}) => ({
     id: subscriptionId, object: "subscription", product: product(productId, over), customer, collection_method: "charge_automatically", status,
     current_period_start_date: iso(period.start), current_period_end_date: iso(period.end), canceled_at: status === "canceled" ? iso(at) : null,
-    created_at: iso(period.start), updated_at: iso(updatedAt), ...(metadata ? { metadata: asked.metadata } : {}),
+    created_at: iso(period.start), updated_at: iso(updatedAt), ...(metadata ? { metadata: asked.metadata } : {}), ...(next ? { simulated_next_product: next } : {}),
   });
   return {
     id: subscriptionId,

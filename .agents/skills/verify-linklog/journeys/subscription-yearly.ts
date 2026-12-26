@@ -97,7 +97,8 @@ export default (async (ctx) => {
   const sub = creemSubscription(sale, { subscriptionId: sold }), paid = sub.paid(started, { start: started, end: ends });
   await check("Both are accepted", async () => (await postCreemEvent(ui, paid)).status === 200 && (await postCreemEvent(ui, paid)).status === 200);
   await check("D1: one period, the same end", () => d1("SELECT 1 FROM payment_periods").length === 1 && d1("SELECT ends_at FROM user_plans")[0]!.ends_at === ends);
-  await creem({ action: "renew", id: sold });
+  // The simulator renews nothing before the paid year ends, so the payment comes signed by hand.
+  await postCreemEvent(ui, sub.paid(Date.now(), { start: ends, end: addMonths(ends, 12) }));
   await page.reload();
   await check("It renews a year later", () => says(page, new RegExp(`^Renews on ${date(addMonths(ends, 12))}, `)));
   await check("The month of the limits goes on as it was", async () => Date.parse((await limits()).resetsAt) === addMonths(started, 1));

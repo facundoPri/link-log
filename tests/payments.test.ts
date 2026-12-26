@@ -8,7 +8,7 @@ import { deleteRows } from "../worker/delete-account";
 import { applyEvent, finishCancellations, readEvent } from "../worker/payments";
 import { testSession } from "./support/auth.test-instance";
 import { makeEnv, client, runCron } from "./support/env";
-import { paymentsWorker, unseal } from "./support/payments";
+import { orders, paymentsWorker, unseal } from "./support/payments";
 
 const DAY = 86_400_000;
 /** A monthly period that starts `days` from now. */
@@ -44,10 +44,11 @@ const twoPages = async (who: typeof A) => {
 };
 
 describe("off", () => {
-  const paths = [["GET", "/api/payments/subscription"], ["POST", "/api/payments/checkout"], ["POST", "/api/payments/check"], ["POST", "/api/payments/cancel"], ["POST", "/api/payments/events"]] as const;
+  const paths = [["GET", "/api/payments/subscription"], ["POST", "/api/payments/checkout"], ["POST", "/api/payments/check"], ["POST", "/api/payments/cancel"], ["POST", "/api/payments/interval"], ["POST", "/api/payments/events"]] as const;
   const off: Record<string, Record<string, string | undefined>> = {
     "with no configuration": Object.fromEntries(Object.keys(FAKE_CREEM_ENV).map((k) => [k, undefined])),
-    ...Object.fromEntries(Object.keys(FAKE_CREEM_ENV).map((k) => [`without ${k}`, { [k]: undefined }])),
+    // Without CREEM_SIMULATOR only what the simulator adds is off: tests/payments-interval.test.ts.
+    ...Object.fromEntries(Object.keys(FAKE_CREEM_ENV).filter((k) => k !== "CREEM_SIMULATOR").map((k) => [`without ${k}`, { [k]: undefined }])),
     "with a live key": { CREEM_API_KEY: "creem_live_or_any_other_prefix" },
     "with one product for both plans": { CREEM_PRODUCT_PRO: FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS },
     "with one product for a month and for a year": { CREEM_PRODUCT_PRO_YEARLY: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO },
@@ -76,6 +77,7 @@ describe("off", () => {
       expect((await call("/api/payments/checkout", { cookie, origin, body: { plan: "plus" } })).status).toBe(404);
       expect((await call("/api/payments/check", { cookie, origin, body: {} })).status).toBe(404);
       expect((await call("/api/payments/cancel", { cookie, origin, body: {} })).status).toBe(404);
+      expect((await call("/api/payments/interval", { cookie, origin, body: { every: "year", at: "2027-01-31T10:00:00.000Z" } })).status).toBe(404);
       // The same with a payment page left open.
       s.db.sqlite.exec("INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) SELECT id,'ch_1','https://x','plus','pending',1 FROM user");
       expect((await call("/api/payments/check", { cookie, origin, body: {} })).status).toBe(404);
@@ -93,7 +95,7 @@ describe("what the page is told", () => {
       const { usage, settings } = await shown(s.call, who.cookie);
       expect(settings).toBe(true);
       expect(usage).toEqual({
-        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", every: "month", status: "active" }, checkout: null, every: ["month", "year"],
+        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", every: "month", status: "active" }, renewal: { every: "month", at: new Date(month(-1).end).toISOString() }, checkout: null, every: ["month", "year"],
         plans: [
           { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30 },
           { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50 },
@@ -113,10 +115,10 @@ describe("cancelling", () => {
   test("asks Creem to stop at the end of the paid month, and changes nothing until its event says so", async () => {
     const sub = await subscribe(A);
     await w.deliver(sub.completed(at(-9)), sub.paid(at(-9), month(-9)));
-    const before = await w.state(A);
+    const { renewal, ...before } = await w.state(A);
     expect((await cancel()).status).toBe(200);
     expect(asked()).toEqual([[sub.id, AT_THE_END]]);
-    expect(await w.state(A)).toEqual(before);
+    expect(await w.state(A)).toEqual({ ...before, renewal });
     await w.deliver(sub.is("scheduled_cancel", at(0), month(-9)));
     expect(await w.state(A)).toEqual({ ...before, subscription: { plan: "plus", every: "month", status: "scheduled_cancel" } });
     // Once more, from another tab: it is already done.
@@ -331,11 +333,12 @@ describe("the life of a subscription", () => {
   test("the first payment gives the plan it bought until the end of the paid month, and Usage applies it", async () => {
     const sub = await subscribe(A, "pro");
     await w.deliver(sub.completed(at(0)));
-    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: { plan: "pro", every: "month", status: "active" }, checkout: { plan: "pro", every: "month", open: false } });
+    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: { plan: "pro", every: "month", status: "active" }, checkout: { plan: "pro", every: "month", open: false }, renewal: { every: "month", at: null } });
     await w.deliver(sub.is("active", at(0), month(0)));
     expect((await w.state(A)).plan).toBe("free");
     await w.deliver(sub.paid(at(0), month(0)));
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: new Date(month(0).end).toISOString(), subscription: { plan: "pro", every: "month", status: "active" }, checkout: null });
+    const endsAt = new Date(month(0).end).toISOString();
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt, subscription: { plan: "pro", every: "month", status: "active" }, checkout: null, renewal: { every: "month", at: endsAt } });
     expect(w.planRow(A.userId)).toEqual({ plan: "pro", started_at: month(0).start, ends_at: month(0).end });
     const usage = (await (await w.call("/api/usage/summary", { cookie: A.cookie })).json()) as { plan: { id: string } };
     expect(usage.plan.id).toBe("pro");
@@ -486,8 +489,6 @@ describe("repeated, late and out of order", () => {
     expect((await w.state(A)).subscription!.status).toBe("canceled");
   });
 
-  /** Every order of `items`. */
-  const orders = <T,>(items: T[]): T[][] => (items.length < 2 ? [items] : items.flatMap((x, i) => orders(items.toSpliced(i, 1)).map((rest) => [x, ...rest])));
   type Sub = ReturnType<typeof creemSubscription>;
   const PRO = { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO };
   // Each in the order it happened, with what it ends in.

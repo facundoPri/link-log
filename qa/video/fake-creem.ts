@@ -9,6 +9,7 @@ export const FAKE_CREEM_ENV = {
   CREEM_PRODUCT_PRO: "prod_qaFakePro",
   CREEM_PRODUCT_PLUS_YEARLY: "prod_qaFakePlusYearly",
   CREEM_PRODUCT_PRO_YEARLY: "prod_qaFakeProYearly",
+  CREEM_SIMULATOR: "1",
 };
 /** What the fake sells, as Creem keeps it. */
 export const FAKE_PRODUCTS: Record<string, { name: string; billing_period: "every-month" | "every-year" }> = {
@@ -20,18 +21,35 @@ export const FAKE_PRODUCTS: Record<string, { name: string; billing_period: "ever
 /** Not a real host: nothing answers it. */
 export const FAKE_CHECKOUT_ORIGIN = "https://checkout.creem.qa.example";
 
-/** Creem's hosts, the live one included: a fake that ignored it would let a call to it out. */
-export const isCreem = (hostname: string) => /(^|\.)creem\.io$/.test(hostname);
+/** Where worker/creem.ts asks for what Creem has no documented call for. */
+const SIMULATOR_HOST = "creem-simulator.invalid";
+/** Creem's hosts, the live one included: a fake that ignored it would let a call to it out. And the simulator's own. */
+export const isCreem = (hostname: string) => /(^|\.)creem\.io$/.test(hostname) || hostname === SIMULATOR_HOST;
 
 /** A checkout as Creem returns it. `subscription`: once it is completed. */
 export type FakeCheckout = Record<string, any> & { id: string; status: "pending" | "processing" | "completed" | "expired"; checkout_url: string };
 type Awaitable<T> = T | Promise<T>;
 export type FakeCheckouts = { get(id: string): Awaitable<FakeCheckout | undefined>; set(id: string, checkout: FakeCheckout): unknown };
 
+/** What whoever runs the fake does about a subscription that Linklog changes. */
+export type FakeSubscriptions = {
+  cancelled(id: string, mode: "immediate" | "scheduled"): Awaitable<unknown>;
+  /** Has it renew as `productId` when the period that ends at `periodEnd` does, and gives the date of that change. Null: it can't. */
+  renewAs(id: string, productId: string, periodEnd: number): Awaitable<number | null>;
+};
+
 const refuse = (status: number, message: string) => Response.json({ trace_id: "qa", status, error: "Error", message: [message] }, { status });
 
-export async function fakeCreem(request: Request, checkouts: FakeCheckouts): Promise<Response> {
+export async function fakeCreem(request: Request, checkouts: FakeCheckouts, subscriptions?: FakeSubscriptions): Promise<Response> {
   const url = new URL(request.url);
+  if (url.host === SIMULATOR_HOST) {
+    const id = /^\/v1\/subscriptions\/([^/]+)\/next-product$/.exec(url.pathname)?.[1];
+    if (request.method !== "POST" || !id) return refuse(404, "Not found.");
+    const { product_id, period_end } = (await request.json()) as { product_id: string; period_end: number };
+    if (!Object.hasOwn(FAKE_PRODUCTS, product_id)) return refuse(404, "Product not found.");
+    const at = subscriptions ? await subscriptions.renewAs(id, product_id, period_end) : Date.now();
+    return at ? Response.json({ id, next_product: product_id, updated_at: new Date(at).toISOString() }) : refuse(409, "It is not in force, or its period is another.");
+  }
   if (url.host !== "test-api.creem.io") return refuse(403, "The fake only plays the test API.");
   if (request.headers.get("x-api-key") !== FAKE_CREEM_ENV.CREEM_API_KEY) return refuse(401, "Invalid API key.");
   const body = (await request.json().catch(() => ({}))) as Record<string, any>;
@@ -53,6 +71,7 @@ export async function fakeCreem(request: Request, checkouts: FakeCheckouts): Pro
     if (body.mode !== "immediate" && body.mode !== "scheduled") return refuse(400, "mode must be immediate or scheduled.");
     // Its documentation gives no default for what happens at the end, so asking without saying it is a mistake here.
     if (body.mode === "scheduled" && body.onExecute !== "cancel") return refuse(400, "The fake only cancels: send onExecute.");
+    await subscriptions?.cancelled(cancel[1]!, body.mode);
     return Response.json({ id: cancel[1], object: "subscription", status: body.mode === "immediate" ? "canceled" : "scheduled_cancel" });
   }
   return refuse(404, "Not found.");
