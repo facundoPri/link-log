@@ -12,19 +12,22 @@ async function measure(n: number, long: boolean, faults: boolean) {
   for (const tag of tags)
     db.query("INSERT INTO tags(id,user_id,name,description,threshold,version) VALUES(?,?,?,'',0.8,1)").run(tag.id, userId, tag.name);
   const now = new Date().toISOString();
-  db.query("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES('b',?,'autotag',?,?)").run(userId, JSON.stringify({ tags }), now);
+  const batchSize = 100; // Match submitInChunks in src/batches.ts.
   const text = "Synthetic document. ".repeat(long ? 1500 : 50);
   for (let i = 0; i < n; i++) {
+    const batch = "b" + Math.floor(i / batchSize);
+    if (i % batchSize === 0)
+      db.query("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'autotag',?,?)").run(batch, userId, JSON.stringify({ tags }), now);
     const url = "https://bench.example/" + i;
     db.query("INSERT INTO links(id,user_id,original_url,url,domain,title,created_at,content_key,content_state,status) VALUES(?,?,?,?,'bench.example','Example',?,?,'ready','ready')")
       .run("l" + i, userId, url, url, now, "k" + i);
-    db.query("INSERT INTO jobs(id,batch_id,link_id,created_at) VALUES(?,'b',?,?)").run("j" + i, "l" + i, now);
+    db.query("INSERT INTO jobs(id,batch_id,link_id,created_at) VALUES(?,?,?,?)").run("j" + i, batch, "l" + i, now);
     const marker = faults && i % 100 === 1 ? "fail" : i % 2 ? "yes" : "no";
     s.r2.set("k" + i, `jev:${marker} ${i} ${text}`);
     jevSent.push({ id: "m" + i, body: { id: "j" + i }, attempts: 1 });
   }
   if (faults) {
-    await s.api("/jobs/j0", "DELETE");
+    assert.equal((await s.api("/jobs/j0", "DELETE")).status, 200);
     jevSent.push(...jevSent.map(m => ({ ...m, attempts: 2 })));
   }
   let trips = 0, calls = 0, first = 0;
@@ -51,7 +54,9 @@ async function measure(n: number, long: boolean, faults: boolean) {
   const ms = Math.round(performance.now() - start);
   const cancelled = faults ? 1 : 0, failed = faults ? n / 100 : 0;
   const done = n - cancelled - failed;
+  assert.ok(first > 0);
   assert.equal(calls, n - cancelled);
+  assert.deepEqual(db.query("SELECT count(*) n FROM jobs WHERE status='failed'").get(), { n: failed + cancelled });
   assert.deepEqual(db.query("SELECT count(*) n, count(distinct job_id) jobs FROM usage_events WHERE service='jev'").get(), { n: calls, jobs: calls });
   assert.deepEqual(db.query("SELECT count(*) n FROM jobs WHERE status='done'").get(), { n: done });
   assert.deepEqual(db.query("SELECT count(*) n FROM tag_evaluations WHERE probability=CASE WHEN cast(substr(link_id,2) AS INTEGER)%2 THEN 0.95 ELSE 0.05 END").get(), { n: done * tags.length });

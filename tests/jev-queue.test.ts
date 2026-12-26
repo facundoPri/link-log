@@ -484,15 +484,16 @@ test("a saved link reads content while the step is written, but cannot call befo
   const read = spyOn(s.env.CONTENT, "get");
   const delivery = s.drainJev();
   try {
-    await entered.promise;
+    const reachedStep = await Promise.race([entered.promise.then(() => true), delivery.then(() => false)]);
+    expect(reachedStep).toBe(true);
     expect(read).toHaveBeenCalledTimes(1);
     expect(calls.n).toBe(0);
     expect(usage(s)).toBe(0);
     expect((await s.api(`/jobs/${jobRow(s, batch).id}`, "DELETE")).status).toBe(200);
   } finally {
     resume.resolve();
-    await delivery;
     read.mockRestore();
+    await delivery;
   }
   expect([calls.n, usage(s)]).toEqual([0, 0]);
   expect(statuses(s, batch)).toEqual(["failed"]);

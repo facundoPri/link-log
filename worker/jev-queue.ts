@@ -246,7 +246,7 @@ async function requeue(env: Env, id: string, failure: JevFailure, next: number) 
 async function settle(env: Env, job: Job, settlement: Settlement) {
   const now = new Date().toISOString();
   const running = "AND status='running'";
-  let stopped: (string | null)[] | undefined;
+  let accountStopLinks: (string | null)[] | undefined;
   const statements = [
     env.DB.prepare(`UPDATE usage_events SET ${INTERRUPTED_USAGE},duration_ms=?-strftime('%s',created_at)*1000 WHERE job_id=? AND status='started'`).bind(Date.now(), job.id),
   ];
@@ -262,7 +262,7 @@ async function settle(env: Env, job: Job, settlement: Settlement) {
     );
     if (jev?.reason === "account") {
       const stop = await accountStop({ db: env.DB, job, now, httpStatus: jev.detail.http_status ?? null });
-      stopped = stop.links;
+      accountStopLinks = stop.links;
       statements.push(...stop.statements);
     }
   }
@@ -273,7 +273,7 @@ async function settle(env: Env, job: Job, settlement: Settlement) {
   // The job is settled. A failure from here on leaves the next jobs queued in D1, where recover() resends them.
   try {
     await logJevBatchProgress(env, job);
-    if (promoted || stopped) await startNext(env, [job.link_id, ...(stopped ?? [])]);
+    if (promoted || accountStopLinks !== undefined) await startNext(env, [job.link_id, ...(accountStopLinks ?? [])]);
     if ("failed" in settlement) await sendNotices(env);
   } catch (error) {
     await logError(env, "jev_start_next_failed", job.id, error);
