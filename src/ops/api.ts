@@ -26,8 +26,8 @@ export const useOpsSession = () => useQuery({ queryKey: sessionKey, queryFn: ({ 
 
 /**
  * The page's cache. A read refused with 403 means this person does not operate the server any more: the page goes back
- * to who is signed in, which says so, and forgets everything it had read. A sign-in that ran out (401) keeps it, with
- * what was being written.
+ * to who is signed in, which says so, and forgets everything it had read. A sign-in that ran out (401) keeps the page,
+ * with what was being written on it; only the alerts are forgotten then too (`alertsQuery`).
  */
 export function createOpsClient(): QueryClient {
   const client: QueryClient = new QueryClient({
