@@ -106,12 +106,12 @@ describe("moving to the other interval when the period paid ends", () => {
     ];
     expect(told("month", "year")).toEqual([
       `Nothing is charged now. You keep Plus until ${until}, and it won’t renew monthly then.`,
-      "From that date you pay by hand: come back here and pay USD 50 for a year. It then renews every year until you cancel. 12 monthly payments would be USD 60: you save USD 10 (2 months).",
+      "From that date, as soon as the end is confirmed, you pay by hand: come back here and pay USD 50 for a year. It then renews every year until you cancel. 12 monthly payments would be USD 60: you save USD 10 (2 months).",
       ...rest,
     ]);
     expect(told("year", "month")).toEqual([
       `Nothing is charged now. You keep Plus until ${until}, and it won’t renew yearly then.`,
-      "From that date you pay by hand: come back here and pay USD 5 for a month. It then renews every month until you cancel. 12 monthly payments are USD 60, which is USD 10 more than a year.",
+      "From that date, as soon as the end is confirmed, you pay by hand: come back here and pay USD 5 for a month. It then renews every month until you cancel. 12 monthly payments are USD 60, which is USD 10 more than a year.",
       ...rest,
     ]);
     const pro = payments("pro", "active", { subscription: { plan: "pro", every: "month", status: "active" }, interval: { at: endsAt, chosen: null } });
@@ -131,7 +131,7 @@ describe("moving to the other interval when the period paid ends", () => {
   test("confirmed: until when, that nothing is charged by itself, what to pay from then on, and Free without it", () => {
     for (const status of ["scheduled_cancel", "canceled"]) for (const [now, chosen] of BOTH) {
       const text = usage(changing(now, chosen, status)), [name, due, one] = PRICE[chosen];
-      for (const part of [`Plus, paid ${now}ly`, `Ends on ${until}. It won’t renew.`, `${PRICE[now][0]} for ${PRICE[now][1]}, until ${until}`, `${name} for ${due}, once you pay for it: nothing is charged by itself. From ${until} you can come back here and pay for ${one}. If you don’t, your account goes to Free then. Nothing you saved is deleted.`, `Choose ${now}ly instead`]) expect(text).toContain(part);
+      for (const part of [`Plus, paid ${now}ly`, `Ends on ${until}. It won’t renew.`, `${PRICE[now][0]} for ${PRICE[now][1]}, until ${until}`, `${name} for ${due}, once you pay for it: nothing is charged by itself. From ${until}, as soon as that end is confirmed, you can come back here and pay for ${one}. If you don’t, your account goes to Free then. Nothing you saved is deleted.`, `Choose ${now}ly instead`]) expect(text).toContain(part);
       expect(text).not.toMatch(/Switch to|Renews|Cancel subscription|Choose Plus|Continue to payment|choose a plan again then/);
     }
   });

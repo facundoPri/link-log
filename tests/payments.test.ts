@@ -225,7 +225,7 @@ describe("checkout", () => {
     const url = await w.checkout(A, "pro");
     expect(w.creem.calls).toHaveLength(1);
     const { method, url: asked, body } = w.creem.calls[0]!;
-    expect([method, asked]).toEqual(["POST", "https://test-api.creem.io/v1/checkouts"]);
+    expect([method, asked]).toEqual(["POST", "https://creem-simulator.invalid/v1/checkouts"]);
     expect(body).toEqual({ product_id: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO, request_id: expect.any(String), success_url: "http://localhost:3000/settings/usage", metadata: { linklog_ref: body.request_id } });
     expect(JSON.stringify(body)).not.toMatch(new RegExp(`${A.userId}|example\\.test`));
     expect(askedOf(url).request_id).toBe(body.request_id);
@@ -646,7 +646,7 @@ describe("deleting the account", () => {
     const [a, b] = [await subscribe(A), await subscribe(B)];
     await w.deliver(a.paid(at(0), month(0)), b.paid(at(0), month(0)));
     expect((await remove(A, "a@example.test")).status).toBe(200);
-    expect(cancels()).toEqual([{ method: "POST", url: `https://test-api.creem.io/v1/subscriptions/${a.id}/cancel`, body: { mode: "immediate" } }]);
+    expect(cancels()).toEqual([{ method: "POST", url: `https://creem-simulator.invalid/v1/subscriptions/${a.id}/cancel`, body: { mode: "immediate" } }]);
     expect(pending()).toEqual([]);
     for (const table of ["payment_accounts", "payment_subscriptions", "payment_events", "user_plans"]) expect([table, w.rows(`SELECT user_id FROM ${table}`)]).toEqual([table, [{ user_id: B.userId }]]);
   });

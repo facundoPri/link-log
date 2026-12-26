@@ -141,7 +141,7 @@ describe("the life of a year", () => {
 
     // Cancelled months before: it keeps the year, and stops at its end with no event at all.
     expect((await w.call("/api/payments/cancel", { cookie: A.cookie, body: {} })).status).toBe(200);
-    expect(w.creem.calls.at(-1)).toMatchObject({ url: `https://test-api.creem.io/v1/subscriptions/${sub.id}/cancel`, body: { mode: "scheduled", onExecute: "cancel" } });
+    expect(w.creem.calls.at(-1)).toMatchObject({ url: `https://creem-simulator.invalid/v1/subscriptions/${sub.id}/cancel`, body: { mode: "scheduled", onExecute: "cancel" } });
     await w.deliver(sub.is("scheduled_cancel", first.end + 2 * DAY, second), sub.is("canceled", first.end + 3 * DAY, second));
     expect(await at(second.end - 1)).toMatchObject({ plan: "pro", endsAt: iso(second.end), subscription: { status: "canceled" } });
     expect(await at(second.end)).toMatchObject({ plan: "free", endsAt: null, subscription: { status: "canceled" } });

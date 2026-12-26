@@ -161,14 +161,16 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
     const { status, at, sold, period } = state;
     statements.push(
       // The newest wins. Between two of the same date, a fixed choice (the greater word), so that order still doesn't matter.
-      // A cancelled subscription never comes back.
+      // A cancelled subscription never comes back. One that goes on after the user chose how to pay next doesn't end, so the
+      // choice is void, whichever of its events arrives first.
       db.prepare(
         `INSERT INTO payment_subscriptions(id,user_id,plan,every,plan_at,status,status_at) SELECT ?,user_id,?,?,?,?,? FROM payment_accounts WHERE user_id=?
          ON CONFLICT(id) DO UPDATE SET
            (plan,every)=(SELECT iif(newer,excluded.plan,plan),iif(newer,excluded.every,every) FROM (SELECT excluded.plan IS NOT NULL AND (plan IS NULL OR (excluded.plan_at,excluded.plan,excluded.every)>(plan_at,plan,every)) newer)),
            plan_at=CASE WHEN excluded.plan IS NULL THEN plan_at ELSE max(plan_at,excluded.plan_at) END,
            status=CASE WHEN excluded.status='canceled' OR (status<>'canceled' AND (excluded.status_at,excluded.status)>(status_at,status)) THEN excluded.status ELSE status END,
-           status_at=max(status_at,excluded.status_at)`,
+           status_at=max(status_at,excluded.status_at),
+           (asked_every,asked_at)=(SELECT iif(void,NULL,asked_every),iif(void,NULL,asked_at) FROM (SELECT excluded.status='active' AND coalesce(excluded.status_at>asked_at,0) void))`,
       ).bind(subscriptionId, sold?.plan ?? null, sold?.every ?? "month", sold ? at : 0, status, at, owner),
     );
     if (period) statements.push(db.prepare("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) SELECT id,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(period.start, period.end, subscriptionId), paidTwice(db, owner, subscriptionId, period));
@@ -236,13 +238,15 @@ export async function watchCheckouts(env: Env, now = Date.now()) {
 const SUBSCRIBED = "SELECT 1 FROM payment_subscriptions WHERE user_id=?1 AND status<>'canceled' UNION ALL SELECT 1 FROM user_plans WHERE user_id=?1 AND (ends_at IS NULL OR ends_at>?2)";
 /** When the last period paid of the subscription `s` ends. */
 const LAST_END = "(SELECT ends_at FROM payment_periods WHERE subscription_id=s.id ORDER BY starts_at DESC,ends_at DESC LIMIT 1)";
+/** The same, of the periods Creem charged for: time given by hand isn't one it knows. */
+const CHARGED_END = LAST_END.replace("s.id", "s.id AND NOT granted");
 /**
  * The account's cancelled subscriptions that Creem hasn't confirmed as over. One cancelled just as it renewed may have been
  * charged for a period whose event is still on its way, so until it does nothing else is sold.
  */
-const UNCONFIRMED = `SELECT s.id,${LAST_END} ends FROM payment_subscriptions s WHERE s.user_id=?1 AND s.status='canceled' AND s.confirmed_end IS NOT coalesce(${LAST_END},0)`;
+const UNCONFIRMED = `SELECT s.id,${CHARGED_END} ends FROM payment_subscriptions s WHERE s.user_id=?1 AND s.status='canceled' AND s.confirmed_end IS NOT coalesce(${CHARGED_END},0)`;
 /**
- * Asks Creem about them, and writes down each one it says is cancelled, with no period after the last one known here. That holds
+ * Asks Creem about them, and writes down each one it says is cancelled, with the last period known here as its last. That holds
  * for good: a cancelled one never comes back, and another payment of it would change that end. True: none is left. When Creem
  * doesn't answer it throws.
  */
@@ -284,7 +288,7 @@ export async function startCheckout(env: Env, creem: Creem, userId: string, prod
     const { id, url } = await createCheckout(creem, { product, ref: ref!, successUrl });
     // The page is given out only once it is the account's: one that nobody was given can't be paid.
     const { meta } = await env.DB
-      .prepare(`INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,every,status,status_at) SELECT ?1,?3,?4,?5,?6,'pending',?2 WHERE NOT EXISTS (${SUBSCRIBED}) ON CONFLICT DO NOTHING`)
+      .prepare(`INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,every,status,status_at) SELECT ?1,?3,?4,?5,?6,'pending',?2 WHERE NOT EXISTS (${SUBSCRIBED}) AND NOT EXISTS (${UNCONFIRMED}) ON CONFLICT DO NOTHING`)
       .bind(userId, now, id, url, product.plan, product.every)
       .run();
     if (meta.changes) return url;
@@ -324,8 +328,8 @@ type Current = { id: string; plan: string | null; every: PayEvery; asked_every: 
 
 /**
  * How the user chose to pay once the period paid ends, and when that is. Undefined where that can't be chosen, or nothing can
- * change any more. A choice stands while the subscription is ending, or while nothing newer than it says that it goes on: if the
- * cancellation is taken back at Creem, or never got there, it renews as it was and the choice is void.
+ * change any more. A choice stands while the subscription is ending, or while there is no news since it was made. If the
+ * cancellation is taken back at Creem, or never got there, it renews as it was and the choice is void (`applyEvent`).
  */
 function intervalOf({ simulated, products }: Creem, sub: Current, now: number): Payments["interval"] {
   if (!simulated || products.filter((p) => p.plan === sub.plan).length < 2) return undefined;
@@ -342,10 +346,16 @@ function intervalOf({ simulated, products }: Creem, sub: Current, now: number): 
  */
 export async function requestInterval(env: Env, creem: Creem, userId: string, every: PayEvery, at: string, now = Date.now()) {
   const sub = await env.DB.prepare(CURRENT).bind(userId).first<Current>(), ending = !!sub && ENDING.includes(sub.status);
+  const refused = () => new HttpError(409, "Your subscription changed since this page showed it. Check what it says now.", "interval-refused");
   if (!sub || intervalOf(creem, sub, now)?.at !== at || !creem.products.some((p) => p.plan === sub.plan && p.every === every) || !(ending || (RENEWING.includes(sub.status) && every !== sub.every)))
-    throw new HttpError(409, "Your subscription changed since this page showed it. Check what it says now.", "interval-refused");
-  // It already won't renew. The date stays the first one's: news since then that it goes on still voids the choice.
-  if (ending) return void (await env.DB.prepare("UPDATE payment_subscriptions SET asked_every=? WHERE id=? AND asked_every IS NOT NULL").bind(every, sub.id).run());
+    throw refused();
+  if (ending) {
+    // It already won't renew, unless that or the choice was dropped meanwhile. The date stays the first one's: news since then
+    // that it goes on still voids the choice.
+    const { meta } = await env.DB.prepare("UPDATE payment_subscriptions SET asked_every=? WHERE id=? AND asked_every IS NOT NULL AND status IN ('scheduled_cancel','canceled')").bind(every, sub.id).run();
+    if (!meta.changes) throw refused();
+    return;
+  }
   const askedAt = Math.max(now, sub.status_at + 1);
   await env.DB.prepare("UPDATE payment_subscriptions SET asked_every=?,asked_at=? WHERE id=?").bind(every, askedAt, sub.id).run();
   let known: boolean;
@@ -354,7 +364,8 @@ export async function requestInterval(env: Env, creem: Creem, userId: string, ev
   } catch (error) {
     throw unavailable("payment_interval_failed", "The change wasn't confirmed. Try again.", error);
   }
-  if (known) return;
+  // Creem has it from now on: only later news that the subscription goes on is about this. Until here, news that it was active may be from before.
+  if (known) return void (await env.DB.prepare("UPDATE payment_subscriptions SET asked_every=coalesce(asked_every,?1),asked_at=max(?2,?3) WHERE id=?4 AND (asked_at IS NULL OR asked_at=?3)").bind(every, Date.now(), askedAt, sub.id).run());
   // Nothing was asked for after all. A request made after this one stays.
   await env.DB.prepare("UPDATE payment_subscriptions SET asked_every=?,asked_at=? WHERE id=? AND asked_every=? AND asked_at=?").bind(sub.asked_every, sub.asked_at, sub.id, every, askedAt).run();
   throw unknownSubscription();

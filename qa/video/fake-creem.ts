@@ -29,8 +29,10 @@ export const FAKE_CREEM_ENV = {
 /** Not a real host: nothing answers it. */
 export const FAKE_CHECKOUT_ORIGIN = "https://checkout.creem.qa.example";
 
-/** Creem's hosts, the live one included: a fake that ignored it would let a call to it out. */
-export const isCreem = (hostname: string) => /(^|\.)creem\.io$/.test(hostname);
+/** Where worker/creem.ts sends its calls with `CREEM_SIMULATOR`. */
+const SIMULATOR_HOST = "creem-simulator.invalid";
+/** Creem's hosts, the live one included: a fake that ignored it would let a call to it out. And the simulator's own. */
+export const isCreem = (hostname: string) => /(^|\.)creem\.io$/.test(hostname) || hostname === SIMULATOR_HOST;
 
 /** A checkout as Creem returns it. `subscription`: once it is completed. */
 export type FakeCheckout = Record<string, any> & { id: string; status: "pending" | "processing" | "completed" | "expired"; checkout_url: string };
@@ -48,7 +50,7 @@ const refuse = (status: number, message: string) => Response.json({ trace_id: "q
 
 export async function fakeCreem(request: Request, checkouts: FakeCheckouts, subscriptions?: FakeSubscriptions): Promise<Response> {
   const url = new URL(request.url);
-  if (url.host !== "test-api.creem.io") return refuse(403, "The fake only plays the test API.");
+  if (url.host !== "test-api.creem.io" && url.host !== SIMULATOR_HOST) return refuse(403, "The fake only plays the test API.");
   if (request.headers.get("x-api-key") !== FAKE_CREEM_ENV.CREEM_API_KEY) return refuse(401, "Invalid API key.");
   const body = (await request.json().catch(() => ({}))) as Record<string, any>;
   if (request.method === "POST" && url.pathname === "/v1/checkouts") {

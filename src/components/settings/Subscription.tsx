@@ -85,7 +85,7 @@ export function Subscription({ payments }: { payments: Payments }) {
       {waiting && (late || failed) && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{failed}</p>
       {/* What it says is about these plans on offer: it goes with them. */}
-      {view.choose && <Plans plans={payments.plans} intervals={payments.every} first={view.chosen ?? "month"} here={here} onAnswered={refresh} />}
+      {view.choose && <Plans plans={payments.plans} intervals={payments.every} initial={view.chosen ?? "month"} here={here} onAnswered={refresh} />}
     </div>
   );
 }
@@ -141,9 +141,9 @@ function Resume({ resume: { offer, every }, checking, onCheck, ...page }: Paymen
 
 const EACH: Record<PayEvery, string> = { month: "Paid every month", year: "Paid once a year" };
 /** The plans on offer, and how often to pay for them where the server sells more than the month. Choosing one opens the payment page. */
-function Plans({ plans, intervals, first, ...page }: PaymentPage & { plans: PaidPlanOffer[]; intervals: PayEvery[]; /** The interval set until another is chosen. */ first: PayEvery }) {
+function Plans({ plans, intervals, initial, ...page }: PaymentPage & { plans: PaidPlanOffer[]; intervals: PayEvery[]; /** The interval set until another is chosen. */ initial: PayEvery }) {
   const { opening, error, open } = usePaymentPage(page);
-  const [every, setEvery] = useState(first);
+  const [every, setEvery] = useState(initial);
   return (
     <>
       {intervals.length > 1 && (

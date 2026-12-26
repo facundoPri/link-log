@@ -88,7 +88,7 @@ for (const now of ["month", "year"] as const) {
       expect(await ask(next)).toEqual({ status: 200, requested: true });
 
       // The only call: not to renew. No upgrade, no other product and no page.
-      expect(w.creem.calls.slice(1)).toEqual([{ method: "POST", url: `https://test-api.creem.io/v1/subscriptions/${id}/cancel`, body: { mode: "scheduled", onExecute: "cancel" } }]);
+      expect(w.creem.calls.slice(1)).toEqual([{ method: "POST", url: `https://creem-simulator.invalid/v1/subscriptions/${id}/cancel`, body: { mode: "scheduled", onExecute: "cancel" } }]);
       const chosen = { plan: "plus", endsAt: iso(end), subscription: { plan: "plus", every: now, status: "scheduled_cancel" }, checkout: null, interval: { at: iso(end), chosen: next } };
       expect(await state()).toEqual(chosen);
       expect([w.planRow(A.userId), periods()]).toEqual([row, [{ starts_at: START, ends_at: end }]]);
@@ -184,8 +184,10 @@ for (const now of ["month", "year"] as const) {
       const { asked_every, asked_at } = w.rows("SELECT asked_every,asked_at FROM payment_subscriptions")[0]! as { asked_every: string; asked_at: number };
       for (const order of orders(events)) {
         for (const table of ["user_plans", "payment_subscriptions", "payment_events"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
-        await w.deliver(...order.flatMap((e) => [e, e]));
+        const [first, ...rest] = order;
+        await w.deliver(first!, first!);
         w.db.sqlite.query("UPDATE payment_subscriptions SET asked_every=?,asked_at=?").run(asked_every, asked_at);
+        await w.deliver(...rest.flatMap((e) => [e, e]));
         expect([order.map((e) => e.created_at), await state(), w.planRow(A.userId)]).toEqual([order.map((e) => e.created_at), final, plan]);
       }
     }, 60_000);
@@ -215,7 +217,7 @@ describe("nothing is on sale until Creem rules out another charge", () => {
       says({ status });
       expect([status, await check(), await refusal("year"), (await state()).settling]).toEqual([status, 200, NOT_OVER, true]);
     }
-    for (const current_period_end_date of [iso(after(end, "month")), iso(end - 1)]) {
+    for (const current_period_end_date of [iso(after(end, "month")), iso(end + 1), iso(end - 1)]) {
       says({ current_period_end_date });
       expect([await check(), await refusal("year"), (await state()).settling]).toEqual([200, NOT_OVER, true]);
     }
@@ -236,7 +238,7 @@ describe("nothing is on sale until Creem rules out another charge", () => {
   test("the call has the key, follows no redirect and can't hang", async () => {
     await over();
     await check();
-    expect(new URL(w.creem.calls.at(-1)!.url).origin).toBe("https://test-api.creem.io");
+    expect(new URL(w.creem.calls.at(-1)!.url).origin).toBe("https://creem-simulator.invalid");
     expect(w.creem.inits.at(-1)).toEqual({ redirect: "manual", limited: true });
   });
 
@@ -255,7 +257,7 @@ describe("nothing is on sale until Creem rules out another charge", () => {
     await control("next");
     await control("next");
     const second = after(end, "month");
-    expect(await state()).toEqual({ plan: "plus", endsAt: iso(second), subscription: { plan: "plus", every: "month", status: "canceled" }, checkout: null, interval: { at: iso(second), chosen: "year" } });
+    expect(await state()).toEqual({ plan: "plus", endsAt: iso(second), subscription: { plan: "plus", every: "month", status: "canceled" }, checkout: null });
     expect(await refusal("year")).toEqual(SUBSCRIBED);
     travel(second);
     expect((await buy("year")).length).toBeGreaterThan(0);
@@ -273,6 +275,35 @@ describe("nothing is on sale until Creem rules out another charge", () => {
     travel(end + DAY);
     expect(await state()).toMatchObject({ plan: "free", settling: true });
     expect([sub.object.id, await refusal("year")]).toEqual([id, NOT_OVER]);
+  });
+
+  test("news of another period while the page is being opened: it is not given out", async () => {
+    await over();
+    const paid = sent.find((e) => e.eventType === "subscription.paid")!, short = { period_start: end, period_end: end + 1 };
+    travel(end + DAY);
+    w.creem.answer = async (request) => {
+      const answer = await simulated(request);
+      if (request.url.endsWith("/checkouts")) {
+        await w.deliver({ ...paid, id: "evt_late", created_at: end, object: { ...paid.object, updated_at: iso(end), last_transaction: short } });
+        w.creem.answer = simulated;
+      }
+      return answer;
+    };
+    expect(await refusal("year")).toEqual(NOT_OVER);
+    expect(w.rows("SELECT 1 FROM payment_checkouts")).toEqual([]);
+  });
+
+  test("more time given by hand, as the docs say, only moves the day it can be paid again", async () => {
+    const id = await buy("month"), extra = end + 10 * DAY;
+    await cancel();
+    w.db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at,granted) VALUES(?,?,?,1)").run(id, end, extra);
+    w.db.sqlite.query("UPDATE user_plans SET ends_at=?").run(extra);
+    travel(end);
+    await control("end", id);
+    expect(await refusal("month")).toEqual(SUBSCRIBED);
+    travel(extra);
+    expect(await state()).toMatchObject({ plan: "free", settling: true });
+    expect((await w.checkout(A)).length).toBeGreaterThan(0);
   });
 
   test("asked twice at once, or from two tabs, it is one page and one payment", async () => {
@@ -331,6 +362,54 @@ describe("the cancellation is taken back at the provider", () => {
     expect(await state()).toMatchObject({ subscription: { status: "scheduled_cancel" }, interval: { at: iso(after(end, "month")), chosen: "year" } });
   });
 
+  test("the choice stays void if it is cancelled at the provider later, whichever of the two is heard of first", async () => {
+    for (const order of [[0, 1], [1, 0]]) {
+      travel(START);
+      await start();
+      const id = await buy("month");
+      await ask("year");
+      travel(START + DAY);
+      await control("hold");
+      await control("resume", id);
+      await simulator.cancelled(id, "scheduled");
+      const { held } = JSON.parse(stored!) as { held: CreemEvent[] };
+      await w.deliver(...order.map((i) => held[i]!));
+      const ended = await state();
+      expect(ended).toMatchObject({ plan: "plus", subscription: { status: "scheduled_cancel" } });
+      expect(ended).not.toHaveProperty("interval");
+    }
+  });
+
+  test("news from before Creem got the request doesn't void the choice", async () => {
+    const id = await buy("month");
+    travel(START + DAY);
+    w.creem.answer = async (request) => {
+      travel(START + DAY + 1000);
+      const paid = sent.find((e) => e.eventType === "subscription.paid")!, at = START + DAY + 500;
+      await w.deliver({ ...paid, id: "evt_update", eventType: "subscription.update", created_at: at, object: { ...paid.object, updated_at: iso(at) } });
+      travel(START + DAY + 2000);
+      return simulated(request);
+    };
+    expect(await ask("year")).toMatchObject({ status: 200 });
+    expect([id, await state()]).toMatchObject([id, { subscription: { status: "scheduled_cancel" }, interval: { chosen: "year" } }]);
+  });
+
+  test("choosing the other one again just as it is taken back, or the choice dropped, is refused and not said to be done", async () => {
+    await buy("month");
+    await ask("year");
+    const { prepare } = w.db;
+    for (const change of ["status='active'", "asked_every=NULL"]) {
+      w.db.sqlite.exec("UPDATE payment_subscriptions SET status='scheduled_cancel',asked_every='year'");
+      // It happens between what the request reads and what it writes.
+      w.db.prepare = ((sql: string) => {
+        if (sql.startsWith("UPDATE payment_subscriptions SET asked_every=? WHERE")) w.db.sqlite.exec(`UPDATE payment_subscriptions SET ${change}`);
+        return prepare.call(w.db, sql);
+      }) as typeof w.db.prepare;
+      expect(await ask("month")).toMatchObject({ status: 409, code: "interval-refused" });
+      w.db.prepare = prepare;
+    }
+  });
+
   test("and nobody heard of it: the renewal's payment says so, and still no page opened", async () => {
     const id = await buy("month");
     await ask("year");
@@ -384,6 +463,7 @@ describe("repeated requests, other tabs and races", () => {
     await buy("month");
     const answers = await Promise.all([ask("year"), ask("year"), ask("year")]);
     expect(answers.map((a) => a.status)).toEqual([200, 200, 200]);
+    expect(new Set(cancels().map((c) => JSON.stringify(c.body))).size).toBe(1);
     expect(await state()).toMatchObject({ subscription: { status: "scheduled_cancel" }, interval: { at: iso(end), chosen: "year" } });
     expect(periods()).toHaveLength(1);
   });
@@ -542,9 +622,10 @@ describe("only with the simulator", () => {
     await control("end", id);
     expect((await w.checkout(A)).length).toBeGreaterThan(0);
     expect(reads()).toHaveLength(1);
+    expect(new Set(w.creem.calls.map((c) => new URL(c.url).host))).toEqual(new Set(["test-api.creem.io"]));
   });
 
-  test("nothing it calls changes a product or a price", async () => {
+  test("nothing it calls changes a product or a price, or reaches Creem", async () => {
     const id = await buy("month");
     await ask("year");
     await ask("month");
@@ -552,7 +633,7 @@ describe("only with the simulator", () => {
     travel(after(START, "month"));
     await control("end", id);
     await buy("year");
-    expect(new Set(w.creem.calls.map((c) => `${c.method} ${new URL(c.url).host}${new URL(c.url).pathname.replace(/sub_\w+/, "…")}`))).toEqual(new Set(["POST test-api.creem.io/v1/checkouts", "POST test-api.creem.io/v1/subscriptions/…/cancel", "GET test-api.creem.io/v1/subscriptions"]));
+    expect(new Set(w.creem.calls.map((c) => `${c.method} ${new URL(c.url).host}${new URL(c.url).pathname.replace(/sub_\w+/, "…")}`))).toEqual(new Set(["POST creem-simulator.invalid/v1/checkouts", "POST creem-simulator.invalid/v1/subscriptions/…/cancel", "GET creem-simulator.invalid/v1/subscriptions"]));
   });
 
   test("without the yearly products there is nothing to change to", async () => {

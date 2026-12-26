@@ -101,7 +101,7 @@ export function periodsText({ now, chosen, confirmed, until, failed, price }: Pe
   const next = !chosen
     ? `${is(now)}, ${failed ? "if the payment goes through" : `from ${until}`}.`
     : confirmed
-      ? `${is(chosen)}, once you pay for it: nothing is charged by itself. From ${until} you can come back here and pay for a ${chosen}. If you don’t, your account goes to Free then. Nothing you saved is deleted.`
+      ? `${is(chosen)}, once you pay for it: nothing is charged by itself. From ${until}, as soon as that end is confirmed, you can come back here and pay for a ${chosen}. If you don’t, your account goes to Free then. Nothing you saved is deleted.`
       : `You asked for ${INTERVAL[chosen].as}, for ${money(price[chosen])}, paid by hand. It isn’t confirmed yet.`;
   return { current: `${is(now)}, until ${until}.`, next };
 }
@@ -124,7 +124,7 @@ export function changeText(every: PayEvery, { name, now, until, price }: Periods
   const compared = against(every, price);
   return [
     `Nothing is charged now. You keep ${name} until ${until}, and it won’t renew ${INTERVAL[now].as} then.`,
-    `From that date you pay by hand: come back here and pay ${money(price[every])} for a ${every}. It then renews every ${every} until you cancel.${compared ? ` ${compared}` : ""}`,
+    `From that date, as soon as the end is confirmed, you pay by hand: come back here and pay ${money(price[every])} for a ${every}. It then renews every ${every} until you cancel.${compared ? ` ${compared}` : ""}`,
     "If you don’t pay, your account goes to Free on that date. Nothing you saved is deleted, and you can still pay later. Your monthly limits start over when you pay.",
     "Until that date you can change what you’ll pay for, but not take back that your plan ends then.",
   ].join("\n\n");

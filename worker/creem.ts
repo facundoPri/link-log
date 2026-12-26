@@ -19,6 +19,8 @@ export type Creem = {
 
 /** The test API, the only one this code can call. Live charging needs a change here, not only a key. */
 const API = "https://test-api.creem.io/v1";
+/** Where the same calls go with the simulator. A `.invalid` name never resolves: without the QA Worker, which answers for it, they fail. */
+const SIMULATOR = "https://creem-simulator.invalid/v1";
 const TIMEOUT_MS = 10_000;
 
 /**
@@ -47,8 +49,8 @@ function pricesIn(json = ""): Record<string, unknown> {
   }
 }
 
-const call = ({ apiKey }: Creem, path: string, init: RequestInit) =>
-  fetch(API + path, {
+const call = ({ apiKey, simulated }: Creem, path: string, init: RequestInit) =>
+  fetch((simulated ? SIMULATOR : API) + path, {
     ...init,
     headers: { "x-api-key": apiKey, "content-type": "application/json" },
     // A redirect would take the key somewhere else.

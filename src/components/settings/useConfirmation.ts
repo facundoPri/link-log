@@ -80,6 +80,15 @@ export function useConfirmation(payments: Payments) {
     };
   }, [waiting, unsettled, payingUntil, late, client]);
 
+  // What was paid for ends with the clock, with no event. (A longer wait than a timer can hold is for another visit.)
+  const { endsAt } = payments;
+  useEffect(() => {
+    const left = endsAt ? Date.parse(endsAt) - Date.now() + 1000 : 0;
+    if (left <= 0 || left > 2 ** 31 - 1) return;
+    const over = setTimeout(() => void refresh(), left);
+    return () => clearTimeout(over);
+  }, [endsAt, refresh]);
+
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [unchanged, setUnchanged] = useState(false);

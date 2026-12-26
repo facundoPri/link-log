@@ -49,7 +49,7 @@ export default (async (ctx) => {
   /** Whether the dialog says that nothing is charged now, until when the plan is kept, what to pay by hand and what happens otherwise. */
   const tells = async (p: Page, plan: string, every: "monthly" | "yearly", ends: number, pays: string) => {
     const text = (await dialog(p, every).innerText()).replace(/\s+/g, " ");
-    return text.includes(`Nothing is charged now. You keep ${plan} until ${day(ends)}, `) && text.includes(`From that date you pay by hand: come back here and pay ${pays}`) && text.includes("If you don’t pay, your account goes to Free on that date. Nothing you saved is deleted") && text.includes("not take back that your plan ends then") && !/\$|%|Creem/.test(text);
+    return text.includes(`Nothing is charged now. You keep ${plan} until ${day(ends)}, `) && text.includes(`From that date, as soon as the end is confirmed, you pay by hand: come back here and pay ${pays}`) && text.includes("If you don’t pay, your account goes to Free on that date. Nothing you saved is deleted") && text.includes("not take back that your plan ends then") && !/\$|%|Creem/.test(text);
   };
   const change = async (p: Page, every: "monthly" | "yearly") => {
     await button(p, `Switch to ${every}`).click();
@@ -77,7 +77,7 @@ export default (async (ctx) => {
   await settle(page);
   await shot("00-dialog-yearly");
   await dialog(page, "yearly").getByRole("button", { name: "Switch to yearly" }).click();
-  await check("It ends, nothing is charged by itself, and the year is paid from then on", async () => (await says(page, /^Ends on .*\. It won’t renew\.$/)) && (await says(page, /^Yearly for USD\s50, once you pay for it: nothing is charged by itself\. From .* you can come back here and pay for a year\. If you don’t, your account goes to Free then\./)) && (await button(page, "Choose monthly instead").isVisible()) && (await button(page, "Cancel subscription").count()) === 0);
+  await check("It ends, nothing is charged by itself, and the year is paid from then on", async () => (await says(page, /^Ends on .*\. It won’t renew\.$/)) && (await says(page, /^Yearly for USD\s50, once you pay for it: nothing is charged by itself\. From .*, as soon as that end is confirmed, you can come back here and pay for a year\. If you don’t, your account goes to Free then\./)) && (await button(page, "Choose monthly instead").isVisible()) && (await button(page, "Cancel subscription").count()) === 0);
   await page.reload();
   await check("The same after a reload", async () => (await says(page, /^Yearly for USD\s50, once you pay/)) && (await block(page).getByText("Plus, paid monthly", { exact: true }).isVisible()));
   await check("D1 and API: the plan, its end and the limits are as they were", async () => periods(A).length === 1 && JSON.stringify(plan(A)) === JSON.stringify(bought) && (await links()) === used);
@@ -104,8 +104,7 @@ export default (async (ctx) => {
 
   await step("The month ends with the clock: Free, and nothing on sale until Creem says that it is over");
   await check("API: Demo A on Free, with no event", async () => (await state()).plan === "free", { timeout: 75_000 });
-  await page.reload();
-  await check("It waits for the end to be confirmed", async () => (await says(page, /^Your plan ended\. You can pay for Plus, paid yearly, once it’s confirmed/)) && (await says(page, /Waiting for the end of your last subscription/)) && (await block(page).getByRole("button").count()) === 0);
+  await check("The page left open notices by itself, and waits for the end to be confirmed", async () => (await says(page, /^Your plan ended\. You can pay for Plus, paid yearly, once it’s confirmed/)) && (await says(page, /Waiting for the end of your last subscription/)) && (await block(page).getByRole("button").count()) === 0);
   await check("API: no page opens", () => refused(api, "already-subscribed"));
   await widthSweep(ctx, "04-waiting-for-the-end");
   await page.route("**/api/payments/check", (route) => route.fulfill({ status: 502, json: { error: "It couldn't be checked that your last subscription is over. Try again.", code: "payments-unavailable" } }));
@@ -162,7 +161,7 @@ export default (async (ctx) => {
   await settle(phone);
   await shot("10-phone-not-over", phone);
   await creem({ action: "next" }, { action: "next" });
-  await check("The month it took is kept whole, without a reload", async () => (await says(phone, /^Ends on .*It won’t renew\.$/)) && (await says(phone, /^Yearly for USD\s100, once you pay for it/)) && plan(B).ends_at === addMonths(month.ends_at, 1));
+  await check("The month it took is kept whole, without a reload", async () => (await says(phone, /^Ends on .*It won’t renew\. You can choose a plan again then\.$/)) && plan(B).ends_at === addMonths(month.ends_at, 1));
   await check("No page was opened for a year meanwhile", () => subscriptions(B).length === 2 && d1("SELECT 1 FROM payment_checkouts").length === 0);
   await settle(phone);
   await shot("11-phone-month-kept", phone);
@@ -196,6 +195,7 @@ export default (async (ctx) => {
   await check("API: it ends all the same", async () => { const s = await state(); return s.subscription.status === "scheduled_cancel" && s.interval.chosen === "year"; });
 
   await step("The cancellation is taken back at Creem: it renews as it was, and a page left behind is told");
+  await tab.close();
   await creem({ action: "resume", id: subscriptions(A)[1]! });
   await button(page, "Choose yearly instead").click();
   await check("Refused, or already as it is: it shows that it renews by the year", async () => (await says(page, /^Renews on .* for USD\s50\.$/)) && (await says(page, /^Yearly for USD\s50, from /)) && (await button(page, "Switch to monthly").isVisible()) && (await state()).interval.chosen === null);
@@ -217,7 +217,6 @@ export default (async (ctx) => {
   await creem({ action: "next" }, { action: "next" });
   await check("Only when it ends is left", async () => (await says(page, /^Ends on .*It won’t renew\. You can choose a plan again then\.$/)) && (await block(page).getByRole("button").count()) === 0 && !/Next period|USD/.test(await block(page).innerText()));
   await widthSweep(ctx, "17-cancelled");
-  await tab.close();
   await check("D1: the same year, nothing given back and nothing more paid", () => JSON.stringify([plan(A), periods(A)]) === before && d1("SELECT 1 FROM payment_events WHERE type LIKE 'refund%'").length === 0);
 
   await step("No page asked for a Creem host, and nothing was an alert");
