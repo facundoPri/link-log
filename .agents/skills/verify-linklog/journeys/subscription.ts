@@ -3,6 +3,7 @@
 // declined, pays and waits more than a minute without ever being given a second page (from another tab, for the other
 // plan, or twice at once), gets Plus only when the signed event arrives, and cancels at the end of the paid month. Demo B, on a
 // phone: Pro for a month that ends in a minute, a failed payment, back to Free, and a plan again. Neither sees the other's.
+// Paying by the year is in subscription-yearly.ts.
 // Start with: V up, and again with V up --var PLAN_LIMITS=1. Use a fresh instance each time.
 import type { Page } from "playwright-core";
 import { creemSubscription, postCreemEvent, SIMULATOR_PATH } from "../../../../qa/video/creem-events";
@@ -67,7 +68,7 @@ export default (async (ctx) => {
   await shot("02-simulated-payment");
   const first = pageId(page.url());
   await page.getByRole("link", { name: "Leave without paying" }).press("Enter");
-  await check("It says what was left, for which plan", () => says(page, /^You started a payment for Plus that isn’t confirmed/));
+  await check("It says what was left, for which plan", () => says(page, /^You started a payment for Plus, paid monthly, that isn’t confirmed/));
   await check("No other page can be opened: neither plan can be chosen", async () => (await button(page, "Choose Plus").count()) === 0 && (await button(page, "Choose Pro").count()) === 0);
   await check("API: Free", async () => { const s = await state(); return s.plan === "free" && s.subscription === null; });
   await check("Creem was asked, and nothing waits", async () => !(await says(page, /Checking your payment|Waiting/)));
@@ -181,7 +182,7 @@ export default (async (ctx) => {
   await creem({ action: "next" });
   await check("Usage says Plus, without a reload", () => says(page, /^Renews on /));
   await check("The keyboard stays where the user left it", () => page.getByRole("combobox", { name: "Search settings" }).evaluate((el) => el === document.activeElement));
-  await check("A screen reader hears it", async () => /^Plus\. Renews on /.test(await block(page).getByRole("status").first().innerText()));
+  await check("A screen reader hears it", async () => /^Plus, paid monthly\. Renews on /.test(await block(page).getByRole("status").first().innerText()));
   await planIs(page, "Plus", "1,000");
   await check("API: Plus for a month", async () => { const s = await state(), left = Date.parse(s.endsAt) - Date.now(); return s.plan === "plus" && left > 27 * DAY && left <= 31 * DAY; });
   await widthSweep(ctx, "08-plus");
@@ -216,7 +217,7 @@ export default (async (ctx) => {
   await choose(phone, "Pro");
   await phone.getByLabel("The paid month ends in").selectOption("short");
   await phone.getByRole("button", { name: "Pay", exact: true }).click();
-  await check("The phone says Pro", async () => (await block(phone).getByText("Pro", { exact: true }).isVisible()) && (await says(phone, /^Renews on /)));
+  await check("The phone says Pro", async () => (await block(phone).getByText("Pro, paid monthly", { exact: true }).isVisible()) && (await says(phone, /^Renews on /)));
   await planIs(phone, "Pro", "2,500");
   await settle(phone);
   await shot("12-phone-pro", phone);
@@ -260,7 +261,7 @@ export default (async (ctx) => {
   await check("That page can't be paid again: it comes back, and waits", async () => phone.url() === `${ui}/settings/usage` && (await says(phone, /Waiting for the payment/)) && (await sales()) === before);
   await creem({ action: "next" });
   await creem({ action: "next" });
-  await check("The phone says Plus", async () => (await block(phone).getByText("Plus", { exact: true }).isVisible()) && (await says(phone, /^Renews on /)));
+  await check("The phone says Plus", async () => (await block(phone).getByText("Plus, paid monthly", { exact: true }).isVisible()) && (await says(phone, /^Renews on /)));
 
   await step("A plan chosen on a page left behind: another tab paid first, and its payment is not confirmed");
   await creem({ action: "end", id: subscriptionOf("demo-b@linklog.test") });

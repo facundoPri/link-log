@@ -17,7 +17,7 @@ beforeEach(async () => {
   w.creem.answer = (request) => fakeCreem(request, simulator.checkouts);
 });
 const post = async (address: string, fields: Record<string, string>) => (await simulator.handle(new Request(address, { method: "POST", body: new URLSearchParams(fields) })))!;
-const open = async (plan = "plus") => simulatedCheckout(await w.checkout(A, plan), ORIGIN);
+const open = async (plan = "plus", every?: "month" | "year") => simulatedCheckout(await w.checkout(A, plan, every), ORIGIN);
 const control = (fields: Record<string, string>) => post(ORIGIN + SIMULATOR_PATH, fields);
 const subscription = () => w.rows("SELECT id FROM payment_subscriptions")[0]!.id as string;
 
@@ -26,7 +26,7 @@ test("paying sends the signed events and goes back to where the checkout said", 
   expect(address).toStartWith(`${ORIGIN}${SIMULATOR_PATH}/ch_`);
   expect(askedOf(address).success_url).toBe(`${ORIGIN}/settings/usage`);
   const page = await (await simulator.handle(new Request(address)))!.text();
-  for (const part of ["Simulated payment", "Linklog Pro", "Pay", "Pay, and confirm later", "Decline the card", "Leave without paying"]) expect(page).toContain(part);
+  for (const part of ["Simulated payment", "Linklog Pro, every month", "The paid month ends in", "Pay", "Pay, and confirm later", "Decline the card", "Leave without paying"]) expect(page).toContain(part);
   const res = await post(address, { action: "pay" });
   expect([res.status, res.headers.get("location")!.startsWith(`${ORIGIN}/settings/usage?checkout_id=ch_`)]).toEqual([303, true]);
   expect(await w.state(A)).toMatchObject({ plan: "pro", subscription: { status: "active" } });
@@ -38,7 +38,7 @@ test("paying sends the signed events and goes back to where the checkout said", 
 test("a declined card or leaving gives nothing", async () => {
   const address = await open(), declined = await post(address, { action: "decline" });
   expect([declined.status, (await declined.text()).includes("The card was declined")]).toEqual([200, true]);
-  expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "plus", open: true } });
+  expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: null, checkout: { plan: "plus", every: "month", open: true } });
   expect(w.rows("SELECT * FROM payment_events")).toEqual([]);
   // It can still be paid, and it is the page that choosing again gives.
   expect(await open()).toBe(address);
@@ -60,7 +60,7 @@ test("a payment left processing is completed with its first event", async () => 
   const address = await open();
   await post(address, { action: "processing" });
   await expect(open("pro")).rejects.toThrow("payment-pending");
-  expect(await w.state(A)).toMatchObject({ subscription: null, checkout: { plan: "plus", open: false } });
+  expect(await w.state(A)).toMatchObject({ subscription: null, checkout: { plan: "plus", every: "month", open: false } });
   await control({ action: "next" });
   await control({ action: "next" });
   expect(await w.state(A)).toMatchObject({ plan: "plus", checkout: null });
@@ -92,7 +92,7 @@ test("an expired page can't be paid, and one that was paid can't expire", async 
 });
 
 test("a subscription renews, fails, is cancelled by Linklog and ends", async () => {
-  await post(await open(), { action: "pay", month: "short" });
+  await post(await open(), { action: "pay", time: "short" });
   const { endsAt } = await w.state(A), left = Date.parse(endsAt!) - Date.now();
   expect(left > 0 && left <= 60_000).toBe(true);
   const id = subscription();
@@ -112,6 +112,25 @@ test("a month bought on a day the next one doesn't have ends on its last day, li
     A = await w.signIn("late@example.test");
     await post(await open(), { action: "pay" });
     expect((await w.state(A)).endsAt).toBe("2027-02-28T10:00:00.000Z");
+  } finally {
+    setSystemTime();
+  }
+});
+
+test("a year is sold, renewed and shown as a year; a short one is a year about to end", async () => {
+  setSystemTime(new Date("2028-02-29T10:00:00.000Z"));
+  try {
+    A = await w.signIn("yearly@example.test");
+    const address = await open("pro", "year"), page = await (await simulator.handle(new Request(address)))!.text();
+    for (const part of ["Linklog Pro, every year", "The paid year ends in", "A year"]) expect(page).toContain(part);
+    await post(address, { action: "pay" });
+    expect(await w.state(A)).toMatchObject({ plan: "pro", endsAt: "2029-02-28T10:00:00.000Z", subscription: { every: "year" } });
+    expect(await (await simulator.handle(new Request(ORIGIN + SIMULATOR_PATH)))!.text()).toContain("Pro every year, active, paid until 2029-02-28T10:00:00.000Z");
+    await control({ action: "renew", id: subscription() });
+    expect((await w.state(A)).endsAt).toBe("2030-02-28T10:00:00.000Z");
+    const B = await w.signIn("short@example.test");
+    await post(simulatedCheckout(await w.checkout(B, "plus", "year"), ORIGIN), { action: "pay", time: "short" });
+    expect(w.planRow(B.userId)).toMatchObject({ plan: "plus", started_at: Date.parse("2027-02-28T10:01:00.000Z"), ends_at: Date.parse("2028-02-29T10:01:00.000Z") });
   } finally {
     setSystemTime();
   }
