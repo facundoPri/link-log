@@ -3,7 +3,8 @@ import type { PaidPlanOffer, PayEvery, Payments } from "../types";
 const day = new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 /** "Dec 31, 2027, 9:00 PM", in the user's own time zone. With its year: what is paid for can last one. */
 const endOf = (at: string) => day.format(new Date(at));
-export const EVERY: Record<PayEvery, string> = { month: "monthly", year: "yearly" };
+/** "Plus, paid yearly". */
+const paidAs = (name: string, every: PayEvery) => `${name}, paid ${every}ly`;
 
 /**
  * What Settings says and offers about a subscription. `confirming`: a payment is on its way, but nothing has reported it.
@@ -19,16 +20,17 @@ const ACTIVE = ["active", "trialing"], FAILED = ["past_due", "unpaid"], ENDING =
  * is the same: a second one could be paid too, so it offers the first. `paying`: the browser just came back from paying
  * there. The provider's word may be behind, so for a while there is nothing to pay.
  */
-export function subscriptionView({ plan, endsAt, subscription, checkout, plans }: Payments, paying = false): SubscriptionView {
+export function subscriptionView({ plan, endsAt, renewsAt, subscription, checkout, plans }: Payments, paying = false): SubscriptionView {
   const status = subscription?.status ?? "canceled", live = status !== "canceled";
   if (plan === "free") {
     const offer = !live && !paying && checkout?.open && plans.find((p) => p.id === checkout.plan);
     const resume = offer ? { offer, every: checkout!.every } : null;
     const confirming = live ? ACTIVE.includes(status) : !!checkout && !resume;
+    const bought = live ? subscription : checkout, awaited = plans.find((p) => p.id === bought?.plan);
     const text = resume
-      ? `You started a payment for ${resume.offer.name}, paid ${EVERY[resume.every]}, that isn’t confirmed. Continue it, or check again if you already paid. You can choose again once that payment page expires.`
+      ? `You started a payment for ${paidAs(resume.offer.name, resume.every)}, that isn’t confirmed. Continue it, or check again if you already paid. You can choose again once that payment page expires.`
       : confirming
-        ? "The payment for your subscription hasn’t been confirmed yet. You get your plan as soon as it is."
+        ? `The payment for ${awaited && bought?.every ? `${paidAs(awaited.name, bought.every)},` : "your subscription"} hasn’t been confirmed yet. You get your plan as soon as it is.`
         : !live
           ? "Choose a plan to do more each month."
           : FAILED.includes(status)
@@ -43,7 +45,7 @@ export function subscriptionView({ plan, endsAt, subscription, checkout, plans }
     : !subscription
       ? keep
       : ACTIVE.includes(status)
-        ? `Renews on ${until}.`
+        ? renewsAt ? `Renews on ${endOf(renewsAt)}. ${keep}` : `Renews on ${until}.`
         : ENDING.includes(status)
           ? `Ends on ${until}. It won’t renew. You can choose a plan again then.`
           : FAILED.includes(status)
@@ -51,7 +53,7 @@ export function subscriptionView({ plan, endsAt, subscription, checkout, plans }
             : keep;
   // How it is paid is the subscription's: a plan given by hand has none.
   const paid = until && subscription?.plan === plan && subscription.every;
-  return { name: paid ? `${name}, paid ${EVERY[paid]}` : name, text, choose: false, cancel: live && status !== "scheduled_cancel", confirming: false, resume: null };
+  return { name: paid ? paidAs(name, paid) : name, text, choose: false, cancel: live && status !== "scheduled_cancel", confirming: false, resume: null };
 }
 
 /** What the page waits for a signed event to say. */

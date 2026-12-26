@@ -228,6 +228,22 @@ describe("repeated, late and out of order", () => {
     expect(w.rows("SELECT cause FROM alerts")).toEqual([{ cause: "no_new_time" }]);
   });
 
+  test("moved to a month inside a year already paid: it is charged for time it had, so an admin hears of it, and the page says when it charges next", async () => {
+    const now = Date.now(), sub = await buy(), month = paidFrom(now + 10 * DAY, "month");
+    await w.deliver(sub.paid(now, paidFrom(now)));
+    expect(await w.state(A)).not.toHaveProperty("renewsAt");
+    await w.deliver(sub.paid(month.start, month, { productId: PLUS }));
+    expect(await w.state(A)).toMatchObject({ plan: "plus", endsAt: iso(paidFrom(now).end), renewsAt: iso(month.end), subscription: { every: "month" } });
+    expect(w.rows("SELECT cause FROM alerts")).toEqual([{ cause: "no_new_time" }]);
+  });
+
+  test("a payment that comes late, between two others or before them, is no such thing", async () => {
+    const sub = await buy(), one = paidFrom(start), two = paidFrom(one.end), three = paidFrom(two.end);
+    await w.deliver(sub.paid(three.start, three), sub.paid(one.start, one), sub.paid(two.start, two));
+    expect(w.planRow(A.userId)).toMatchObject({ started_at: start, ends_at: three.end });
+    expect(w.rows("SELECT * FROM alerts")).toEqual([]);
+  });
+
   test("a product set up as yearly that Creem charges every month, or the other way round, gives nothing and says so", async () => {
     const [year, month] = [await buy("plus", "year"), await buy("plus", "month", B)], now = Date.now();
     await w.deliver(year.paid(now, paidFrom(now), { product: { billing_period: "every-month" } }), month.paid(now, paidFrom(now), { product: { billing_period: "every-year" } }));
@@ -253,4 +269,10 @@ test("what an account had before the interval was kept is monthly", async () => 
   w.db.sqlite.query("INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) VALUES(?,'ch_old','https://x','pro','pending',1)").run(B.userId);
   expect(await w.state(A)).toMatchObject({ subscription: { every: "month" } });
   expect(await w.state(B)).toMatchObject({ checkout: { plan: "pro", every: "month", open: true } });
+});
+
+test("while Creem has named no plan in good standing, no interval is claimed for it either", async () => {
+  const sub = await buy();
+  await w.deliver(sub.is("past_due", Date.now(), paidFrom(Date.now())));
+  expect((await w.state(A)).subscription).toEqual({ plan: null, every: null, status: "past_due" } as never);
 });

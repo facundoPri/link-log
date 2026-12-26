@@ -27,7 +27,7 @@ describe("each state", () => {
   const states: [string, Payments, { name: string; says: RegExp; choose: boolean; cancel: boolean; confirming: boolean; resume?: "plus" | "pro" }][] = [
     ["Free", payments("free"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
     ["Free, cancelled before", payments("free", "canceled"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
-    ["Free, with a payment on its way", payments("free", "active"), { name: "Free", says: /^The payment for your subscription hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
+    ["Free, with a payment on its way", payments("free", "active"), { name: "Free", says: /^The payment for Plus, paid monthly, hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
     ["Free, with a payment page open", payments("free", undefined, page(true, "pro")), { name: "Free", says: /^You started a payment for Pro, paid monthly, that isn’t confirmed\. Continue it, or check again.*choose again once that payment page expires/, choose: false, cancel: false, confirming: false, resume: "pro" }],
     ["Free, cancelled before, with a payment page open", payments("free", "canceled", page(true)), { name: "Free", says: /^You started a payment for Plus/, choose: false, cancel: false, confirming: false, resume: "plus" }],
     ["Free, with a payment being processed", payments("free", undefined, page(false)), { name: "Free", says: /hasn’t been confirmed yet/, choose: false, cancel: false, confirming: true }],
@@ -47,6 +47,9 @@ describe("each state", () => {
     ["Pro by the year", yearly("pro", "active"), { name: "Pro, paid yearly", says: new RegExp(`^Renews on ${until}`), choose: false, cancel: true, confirming: false }],
     ["Plus by the year, to be cancelled", yearly("plus", "scheduled_cancel"), { name: "Plus, paid yearly", says: new RegExp(`^Ends on ${until}.*won’t renew`), choose: false, cancel: false, confirming: false }],
     ["Free, its year over and the next one not paid", yearly("free", "past_due"), { name: "Free", says: /payment didn’t go through/, choose: false, cancel: true, confirming: false }],
+    ["Free, with a year being paid", payments("free", undefined, page(false, "pro", "year")), { name: "Free", says: /^The payment for Pro, paid yearly, hasn’t been confirmed yet/, choose: false, cancel: false, confirming: true }],
+    ["Free, with a payment made and its plan not known", payments("free", undefined, { subscription: { plan: null, every: null, status: "active" } }), { name: "Free", says: /^The payment for your subscription hasn’t been confirmed yet/, choose: false, cancel: true, confirming: true }],
+    ["Plus, moved to a month inside a year already paid", payments("plus", "active", { renewsAt: "2026-12-30T12:00:00.000Z" }), { name: "Plus, paid monthly", says: new RegExp(`^Renews on Dec 30, 2026.*\\. You keep Plus until ${until}`), choose: false, cancel: true, confirming: false }],
     ["Plus, with the plan of its subscription not known", payments("plus", undefined, { subscription: { plan: null, every: null, status: "active" } }), { name: "Plus", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
     ["Plus given by hand", payments("plus", undefined, { endsAt: null }), { name: "Plus", says: /no end date/, choose: false, cancel: false, confirming: false }],
     ["Plus given by hand until a day", payments("plus"), { name: "Plus", says: new RegExp(`^You keep Plus until ${until}`), choose: false, cancel: false, confirming: false }],
@@ -124,12 +127,12 @@ describe("Settings > Usage", () => {
   });
   test("it is paid by the month unless a year is chosen, and says that the limits don't change", () => {
     const text = usage(payments("free"));
-    for (const part of ["How often you pay", "The limits are the same, and start over every month.", "monthly", "yearly", "Paid every month until you cancel"]) expect(text).toContain(part);
+    for (const part of ["How often you pay", "The limits are the same, and start over every month.", "Monthly", "Yearly", "Paid every month until you cancel"]) expect(text).toContain(part);
     // No discount is promised: there is none decided.
     expect(text).not.toMatch(/discount|free months|%/i);
     const monthly = usage(payments("free", undefined, { every: ["month"] }));
     expect(monthly).toContain("Paid every month until you cancel");
-    expect(monthly).not.toMatch(/How often|yearly/);
+    expect(monthly).not.toMatch(/How often|yearly/i);
   });
   test("a page left open for a year is continued as a year", () => {
     const state = payments("free", undefined, page(true, "pro", "year"));

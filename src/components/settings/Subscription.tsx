@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
-import { cancelText, EVERY, offerText, type SubscriptionView, type Waiting } from "../../lib/subscription";
+import { cancelText, offerText, type SubscriptionView, type Waiting } from "../../lib/subscription";
 import { settingsRoute } from "../../lib/settings-route";
 import type { PaidPlanOffer, PayEvery, Payments } from "../../types";
 import { Heading, Row } from "./parts";
@@ -126,8 +126,8 @@ function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOff
     <>
       {intervals.length > 1 && (
         <Row label="How often you pay" hint="The limits are the same, and start over every month.">
-          <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" className="shrink-0" value={every} onValueChange={(next) => next && !opening && setEvery(next as PayEvery)}>
-            {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="text-xs capitalize">{EVERY[each]}</ToggleGroupItem>)}
+          <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" aria-disabled={!!opening} className="shrink-0 aria-disabled:opacity-50" value={every} onValueChange={(next) => next && !opening && setEvery(next as PayEvery)}>
+            {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="text-xs">{each === "year" ? "Yearly" : "Monthly"}</ToggleGroupItem>)}
           </ToggleGroup>
         </Row>
       )}

@@ -81,7 +81,7 @@ export default (async (ctx) => {
   await paying(page);
   const sale = page.url(), sold = pageId(sale).replace("ch_", "sub_");
   await page.getByRole("button", { name: "Pay, and confirm later" }).click();
-  await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await button(page, "Continue to payment").count()) === 0);
+  await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await says(page, /^The payment for Pro, paid yearly, hasn’t been confirmed yet/)) && (await button(page, "Continue to payment").count()) === 0);
   await check("API: Free, and every way to pay is refused", async () => (await state()).plan === "free" && (await refused()) === NONE);
   await creem({ action: "next" });
   await creem({ action: "next" });

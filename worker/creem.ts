@@ -14,8 +14,6 @@ export type Creem = { apiKey: string; webhookSecret: string; products: Product[]
 /** The test API, the only one this code can call. Live charging needs a change here, not only a key. */
 const API = "https://test-api.creem.io/v1";
 const TIMEOUT_MS = 10_000;
-/** In the order `creemConfig` reads their ids. */
-const SOLD: Omit<Product, "id">[] = [{ plan: "plus", every: "month" }, { plan: "pro", every: "month" }, { plan: "plus", every: "year" }, { plan: "pro", every: "year" }];
 
 /**
  * Null while payments are off: every payment route is then 404. They are on only in a local or test environment, with a
@@ -25,8 +23,9 @@ const SOLD: Omit<Product, "id">[] = [{ plan: "plus", every: "month" }, { plan: "
  */
 export function creemConfig(env: Env): Creem | null {
   if (!isLocalEnv(String(env.APP_ENV ?? "") as AppEnv)) return null;
-  const [apiKey, webhookSecret, ...ids] = [env.CREEM_API_KEY, env.CREEM_WEBHOOK_SECRET, env.CREEM_PRODUCT_PLUS, env.CREEM_PRODUCT_PRO, env.CREEM_PRODUCT_PLUS_YEARLY, env.CREEM_PRODUCT_PRO_YEARLY].map((v) => v?.trim());
-  const products = SOLD.flatMap((sold, i) => (ids[i] ? { ...sold, id: ids[i] } : []));
+  const apiKey = env.CREEM_API_KEY?.trim(), webhookSecret = env.CREEM_WEBHOOK_SECRET?.trim();
+  const product = (plan: PaidPlan, every: PayEvery, id = "") => (id.trim() ? [{ plan, every, id: id.trim() }] : []);
+  const products = [...product("plus", "month", env.CREEM_PRODUCT_PLUS), ...product("pro", "month", env.CREEM_PRODUCT_PRO), ...product("plus", "year", env.CREEM_PRODUCT_PLUS_YEARLY), ...product("pro", "year", env.CREEM_PRODUCT_PRO_YEARLY)];
   const monthly = products.filter((p) => p.every === "month").length, yearly = products.length - monthly;
   if (!apiKey?.startsWith("creem_test_") || !webhookSecret || monthly !== 2 || yearly === 1 || new Set(products.map((p) => p.id)).size < products.length) return null;
   return { apiKey, webhookSecret, products };
