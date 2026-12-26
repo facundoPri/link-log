@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
-import { cancelText, offerText, type SubscriptionView, type Waiting } from "../../lib/subscription";
+import { cancelText, changeText, offerText, periodsText, type Asked, type Periods, type SubscriptionView, type Waiting } from "../../lib/subscription";
 import { settingsRoute } from "../../lib/settings-route";
 import type { PaidPlanOffer, PayEvery, Payments } from "../../types";
 import { Heading, Row } from "./parts";
@@ -16,16 +16,18 @@ const Busy = () => <Loader2 aria-hidden className="animate-spin motion-reduce:an
 const WAITING: Record<Waiting, string> = {
   payment: "Waiting for the payment to be confirmed…",
   cancel: "Waiting for the cancellation to be confirmed…",
+  change: "Waiting for the change to be confirmed…",
 };
 const LATE: Record<Waiting, string> = {
   payment: "This is taking longer than usual. Don’t pay again: your plan shows here once the payment is confirmed.",
   cancel: "The cancellation hasn’t been confirmed yet. You can check again, or cancel again.",
+  change: "The change hasn’t been confirmed yet. You can check again, or ask for it again.",
 };
 
-/** Settings › Usage, only where the server has payments: the plan, choosing one, and cancelling. */
+/** Settings › Usage, only where the server has payments: the plan, choosing one, how often it is paid next, and cancelling. */
 export function Subscription({ payments }: { payments: Payments }) {
-  const { view, waiting, late, checking, failed, unchanged, cancelled, refresh, checkAgain } = useConfirmation(payments);
-  const { resume } = view;
+  const { view, waiting, late, checking, failed, unchanged, wait, refresh, checkAgain } = useConfirmation(payments);
+  const { resume, periods } = view;
   const here = useRef(false);
   useEffect(() => {
     here.current = true;
@@ -55,8 +57,11 @@ export function Subscription({ payments }: { payments: Payments }) {
     <div ref={block} tabIndex={-1} onFocus={(e) => void (focused.current = e.target)} onBlur={left} data-option="subscription" className="outline-none">
       <Heading>Subscription</Heading>
       <Row label={view.name} hint={view.text}>
-        {view.cancel && <CancelSubscription payments={payments} waiting={waiting === "cancel" && !late} onAsked={cancelled} />}
+        {view.cancel && (
+          <Confirmed trigger="Cancel subscription" busyTrigger="Cancelling…" waiting={waiting === "cancel" && !late} title="Cancel your subscription?" text={cancelText(payments)} keep="Keep it" confirm="Cancel subscription" destructive ask={() => api("/payments/cancel", "POST", {})} onAsked={() => wait("cancel")} />
+        )}
       </Row>
+      {periods && <PeriodsPaid periods={periods} intervals={payments.every} waiting={waiting === "change" && !late} onAsked={wait} onRefused={refresh} />}
       <p role="status" className="sr-only">{news}</p>
       <Progress waiting={waiting} late={late} checking={!!resume && checking} unchanged={!!resume && unchanged} />
       {resume && <Resume resume={resume} checking={checking} onCheck={checkAgain} here={here} onAnswered={refresh} />}
@@ -142,47 +147,92 @@ function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOff
   );
 }
 
-function CancelSubscription({ payments, waiting, onAsked }: { payments: Payments; waiting: boolean; onAsked: () => void }) {
+const LY: Record<PayEvery, string> = { month: "monthly", year: "yearly" };
+/** The period paid for and the one after it. The other interval can be chosen for that one until it starts, and withdrawn. */
+function PeriodsPaid({ periods, intervals, waiting, onAsked, onRefused }: { periods: Periods; intervals: PayEvery[]; waiting: boolean; onAsked: (asked: Asked) => void; onRefused: () => void }) {
+  const { now, next, at, change } = periods, text = periodsText(periods), other = intervals.find((every) => every !== now);
+  const ask = (every: PayEvery) => api("/payments/interval", "POST", { every, at });
+  return (
+    <>
+      <Row label="Current period" hint={text.current} />
+      <Row label="Next period" hint={text.next}>
+        {change && other && (next === now
+          ? <Confirmed trigger={`Switch to ${LY[other]}`} busyTrigger="Switching…" waiting={waiting} title={`Pay ${LY[other]} from the next period?`} text={changeText(other, periods)} keep={`Keep ${LY[now]}`} confirm={`Switch to ${LY[other]}`} ask={() => ask(other)} onAsked={() => onAsked(other)} onRefused={onRefused} />
+          : <Withdraw waiting={waiting} ask={() => ask(now)} onAsked={() => onAsked(now)} onRefused={onRefused}>Keep {LY[now]}</Withdraw>)}
+      </Row>
+    </>
+  );
+}
+
+type Ask = { waiting: boolean; ask: () => Promise<unknown>; onAsked: () => void; /** It failed: what the page shows may be old. */ onRefused?: () => void };
+/** Asks the server once at a time, and keeps what it answered when it failed. */
+function useAsk({ ask, onAsked, onRefused }: Omit<Ask, "waiting">) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await ask();
+      setBusy(false);
+      onAsked();
+    } catch (e) {
+      setError(message(e));
+      setBusy(false);
+      onRefused?.();
+    }
+  };
+  return { busy, error, send };
+}
+
+/** Undoes a change that hasn't happened, so it asks nothing first. */
+function Withdraw({ waiting, children, ...asking }: Ask & { children: ReactNode }) {
+  const { busy, error, send } = useAsk(asking);
+  return (
+    <div className="flex max-w-[50%] shrink-0 flex-col items-end gap-1">
+      <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={busy || waiting} onClick={() => !waiting && void send()}>{(busy || waiting) && <Busy />}{children}</Button>
+      <p role="alert" className="text-right text-sm text-destructive empty:hidden">{error}</p>
+    </div>
+  );
+}
+
+type Question = { title: string; text: string; keep: string; confirm: string; destructive?: boolean };
+/** A button that says what it does, and asks, before doing it. */
+function Confirmed({ trigger, busyTrigger, waiting, onAsked, ...question }: Ask & Question & { trigger: string; busyTrigger: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && !(next && waiting) && setOpen(next)}>
       <AlertDialogTrigger asChild>
-        <Button variant="outline" size="sm" className="shrink-0 aria-disabled:opacity-50" aria-disabled={waiting}>{waiting ? "Cancelling…" : "Cancel subscription"}</Button>
+        <Button variant="outline" size="sm" className="shrink-0 aria-disabled:opacity-50" aria-disabled={waiting}>{waiting ? busyTrigger : trigger}</Button>
       </AlertDialogTrigger>
       <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <Confirmation payments={payments} busy={busy} onBusy={setBusy} onDone={() => { setOpen(false); onAsked(); }} />
+        <Confirmation {...question} onBusy={setBusy} onAsked={() => { setOpen(false); onAsked(); }} />
       </AlertDialogContent>
     </AlertDialog>
   );
 }
 
 /** Mounted with the dialog, so an error goes when it closes. */
-function Confirmation({ payments, busy, onBusy, onDone }: { payments: Payments; busy: boolean; onBusy: (busy: boolean) => void; onDone: () => void }) {
-  const [error, setError] = useState<string | null>(null);
-  const confirm = async () => {
-    if (busy) return;
-    onBusy(true);
-    setError(null);
-    try {
-      await api("/payments/cancel", "POST", {});
-      onBusy(false);
-      onDone();
-    } catch (e) {
-      setError(message(e));
-      onBusy(false);
-    }
-  };
+function Confirmation({ title, text, keep, confirm, destructive, onBusy, ask, ...asking }: Omit<Ask, "waiting"> & Question & { onBusy: (busy: boolean) => void }) {
+  const { busy, error, send } = useAsk({
+    ...asking,
+    ask: () => {
+      onBusy(true);
+      return ask().finally(() => onBusy(false));
+    },
+  });
   return (
     <>
       <AlertDialogHeader className="place-items-start text-left">
-        <AlertDialogTitle>Cancel your subscription?</AlertDialogTitle>
-        <AlertDialogDescription>{cancelText(payments)}</AlertDialogDescription>
+        <AlertDialogTitle>{title}</AlertDialogTitle>
+        <AlertDialogDescription>{text}</AlertDialogDescription>
       </AlertDialogHeader>
       <p role="alert" className="text-sm text-destructive empty:hidden">{error}</p>
       <AlertDialogFooter>
-        <AlertDialogCancel disabled={busy}>Keep it</AlertDialogCancel>
-        <Button variant="destructive" className="aria-disabled:opacity-50" aria-disabled={busy} onClick={() => void confirm()}>{busy && <Busy />}Cancel subscription</Button>
+        <AlertDialogCancel disabled={busy}>{keep}</AlertDialogCancel>
+        <Button variant={destructive ? "destructive" : "default"} className="aria-disabled:opacity-50" aria-disabled={busy} onClick={() => void send()}>{busy && <Busy />}{confirm}</Button>
       </AlertDialogFooter>
     </>
   );
