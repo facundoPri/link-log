@@ -620,11 +620,17 @@ describe("whose subscription it is", () => {
   });
 
   test("what the user reads has no id of the provider's, and the database no email, name or country of the buyer's", async () => {
-    const sub = await subscribe(A), events = [sub.completed(at(0)), sub.paid(at(0), month(0)), sub.refund(at(0))];
+    // The ids are Creem's to choose, and any can have the digits of the amount in it.
+    const sub = await subscribe(A, "plus", { subscriptionId: "sub_121a0121" }), events = [sub.completed(at(0)), sub.paid(at(0), month(0)), sub.refund(at(0))].map((e, i) => ({ ...e, id: `evt_121${i}f121` }));
     await w.deliver(...events);
     expect(JSON.stringify(await w.state(A))).not.toMatch(/sub_|cust_|evt_|ch_|prod_/);
     const stored = JSON.stringify(["payment_accounts", "payment_subscriptions", "payment_periods", "payment_events", "payment_cancellations", "user_plans"].map((t) => w.rows(`SELECT * FROM ${t}`)));
-    expect(stored).not.toMatch(/buyer@|cust_|tran_|"AR"|121/);
+    expect(stored).toContain("evt_1210f121");
+    // Each is in what Creem sent, so it would be seen here if it were kept: alone, or inside a copy of the event.
+    for (const secret of [/buyer@/, /cust_/, /tran_/, /\bAR\b/, /\b121\b/]) {
+      expect(JSON.stringify([JSON.stringify(events)])).toMatch(secret);
+      expect(stored).not.toMatch(secret);
+    }
   });
 });
 
