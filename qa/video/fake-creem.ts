@@ -2,21 +2,29 @@
 // answered as its documentation describes them (docs/plans-and-quotas.md lists the pages). `checkout_url` carries what
 // the checkout asked for: a test reads it to build the events that buying would send (creem-events.ts), and the QA Worker
 // opens a page of its own from it (creem-simulator.ts). What became of each checkout is kept by whoever runs it.
-export const FAKE_CREEM_ENV = {
-  CREEM_API_KEY: "creem_test_qa-fake-key",
-  CREEM_WEBHOOK_SECRET: "qa-fake-creem-webhook-secret",
+const IDS = {
   CREEM_PRODUCT_PLUS: "prod_qaFakePlus",
   CREEM_PRODUCT_PRO: "prod_qaFakePro",
   CREEM_PRODUCT_PLUS_YEARLY: "prod_qaFakePlusYearly",
   CREEM_PRODUCT_PRO_YEARLY: "prod_qaFakeProYearly",
-  CREEM_SIMULATOR: "1",
 };
-/** What the fake sells, as Creem keeps it. */
-export const FAKE_PRODUCTS: Record<string, { name: string; billing_period: "every-month" | "every-year" }> = {
-  [FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS]: { name: "Plus", billing_period: "every-month" },
-  [FAKE_CREEM_ENV.CREEM_PRODUCT_PRO]: { name: "Pro", billing_period: "every-month" },
-  [FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY]: { name: "Plus", billing_period: "every-year" },
-  [FAKE_CREEM_ENV.CREEM_PRODUCT_PRO_YEARLY]: { name: "Pro", billing_period: "every-year" },
+/**
+ * What the fake sells, as Creem keeps it. `price`: in US cents. These are the owner's amounts to test with (2026-12-26),
+ * not final prices, and this is where to change them. Linklog gets them in `CREEM_SIMULATOR_PRICES`, below.
+ */
+export const FAKE_PRODUCTS: Record<string, { name: string; billing_period: "every-month" | "every-year"; price: number }> = {
+  [IDS.CREEM_PRODUCT_PLUS]: { name: "Plus", billing_period: "every-month", price: 500 },
+  [IDS.CREEM_PRODUCT_PRO]: { name: "Pro", billing_period: "every-month", price: 1000 },
+  [IDS.CREEM_PRODUCT_PLUS_YEARLY]: { name: "Plus", billing_period: "every-year", price: 5000 },
+  [IDS.CREEM_PRODUCT_PRO_YEARLY]: { name: "Pro", billing_period: "every-year", price: 10_000 },
+};
+/** The configuration of a Worker that has the fake for Creem. wrangler.qa.jsonc repeats it (tests/payments-prices.test.ts). */
+export const FAKE_CREEM_ENV = {
+  CREEM_API_KEY: "creem_test_qa-fake-key",
+  CREEM_WEBHOOK_SECRET: "qa-fake-creem-webhook-secret",
+  ...IDS,
+  CREEM_SIMULATOR: "1",
+  CREEM_SIMULATOR_PRICES: JSON.stringify(Object.fromEntries(Object.entries(FAKE_PRODUCTS).map(([id, { price }]) => [id, price]))),
 };
 /** Not a real host: nothing answers it. */
 export const FAKE_CHECKOUT_ORIGIN = "https://checkout.creem.qa.example";

@@ -40,7 +40,7 @@ export function useConfirmation(payments: Payments) {
   const [cancelling, setCancelling] = useState(() => readCancelling(userId));
   const [late, setLate] = useState(false);
   const [payingUntil, setPayingUntil] = useState(() => backFromPaying());
-  const view = subscriptionView(payments, !!payingUntil);
+  const view = subscriptionView(payments, !!payingUntil, cancelling);
   /** The provider still says that the page the browser came back from paying can be paid. */
   const behind = !!payingUntil && view.confirming && !!payments.checkout?.open;
   const waiting = waitingFor(cancelling, view), unsettled = view.confirming || !!view.resume;

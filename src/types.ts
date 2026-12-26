@@ -234,8 +234,11 @@ export type PlanLimitKey = "links" | "saved" | "autotags" | "lenses" | "tags";
 export type PlanLimit = { meter: PlanLimitKey; max: number; left: number; needed: number; resetsAt: string | null };
 /** The plan and what is used of it. `resetsAt`: when the monthly ones start over. */
 export type PlanUsage = { id: string; name: string; resetsAt: string; limits: { meter: PlanLimitKey; used: number; max: number }[] };
-/** What a paid plan gives: `links`, `autotags` and `lenses` a month, `saved` links and `tags` kept. */
-export type PaidPlanOffer = { id: "plus" | "pro"; name: string } & Record<PlanLimitKey, number>;
+/**
+ * What a paid plan gives: `links`, `autotags` and `lenses` a month, `saved` links and `tags` kept. `price`: in US cents, for
+ * each interval on offer. Only the payment simulator has any, to test with.
+ */
+export type PaidPlanOffer = { id: "plus" | "pro"; name: string; price?: Partial<Record<PayEvery, number>> } & Record<PlanLimitKey, number>;
 /** How often a plan is paid. What it limits counts by the month either way. */
 export type PayEvery = "month" | "year";
 /**

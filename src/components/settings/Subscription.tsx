@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
-import { cancelText, changeText, INTERVAL, offerText, periodsText, type Periods, type SubscriptionView, type Waiting } from "../../lib/subscription";
+import { cancelText, changeText, INTERVAL, offerText, periodsText, priceText, type Periods, type SubscriptionView, type Waiting } from "../../lib/subscription";
 import { settingsRoute } from "../../lib/settings-route";
 import type { PaidPlanOffer, PayEvery, Payments } from "../../types";
 import { Heading, Row } from "./parts";
@@ -20,7 +20,7 @@ const WAITING: Record<Waiting, string> = {
 };
 const LATE: Record<Waiting, string> = {
   payment: "This is taking longer than usual. Don’t pay again: your plan shows here once the payment is confirmed.",
-  cancel: "The cancellation hasn’t been confirmed yet. You can check again, or cancel again.",
+  cancel: "The cancellation hasn’t been confirmed yet, so you may still be charged. You can check again, or cancel again.",
   change: "The change hasn’t been confirmed yet. You can check again, ask for it again, or keep what you have.",
 };
 
@@ -151,12 +151,16 @@ function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOff
           </ToggleGroup>
         </Row>
       )}
-      {plans.map((offer) => (
-        <Row key={offer.id} label={offer.name} hint={offerText(offer)}>
-          <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={!!opening} onClick={() => void open(offer.id, every)}>{opening === offer.id && <Busy />}Choose {offer.name}</Button>
-        </Row>
-      ))}
-      <p className="py-1 text-[13px] text-muted-foreground">{EACH[every]} until you cancel. You see the price before you pay.</p>
+      {plans.map((offer) => {
+        const price = priceText(offer, every);
+        return (
+          <Row key={offer.id} label={offer.name} hint={<>{price && <span className="mb-1 block"><span className="text-sm text-foreground">{price.total}</span>{price.saving && <span className="block">{price.saving}</span>}</span>}{offerText(offer)}</>}>
+            <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={!!opening} onClick={() => void open(offer.id, every)}>{opening === offer.id && <Busy />}Choose {offer.name}</Button>
+          </Row>
+        );
+      })}
+      {/* Only the payment simulator gives prices, so where there are some they are its own. */}
+      <p className="py-1 text-[13px] text-muted-foreground">{EACH[every]} until you cancel. {plans.some((offer) => offer.price) ? "Test prices: no money moves." : "You see the price before you pay."}</p>
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{error}</p>
     </>
   );
@@ -247,7 +251,7 @@ function Confirmation({ title, text, keep, confirm, destructive, onConfirm, onBu
     <>
       <AlertDialogHeader className="place-items-start text-left">
         <AlertDialogTitle>{title}</AlertDialogTitle>
-        <AlertDialogDescription>{text}</AlertDialogDescription>
+        <AlertDialogDescription className="whitespace-pre-line">{text}</AlertDialogDescription>
       </AlertDialogHeader>
       <p role="alert" className="text-sm text-destructive empty:hidden">{error}</p>
       <AlertDialogFooter>

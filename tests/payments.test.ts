@@ -52,6 +52,8 @@ describe("off", () => {
     "with a live key": { CREEM_API_KEY: "creem_live_or_any_other_prefix" },
     "with one product for both plans": { CREEM_PRODUCT_PRO: FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS },
     "with one product for a month and for a year": { CREEM_PRODUCT_PRO_YEARLY: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO },
+    // The simulator without a price for everything it sells: nobody may be asked to agree to an amount that isn't shown.
+    ...Object.fromEntries(["", "{", "null", "5", "[500,500,500,500]", ...[undefined, 0, -500, 4.5, "500"].map((price) => JSON.stringify({ ...JSON.parse(FAKE_CREEM_ENV.CREEM_SIMULATOR_PRICES), [FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY]: price }))].map((prices) => [`with the prices ${prices}`, { CREEM_SIMULATOR_PRICES: prices }])),
   };
   for (const [name, overrides] of Object.entries(off))
     test(`${name}, every route answers 404 and nothing calls out`, async () => {
@@ -97,11 +99,11 @@ describe("what the page is told", () => {
       expect(usage).toEqual({
         plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", every: "month", status: "active" }, renewal: { every: "month", at: new Date(month(-1).end).toISOString() }, checkout: null, every: ["month", "year"],
         plans: [
-          { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30 },
-          { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50 },
+          { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30, price: { month: 500, year: 5000 } },
+          { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50, price: { month: 1000, year: 10_000 } },
         ],
       });
-      expect(JSON.stringify(usage)).not.toMatch(/sub_|prod_|ch_|price/);
+      expect(JSON.stringify(usage)).not.toMatch(/sub_|prod_|ch_/);
       expect((await shown(s.call, other.cookie)).usage).toMatchObject({ plan: "free", endsAt: null, subscription: null });
     }
   });
@@ -622,13 +624,13 @@ describe("whose subscription it is", () => {
 
   test("what the user reads has no id of the provider's, and the database no email, name or country of the buyer's", async () => {
     // The ids are Creem's to choose, and any can have the digits of the amount in it.
-    const sub = await subscribe(A, "plus", { subscriptionId: "sub_121a0121" }), events = [sub.completed(at(0)), sub.paid(at(0), month(0)), sub.refund(at(0))].map((e, i) => ({ ...e, id: `evt_121${i}f121` }));
+    const sub = await subscribe(A, "plus", { subscriptionId: "sub_121a0121" }), events = [sub.completed(at(0)), sub.paid(at(0), month(0)), sub.refund(at(0), 121)].map((e, i) => ({ ...e, id: `evt_121${i}f121` }));
     await w.deliver(...events);
     expect(JSON.stringify(await w.state(A))).not.toMatch(/sub_|cust_|evt_|ch_|prod_/);
     const stored = JSON.stringify(["payment_accounts", "payment_subscriptions", "payment_periods", "payment_events", "payment_cancellations", "user_plans"].map((t) => w.rows(`SELECT * FROM ${t}`)));
     expect(stored).toContain("evt_1210f121");
     // Each is in what Creem sent, so it would be seen here if it were kept: alone, or inside a copy of the event.
-    for (const secret of [/buyer@/, /cust_/, /tran_/, /\bAR\b/, /\b121\b/]) {
+    for (const secret of [/buyer@/, /cust_/, /tran_/, /\bAR\b/, /\b500\b/, /\b121\b/]) {
       expect(JSON.stringify([JSON.stringify(events)])).toMatch(secret);
       expect(stored).not.toMatch(secret);
     }

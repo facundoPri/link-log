@@ -58,7 +58,7 @@ export default (async (ctx) => {
   await page.goto(`${ui}/settings`);
   await page.getByRole("combobox", { name: "Search settings" }).fill("upgrade");
   await page.getByRole("option", { name: /^Subscription/ }).click();
-  await check("Both plans, with what they give and no price", async () => (await button(page, "Choose Plus").isVisible()) && (await button(page, "Choose Pro").isVisible()) && !/\$|USD|Creem/.test(await block(page).innerText()));
+  await check("Both plans, with what they give and what a month costs, as test prices", async () => (await button(page, "Choose Plus").isVisible()) && (await button(page, "Choose Pro").isVisible()) && (await says(page, "USD 5 a month")) && (await says(page, "USD 10 a month")) && (await says(page, /Test prices: no money moves\.$/)) && !/\$|Creem/.test(await block(page).innerText()));
   await planIs(page, "Free", "100");
   await widthSweep(ctx, "01-free");
   await aria("01-free");
@@ -68,7 +68,7 @@ export default (async (ctx) => {
   await shot("02-simulated-payment");
   const first = pageId(page.url());
   await page.getByRole("link", { name: "Leave without paying" }).press("Enter");
-  await check("It says what was left, for which plan", () => says(page, /^You started a payment for Plus, paid monthly, that isn’t confirmed/));
+  await check("It says what was left, for which plan", () => says(page, /^You started a payment of USD\s5 for Plus, paid monthly, that isn’t confirmed/));
   await check("No other page can be opened: neither plan can be chosen", async () => (await button(page, "Choose Plus").count()) === 0 && (await button(page, "Choose Pro").count()) === 0);
   await check("API: Free", async () => { const s = await state(); return s.plan === "free" && s.subscription === null; });
   await check("Creem was asked, and nothing waits", async () => !(await says(page, /Checking your payment|Waiting/)));
@@ -87,7 +87,7 @@ export default (async (ctx) => {
   await step("Another tab, the other plan, and two at once: never a second page");
   const tab = await page.context().newPage();
   await usage(tab);
-  await check("The other tab knows of it", () => says(tab, /^You started a payment for Plus/));
+  await check("The other tab knows of it", () => says(tab, /^You started a payment of USD\s5 for Plus/));
   await check("API: Pro is refused", () => refused(api));
   const twice = await Promise.all([1, 2].map(() => api.send("POST", "/payments/checkout", { plan: "plus" }) as Promise<{ url: string }>));
   await check("API: two at once give the first page", () => twice.every((t) => pageId(t.url) === first));
@@ -141,7 +141,10 @@ export default (async (ctx) => {
   await page.getByRole("button", { name: "Decline the card" }).click();
   await check("The payment page says so", () => page.getByRole("alert").filter({ hasText: "declined" }).isVisible());
   await check("API: still Free, with no event", async () => (await state()).plan === "free" && d1("SELECT 1 FROM payment_events").length === 0);
+  // It asks about the page as it opens. Answered after the payment, it would rightly wait instead of being left behind.
+  const asks = tab.waitForResponse("**/api/payments/check");
   await usage(tab);
+  await asks;
   await check("The other tab offers the page with the declined card, once more", () => button(tab, "Continue to payment").isVisible());
   await page.getByRole("button", { name: "Pay, and leave it processing" }).click();
   await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await block(page).getByRole("button").count()) === 0);
@@ -171,7 +174,7 @@ export default (async (ctx) => {
 
   await step("The subscription starts before its payment: Free, with nothing more to buy");
   await creem({ action: "next" });
-  await check("Usage says what is missing, without a reload", async () => (await says(page, /^The payment for Plus, paid monthly, hasn’t been confirmed yet/)) && (await button(page, "Cancel subscription").isVisible()));
+  await check("Usage says what is missing, without a reload", async () => (await says(page, /^The payment of USD\s5 for Plus, paid monthly, hasn’t been confirmed yet/)) && (await button(page, "Cancel subscription").isVisible()));
   await check("No plan can be chosen", async () => (await button(page, "Choose Pro").count()) === 0);
   await check("API: Free with a live subscription, and 409 for another", async () => { const s = await state(); return s.plan === "free" && s.subscription.status === "active" && (await refused(api)); });
   await widthSweep(ctx, "07-free-with-subscription");
@@ -201,11 +204,12 @@ export default (async (ctx) => {
   await button(page, "Cancel subscription").click();
   await dialog.getByRole("button", { name: "Cancel subscription" }).click();
   await check("It waits for the confirmation", async () => (await says(page, /Waiting for the cancellation/)) && (await button(page, "Cancelling…").getAttribute("aria-disabled")) === "true");
+  await check("Meanwhile it promises no renewal, amount or change", async () => (await says(page, /^You keep Plus until [^.]*\.$/)) && !/Renews|USD|Next period|Switch to/.test(await block(page).innerText()));
   await check("API: still active until then", async () => (await state()).subscription.status === "active");
   await settle(page);
   await shot("10-cancelling");
   await page.reload();
-  await check("A reload doesn't forget it", async () => (await says(page, /Waiting for the cancellation/)) && (await button(page, "Cancelling…").isVisible()));
+  await check("A reload doesn't forget it", async () => (await says(page, /Waiting for the cancellation/)) && (await button(page, "Cancelling…").isVisible()) && !/Renews|USD|Next period|Switch to/.test(await block(page).innerText()));
   const { endsAt } = await state();
   await creem({ action: "next" });
   await check("Usage says it ends, and offers nothing", async () => (await says(page, /^Ends on .*It won’t renew/)) && (await block(page).getByRole("button").count()) === 0);
@@ -224,7 +228,7 @@ export default (async (ctx) => {
   const theirs = subscriptionOf("demo-b@linklog.test"), ends = Date.parse((await state(apiB)).endsAt);
   await creem({ action: "fail", id: theirs });
   await phone.reload();
-  await check("It keeps Pro until the paid month ends", () => says(phone, /The last payment didn’t go through\. You keep Pro until/));
+  await check("It keeps Pro until the paid month ends", async () => (await says(phone, /The last payment didn’t go through\. You keep Pro until/)) && (await says(phone, /^Monthly for USD\s10, if the payment goes through\.$/)));
   await shot("13-phone-failed", phone);
   await check("The paid month was still running", () => Date.now() < ends);
 
@@ -274,7 +278,7 @@ export default (async (ctx) => {
   const theirPage = (await apiB.send("POST", "/payments/checkout", { plan: "pro" })).url as string;
   await fetch(theirPage, { method: "POST", body: new URLSearchParams({ action: "later" }), redirect: "manual" });
   await button(phone, "Choose Plus").click();
-  await check("It stays, and shows the subscription there is", async () => (await says(phone, /^The payment for Pro, paid monthly, hasn’t been confirmed yet/)) && (await button(phone, "Cancel subscription").isVisible()) && (await button(phone, "Choose Plus").count()) === 0);
+  await check("It stays, and shows the subscription there is", async () => (await says(phone, /^The payment of USD\s10 for Pro, paid monthly, hasn’t been confirmed yet/)) && (await button(phone, "Cancel subscription").isVisible()) && (await button(phone, "Choose Plus").count()) === 0);
   await settle(phone);
   await shot("17-phone-already-subscribed", phone);
 
@@ -283,7 +287,7 @@ export default (async (ctx) => {
   await phoneDialog.getByRole("button", { name: "Cancel subscription" }).click();
   await check("It waits for the cancellation, not for the payment", async () => (await says(phone, /Waiting for the cancellation/)) && !(await says(phone, /Waiting for the payment/)));
   await phone.reload();
-  await check("Still", () => says(phone, /Waiting for the cancellation/));
+  await check("Still, and it promises neither the plan nor a charge", async () => (await says(phone, /Waiting for the cancellation/)) && (await says(phone, /^You asked to cancel\. If a payment already went through, you keep the time it paid for\.$/)) && !/USD|You get your plan/.test(await block(phone).innerText()));
   await settle(phone);
   await shot("18-phone-cancelling-unpaid", phone);
   await button(phone, "Cancelling…").focus();

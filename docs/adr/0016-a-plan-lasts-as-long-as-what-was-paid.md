@@ -8,6 +8,8 @@ An account has one payment page at a time, whatever the plan and the interval, b
 
 How often a live plan is paid can change only from the end of the period paid on, and only with the simulator (`CREEM_SIMULATOR`): Creem documents no such change. The provider keeps it and carries it out at the renewal, and Linklog shows what the signed events say, as it does with a cancellation. It also writes down what the user asked for, and says that it isn't confirmed until an event does: the request may have been carried out even if its answer was lost. Choosing it, withdrawing it and dropping it with a cancellation never touch what was paid for.
 
+Nobody is asked to agree to an amount the page can't show: a change of interval is offered only with what it will cost and the date it is charged. The amounts belong to whoever charges them, so the code has none. The simulator's are its configuration (`CREEM_SIMULATOR_PRICES`), chosen by the owner to test with, and without the simulator Linklog shows no price.
+
 Deleting an account writes down its live subscriptions in the same transaction, in a table without a user, and they are cancelled at the provider at once or by the cron, until it works. It also writes down the reference, because a checkout still open can be paid later. Only that record proves an account was deleted: an event that nothing explains never cancels anything.
 
 ## Considered Options
@@ -17,6 +19,7 @@ Deleting an account writes down its live subscriptions in the same transaction, 
 - **Merge each payment into one row** (a start and an end). It takes one table less, but the start then depends on the order when a middle month comes last.
 - **Work out the end of a year here** (twelve months from the start). It could disagree by a day with what the provider charges around February 29, and would give a year for a payment that says something else.
 - **Keep the change of interval in Linklog and tell the provider at the renewal.** It would need no invented call, but the charge and the page could then disagree: a job that runs late or fails charges what the user had changed. It may be the only way with Creem itself, and is decided then.
+- **Write the test prices in the product's code**, next to the limits. They would then be in every deploy, one step away from being shown as real ones, and could disagree with what is charged.
 - **Cancel, and buy the other interval when the period ends.** It asks the user to choose twice, and leaves a gap without a plan.
 - **Ask the provider for the subscription on each event.** It would settle the order, at the cost of a call that can fail inside each webhook, and it needs the provider to be reachable to give what was paid.
 - **Open another page after a while without a confirmation, and warn not to pay twice.** It was the first version. A slow webhook and a user in a hurry are enough for two subscriptions.

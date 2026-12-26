@@ -37,6 +37,8 @@ interface Env {
   CREEM_PRODUCT_PRO_YEARLY?: string;
   /** "1" only where qa/video plays Creem: it offers what Creem has no documented way to do. */
   CREEM_SIMULATOR?: string;
+  /** The simulator's prices, as JSON: US cents by product id. Required with it, and ignored without it. */
+  CREEM_SIMULATOR_PRICES?: string;
   // Auth/runtime configuration, validated fail-closed by worker/config.ts.
   BETTER_AUTH_URL?: string;
   BETTER_AUTH_SECRET?: string;

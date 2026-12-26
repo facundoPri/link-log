@@ -2,7 +2,7 @@
 
 Part 1, in this repository and **off by default**: each plan's limits, what an account has used of them, and the refusal when something does not fit. Part 2: payments, only in local tests with a fake of the provider. A deployed Worker has none. This page has the rules, the contract between both parts, what is still undecided, and how to turn it on and back.
 
-No price appears here, in the app or on the landing page. FAC-176 stays open until the owner accepts the whole commercial model.
+No final price is decided, and none appears in the deployed app or on the landing page. The payment simulator has [prices to test with](#test-prices-only-in-the-simulator). FAC-176 stays open until the owner accepts the whole commercial model.
 
 ## Limits
 
@@ -64,7 +64,7 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 
 **Off unless all of this is true**: a local or test environment (`APP_ENV`), and `CREEM_API_KEY` (one that starts with `creem_test_`), `CREEM_WEBHOOK_SECRET`, `CREEM_PRODUCT_PLUS` and `CREEM_PRODUCT_PRO`, the monthly products. Otherwise every payment route answers `404`. A plan is also sold by the year with `CREEM_PRODUCT_PLUS_YEARLY` and `CREEM_PRODUCT_PRO_YEARLY`: without them only the month is on offer, and one alone, or one id used twice, is a mistake that turns everything off. Before taking the yearly ones out, let the open pages of a year expire and cancel those subscriptions: a page left open can't be continued then, holds up any other, and what it sells gives no plan, only an alert. A deployed Worker has no payments whatever its configuration, and the code only knows the address of the test API: opening either is a change of code, on purpose. `PLAN_LIMITS` is separate: payments can give a plan while nothing is limited.
 
-`CREEM_SIMULATOR=1` says that the simulator plays Creem, and only then can a live plan [change how often it is paid](#changing-how-often-a-plan-is-paid-only-in-the-simulator). Without `CREEM_SIMULATOR`, also with a real test key, nothing offers that change and its route answers `404`. With it, the request goes to `creem-simulator.invalid`, a name that can't exist, and carries no key: it never reaches Creem.
+`CREEM_SIMULATOR=1` says that the simulator plays Creem, and only then can a live plan [change how often it is paid](#changing-how-often-a-plan-is-paid-only-in-the-simulator). Without `CREEM_SIMULATOR`, also with a real test key, nothing offers that change and its route answers `404`. With it, the request goes to `creem-simulator.invalid`, a name that can't exist, and carries no key: it never reaches Creem. With it, `CREEM_SIMULATOR_PRICES` has to give the price of every product, or every payment route answers `404`.
 
 | Route | Who | What it does |
 | --- | --- | --- |
@@ -75,14 +75,14 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 | `POST /api/payments/interval` with `{ "every": "year", "at": "…" }`. `every` is `month` or `year`; `at` is `renewal.at` as it was shown | The signed-in user, only with the simulator | `{ requested: true }`: the simulator was asked to charge the subscription by that interval from `at` on. The one it has now withdraws a change asked for before. `409 interval-refused` when nothing renews, or `at` isn't the end of the period under way: that period ended, or it renewed or was cancelled meanwhile. `502` when nothing confirms it, and asking again is safe |
 | `POST /api/payments/events` | Creem, signed | What happened to a subscription. The only thing that gives a plan |
 
-**The screen** is Subscription, in Settings > Usage: choose how often to pay and Plus or Pro, wait for the payment to be confirmed, see the plan, how it is paid and until when, change how often it is paid from the next period on, and cancel. `GET /api/usage/summary` carries `payments` (with `every`, the intervals on offer) and `GET /api/settings` carries `payments: true` only while payments are on. Without them the page shows nothing about payments, the search of Settings doesn't find them, and no payment route is asked for.
+**The screen** is Subscription, in Settings > Usage: choose how often to pay and Plus or Pro, wait for the payment to be confirmed, see the plan, how it is paid and until when, change how often it is paid from the next period on, and cancel. `GET /api/usage/summary` carries `payments` (with `every`, the intervals on offer, and, only with the simulator, the `price` of each plan) and `GET /api/settings` carries `payments: true` only while payments are on. Without them the page shows nothing about payments, the search of Settings doesn't find them, and no payment route is asked for.
 
 - **A year changes only how long the payment lasts.** The limits are the plan's own and count by the month: they start over each month on the day `started_at` fixes, all year long, and a renewal starts nothing over. A payment gives exactly the time Creem says it was for: Linklog works out no date of its own. The interval kept with a subscription (`every`) is only shown.
 - **Only Creem's signed event changes what it says.** After paying or cancelling, the page asks the server every 3 seconds for a minute, then says that it isn't confirmed yet and asks every 30. Nothing in the address the browser comes back to is believed: a `checkout_id` in it only makes that tab wait, for a minute at most, and have Creem asked every 10 seconds, instead of offering to go on with a payment that Creem may be slow to know of. Everything Creem adds to the address is taken off at once. For a cancellation, the tab remembers that this account asked for it, and all that does is make the page wait.
 - **One payment page per account**, for one plan and one interval, kept in `payment_checkouts`, because each one could be paid. Whoever tries again (after a minute, a reload, from another tab or twice at once) gets the same page while Creem says `pending`, and none while it says `processing` or `completed`. A new one opens only once Creem says `expired`, or once what the last one sold is known to be paid and is over. Time, silence, an error or the user's word are never taken as proof that nothing was charged. A declined card leaves the same page to pay on.
 - **The page asks Creem** (`POST /api/payments/check`) when it shows a page left open, and with "Check again". A completed checkout ties its subscription to the account at once, as `checkout.completed` does. The plan still waits for the signed `subscription.paid`.
 - **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and what was paid for ended. Another checkout would be a 409, so the page says why and offers to cancel. With several subscriptions it shows one that may still charge.
-- **What is assumed only for the simulator**, and the owner decides before charging ([Undecided](#undecided)): people cancel in Linklog; someone who cancelled chooses a plan again once the paid month or year ends, which can be a year away; cancelling a year stops the next one, keeps the plan until what was paid for ends and gives nothing back; someone with a plan can move it from the month to the year, or back, only from the end of the period paid on, and only for the same plan; the month is chosen until the user says otherwise; and the page promises no price or discount for a year.
+- **What is assumed only for the simulator**, and the owner decides before charging ([Undecided](#undecided)): people cancel in Linklog; someone who cancelled chooses a plan again once the paid month or year ends, which can be a year away; cancelling a year stops the next one, keeps the plan until what was paid for ends and gives nothing back; someone with a plan can move it from the month to the year, or back, only from the end of the period paid on, and only for the same plan; and the month is chosen until the user says otherwise.
 
 Quotas read one row per account and nothing else about payments:
 
@@ -106,11 +106,26 @@ Quotas read one row per account and nothing else about payments:
 
 Each event is applied once, in one transaction with its id. One that nothing ties to an account yet answers `503`, so that Creem sends it again, and becomes an alert after 10 minutes. No card, address, email or amount is stored. Creem gets a random reference of the account, not its id or email.
 
+### Test prices, only in the simulator
+
+The owner chose them on 2026-12-26 to try the screens with. **They are not final prices**, and nobody has approved charging them.
+
+| | A month | A year | 12 monthly payments | A year saves |
+| --- | --- | --- | --- | --- |
+| Plus | USD 5 | USD 50 | USD 60 | USD 10, 2 months |
+| Pro | USD 10 | USD 100 | USD 120 | USD 20, 2 months |
+
+- **They are written once**, in `FAKE_PRODUCTS` (`qa/video/fake-creem.ts`), in cents. The simulator charges them and puts them in its events, and Linklog gets them as configuration: `CREEM_SIMULATOR_PRICES`, JSON of cents by product id. `qa/video/wrangler.qa.jsonc` has to repeat them, and a test compares both. The saving is worked out from them.
+- **No deployed Worker has any.** The product's code has no amount in it, in words or in cents (`tests/bundle.test.ts` looks for them), a deployed Worker has no payments, and without `CREEM_SIMULATOR=1` the configured prices are ignored: with a real test key the page says, as before, that the price is seen before paying.
+- **What the screen says with them**: what each plan costs for the interval chosen and what a year saves; the amount of a payment left open or on its way; how much the next payment is and when, except once cancelled, when there is none, and while a change isn't confirmed, when it could be either; and, before confirming a change of interval, that nothing is charged now, that what was paid for is kept, how much is charged on which date, and how that compares. A change whose price isn't known isn't offered.
+- **A cancellation asked for and not confirmed** promises no renewal, amount or change in the tab that asked for it. Any other tab still does until the event arrives, because that request isn't stored.
+- **What they leave out**: taxes, other currencies, discounts, and a price that changes while someone is subscribed. The page shows the price configured now, not the amount in each payment's event, which is still not stored.
+
 ### Changing how often a plan is paid, only in the simulator
 
 The owner approved it on 2026-12-26 for local tests with the fake Creem, and for nothing else. Creem has no documented way to do it ([item 18](#what-it-doesnt-say-to-check-in-creems-test-mode)).
 
-- **Nothing happens when it is chosen.** No page opens, nothing is charged and no time is given. The plan, its end and the month of its limits stay as they are. The page then shows the current period, the next one and the date between them, and says the same after a reload or in another tab.
+- **Nothing happens when it is chosen.** No page opens, nothing is charged and no time is given. The plan, its end and the month of its limits stay as they are. The page then shows the current period, the next one, what each costs and the date between them, and says the same after a reload or in another tab.
 - **The provider keeps the change, not Linklog.** Linklog asks for it, and shows it as made only when a signed event says so, as with a cancellation. Whatever order two tabs ask in, both end up showing what the simulator will do.
 - **Until that event, nobody knows, and every tab says so**: what was known, what was asked for since and that it isn't confirmed, also when the request failed or its answer was lost. Both intervals can then be asked for, so a change that may have been made can be taken back. An event from when the request was carried out, or later, settles it.
 - **The renewal carries it out.** The simulator charges the other product for a period that starts where the last one ended: one subscription, no gap and no overlap. It then goes on that way. Until that payment's event arrives, the account is on Free as with any late renewal, and can't buy anything else.
@@ -127,7 +142,7 @@ The owner approved it on 2026-12-26 for local tests with the fake Creem, and for
 2. Whether `proration-none`, or any other option, moves a subscription between a monthly and a yearly product without charging or ending the period at once.
 3. Which event says that a change is waiting, was withdrawn or was made, and with which dates.
 4. What cancelling, a failed payment and a refund do to a change that is waiting.
-5. The amount the user will be charged, and when. The dialog has no price because none is decided: nobody should agree to a year's charge without seeing it.
+5. The amount the user will be charged, and when. The dialog says it with the [test prices](#test-prices-only-in-the-simulator). With Creem it has to be what Creem will really charge: its own price for the product, with the taxes it adds or includes, and the one in force on that date.
 
 ### What Creem's documentation says
 
@@ -174,7 +189,7 @@ What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or ta
 
 `bun .agents/skills/verify-linklog/scripts/verify.ts up --var PLAN_LIMITS=1`, then `run .agents/skills/verify-linklog/journeys/subscription.ts` for the screen, `subscription-yearly.ts` for paying by the year, `subscription-interval.ts` for moving between both, or `payments.ts` for the events and the deletion of an account, all on this machine. The fake is `qa/video/fake-creem.ts`, and `qa/video/creem-events.ts` signs the events.
 
-By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated payment page, which can pay, pay with a late confirmation, leave the payment processing, decline the card, or sell a month or a year that ends in a minute. `/api/__qa/creem` then lists the pages open, to expire them, and what was sold, to renew it once its period ends (by the interval chosen for it), fail its payment or end it, and sends the events held back. It is `qa/video/creem-simulator.ts`, part of the QA Worker, which is never deployed: `tests/bundle.test.ts` checks the bundle.
+By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated payment page, which can pay, pay with a late confirmation, leave the payment processing, decline the card, or sell a month or a year that ends in a minute. `/api/__qa/creem` then lists the pages open, to expire them, and what was sold, with what it was charged and what it is charged next, to renew it once its period ends (by the interval chosen for it), fail its payment or end it, and sends the events held back. It is `qa/video/creem-simulator.ts`, part of the QA Worker, which is never deployed: `tests/bundle.test.ts` checks the bundle.
 
 ### Known limits of this part
 
@@ -220,8 +235,8 @@ The owner decided the rest on 2026-12-25: Autogroup uses lens evaluations; exist
 
 Before charging:
 
-1. Grace period, refunds, disputes, and what cancelling early does, above all with most of a year left. None is approved. Until then what was paid for stays whole in every case. Paying by the year is approved to try in the simulator only (2026-12-26). Selling it, its price and any discount are not.
-2. Final prices and currency, the terms, and who reviews them. The privacy policy has to name the payment provider.
+1. Grace period, refunds, disputes, and what cancelling early does, above all with most of a year left. None is approved. Until then what was paid for stays whole in every case. Paying by the year is approved to try in the simulator only (2026-12-26). Selling it is not, and its price and what it saves are only [for tests](#test-prices-only-in-the-simulator).
+2. Final prices and currency, whether they include taxes, what happens to a subscriber when a price changes, the terms, and who reviews them. The privacy policy has to name the payment provider.
 3. The provider's answers about the owner's account and payouts.
 4. What the landing page says about plans, the final words of Settings, and whether cancelling and changing plans happens in Linklog (as in the simulator) or in the provider's portal. Whether someone who cancelled can choose a plan again before the paid month or year ends, and whether someone can move from a month to a year, or back (in the simulator, from the end of the period paid on), what happens to what they had paid, and which plan names the time left when one period is inside another (none of it in the simulator). Whether waiting for a page to expire before choosing another plan or interval is acceptable, once Creem says how long that takes.
 5. Who hears of a refund, a dispute or a payment for a deleted account, and who gives the money back.

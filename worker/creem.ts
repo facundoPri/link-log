@@ -7,8 +7,8 @@ import type { PlanId } from "./plans";
 import type { PayEvery } from "../src/types";
 
 export type PaidPlan = Exclude<PlanId, "free">;
-/** What one of Creem's products sells: a plan, charged every month or every year. */
-export type Product = { id: string; plan: PaidPlan; every: PayEvery };
+/** What one of Creem's products sells: a plan, charged every month or every year. `price`: in US cents, only the simulator's. */
+export type Product = { id: string; plan: PaidPlan; every: PayEvery; price?: number };
 export type Creem = {
   apiKey: string;
   webhookSecret: string;
@@ -27,7 +27,8 @@ const TIMEOUT_MS = 10_000;
  * Null while payments are off: every payment route is then 404. They are on only in a local or test environment, with a
  * test key, the secret and the monthly product of each plan. A plan is also sold by the year with both yearly products;
  * with one alone, or one product for two things, the configuration is a mistake and nothing is on. The owner has
- * approved nothing else.
+ * approved nothing else. The simulator also needs the price of each product: nobody is asked to agree to an amount the
+ * page can't show.
  */
 export function creemConfig(env: Env): Creem | null {
   if (!isLocalEnv(String(env.APP_ENV ?? "") as AppEnv)) return null;
@@ -36,7 +37,16 @@ export function creemConfig(env: Env): Creem | null {
   const products = [...product("plus", "month", env.CREEM_PRODUCT_PLUS), ...product("pro", "month", env.CREEM_PRODUCT_PRO), ...product("plus", "year", env.CREEM_PRODUCT_PLUS_YEARLY), ...product("pro", "year", env.CREEM_PRODUCT_PRO_YEARLY)];
   const monthly = products.filter((p) => p.every === "month").length, yearly = products.length - monthly;
   if (!apiKey?.startsWith("creem_test_") || !webhookSecret || monthly !== 2 || yearly === 1 || new Set(products.map((p) => p.id)).size < products.length) return null;
-  return { apiKey, webhookSecret, products, simulated: env.CREEM_SIMULATOR === "1" };
+  if (env.CREEM_SIMULATOR !== "1") return { apiKey, webhookSecret, products, simulated: false };
+  const prices = pricesIn(env.CREEM_SIMULATOR_PRICES), priced = products.map((p) => ({ ...p, price: prices[p.id] as number }));
+  return priced.every(({ price }) => Number.isSafeInteger(price) && price > 0) ? { apiKey, webhookSecret, products: priced, simulated: true } : null;
+}
+function pricesIn(json = ""): Record<string, unknown> {
+  try {
+    return Object(JSON.parse(json));
+  } catch {
+    return {};
+  }
 }
 
 const call = ({ apiKey }: Creem, path: string, init: RequestInit) =>

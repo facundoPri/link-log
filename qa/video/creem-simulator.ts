@@ -12,17 +12,23 @@ import { FAKE_CHECKOUT_ORIGIN, FAKE_PRODUCTS, type FakeCheckout, type FakeChecko
 export { SIMULATOR_PATH };
 
 const MINUTE = 60_000;
-/** `product`: what it is charged as. `next`: what it renews as, if another. `at`: the date of its last event. */
-type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; next?: string; at: number };
+/** `product`: what it is charged as. `next`: what it renews as, if another. `at`: the date of its last event. `charges`: every payment taken, in cents. */
+type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; next?: string; at: number; charges: { price: number; at: number }[] };
 /** `holding`: events wait in `held` until they are sent one by one. */
 type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
 
 /** The address of the payment page, on this instance, of a checkout the fake API opened. */
 export const simulatedCheckout = (checkoutUrl: string, origin: string) => checkoutUrl.replace(FAKE_CHECKOUT_ORIGIN, origin + SIMULATOR_PATH);
 const soldAs = (productId: string) => {
-  const { name, billing_period } = FAKE_PRODUCTS[productId]!, yearly = billing_period === "every-year";
-  return { name, every: yearly ? "year" : "month", months: yearly ? 12 : 1 };
+  const { name, billing_period, price } = FAKE_PRODUCTS[productId]!, yearly = billing_period === "every-year";
+  return { name, every: yearly ? "year" : "month", months: yearly ? 12 : 1, price };
 };
+/** What a year of the same plan saves against 12 months. */
+const saving = (productId: string) => {
+  const { name, price } = soldAs(productId), months = 12 * Object.values(FAKE_PRODUCTS).find((p) => p.name === name && p.billing_period === "every-month")!.price;
+  return ` 12 monthly payments would be ${usd(months)}: a year saves ${usd(months - price)}.`;
+};
+const usd = (cents: number) => `USD ${cents / 100}`;
 /** One that was cancelled is never charged again. */
 const renews = ({ status }: Sold) => status === "active" || status === "past_due";
 const planName = (productId: string) => `${soldAs(productId).name} every ${soldAs(productId).every}`;
@@ -74,7 +80,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
     const checkout = url.origin + url.pathname + url.search;
     if (!url.searchParams.has("asked")) return page("Not a simulated checkout", "", 404);
     const { checkoutId, product_id, success_url } = askedOf(checkout), id = checkoutId.replace("ch_", "sub_");
-    const { name, every, months } = soldAs(product_id);
+    const { name, every, months, price } = soldAs(product_id);
     const form = request.method === "POST" ? await request.formData() : null, action = form?.get("action");
     if (action === "pay" || action === "later" || action === "processing" || action === "slow") {
       await change(async (state) => {
@@ -82,7 +88,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
         if (known?.status !== "pending" || state.sold[id]) return;
         // A short one is about to end, not shorter: it started its month or year ago.
         const now = Date.now(), period = form!.get("time") === "short" ? { start: addMonths(now + MINUTE, -months), end: now + MINUTE } : { start: now, end: addMonths(now, months) };
-        const sold: Sold = { checkout, period, status: "active", product: product_id, at: now };
+        const sold: Sold = { checkout, period, status: "active", product: product_id, at: now, charges: [{ price, at: now }] };
         state.sold[id] = sold;
         if (action !== "pay") state.holding = true;
         const events = eventsOf(id, sold);
@@ -99,6 +105,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
     return page(
       "Simulated payment",
       `<p>Linklog ${name}, every ${every}. This page stands in for the payment provider in local tests. No money moves.</p>
+<p>Total today: <strong>${usd(price)}</strong>, for a ${every}. Then ${usd(price)} every ${every} until you cancel.${every === "year" ? saving(product_id) : ""}</p>
 ${action === "decline" ? '<p role="alert">The card was declined. Nothing was charged.</p>' : ""}
 <form method="post"><label>The paid ${every} ends in <select name="time"><option value="full">A ${every}</option><option value="short">1 minute</option></select></label>
 ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("processing", "Pay, and leave it processing")}${button("slow", "Pay, and still say it wasn't")}${button("decline", "Decline the card")}</form>
@@ -136,6 +143,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
           delete sold.next;
           sold.period = { start: sold.period.end, end: addMonths(sold.period.end, soldAs(sold.product).months) };
           sold.status = "active";
+          sold.charges.push({ price: soldAs(sold.product).price, at: Date.now() });
           await report(state, id, sold, "paid");
         } else if (action === "fail") {
           sold.status = "past_due";
@@ -149,6 +157,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
     const rows = Object.entries(sold).map(([id, one]) =>
       `<li>${planName(one.product)}, ${one.status}, paid until ${new Date(one.period.end).toISOString()}${one.next ? `, then every ${soldAs(one.next).every}` : ""}
+<br>Charged: ${one.charges.map(({ price, at }) => `${usd(price)} on ${new Date(at).toISOString()}`).join(", ")}.${renews(one) ? ` Next charge: ${usd(soldAs(one.next ?? one.product).price)} on ${new Date(one.period.end).toISOString()}.` : ""}
 <form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${button("end", "End it")}</form></li>`);
     return page(
       "Simulated subscriptions",
