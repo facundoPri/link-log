@@ -19,13 +19,22 @@ export type CreemInit = { redirect?: string; limited: boolean };
 export async function paymentsWorker(overrides: Record<string, unknown> = {}) {
   const calls: CreemCall[] = [], inits: CreemInit[] = [];
   const checkouts = new Map<string, FakeCheckout>();
+  /** The subscriptions as their events told them, in any order: the newest status, and the end of the last period paid. */
+  const told = new Map<string, { id: string; status: string; current_period_end_date: string; at: string; paidFrom: number }>();
+  const tell = ({ eventType, object }: CreemEvent) => {
+    if (!eventType.startsWith("subscription.")) return;
+    const known = told.get(object.id) ?? { id: object.id, status: "active", current_period_end_date: object.current_period_end_date, at: "", paidFrom: 0 }, from = Date.parse(object.current_period_start_date);
+    if (known.status !== "canceled" && (object.status === "canceled" || object.updated_at >= known.at)) Object.assign(known, { status: object.status, at: object.updated_at });
+    if (eventType === "subscription.paid" && from >= known.paidFrom) Object.assign(known, { paidFrom: from, current_period_end_date: object.current_period_end_date });
+    told.set(object.id, known);
+  };
   const creem = { calls, inits, checkouts, answer: undefined as ((request: Request) => Response | Promise<Response>) | undefined };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input as RequestInfo, init), { hostname } = new URL(request.url);
     if (!isCreem(hostname)) throw new Error(`Sealed: a payments test tried to reach ${hostname}`);
     calls.push({ method: request.method, url: request.url, body: request.method === "GET" ? null : await request.clone().json() });
     inits.push({ redirect: init?.redirect, limited: init?.signal instanceof AbortSignal });
-    return creem.answer ? creem.answer(request) : fakeCreem(request, checkouts);
+    return creem.answer ? creem.answer(request) : fakeCreem(request, checkouts, { get: (id) => told.get(id), cancelled: () => {} });
   }) as typeof fetch;
   const db = await TestD1.migrated();
   const { env } = makeEnv(db, { ...FAKE_CREEM_ENV, PLAN_LIMITS: "1", ...overrides });
@@ -37,7 +46,10 @@ export async function paymentsWorker(overrides: Record<string, unknown> = {}) {
   };
   /** Delivers events that must be accepted. */
   const deliver = async (...events: CreemEvent[]) => {
-    for (const event of events) expect([event.eventType, (await send(event)).status]).toEqual([event.eventType, 200]);
+    for (const event of events) {
+      expect([event.eventType, (await send(event)).status]).toEqual([event.eventType, 200]);
+      tell(event);
+    }
   };
   const checkout = async (who: { cookie: string }, plan = "plus", every?: "month" | "year") => {
     const res = await call("/api/payments/checkout", { cookie: who.cookie, body: { plan, ...(every && { every }) } });
@@ -51,7 +63,7 @@ export async function paymentsWorker(overrides: Record<string, unknown> = {}) {
   };
   /** The checkout behind `url` was paid: Creem knows it, and has sent nothing yet. */
   const paidAt = (url: string, sub: ReturnType<typeof creemSubscription>) => becomes(url, "completed", { subscription: sub.completed(Date.now()).object.subscription });
-  const state = async (who: { cookie: string }) => (await (await call("/api/payments/subscription", { cookie: who.cookie })).json()) as { plan: string; endsAt: string | null; subscription: { plan: string; every: string | null; status: string } | null; checkout: { plan: string; every: string; open: boolean } | null; renewal?: { every: string; asked?: string; at: string | null } };
+  const state = async (who: { cookie: string }) => (await (await call("/api/payments/subscription", { cookie: who.cookie })).json()) as { plan: string; endsAt: string | null; subscription: { plan: string; every: string | null; status: string } | null; checkout: { plan: string; every: string; open: boolean } | null; interval?: { at: string | null; chosen: string | null }; settling?: true };
   const rows = (sql: string, ...params: (string | number)[]) => db.sqlite.query(sql).all(...params) as Record<string, unknown>[];
   const planRow = (userId: string) => (rows("SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=?", userId)[0] ?? null) as { plan: string; started_at: number; ends_at: number | null } | null;
   return { db, env, call, signIn, send, deliver, checkout, becomes, paidAt, state, rows, planRow, creem };

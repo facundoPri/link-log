@@ -247,12 +247,12 @@ export type PayEvery = "month" | "year";
  * `checkout` is the one payment page the account has. `open`: it can still be paid. If not, a payment is on its way.
  * `renewsAt`: only when a live subscription's next payment isn't due at `endsAt` (the provider changed how often it is paid,
  * or there are two): when it is, or null if nobody knows.
- * `renewal`: how often the subscription is paid from its next payment on, and when that is: at the end of the period paid, or
- * null if nobody knows. Only where how often it is paid can change, and while it renews. `asked`: what the user asked for since,
- * while nothing confirms it.
+ * `interval`: only where how often it is paid can change. `at`: the end of the period paid, null once it is over. `chosen`: how the
+ * user will pay from then on, by hand. It is confirmed once the subscription is ending (`scheduled_cancel` or `canceled`).
+ * `settling`: that subscription is over, and the provider hasn't confirmed yet that it charged for nothing more, so nothing is on sale.
  * `every`: how often each is paid; at the top, how often a plan can be paid here. Null: the provider has named no plan yet.
  */
-export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; renewsAt?: string | null; renewal?: { every: PayEvery; asked?: PayEvery; at: string | null }; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
+export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; renewsAt?: string | null; interval?: { at: string | null; chosen: PayEvery | null }; settling?: true; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
 /** How many times one feature ran this month. */
 export type FeatureUsage = { key: string; label: string; runs: number };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */

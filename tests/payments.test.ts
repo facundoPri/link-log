@@ -97,7 +97,7 @@ describe("what the page is told", () => {
       const { usage, settings } = await shown(s.call, who.cookie);
       expect(settings).toBe(true);
       expect(usage).toEqual({
-        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", every: "month", status: "active" }, renewal: { every: "month", at: new Date(month(-1).end).toISOString() }, checkout: null, every: ["month", "year"],
+        plan: "plus", endsAt: new Date(month(-1).end).toISOString(), subscription: { plan: "plus", every: "month", status: "active" }, interval: { at: new Date(month(-1).end).toISOString(), chosen: null }, checkout: null, every: ["month", "year"],
         plans: [
           { id: "plus", name: "Plus", links: 1000, autotags: 3000, lenses: 4000, saved: 10_000, tags: 30, price: { month: 500, year: 5000 } },
           { id: "pro", name: "Pro", links: 2500, autotags: 6000, lenses: 8000, saved: 50_000, tags: 50, price: { month: 1000, year: 10_000 } },
@@ -117,10 +117,10 @@ describe("cancelling", () => {
   test("asks Creem to stop at the end of the paid month, and changes nothing until its event says so", async () => {
     const sub = await subscribe(A);
     await w.deliver(sub.completed(at(-9)), sub.paid(at(-9), month(-9)));
-    const { renewal, ...before } = await w.state(A);
+    const { interval, ...before } = await w.state(A);
     expect((await cancel()).status).toBe(200);
     expect(asked()).toEqual([[sub.id, AT_THE_END]]);
-    expect(await w.state(A)).toEqual({ ...before, renewal });
+    expect(await w.state(A)).toEqual({ ...before, interval });
     await w.deliver(sub.is("scheduled_cancel", at(0), month(-9)));
     expect(await w.state(A)).toEqual({ ...before, subscription: { plan: "plus", every: "month", status: "scheduled_cancel" } });
     // Once more, from another tab: it is already done.
@@ -335,12 +335,12 @@ describe("the life of a subscription", () => {
   test("the first payment gives the plan it bought until the end of the paid month, and Usage applies it", async () => {
     const sub = await subscribe(A, "pro");
     await w.deliver(sub.completed(at(0)));
-    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: { plan: "pro", every: "month", status: "active" }, checkout: { plan: "pro", every: "month", open: false }, renewal: { every: "month", at: null } });
+    expect(await w.state(A)).toEqual({ plan: "free", endsAt: null, subscription: { plan: "pro", every: "month", status: "active" }, checkout: { plan: "pro", every: "month", open: false } });
     await w.deliver(sub.is("active", at(0), month(0)));
     expect((await w.state(A)).plan).toBe("free");
     await w.deliver(sub.paid(at(0), month(0)));
     const endsAt = new Date(month(0).end).toISOString();
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt, subscription: { plan: "pro", every: "month", status: "active" }, checkout: null, renewal: { every: "month", at: endsAt } });
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt, subscription: { plan: "pro", every: "month", status: "active" }, checkout: null, interval: { at: endsAt, chosen: null } });
     expect(w.planRow(A.userId)).toEqual({ plan: "pro", started_at: month(0).start, ends_at: month(0).end });
     const usage = (await (await w.call("/api/usage/summary", { cookie: A.cookie })).json()) as { plan: { id: string } };
     expect(usage.plan.id).toBe("pro");

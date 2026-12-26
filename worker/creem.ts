@@ -13,14 +13,12 @@ export type Creem = {
   apiKey: string;
   webhookSecret: string;
   products: Product[];
-  /** The simulator (qa/video) plays Creem, so what only the simulator can do is on offer too. */
+  /** The simulator (qa/video) plays Creem, so what is only approved with it is on offer too. */
   simulated: boolean;
 };
 
 /** The test API, the only one this code can call. Live charging needs a change here, not only a key. */
 const API = "https://test-api.creem.io/v1";
-/** For what Creem has no documented call for. A `.invalid` name never resolves, so it reaches nobody but the simulator. */
-const SIMULATOR = "https://creem-simulator.invalid/v1";
 const TIMEOUT_MS = 10_000;
 
 /**
@@ -60,7 +58,7 @@ const call = ({ apiKey }: Creem, path: string, init: RequestInit) =>
 const post = (creem: Creem, path: string, body: unknown) => call(creem, path, { method: "POST", body: JSON.stringify(body) });
 
 /** Every failure of these calls says the same: nothing is known, so nothing changes. */
-function unavailable(event: string, message: string, error: unknown) {
+export function unavailable(event: string, message: string, error: unknown) {
   console.error(JSON.stringify({ event, error: error instanceof Error ? error.message.slice(0, 80) : "unknown" }));
   return new HttpError(502, message, "payments-unavailable");
 }
@@ -107,27 +105,18 @@ export async function cancelSubscription(creem: Creem, id: string, when: "now" |
 }
 
 /**
- * Has the simulator charge a subscription for `product` from the end of the period paid on, and nothing now. The product it
- * already has withdraws the change. The date it was done, which its event has too, or null when it isn't in force any more or
- * that period isn't the one under way.
- * This is not Creem's: its documentation only describes changes that take effect at once (docs/plans-and-quotas.md).
+ * What Creem says now of a subscription: its status, and when its last period ends (Unix ms). It never gives or takes a
+ * plan: it is only asked whether one that ended could still have charged. Any answer that isn't clearly about it is a failure.
  */
-export async function renewAs(id: string, product: Product, periodEnd: number) {
+export async function retrieveSubscription(creem: Creem, id: string): Promise<{ status: string; periodEnd: number }> {
   try {
-    const res = await fetch(`${SIMULATOR}/subscriptions/${encodeURIComponent(id)}/next-product`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ product_id: product.id, period_end: periodEnd }),
-      redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (res.status === 409) return null;
-    if (!res.ok) throw new Error(`The simulator answered ${res.status}`);
-    const at = Date.parse(((await res.json()) as { updated_at: string }).updated_at);
-    if (!at) throw new Error("The simulator answered without a date");
-    return at;
+    const res = await call(creem, `/subscriptions?subscription_id=${encodeURIComponent(id)}`, { method: "GET" });
+    if (!res.ok) throw new Error(`Creem answered ${res.status}`);
+    const object = (await res.json()) as Record<string, unknown>, periodEnd = Date.parse(String(object.current_period_end_date));
+    if (object.id !== id || typeof object.status !== "string" || !Number.isFinite(periodEnd)) throw new Error("Creem answered about something else");
+    return { status: object.status, periodEnd };
   } catch (error) {
-    throw unavailable("payment_interval_failed", "The change wasn't confirmed. Try again.", error);
+    throw unavailable("payment_end_check_failed", "It couldn't be checked that your last subscription is over. Try again.", error);
   }
 }
 

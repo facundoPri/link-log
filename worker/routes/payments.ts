@@ -1,10 +1,10 @@
 // Payments (FAC-176, ADR 0016). Behind the private API's session, same-origin and write-quota checks:
 //   POST /payments/checkout       → { url }: Creem's page to pay for `{ plan: "plus" | "pro", every?: "month" | "year" }`, the one
 //                                   already open if there is. Without `every`, a month
-//   POST /payments/check          → asks Creem what became of that page. Takes nothing: it is the user's own
+//   POST /payments/check          → asks Creem what became of that page, and whether the last subscription is over. Takes nothing: they are the user's own
 //   POST /payments/cancel         → asks Creem to cancel, at the end of the month or year paid. Takes nothing: it is the user's own
-//   POST /payments/interval       → has the plan paid `{ every: "month" | "year", at }` from `at`, the end of the period paid, on. Only
-//                                   with the simulator: Creem documents no such change
+//   POST /payments/interval       → keeps `{ every: "month" | "year", at }` as how the user will pay from `at`, the end of the period
+//                                   paid, on, and asks Creem not to renew. Only with the simulator: nothing else is approved
 //   GET  /payments/subscription   → the plan in force and the subscription behind it
 // Public, signed by Creem (paymentEventRoutes, mounted before the private API):
 //   POST /payments/events         → what happened to a subscription. The only thing that can give a plan
@@ -13,7 +13,7 @@ import { Hono } from "hono";
 import { creemConfig, creemSigned } from "../creem";
 import { HttpError, badRequest, ownerOf, type AppContext, type AppEnv } from "../http/context";
 import { MAX_BODY_BYTES, readBoundedBytes } from "../http/middleware";
-import { applyEvent, checkCheckout, readEvent, requestCancellation, requestInterval, startCheckout, subscriptionState } from "../payments";
+import { applyEvent, checkPayments, readEvent, requestCancellation, requestInterval, startCheckout, subscriptionState } from "../payments";
 import { json } from "../store";
 
 function requireCreem(c: AppContext) {
@@ -36,7 +36,7 @@ export const paymentRoutes = new Hono<AppEnv>()
   .post("/payments/check", async (c) => {
     const creem = requireCreem(c);
     requireNothing(c);
-    await checkCheckout(c.env, creem, ownerOf(c));
+    await checkPayments(c.env, creem, ownerOf(c));
     return json({ checked: true });
   })
   .post("/payments/cancel", async (c) => {

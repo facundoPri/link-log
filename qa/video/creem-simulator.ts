@@ -1,5 +1,5 @@
 // Creem's side of a subscription for the QA Worker (worker-entry.ts), so that a person or a journey can buy a plan,
-// have the card declined, wait for a late confirmation, let the payment page expire, renew and cancel. Nothing here is Creem's: no page looks like
+// have the card declined, wait for a late confirmation, let the payment page expire, renew, cancel and take a cancellation back. Nothing here is Creem's: no page looks like
 // theirs and no money moves. It only reaches an account the way Creem does, with signed events (creem-events.ts), and it
 // is never deployed (tests/bundle.test.ts).
 //   GET  /api/__qa/creem/ch_…   the payment page a checkout opens
@@ -12,8 +12,8 @@ import { FAKE_CHECKOUT_ORIGIN, FAKE_PRODUCTS, type FakeCheckout, type FakeChecko
 export { SIMULATOR_PATH };
 
 const MINUTE = 60_000;
-/** `product`: what it is charged as. `next`: what it renews as, if another. `at`: the date of its last event. `charges`: every payment taken, in cents. */
-type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; next?: string; at: number; charges: { price: number; at: number }[] };
+/** `product`: what it is charged as. `at`: the date of its last event. `charges`: every payment taken, in cents. */
+type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; at: number; charges: { price: number; at: number }[] };
 /** `holding`: events wait in `held` until they are sent one by one. */
 type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
 
@@ -67,7 +67,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
   /** What it is now, as an event, each dated after the last: two of the same date would have no newest. */
   const report = (state: State, id: string, sold: Sold, event: "paid" | "update" | "past_due" | "canceled" | "scheduled_cancel") => {
     sold.at = Math.max(Date.now(), sold.at + 1);
-    const events = eventsOf(id, sold), over = { productId: sold.product, next: sold.next };
+    const events = eventsOf(id, sold), over = { productId: sold.product };
     return send(state, event === "paid" ? events.paid(sold.at, sold.period, over) : events.is(event, sold.at, sold.period, over));
   };
 
@@ -118,8 +118,9 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       const form = await request.formData(), action = form.get("action"), id = String(form.get("id") ?? "");
       await change(async (state) => {
         if (action === "hold") return void (state.holding = true);
-        if (action === "next") {
-          const event = state.held.shift();
+        // The last one first, as when the ones before it are still being tried again.
+        if (action === "next" || action === "last") {
+          const event = action === "next" ? state.held.shift() : state.held.pop();
           state.holding = state.held.length > 0;
           const done = event?.eventType === "checkout.completed" && state.checkouts[event.object.id];
           if (done) Object.assign(done, { status: "completed", subscription: event.object.subscription });
@@ -132,15 +133,15 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
         if (!sold) return;
         if (action === "end") {
           sold.status = "canceled";
-          delete sold.next;
           await report(state, id, sold, "canceled");
+        } else if (action === "resume" && sold.status === "scheduled_cancel" && sold.period.end > Date.now()) {
+          sold.status = "active";
+          await report(state, id, sold, "update");
         } else if (!renews(sold)) {
           return;
         } else if (action === "renew") {
           // No provider charges for a period while the one before it is running.
           if (sold.period.end > Date.now()) return;
-          sold.product = sold.next ?? sold.product;
-          delete sold.next;
           sold.period = { start: sold.period.end, end: addMonths(sold.period.end, soldAs(sold.product).months) };
           sold.status = "active";
           sold.charges.push({ price: soldAs(sold.product).price, at: Date.now() });
@@ -156,14 +157,14 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
     const pages = Object.values(checkouts).filter((c) => c.status === "pending" && !sold[c.id.replace("ch_", "sub_")]).map(({ id, product }) =>
       `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
     const rows = Object.entries(sold).map(([id, one]) =>
-      `<li>${planName(one.product)}, ${one.status}, paid until ${new Date(one.period.end).toISOString()}${one.next ? `, then every ${soldAs(one.next).every}` : ""}
-<br>Charged: ${one.charges.map(({ price, at }) => `${usd(price)} on ${new Date(at).toISOString()}`).join(", ")}.${renews(one) ? ` Next charge: ${usd(soldAs(one.next ?? one.product).price)} on ${new Date(one.period.end).toISOString()}.` : ""}
-<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${button("end", "End it")}</form></li>`);
+      `<li>${planName(one.product)}, ${one.status}, paid until ${new Date(one.period.end).toISOString()}
+<br>Charged: ${one.charges.map(({ price, at }) => `${usd(price)} on ${new Date(at).toISOString()}`).join(", ")}.${renews(one) ? ` Next charge: ${usd(soldAs(one.product).price)} on ${new Date(one.period.end).toISOString()}.` : ""}
+<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${one.status === "scheduled_cancel" && one.period.end > Date.now() ? button("resume", "Take the cancellation back") : ""}${button("end", "End it")}</form></li>`);
     return page(
       "Simulated subscriptions",
       `<ul>${[...pages, ...rows].join("") || "<li>None yet</li>"}</ul>
 <p>${held.length === 1 ? "1 event waiting" : `${held.length} events waiting`}</p>
-<form method="post">${button("next", "Send the next event")}${holding ? "" : button("hold", "Hold the next events")}</form><p><a href="/settings/usage">Settings &gt; Usage</a></p>`,
+<form method="post">${button("next", "Send the next event")}${held.length > 1 ? button("last", "Send the last event first") : ""}${holding ? "" : button("hold", "Hold the next events")}</form><p><a href="/settings/usage">Settings &gt; Usage</a></p>`,
     );
   }
 
@@ -181,19 +182,14 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       change(async (state) => {
         const sold = state.sold[id];
         if (!sold) return;
-        sold.status = mode === "immediate" ? "canceled" : "scheduled_cancel";
-        delete sold.next;
+        if (sold.status !== "canceled") sold.status = mode === "immediate" ? "canceled" : "scheduled_cancel";
         await report(state, id, sold, sold.status as "canceled" | "scheduled_cancel");
       }),
-    /** What it already is withdraws the change. Each time is reported, so that asking again makes up for a lost event. */
-    renewAs: (id, productId, periodEnd) =>
+    /** What Creem would answer about it. Its events may still be waiting to be sent. */
+    get: (id) =>
       change(async (state) => {
         const sold = state.sold[id];
-        if (!sold || !renews(sold) || sold.period.end !== periodEnd || periodEnd <= Date.now() || soldAs(productId).name !== soldAs(sold.product).name) return null;
-        if (productId === sold.product) delete sold.next;
-        else sold.next = productId;
-        await report(state, id, sold, sold.status === "past_due" ? "past_due" : "update");
-        return sold.at;
+        return sold && { id, status: sold.status, product: sold.product, current_period_start_date: new Date(sold.period.start).toISOString(), current_period_end_date: new Date(sold.period.end).toISOString() };
       }),
   } satisfies FakeSubscriptions & Record<string, unknown>;
 }
