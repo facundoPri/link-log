@@ -7,16 +7,16 @@ import { PLANS, type Meter } from "./plans";
 type Switch = { start: number; now: number };
 
 /** `<first of a month>@<now>`, both as 2031-03-01T00:00:00Z. Null anywhere but a local or test environment, whatever its configuration, as payments are. */
-export function simulatedSwitch(env: Env): Switch | null {
+export function simulatedSwitch(env: Env, value = env.FREE_PLAN_SIMULATION): Switch | null {
   if (!isLocalEnv(String(env.APP_ENV ?? "") as AppEnv)) return null;
-  const parts = env.FREE_PLAN_SIMULATION?.split("@") ?? [];
+  const parts = value?.split("@") ?? [];
   const [start, now] = parts.map(Date.parse);
   if (parts.length !== 2 || !start || !now) return null;
   const first = new Date(start);
   return start === Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), 1) ? { start, now } : null;
 }
 
-/** When people are told: 14 days before the limits, to the millisecond. */
+/** When people are told of something: 14 days before it starts, to the millisecond. */
 export const noticeOpens = (start: number) => start - 14 * 86_400_000;
 
 /** What the sign-up form says about the Free plan, or null until the notice opens. */

@@ -6,6 +6,7 @@ import { enqueue, linkIdle } from "../jobs";
 import { settleAttention } from "../attention";
 import { canUsePreview, readPreview, storePreview, usePreviewStatement, dropUnusedPreview } from "../preview-content";
 import { addLinks } from "../links";
+import { dataUseChangeOf } from "../privacy-review-simulation";
 import { tagRoom } from "../quotas";
 import { deleteLinkContent, deleteLinks } from "../delete-links";
 import { badRequest, HttpError, notFound, ownerOf, type AppEnv } from "../http/context";
@@ -14,9 +15,11 @@ import { assertNoActiveJob, createsTags, enrich, setTags, tagLinks, tagNames, ur
 /** Library, links and their content. Every handler runs behind requireSession. */
 export const linkRoutes = new Hono<AppEnv>()
   // `links=0`: the tags, lenses, batches and capabilities only, for the web app, which reads the links a page at a time.
-  .get("/library", async (c) =>
-    revalidated(c, c.req.query("links") === "0" ? await libraryWithoutLinks(c.env, ownerOf(c)) : await library(c.env, ownerOf(c), rowShapeOf(c))),
-  )
+  .get("/library", async (c) => {
+    if (c.req.query("links") !== "0") return revalidated(c, await library(c.env, ownerOf(c), rowShapeOf(c)));
+    const [rest, dataUse] = await Promise.all([libraryWithoutLinks(c.env, ownerOf(c)), dataUseChangeOf(c.env, ownerOf(c))]);
+    return revalidated(c, { ...rest, dataUse: dataUse ?? undefined });
+  })
   .get("/counts", async (c) => revalidated(c, await libraryCounts(c.env, ownerOf(c))))
   // The rows of some links, as a write's patch carries them: what the page reloads when their jobs settle.
   // Without `ids`: one page of the filtered list (worker/link-list.ts has the filters, the order and what the cursor
