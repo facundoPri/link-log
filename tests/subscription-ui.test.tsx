@@ -156,7 +156,7 @@ describe("Settings > Usage", () => {
   });
   test("without payments on the server there is nothing about them, here or in the search", () => {
     expect(usage()).not.toMatch(/subscri|plan|choose|cancel|renew/i);
-    const options = (on: boolean) => settingsOptions({ admin: false, feedback: false, slack: null, keys: [], google: false, payments: on });
+    const options = (on: boolean) => settingsOptions({ feedback: false, slack: null, keys: [], google: false, payments: on });
     for (const query of ["subscription", "upgrade", "billing"]) {
       expect(searchSettings(options(false), query)).toEqual([]);
       expect(searchSettings(options(true), query).map((o) => o.title)).toEqual(["Subscription"]);

@@ -3,9 +3,9 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { alertsKey, alertsLiveKey, alertsQuery, followAlerts, mergeFeed } from "../src/alertFeed";
-import { AdminPage } from "../src/components/admin/AdminPage";
-import { settingsKey } from "../src/entities";
+import { alertsKey, alertsLiveKey, alertsQuery, followAlerts, mergeFeed } from "../src/ops/alertFeed";
+import { sessionKey } from "../src/ops/api";
+import { OpsPage } from "../src/ops/OpsPage";
 import type { Alert, AlertFeed } from "../src/types";
 
 const alert = (over: Partial<Alert> = {}): Alert => ({
@@ -35,12 +35,10 @@ describe("one copy of each alert", () => {
   });
 });
 
-describe("a user who may not read the alerts any more", () => {
-  const real = { fetch: globalThis.fetch, window: globalThis.window };
-  // A 401 also announces the end of the session on the window.
-  beforeEach(() => void Object.assign(globalThis, { window: new EventTarget() }));
-  afterEach(() => void Object.assign(globalThis, real));
-  test.each([[401], [404]])("a %d makes the page forget them, and a later failure does not bring them back", async (status) => {
+describe("somebody who may not read the alerts any more", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => void (globalThis.fetch = realFetch));
+  test.each([[401], [403]])("a %d makes the page forget them, and a later failure does not bring them back", async (status) => {
     const client = new QueryClient();
     client.setQueryData(alertsKey, { alerts: [alert()], cursor: 1 });
     const answer = async (code: number, body: unknown = { error: "No" }) => {
@@ -88,7 +86,7 @@ describe("the connection", () => {
 
   test("starts from the cursor and hands over what is pushed", () => {
     const [source] = FakeSource.all;
-    expect(source!.url).toBe("/api/admin/alerts/stream?after=7");
+    expect(source!.url).toBe("/api/ops/alerts/stream?after=7");
     source!.open();
     source!.push(alert({ seq: 8 }));
     expect([seen, live]).toEqual([[8], [true]]);
@@ -117,7 +115,7 @@ describe("the connection", () => {
     source!.fail(true);
     expect([lost, FakeSource.all.length]).toEqual([1, 1]);
     jest.advanceTimersByTime(3_000);
-    expect(FakeSource.all.map((s) => s.url).at(-1)).toBe("/api/admin/alerts/stream?after=12");
+    expect(FakeSource.all.map((s) => s.url).at(-1)).toBe("/api/ops/alerts/stream?after=12");
     expect(FakeSource.all).toHaveLength(2);
   });
 
@@ -139,20 +137,20 @@ describe("the connection", () => {
   });
 });
 
-describe("/admin/alerts", () => {
-  const page = (feed: AlertFeed, { live = true, admin = true } = {}) => {
+describe("/alerts", () => {
+  const page = (feed: AlertFeed, { live = true } = {}) => {
     const client = new QueryClient();
-    client.setQueryData(settingsKey, { admin });
+    client.setQueryData(sessionKey, { operator: "operator@example.test", publicRepo: null });
     client.setQueryData(alertsKey, feed);
     client.setQueryData(alertsLiveKey, live);
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
-        <AdminPage path="/admin/alerts" onNavigate={() => {}} />
+        <OpsPage path="/alerts" onNavigate={() => {}} />
       </QueryClientProvider>,
     );
   };
 
-  test("says what fails, why, how often, and lets an admin resolve it", () => {
+  test("says what fails, why, how often, and lets an operator resolve it", () => {
     const html = page({ alerts: [alert({ count: 20, episode: 3 })], cursor: 1 });
     expect(html).toContain("Reading pages is failing (web)");
     expect(html).toContain("The page reader is unavailable right now.");
@@ -182,12 +180,12 @@ describe("/admin/alerts", () => {
     expect(html).not.toMatch(/over_limit|over_usual|interrupted<|near_daily_limit/);
   });
 
-  test("tells an alert that recovered from one an admin closed, and offers neither again", () => {
+  test("tells an alert that recovered from one an operator closed, and offers neither again", () => {
     const at = { status: "resolved" as const, resolvedAt: "2026-12-24T11:00:00.000Z" };
     const html = page({ alerts: [alert({ ...at, resolution: "recovered" }), { ...other, ...at, resolution: "admin" }], cursor: 2 });
     expect(html).toContain("No open alerts");
     expect(html).toContain("Recovered");
-    expect(html).toContain("Resolved by an admin");
+    expect(html).toContain("Resolved by an operator");
     expect(html).not.toContain(">Resolve<");
   });
 
@@ -195,9 +193,8 @@ describe("/admin/alerts", () => {
     expect(page({ alerts: [], cursor: 0 }, { live: false })).toContain("Connecting");
   });
 
-  test("the navigation counts the open alerts, and only an admin sees any of it", () => {
+  test("the navigation counts the open alerts", () => {
     const feed = { alerts: [alert(), other], cursor: 2 };
     expect(page(feed)).toMatch(/Alerts<span[^>]*>2<span class="sr-only"> open</);
-    expect(page(feed, { admin: false })).not.toContain("Reading pages");
   });
 });

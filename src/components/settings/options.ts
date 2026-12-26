@@ -7,7 +7,7 @@ export const SECTIONS: Record<SettingsSection, { name: string; intro: string }> 
   browser: { name: "Browser", intro: "For the Browser view and the Linklog extension in this browser" },
   "api-keys": { name: "API keys", intro: "Keys only submit URLs to your library. They cannot read it." },
   slack: { name: "Slack", intro: "Links you post in the channels you pick are saved to your library" },
-  feedback: { name: "Send feedback", intro: "Report a problem or suggest something. It goes to this server’s admins." },
+  feedback: { name: "Send feedback", intro: "Report a problem or suggest something. It goes to the people who run this server." },
 };
 
 /**
@@ -21,7 +21,7 @@ export const keyOption = (id: string) => `key-${id}`;
 export const workspaceOption = ({ teamId, slackUserId }: Pick<SlackConnection, "teamId" | "slackUserId">) => `workspace-${teamId}-${slackUserId}`;
 
 /** What this account can find, given what it and the server have. `slack` is null where the server has no Slack app. */
-export function settingsOptions({ admin, feedback, slack, keys, google, payments = false }: { admin: boolean; feedback: boolean; slack: SlackConnection[] | null; keys: ApiKey[]; google: boolean; payments?: boolean }): SettingsOption[] {
+export function settingsOptions({ feedback, slack, keys, google, payments = false }: { feedback: boolean; slack: SlackConnection[] | null; keys: ApiKey[]; google: boolean; payments?: boolean }): SettingsOption[] {
   const place = (section: SettingsSection, id: string, title: string, also: string, control?: string): SettingsOption => ({ id, section, title, also, place: true, control });
   const shown = SETTINGS_SECTIONS.filter((s) => (s !== "slack" || slack) && (s !== "feedback" || feedback));
   return [
@@ -29,7 +29,6 @@ export function settingsOptions({ admin, feedback, slack, keys, google, payments
     place("account", "email", "Email", "address user signed in"),
     ...(google ? [place("account", "google", "Google", "connect disconnect sign in with oauth social")] : []),
     place("account", "sign-out", "Sign out", "log out leave session"),
-    ...(admin ? [place("account", "admin", "Open admin", "server costs alerts everyone")] : []),
     place("account", "delete-account", "Delete account", "erase remove everything permanently data privacy"),
     ...(payments ? [place("usage", "subscription", "Subscription", "plan plus pro free upgrade cancel billing payment renew")] : []),
     place("usage", "links-left", "Links left this hour", "limit quota cap remaining reset"),

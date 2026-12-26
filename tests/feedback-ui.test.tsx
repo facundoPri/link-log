@@ -1,11 +1,10 @@
-// FAC-639: what Settings › Feedback and the admin's inbox show. What they do with a click is in the verify-linklog journey feedback.ts.
+// FAC-639: what Settings › Feedback and the operators' inbox show. What they do with a click is in the verify-linklog journey feedback.ts.
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactNode } from "react";
 import { FeedbackSection, ReviewIssue, SentReport } from "../src/components/settings/FeedbackSection";
-import { ADMIN_SECTIONS } from "../src/components/admin/AdminPage";
-import { FeedbackReport } from "../src/components/admin/AdminFeedback";
+import { FeedbackReport } from "../src/ops/Feedback";
 import { browserName, reportId } from "../src/lib/feedback-form";
 import { feedbackOptionsKey } from "../src/feedbackData";
 import type { FeedbackItem } from "../src/feedback";
@@ -90,11 +89,7 @@ const item = (over: Partial<FeedbackItem> = {}): FeedbackItem => ({
 const card = (over: Partial<FeedbackItem> = {}, publicRepo: string | null = "acme/linklog") => text(<FeedbackReport item={item(over)} repo={publicRepo} />);
 const issue = (over: Partial<NonNullable<FeedbackItem["issue"]>>) => ({ state: "failed", url: null, number: null, by: "author", title: "T", body: "B", error: null, ...over }) as NonNullable<FeedbackItem["issue"]>;
 
-describe("/admin/feedback", () => {
-  test("is in the admin navigation", () => {
-    expect(ADMIN_SECTIONS).toContainEqual(expect.objectContaining({ path: "/admin/feedback", label: "Feedback" }));
-  });
-
+describe("the inbox", () => {
   test("shows the message as plain text, where it was written, and whether the author may be contacted", () => {
     const html = card();
     expect(html).toContain("First line\n&lt;script&gt;");

@@ -1,20 +1,25 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { useAdminUsage } from "../../entities";
-import { lastDays, totalOf, totalsBy } from "../../lib/admin-usage";
-import { billedUnits, formatUsd } from "../../lib/usage-format";
-import { cn } from "../../lib/utils";
-import type { AdminUsage } from "../../types";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { billedUnits, formatUsd } from "../lib/usage-format";
+import { cn } from "../lib/utils";
+import type { OpsUsage } from "../types";
+import { ops } from "./api";
+import { lastDays, totalOf, totalsBy } from "./usage-totals";
 
 const PERIODS = [7, 30, 90];
 const dayName = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" });
 const count = new Intl.NumberFormat("en");
 
-/** /admin: what every user's work used at the providers and its estimated cost, over the last days. */
-export function AdminUsageSection() {
+/** The report for these UTC days. The last period stays on screen while another one loads. */
+const useOpsUsage = ({ from, to }: { from: string; to: string }) =>
+  useQuery({ queryKey: ["usage", from, to], queryFn: ({ signal }) => ops<OpsUsage>(`/usage?from=${from}&to=${to}`, { signal }), placeholderData: keepPreviousData });
+
+/** What every user's work used at the providers and its estimated cost, over the last days. */
+export function CostsSection() {
   const [days, setDays] = useState(30);
-  const usage = useAdminUsage(lastDays(days));
+  const usage = useOpsUsage(lastDays(days));
   return (
     <section aria-label="Usage and costs" className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -34,7 +39,7 @@ export function AdminUsageSection() {
       )}
       {usage.data ? (
         <div aria-busy={usage.isPlaceholderData} className={cn("transition-opacity", usage.isPlaceholderData && "opacity-60")}>
-          <AdminUsageReport usage={usage.data} />
+          <CostsReport usage={usage.data} />
         </div>
       ) : (
         !usage.error && <p className="text-sm text-muted-foreground" aria-busy="true">Loading…</p>
@@ -43,7 +48,7 @@ export function AdminUsageSection() {
   );
 }
 
-export function AdminUsageReport({ usage }: { usage: AdminUsage }) {
+export function CostsReport({ usage }: { usage: OpsUsage }) {
   if (!usage.rows.length) return <p className="rounded-lg border bg-card p-4 text-sm text-muted-foreground">No provider calls in this period.</p>;
   const total = totalOf(usage.rows);
   return (

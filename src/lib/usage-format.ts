@@ -1,4 +1,4 @@
-import type { AdminUsageRow } from "../types";
+import type { OpsUsageRow } from "../types";
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -19,7 +19,7 @@ export const formatUsd = (usd: number) =>
   usd > 0 && usd < 0.0001 ? "<$0.0001" : new Intl.NumberFormat("en", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: usd > 0 && usd < 1 ? 4 : 2 }).format(usd);
 
 /** What calls used, in the units they are billed in: tokens and/or browser time. */
-export const billedUnits = (f: Pick<AdminUsageRow, "inputTokens" | "outputTokens" | "browserMs">) =>
+export const billedUnits = (f: Pick<OpsUsageRow, "inputTokens" | "outputTokens" | "browserMs">) =>
   [formatTokens(f.inputTokens + f.outputTokens), formatBrowserTime(f.browserMs)].filter(Boolean).join(" · ");
 
 /** Minutes until a window resets, at least 1. */

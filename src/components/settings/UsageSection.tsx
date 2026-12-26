@@ -95,7 +95,7 @@ function Plan({ plan }: { plan: PlanUsage }) {
   );
 }
 
-/** What is used of the plan when the server applies one, this hour's limit and what the month added up to. Amounts of work only: tokens and costs are the admin's (ADR 0006). */
+/** What is used of the plan when the server applies one, this hour's limit and what the month added up to. Amounts of work only: tokens and costs are the operators' (ADR 0006). */
 export function UsageSection() {
   const usage = useUsageSummary();
   const keys = useApiKeys().data;

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-// The signed-in screens: the library, Settings over it at /settings/*, and, for an admin, /admin. Back and forward move
+// The signed-in screens: the library and Settings over it at /settings/*. The operations web has its own. Back and forward move
 // between them; pushState fires no popstate of its own, so navigate() sends one.
 const subscribe = (onChange: () => void) => {
   window.addEventListener("popstate", onChange);

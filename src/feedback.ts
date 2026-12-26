@@ -27,7 +27,7 @@ export const FEEDBACK_STATUSES = ["new", "triaged", "planned", "closed"] as cons
 export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
 export const MAX_NOTE = 2000;
 export const MAX_ISSUE_TITLE = 120;
-/** Text its author or an admin agreed to publish as a GitHub issue. */
+/** Text its author or an operator agreed to publish as a GitHub issue. */
 export type PublicText = { title: string; body: string };
 /** Why this text can't be public, or null. The page checks it while the user writes; the Worker checks it again. */
 export function publicTextProblem({ title, body }: PublicText) {
@@ -49,7 +49,7 @@ const KIND_WORDS: Record<FeedbackKind, string> = { bug: "Bug report", idea: "Ide
 /** The line Linklog adds under the public text. The reference is random: it says nothing about the author or the report. */
 export const issueFooter = (kind: FeedbackKind, ref: string) => `${KIND_WORDS[kind]} sent from Linklog. Reference: ${ref}`;
 
-/** A report as the admin's inbox lists it. */
+/** A report as the operators' inbox lists it. */
 export type FeedbackItem = {
   id: string;
   kind: FeedbackKind;
@@ -59,7 +59,7 @@ export type FeedbackItem = {
   email: string | null;
   status: FeedbackStatus;
   note: string;
-  /** Who marked the report as never to be published. */
+  /** Who marked the report as never to be published. `admin` is an operator, here and below. */
   sensitive: "author" | "admin" | null;
   createdAt: string;
   /** The public issue, once someone asked for one. `by`: who agreed to its text. */

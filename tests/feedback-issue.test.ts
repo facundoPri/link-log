@@ -5,19 +5,21 @@ import { FAKE_GITHUB_ENV, createFakeGithub } from "../qa/video/fake-github";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
+import { OPS_VARS, opsClient } from "./support/ops";
 
 type Who = { userId: string; cookie: string };
-let db: TestD1, call: ReturnType<typeof client>, admin: Who, ana: Who, github: ReturnType<typeof createFakeGithub>;
+let db: TestD1, call: ReturnType<typeof client>, ana: Who, github: ReturnType<typeof createFakeGithub>;
 /** Runs once, while the next request to GitHub is on its way. */
 let meanwhile: (() => Promise<unknown>) | null = null;
 const realFetch = globalThis.fetch;
-const server = (over: Record<string, unknown> = {}) => client(makeEnv(db, { ADMIN_EMAILS: "admin@example.test", ...FAKE_GITHUB_ENV, ...over }).env);
+const envOf = (over: Record<string, unknown> = {}) => makeEnv(db, { ...OPS_VARS, ...FAKE_GITHUB_ENV, ...over }).env;
+const server = (over?: Record<string, unknown>) => client(envOf(over));
+const ops = (...args: Parameters<ReturnType<typeof opsClient>>) => opsClient(envOf())(...args);
 
 beforeEach(async () => {
   db = await TestD1.migrated();
   call = server();
   const { env } = makeEnv(db);
-  admin = await testSession(env, "admin@example.test");
   ana = await testSession(env, "ana@example.test");
   github = createFakeGithub();
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -42,8 +44,8 @@ const send = async (body: Record<string, unknown>, status = 201) => {
   expect(res.status).toBe(status);
   return (await res.json()) as { id: string; issue: { state: string; url: string | null } | null };
 };
-const inbox = async () => ((await (await call("/api/admin/feedback", { cookie: admin.cookie })).json()) as { items: Record<string, any>[] }).items;
-const publish = (id: string, body: unknown = issue()) => call(`/api/admin/feedback/${id}/issue`, { cookie: admin.cookie, body });
+const inbox = async () => ((await (await ops("/api/ops/feedback")).json()) as { items: Record<string, any>[] }).items;
+const publish = (id: string, body: unknown = issue()) => ops(`/api/ops/feedback/${id}/issue`, { body });
 
 describe("the author publishes", () => {
   test("the agreed text becomes an issue, and nothing else about the report or its author does", async () => {
@@ -106,11 +108,11 @@ describe("the author publishes", () => {
   });
 });
 
-describe("the admin publishes", () => {
+describe("an operator publishes", () => {
   const text = (title = "The list jumps") => issue({ title, body: "Reviewed summary." });
   const state = async () => (await inbox())[0]!.issue as Record<string, unknown>;
 
-  test("a private report becomes an issue only with the text the admin reviewed", async () => {
+  test("a private report becomes an issue only with the text the operator reviewed", async () => {
     const { id } = await send(report());
     const res = await publish(id, text());
     expect(res.status).toBe(200);
@@ -178,8 +180,8 @@ describe("the admin publishes", () => {
     expect(github.issues).toHaveLength(3);
   });
 
-  const setSensitive = (id: string, sensitive: boolean) => call(`/api/admin/feedback/${id}`, { method: "PATCH", cookie: admin.cookie, body: { sensitive } });
-  test("a sensitive report is never published: the author's mark is final, the admin can take their own back", async () => {
+  const setSensitive = (id: string, sensitive: boolean) => ops(`/api/ops/feedback/${id}`, { method: "PATCH", body: { sensitive } });
+  test("a sensitive report is never published: the author's mark is final, the operators can take theirs back", async () => {
     const { id } = await send(report({ sensitive: true }));
     expect(await inbox()).toMatchObject([{ id, sensitive: "author" }]);
     expect((await publish(id, text())).status).toBe(409);
@@ -238,7 +240,7 @@ describe("the admin publishes", () => {
     expect(github.issues).toHaveLength(1);
   });
 
-  test("three public issues a day per user and twenty for everyone; past that the report is saved and an admin can publish it", async () => {
+  test("three public issues a day per user and twenty for everyone; past that the report is saved and an operator can publish it", async () => {
     setSystemTime(new Date("2026-12-24T01:00:00Z"));
     for (let i = 0; i < 3; i++) expect(await send(report({ issue: issue() }))).toMatchObject({ issue: { state: "published" } });
     const { id, issue: told } = await send(report({ issue: issue() }));

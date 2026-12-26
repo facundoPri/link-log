@@ -1,18 +1,18 @@
-// FAC-638: GET /api/admin/usage, what the service used and its estimated cost, from every user's metered calls.
+// FAC-638: GET /api/ops/usage, what the service used and its estimated cost, from every user's metered calls.
 import { beforeEach, describe, expect, test } from "bun:test";
-import type { AdminUsage } from "../src/types";
+import type { OpsUsage } from "../src/types";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
+import { OPS_VARS, opsClient } from "./support/ops";
 
-let db: TestD1, call: ReturnType<typeof client>;
-let admin: { userId: string; cookie: string }, ana: { userId: string; cookie: string }, ben: { userId: string; cookie: string };
+let db: TestD1, ops: ReturnType<typeof opsClient>;
+let ana: { userId: string; cookie: string }, ben: { userId: string; cookie: string };
 
 beforeEach(async () => {
   db = await TestD1.migrated();
-  const { env } = makeEnv(db, { ADMIN_EMAILS: "admin@example.test" });
-  call = client(env);
-  admin = await testSession(env, "admin@example.test");
+  const { env } = makeEnv(db, OPS_VARS);
+  ops = opsClient(env);
   ana = await testSession(env, "ana@example.test");
   ben = await testSession(env, "ben@example.test");
 });
@@ -27,13 +27,13 @@ function meter(userId: string, at: string, over: { kind?: string; service?: stri
     .run(`usage-${n}`, userId, batch, over.service ?? "jev", over.status ?? "done", over.input ?? null, over.output ?? null, over.browserMs ?? null, over.usd === undefined ? 0.01 : over.usd, at);
 }
 const read = async (query: string) => {
-  const res = await call(`/api/admin/usage${query}`, { cookie: admin.cookie });
+  const res = await ops(`/api/ops/usage${query}`);
   expect(res.status).toBe(200);
-  return (await res.json()) as AdminUsage;
+  return (await res.json()) as OpsUsage;
 };
 const DAY = "?from=2026-12-01&to=2026-12-01";
 
-describe("GET /api/admin/usage", () => {
+describe("GET /api/ops/usage", () => {
   test("adds up every user's finished calls per day, service and feature", async () => {
     meter(ana.userId, "2026-12-01T00:00:00.000Z", { input: 1000, output: 10, usd: 0.02 });
     meter(ben.userId, "2026-12-01T23:59:59.999Z", { input: 500, output: 5, usd: 0.01, status: "failed" });
@@ -74,7 +74,7 @@ describe("GET /api/admin/usage", () => {
   });
 
   test("never carries what is in a library, or a raw provider error", async () => {
-    expect((await call("/api/links", { cookie: ana.cookie, body: { url: "https://private.example/secret-page" } })).status).toBe(201);
+    expect((await client(makeEnv(db).env)("/api/links", { cookie: ana.cookie, body: { url: "https://private.example/secret-page" } })).status).toBe(201);
     db.sqlite.query("UPDATE links SET title='Secret title'").run();
     meter(ana.userId, "2026-12-01T10:00:00.000Z", { status: "failed" });
     db.sqlite.query("UPDATE usage_events SET link_id=(SELECT id FROM links)").run();
@@ -90,7 +90,7 @@ describe("GET /api/admin/usage", () => {
     ["?from=2026-12-01T00:00:00Z&to=2026-12-02", "a time"],
     ["?from=2026-09-01&to=2026-12-02", "93 days"],
   ])("refuses %j (%s)", async (query) => {
-    expect((await call(`/api/admin/usage${query}`, { cookie: admin.cookie })).status).toBe(400);
+    expect((await ops(`/api/ops/usage${query}`)).status).toBe(400);
   });
 
   test("answers for up to 92 days", async () => {

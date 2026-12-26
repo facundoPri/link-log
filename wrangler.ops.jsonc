@@ -1,0 +1,26 @@
+// The operations web (docs/operations-web.md): a Worker of its own, deployed by hand and never by CI. Deployed as it is
+// here it has no address at all: `workers_dev` and `preview_urls` are off and there is no route. Its address is added
+// only after a Cloudflare Access application protects it.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "linklog-ops",
+  "main": "worker/ops/web.ts",
+  "compatibility_date": "2026-09-21",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist-ops",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // The page too, not only /api: nobody gets a file before the operator check.
+    "run_worker_first": true,
+  },
+  // Its only permission: one entrypoint of the Linklog Worker. No database, bucket, queue, secret or variable.
+  "services": [{ "binding": "LINKLOG", "service": "linklog", "entrypoint": "Operations" }],
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": { "enabled": true, "invocation_logs": false },
+  },
+  "upload_source_maps": true,
+}

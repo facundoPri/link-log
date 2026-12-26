@@ -96,7 +96,7 @@ const paymentAlert = (env: Env, subject: "paid" | "event", cause: string) => rep
 
 /** `unmatched`: nothing says yet which account it is about, so Creem has to send it again. */
 export type Applied = "applied" | "unmatched";
-/** How long an event may go without an account before an admin hears of it: Creem's first two retries. */
+/** How long an event may go without an account before the operators hear of it: Creem's first two retries. */
 const UNMATCHED_ALERT_MS = 10 * 60_000;
 
 /** An event of a subscription no account has. */

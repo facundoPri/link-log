@@ -44,9 +44,18 @@ interface Env {
   GOOGLE_CLIENT_ID?: string;
   /** Secret. */
   GOOGLE_CLIENT_SECRET?: string;
-  /** Secret: who is an admin (worker/admin.ts), as comma-separated emails. Unset: nobody. */
-  ADMIN_EMAILS?: string;
-  /** "1" emails new alerts to the verified admins (worker/alert-notices.ts). Unset: no email. */
+  // The operations web (worker/ops/config.ts, docs/operations-web.md). Optional: without all four, nobody runs this server from the web.
+  /** The origin of the operations web, which must not be the app's. */
+  OPS_URL?: string;
+  /** `https://<team>.cloudflareaccess.com`: whose tokens let an operator in. */
+  OPS_ACCESS_TEAM_DOMAIN?: string;
+  /** The Access application's audience tag. */
+  OPS_ACCESS_AUD?: string;
+  /** Secret: who is an operator, as comma-separated emails. Unset: nobody. */
+  OPERATOR_EMAILS?: string;
+  /** "1" lets people send feedback, once somebody reads the inbox. It needs the four above. Unset: no feedback. */
+  FEEDBACK_INBOX?: string;
+  /** "1" emails new alerts to the operators (worker/alert-notices.ts). Unset: no email. */
   ALERT_EMAIL?: string;
   /** Secret: a Slack incoming webhook that gets new alerts. Unset: nothing goes to Slack. */
   ALERT_SLACK_WEBHOOK_URL?: string;

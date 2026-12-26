@@ -3,15 +3,16 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import type { AlertFeed } from "../src/types";
 import { TestD1 } from "./support/d1";
-import { client, makeEnv, runCron, TEST_ORIGIN, type SentEmail } from "./support/env";
+import { client, makeEnv, runCron, type SentEmail } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
+import { OPERATOR, OPS_ORIGIN, OPS_VARS, opsClient } from "./support/ops";
 
-const ADMIN = "admin@example.test", HOOK = "https://hooks.slack.com/services/T000/B000/synthetic";
+const HOOK = "https://hooks.slack.com/services/T000/B000/synthetic";
 const realFetch = globalThis.fetch;
 let db: TestD1;
 let slack: { url: string; text: string }[];
 let slackStatus: number;
-let admin: { cookie: string }, user: { userId: string; cookie: string };
+let user: { userId: string; cookie: string };
 
 beforeEach(async () => {
   db = await TestD1.migrated();
@@ -22,7 +23,6 @@ beforeEach(async () => {
     return new Response("ok", { status: slackStatus });
   }) as typeof fetch;
   const { env } = makeEnv(db);
-  admin = await testSession(env, ADMIN);
   user = await testSession(env, "user@example.test");
 });
 afterEach(() => void (globalThis.fetch = realFetch));
@@ -30,17 +30,17 @@ afterEach(() => void setSystemTime());
 const wait = (minutes: number) => setSystemTime(new Date(Date.now() + minutes * 60_000));
 
 const on = (vars: Record<string, unknown>) => {
-  const { env, outbox } = makeEnv(db, { ADMIN_EMAILS: ADMIN, ...vars });
-  const call = client(env);
+  const { env, outbox } = makeEnv(db, { ...OPS_VARS, ...vars });
+  const call = client(env), ops = opsClient(env);
   const fail = async () => {
     db.sqlite.exec("ALTER TABLE lenses RENAME TO lenses_gone");
     await call("/api/library", { cookie: user.cookie });
     db.sqlite.exec("ALTER TABLE lenses_gone RENAME TO lenses");
   };
-  const feed = async () => ((await (await call("/api/admin/alerts", { cookie: admin.cookie })).json()) as AlertFeed).alerts;
+  const feed = async () => ((await (await ops("/api/ops/alerts")).json()) as AlertFeed).alerts;
   const resolve = async () => {
     const [a] = await feed();
-    await call("/api/admin/alerts/resolve", { cookie: admin.cookie, body: { id: a!.id, episode: a!.episode } });
+    await ops("/api/ops/alerts/resolve", { body: { id: a!.id, episode: a!.episode } });
   };
   const cron = () => runCron(env);
   return { outbox, fail, feed, resolve, cron, env };
@@ -69,40 +69,27 @@ test("a notice has the group's labels and a link to the panel, and nothing of th
   const s = on({ ALERT_EMAIL: "1", ALERT_SLACK_WEBHOOK_URL: HOOK });
   await s.fail();
   const mail = s.outbox[0]!;
-  expect([mail.to].flat()).toEqual([ADMIN]);
+  expect([mail.to].flat()).toEqual([OPERATOR]);
   expect(slack[0]!.url).toBe(HOOK);
   for (const text of [mail.text, mail.html, slack[0]!.text]) {
     expect(text).toContain("GET /api/library");
-    expect(text).toContain(`${TEST_ORIGIN}/admin/alerts`);
+    expect(text).toContain(`${OPS_ORIGIN}/alerts`);
     for (const secret of ["user@example.test", user.userId, "no such table"]) expect(text).not.toContain(secret);
   }
 });
 
-test("email goes only to admins with a verified account", async () => {
-  const s = on({ ALERT_EMAIL: "1", ADMIN_EMAILS: `typo@example.test, ${ADMIN.toUpperCase()}` });
+test("email goes to every operator, who need no Linklog account", async () => {
+  const s = on({ ALERT_EMAIL: "1", OPERATOR_EMAILS: ` Second@example.test, ${OPERATOR}` });
   await s.fail();
-  expect(s.outbox.flatMap((m) => m.to)).toEqual([ADMIN]);
+  expect(s.outbox.flatMap((m) => m.to)).toEqual(["second@example.test", OPERATOR]);
 });
 
-test("email that can't find its recipients does not keep Slack from hearing", async () => {
-  const quiet = on({});
-  await quiet.fail();
-  const s = on({ ALERT_EMAIL: "1", ALERT_SLACK_WEBHOOK_URL: HOOK });
-  db.sqlite.exec("ALTER TABLE user RENAME TO user_gone");
-  await s.cron();
-  db.sqlite.exec("ALTER TABLE user_gone RENAME TO user");
+test("without an operations web nobody is emailed, and Slack still hears, with no link", async () => {
+  const s = on({ ALERT_EMAIL: "1", ALERT_SLACK_WEBHOOK_URL: HOOK, OPS_URL: undefined, OPS_ACCESS_TEAM_DOMAIN: undefined, OPS_ACCESS_AUD: undefined });
+  await s.fail();
   expect([s.outbox.length, slack.length]).toEqual([0, 1]);
-});
-
-test("an admin who verifies their email later still hears of what is open", async () => {
-  const s = on({ ALERT_EMAIL: "1" });
-  db.sqlite.query('UPDATE user SET "emailVerified"=0 WHERE email=?').run(ADMIN);
-  await s.fail();
-  await s.cron();
-  expect(s.outbox).toHaveLength(0);
-  db.sqlite.query('UPDATE user SET "emailVerified"=1 WHERE email=?').run(ADMIN);
-  await s.cron();
-  expect(s.outbox).toHaveLength(1);
+  expect(slack[0]!.text).toContain("GET /api/library");
+  expect(slack[0]!.text).not.toContain("http");
 });
 
 test("a destination that is down does not touch the other, and the cron tries it again until it answers", async () => {

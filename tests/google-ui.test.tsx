@@ -62,7 +62,7 @@ describe("Settings › Account", () => {
     client.setQueryData(signInsKey, signIns);
     return renderToStaticMarkup(
       <QueryClientProvider client={client}>
-        <AccountSection account={{ email: "ana@example.test" }} admin={false} onSignOut={() => {}} onAdmin={() => {}} />
+        <AccountSection account={{ email: "ana@example.test" }} onSignOut={() => {}} />
       </QueryClientProvider>,
     );
   };
@@ -77,7 +77,7 @@ describe("Settings › Account", () => {
     expect(connected).not.toContain("Connect Google");
   });
   test("the search finds it only where it exists", () => {
-    const find = (google: boolean) => searchSettings(settingsOptions({ admin: false, feedback: false, slack: null, keys: [], google }), "google").map((o) => o.id);
+    const find = (google: boolean) => searchSettings(settingsOptions({ feedback: false, slack: null, keys: [], google }), "google").map((o) => o.id);
     expect([find(true), find(false)]).toEqual([["google"], []]);
   });
 });

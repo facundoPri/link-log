@@ -1,13 +1,9 @@
 import { Hono } from "hono";
 import { reportError } from "../alerts";
 import { AUTH_BASE_PATH } from "../auth";
-import { NothingToRun } from "../jobs";
-import { LimitError } from "../limits";
-import { PlanLimitError } from "../quotas";
 import { json } from "../store";
 import { accountRoutes } from "../routes/account";
 import { activityRoutes } from "../routes/activity";
-import { adminRoutes } from "../routes/admin";
 import { browserRoutes } from "../routes/browser";
 import { feedbackRoutes } from "../routes/feedback";
 import { linkRoutes } from "../routes/links";
@@ -18,8 +14,9 @@ import { taxonomyRoutes } from "../routes/taxonomy";
 import { usageSummaryRoutes } from "../routes/usage-summary";
 import { settingsRoutes } from "../routes/settings";
 import { freePlanNotice } from "../free-plan-simulation";
-import { HttpError, type AppEnv } from "./context";
-import { requireAdmin, requireApiKey, requireSession, sameOriginWrites, withConfig, writeQuotaAndBody } from "./middleware";
+import type { AppEnv } from "./context";
+import { answerError } from "./errors";
+import { requireApiKey, requireSession, sameOriginWrites, withConfig, writeQuotaAndBody } from "./middleware";
 import { protectiveHeaders } from "./protective-headers";
 
 const PUBLIC_API_BASE_PATH = "/api/v1";
@@ -36,8 +33,8 @@ const PUBLIC_API_BASE_PATH = "/api/v1";
  *     raw body, no session or API key.
  *  5. Everything else under /api is private by default: same-origin JSON writes, a valid session,
  *     the per-user write quota and a bounded JSON body, then the route modules. Ownership is
- *     enforced again in every query (see worker/store.ts and the routes). /admin/* also needs an
- *     admin (`requireAdmin`); to anyone else it answers like a route that does not exist.
+ *     enforced again in every query (see worker/store.ts and the routes). Running the service is not here:
+ *     that API has its own entrypoint, out of the internet's reach (worker/ops/app.ts).
  *  6. Non-API paths are static assets (the public SPA shell; no library data).
  */
 export function createApp() {
@@ -77,8 +74,6 @@ export function createApp() {
 
   const privateApi = new Hono<AppEnv>();
   privateApi.use("*", sameOriginWrites, requireSession, writeQuotaAndBody);
-  privateApi.use("/admin/*", requireAdmin);
-  privateApi.route("/admin", adminRoutes);
   privateApi.route("/", linkRoutes);
   privateApi.route("/", taxonomyRoutes);
   privateApi.route("/", activityRoutes);
@@ -95,28 +90,6 @@ export function createApp() {
   app.all("/api/*", () => json({ error: "Not found." }, 404));
   app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
 
-  // Only deliberate errors (HttpError, LimitError) reach the client with their message. Anything
-  // else is a server fault: a generic 500, logged by type only (messages can quote stored data).
-  app.onError((error, c) => {
-    if (error instanceof NothingToRun) return json({ error: error.message, skipped: error.skipped }, 400);
-    if (error instanceof PlanLimitError) return json({ error: error.message, code: error.code, limit: error.limit }, error.status);
-    const report = () => c.executionCtx.waitUntil(reportError(c.env, { kind: "request", subject: `${c.req.method} ${c.req.routePath}`, error }));
-    // A service we depend on (Slack) did not answer: the user gets its message, and it is a fault all the same.
-    if (error instanceof HttpError && error.status >= 500) report();
-    if (error instanceof HttpError) return json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, error.status);
-    if (error instanceof LimitError) {
-      const res = json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, 429);
-      if (error.retryAfter) res.headers.set("Retry-After", String(error.retryAfter));
-      return res;
-    }
-    report();
-    const message = error instanceof Error ? error.message : "";
-    if (/D1_|SQLITE|constraint|owner|cross-owner/i.test(message)) {
-      console.error("Database operation failed");
-      return json({ error: "Could not save. Try again." }, 500);
-    }
-    console.error(JSON.stringify({ event: "unhandled_error", type: error instanceof Error ? error.name : typeof error, method: c.req.method, route: c.req.routePath }));
-    return json({ error: "Something went wrong. Try again." }, 500);
-  });
+  app.onError(answerError);
   return app;
 }

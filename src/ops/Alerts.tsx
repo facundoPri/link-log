@@ -2,15 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { alertCause, alertTitle } from "../../alerts";
-import { useAlerts, useAlertsLive, useAlertWatch, useResolveAlert } from "../../alertFeed";
-import { relativeTime } from "../../lib/time";
-import { cn } from "../../lib/utils";
-import type { Alert } from "../../types";
+import { alertCause, alertTitle } from "../alerts";
+import { useAlerts, useAlertsLive, useAlertWatch, useResolveAlert } from "./alertFeed";
+import { relativeTime } from "../lib/time";
+import { cn } from "../lib/utils";
+import type { Alert } from "../types";
 
-/** Keeps the alerts live on every admin page. It draws nothing: new ones show in the notices and the navigation. */
+/** Keeps the alerts live on every page. It draws nothing: new ones show in the notices and the navigation. */
 export function AlertWatch({ onNavigate }: { onNavigate: (to: string) => void }) {
-  useAlertWatch(useCallback(() => onNavigate("/admin/alerts"), [onNavigate]));
+  useAlertWatch(useCallback(() => onNavigate("/alerts"), [onNavigate]));
   return null;
 }
 
@@ -102,7 +102,7 @@ function AlertRow({ alert }: { alert: Alert }) {
           <span>Last seen <When at={alert.lastSeenAt} /></span>
           {alert.count > 1 && <span>Since <When at={alert.openedAt} /></span>}
           {open && alert.episode > 1 && <span>Came back after being resolved</span>}
-          {!open && alert.resolvedAt && <span>{alert.resolution === "recovered" ? "Recovered" : "Resolved by an admin"} <When at={alert.resolvedAt} /></span>}
+          {!open && alert.resolvedAt && <span>{alert.resolution === "recovered" ? "Recovered" : "Resolved by an operator"} <When at={alert.resolvedAt} /></span>}
         </p>
         {alert.jobId && <p className="text-xs break-all text-muted-foreground">Last job <code className="font-mono">{alert.jobId}</code></p>}
       </div>

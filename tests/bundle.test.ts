@@ -42,12 +42,39 @@ test("the SPA build refuses demo fixtures and ships none", () => {
   for (const needle of ["demo-a@linklog.test", "linklog-demo-a-password", "testUtils", ...SIMULATOR, "creem.io"]) expect([needle, assets.includes(needle)]).toEqual([needle, false]);
 }, 120000);
 
+test("neither web ships the other: the app has nothing of the operations web, which has nothing of the library", () => {
+  const files = (dir: string, end: RegExp) => readdirSync(dir).filter((f) => end.test(f)).map((f) => readFileSync(join(dir, f), "utf8")).join("\n");
+  // The source maps too: they are published next to the scripts.
+  const [app, ops] = ["dist", "dist-ops"].map((dir) => files(dir, /\.(js|map)$/)) as [string, string];
+  for (const needle of ["Users who spent the most", "Private note", "Create public issue", "Resolved by an operator", "/api/ops", "/api/admin"]) expect([needle, app.includes(needle)]).toEqual([needle, false]);
+  for (const needle of ["Users who spent the most", "Private note", "/api/ops"]) expect([needle, ops.includes(needle)]).toEqual([needle, true]);
+  for (const needle of ["better-auth", "/sign-in", "x-linklog-rows", "@linklog/browser-protocol", "demo-a@linklog.test"]) expect([needle, ops.includes(needle)]).toEqual([needle, false]);
+  const sources = (dir: string) => readdirSync(dir).filter((f) => f.endsWith(".map")).flatMap((f) => (JSON.parse(readFileSync(join(dir, f), "utf8")) as { sources: string[] }).sources);
+  expect(sources("dist").filter((s) => s.includes("src/ops/"))).toEqual([]);
+  expect(sources("dist-ops").filter((s) => /src\/(App|Root|api|auth-client|entities|library|session)\.tsx?$|src\/(browser|components\/settings)\//.test(s))).toEqual([]);
+  expect(files("dist-ops", /\.html$/)).not.toMatch(/<script(?![^>]*\bsrc=)/i);
+});
+
+test("the operations web's Worker can reach one entrypoint of the app and nothing else, and has no address until it is given one", async () => {
+  const { default: config } = await import("../wrangler.ops.jsonc");
+  const { $schema: _, name, main, compatibility_date, observability, upload_source_maps, ...rest } = config as Record<string, unknown>;
+  expect(rest).toEqual({
+    workers_dev: false,
+    preview_urls: false,
+    assets: { directory: "./dist-ops", binding: "ASSETS", not_found_handling: "single-page-application", run_worker_first: true },
+    services: [{ binding: "LINKLOG", service: "linklog", entrypoint: "Operations" }],
+  });
+  // No workflow deploys it, and no deployed environment is configured for it.
+  for (const workflow of readdirSync(".github/workflows")) expect([workflow, /wrangler\.ops|OPS_|OPERATOR_EMAILS|FEEDBACK_INBOX/.test(readFileSync(join(".github/workflows", workflow), "utf8"))]).toEqual([workflow, false]);
+  expect(readFileSync("wrangler.jsonc", "utf8")).not.toMatch(/OPS_|OPERATOR_EMAILS|FEEDBACK_INBOX/);
+});
+
 test("the app's page finds its script and styles from any address it opens at", () => {
   // The Worker answers index.html at every address without a file, so its links resolve against that address.
   const links = [...readFileSync("dist/index.html", "utf8").matchAll(/<(?:script|link)\b[^>]*?\s(?:src|href)="([^"]+)"/g)].map((m) => m[1]!);
   expect(links.map((link) => link.split(".").pop()).sort()).toEqual(["css", "js"]);
   const files = readdirSync("dist").map((f) => `/${f}`);
-  for (const address of ["/", "/settings", "/settings/", "/settings/slack?slack=connected", "/admin/alerts", "/reset-password?token=t"])
+  for (const address of ["/", "/settings", "/settings/", "/settings/slack?slack=connected", "/reset-password?token=t"])
     for (const link of links) {
       const { pathname } = new URL(link, new URL(address, "https://linklog.test"));
       expect([address, pathname, files.includes(pathname)]).toEqual([address, pathname, true]);

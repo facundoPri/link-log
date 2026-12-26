@@ -6,33 +6,34 @@ import { INTERRUPTED_USAGE } from "../worker/usage";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv, runCron } from "./support/env";
 import { testSession } from "./support/auth.test-instance";
+import { OPERATOR, OPS_VARS, opsClient } from "./support/ops";
 import { resetClock, setup, tick } from "./worker-harness";
 
-const ADMIN = "admin@example.test";
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 let db: TestD1, env: Env;
-let admin: { userId: string; cookie: string };
-let call: ReturnType<typeof client>;
+let person: { userId: string; cookie: string };
+let call: ReturnType<typeof client>, ops: ReturnType<typeof opsClient>;
 let quiet: ReturnType<typeof spyOn>[] = [];
 
-/** Moves the clock to a UTC time and keeps the admin signed in. */
+/** Moves the clock to a UTC time. */
 const at = (iso: string) => void setSystemTime(new Date(iso));
 beforeEach(async () => {
   quiet = [spyOn(console, "log").mockImplementation(() => {}), spyOn(console, "error").mockImplementation(() => {}), spyOn(console, "warn").mockImplementation(() => {})];
   at("2026-12-20T12:00:00.000Z");
   db = await TestD1.migrated();
-  ({ env } = makeEnv(db, { ADMIN_EMAILS: ADMIN, AUTH_EMAIL_DAILY_LIMIT: "10" }));
-  admin = await testSession(env, ADMIN);
+  ({ env } = makeEnv(db, { ...OPS_VARS, AUTH_EMAIL_DAILY_LIMIT: "10" }));
+  person = await testSession(env, "person@example.test");
   call = client(env);
+  ops = opsClient(env);
 });
 afterEach(() => {
   for (const spy of quiet) spy.mockRestore();
   resetClock();
 });
 
-const feed = async () => (await (await call("/api/admin/alerts", { cookie: admin.cookie })).json()) as AlertFeed;
+const feed = async () => (await (await ops("/api/ops/alerts")).json()) as AlertFeed;
 const states = async () => (await feed()).alerts.map((a) => [a.id, a.status, a.resolution, a.episode, a.count]);
-const resolve = async (a: Alert) => expect((await call("/api/admin/alerts/resolve", { cookie: admin.cookie, body: { id: a.id, episode: a.episode } })).status).toBe(200);
+const resolve = async (a: Alert) => expect((await ops("/api/ops/alerts/resolve", { body: { id: a.id, episode: a.episode } })).status).toBe(200);
 const cron = async () => expect(await runCron(env)).toBe(0);
 const stored = () => JSON.stringify(db.sqlite.query("SELECT * FROM alerts").all());
 
@@ -41,10 +42,10 @@ type Call = { usd?: number | null; status?: "started" | "done" | "failed"; provi
 /** One provider call of a private Link's job, as the Worker leaves it. */
 function meter(iso: string, over: Call = {}) {
   const id = `${++n}`;
-  db.sqlite.query("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'extract','{}',?)").run(`batch-${id}`, admin.userId, iso);
+  db.sqlite.query("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'extract','{}',?)").run(`batch-${id}`, person.userId, iso);
   db.sqlite
     .query("INSERT INTO usage_events(id,user_id,batch_id,provider,service,operation,status,estimated_usd,created_at,error) VALUES(?,?,?,?,?,'classify',?,?,?,?)")
-    .run(`usage-${id}`, admin.userId, `batch-${id}`, over.provider ?? "typesafe", over.service ?? "jev", over.status ?? "done", over.usd === undefined ? 0.01 : over.usd, iso, over.error ?? null);
+    .run(`usage-${id}`, person.userId, `batch-${id}`, over.provider ?? "typesafe", over.service ?? "jev", over.status ?? "done", over.usd === undefined ? 0.01 : over.usd, iso, over.error ?? null);
   return `usage-${id}`;
 }
 
@@ -132,7 +133,7 @@ describe("the estimated cost of a UTC day", () => {
     expect(await states()).toEqual([[LIMIT, "resolved", "recovered", 1, 2]]);
   });
 
-  test("resolved by an admin, the same day does not reopen it and another day does", async () => {
+  test("resolved by an operator, the same day does not reopen it and another day does", async () => {
     meter("2026-12-20T10:00:00.000Z", { usd: 6 });
     await cron();
     await resolve((await feed()).alerts[0]!);
@@ -205,7 +206,7 @@ describe("provider calls without a price", () => {
     expect(await states()).toEqual([[CUT, "open", null, 1, 1]]);
   });
 
-  test("a call that started before an admin resolved the alert and was cut short after it still counts", async () => {
+  test("a call that started before an operator resolved the alert and was cut short after it still counts", async () => {
     interrupt(meter("2026-12-20T10:00:00.000Z", { usd: null, status: "started" }));
     const slow = meter("2026-12-20T09:00:00.000Z", { usd: null, status: "started" });
     await cron();
@@ -268,13 +269,13 @@ describe("real runs", () => {
   /** A saved Link that was read, with a tag to run Auto-tag on. */
   const ready = async (vars: Record<string, string>) => {
     const s = await setup();
-    Object.assign(s.env, { ADMIN_EMAILS: "lifecycle@example.test", ...vars });
+    Object.assign(s.env, { ...OPS_VARS, ...vars });
     const { data } = await s.api("/links", "POST", { url: "https://private.example/secret-path?token=hunter2" });
     await s.runQueued();
     await s.api("/tags", "POST", { name: "private-tag" });
     return { s, autotag: async () => { await s.api("/batches", "POST", { kind: "autotag", ids: [data.id] }); await s.drainJev(); } };
   };
-  const seen = async (s: Awaited<ReturnType<typeof setup>>) => ((await s.api("/admin/alerts")).data as AlertFeed).alerts.map((a) => [a.id, a.count]).sort();
+  const seen = async (s: Awaited<ReturnType<typeof setup>>) => ((await (await opsClient(s.env)("/api/ops/alerts")).json()) as AlertFeed).alerts.map((a) => [a.id, a.count]).sort();
 
   test("the fixture provider raises no alert and logs none", async () => {
     const { s, autotag } = await ready({ JEV_PROVIDER: "fixture", ALLOW_FIXTURE_JEV: "1" });
@@ -342,19 +343,19 @@ describe("sign-in emails near their daily limit", () => {
     expect(await states()).toEqual([[NEAR, "open", null, 2, 1]]);
   });
 
-  test("resolved by an admin, the same day does not reopen it", async () => {
+  test("resolved by an operator, the same day does not reopen it", async () => {
     await ask(8);
     await resolve((await feed()).alerts[0]!);
     await ask();
     expect(await states()).toEqual([[NEAR, "resolved", "admin", 1, 1]]);
   });
 
-  test("with notices on, admins hear of it once, and that email takes nothing from the limit", async () => {
+  test("with notices on, the operators hear of it once, and that email takes nothing from the limit", async () => {
     const notices: { to: string[]; subject: string; text: string }[] = [];
     Object.assign(env, { ALERT_EMAIL: "1", EMAIL: { send: async (m: (typeof notices)[number]) => void (Array.isArray(m.to) && notices.push(m)) } });
     await ask(9);
     await cron();
-    expect(notices.map((m) => [m.to, m.subject])).toEqual([[[ADMIN], "Linklog alert: Sign-in emails are close to their daily limit"]]);
+    expect(notices.map((m) => [m.to, m.subject])).toEqual([[[OPERATOR], "Linklog alert: Sign-in emails are close to their daily limit"]]);
     expect(notices[0]!.text).not.toMatch(/person/);
     expect(db.sqlite.query("SELECT count FROM app_rate_limits WHERE key='email:day'").get()).toEqual({ count: 9 });
   });

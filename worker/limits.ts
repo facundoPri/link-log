@@ -26,7 +26,7 @@ export const LIMITS = {
   accountDeletesPerUser: { window: 60, max: 10 },
   /** Feedback reports a user may send per hour. */
   feedbackPerUser: { window: 3600, max: 5 },
-  /** Public issues authors may open from their feedback per day: each user, and everyone together. An admin's don't count. */
+  /** Public issues authors may open from their feedback per day: each user, and everyone together. An operator's don't count. */
   feedbackIssuesPerUser: { window: 86_400, max: 3 },
   feedbackIssues: { window: 86_400, max: 20 },
 } satisfies Record<string, Limit>;

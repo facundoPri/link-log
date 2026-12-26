@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,6 +10,7 @@ import {
 } from "../../feedback";
 import { sendFeedback, useFeedbackOptions, type ApiError, type NewFeedback } from "../../feedbackData";
 import { browserName, contextLine, reportId, type SentAs } from "../../lib/feedback-form";
+import { Check, OptionText } from "../OptionField";
 import { ReadError } from "./parts";
 
 const KINDS: Record<FeedbackKind, string> = { bug: "Something is broken", idea: "An idea", other: "Something else" };
@@ -21,7 +21,7 @@ const EMPTY: Draft = { kind: "bug", message: "", canContact: false, isPublic: fa
 // look at something else, not a reload.
 let kept: { email: string; draft: Draft; sentAs: SentAs | null } | null = null;
 
-/** Feedback: a bug, an idea or anything else, sent to the server's admins and, if the user agrees, to a public GitHub issue. */
+/** Feedback: a bug, an idea or anything else, sent to the people who run this server and, if the user agrees, to a public GitHub issue. */
 export function FeedbackSection({ account, screen, onBack }: { account: { email: string }; screen: string | null; onBack: () => void }) {
   const options = useFeedbackOptions();
   return (
@@ -143,21 +143,21 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
             <Label htmlFor="feedback-message">Message</Label>
             <Textarea id="feedback-message" className="min-h-32" maxLength={MAX_MESSAGE} value={draft.message} onChange={(e) => change({ message: e.target.value })} aria-describedby="feedback-message-help" />
             <p id="feedback-message-help" className="text-xs text-muted-foreground">
-              Only the admins of this Linklog server read it. Leave out passwords and API keys. {draft.message.length > MAX_MESSAGE * 0.8 && `${draft.message.length} of ${MAX_MESSAGE} characters.`}
+              Only the people who run this Linklog server read it. Leave out passwords and API keys. {draft.message.length > MAX_MESSAGE * 0.8 && `${draft.message.length} of ${MAX_MESSAGE} characters.`}
             </p>
           </div>
           {!repo && sensitive}
           {repo && (
             <fieldset className="flex flex-col gap-2">
               <legend className="mb-2 text-sm font-medium">Who can see it?</legend>
-              <Choice name="visibility" value="private" checked={!draft.isPublic} onChoose={() => change({ isPublic: false })} label="Only the admins" help="They may open a public issue about it in their own words, without your details." />
+              <Choice name="visibility" value="private" checked={!draft.isPublic} onChoose={() => change({ isPublic: false })} label="Only the people who run this server" help="They may open a public issue about it in their own words, without your details." />
               {!draft.isPublic && <div className="ml-6">{sensitive}</div>}
               <Choice
                 name="visibility"
                 value="public"
                 checked={draft.isPublic}
                 onChoose={() => change({ isPublic: true, sensitive: false })}
-                label="The admins, and a public issue on GitHub"
+                label="Also everyone, as a public issue on GitHub"
                 help={`Anyone can read the text you choose at github.com/${repo}. You review it before it is published.`}
               />
             </fieldset>
@@ -180,8 +180,8 @@ function FeedbackForm({ account, screen, repo, onBack }: { account: { email: str
               </div>
             </div>
           )}
-          <Check id="feedback-contact" checked={draft.canContact} onChange={(canContact) => change({ canContact })} label="You can email me about this" help={`The admins see ${account.email} with the report only if you tick this.`} />
-          <p className="text-xs text-muted-foreground">Sent with it, for the admins only: {contextLine(context)}. Never your links, tags or tabs.</p>
+          <Check id="feedback-contact" checked={draft.canContact} onChange={(canContact) => change({ canContact })} label="You can email me about this" help={`They see ${account.email} with the report only if you tick this.`} />
+          <p className="text-xs text-muted-foreground">Sent with it, and never public: {contextLine(context)}. Never your links, tags or tabs.</p>
         </>
       )}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -222,14 +222,14 @@ export function SentReport({ issue, onAnother, onBack, headingRef }: { issue: Se
         <CheckCircle2 aria-hidden className="mt-0.5 size-5 shrink-0" />
         <div className="flex min-w-0 flex-col gap-1 text-sm">
           <h3 id="sent-title" ref={headingRef} tabIndex={-1} className="font-semibold outline-none">Thanks, we got your report</h3>
-          <p>It is saved in the admins’ private inbox.</p>
+          <p>It is saved in a private inbox that only the people who run this server read.</p>
           {issue?.state === "published" && issue.url && (
             <p>
               The text you agreed to is now a <a className="underline underline-offset-4" href={issue.url} target="_blank" rel="noreferrer">public issue on GitHub</a>.
             </p>
           )}
           {issue && issue.state !== "published" && (
-            <p>{issue.state === "failed" ? "The public issue could not be created." : "GitHub has not confirmed the public issue yet."} An admin can take it from here. You don’t need to send it again.</p>
+            <p>{issue.state === "failed" ? "The public issue could not be created." : "GitHub has not confirmed the public issue yet."} They can take it from here. You don’t need to send it again.</p>
           )}
         </div>
       </div>
@@ -251,19 +251,3 @@ function Choice({ name, value, checked, onChoose, label, help }: { name: string;
     </div>
   );
 }
-
-export function Check({ id, checked, onChange, label, help }: { id: string; checked: boolean; onChange: (on: boolean) => void; label: string; help?: string }) {
-  return (
-    <div className="flex items-start gap-2">
-      <Checkbox id={id} className="mt-0.5" checked={checked} onCheckedChange={(on) => onChange(on === true)} aria-describedby={help && `${id}-help`} />
-      <OptionText id={id} label={label} help={help} />
-    </div>
-  );
-}
-
-const OptionText = ({ id, label, help }: { id: string; label: ReactNode; help?: string }) => (
-  <div className="flex min-w-0 flex-col gap-0.5">
-    <Label htmlFor={id} className="leading-snug font-normal">{label}</Label>
-    {help && <p id={`${id}-help`} className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{help}</p>}
-  </div>
-);

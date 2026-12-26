@@ -10,11 +10,12 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   FEEDBACK_STATUSES, MAX_ISSUE_TITLE, MAX_MESSAGE, MAX_NOTE, issueFooter, publicTextProblem,
   type FeedbackItem, type FeedbackKind, type FeedbackStatus, type IssueError,
-} from "../../feedback";
-import { useFeedbackInbox, useFeedbackOptions, useWriteReport } from "../../feedbackData";
-import { contextLine } from "../../lib/feedback-form";
-import { relativeTime } from "../../lib/time";
-import { Check } from "../settings/FeedbackSection";
+} from "../feedback";
+import { Check } from "../components/OptionField";
+import { contextLine } from "../lib/feedback-form";
+import { relativeTime } from "../lib/time";
+import { useOpsSession } from "./api";
+import { useFeedbackInbox, useWriteReport } from "./inbox";
 
 const KINDS: Record<FeedbackKind, string> = { bug: "Bug", idea: "Idea", other: "Other" };
 const STATUSES: Record<FeedbackStatus, string> = { new: "New", triaged: "Triaged", planned: "Planned", closed: "Closed" };
@@ -28,11 +29,11 @@ const WHY: Record<IssueError, string> = {
 };
 const field = "h-9 rounded-md border border-input bg-transparent px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm dark:bg-input/30";
 
-/** /admin/feedback: what users reported, private until an admin or the author publishes a text about it. */
-export function AdminFeedbackSection() {
+/** What people reported, private until an operator or the author publishes a text about it. */
+export function InboxSection() {
   const [status, setStatus] = useState<FeedbackStatus | "all">("new");
   const inbox = useFeedbackInbox(status);
-  const repo = useFeedbackOptions().data?.publicRepo ?? null;
+  const repo = useOpsSession().data?.publicRepo ?? null;
   const items = inbox.data?.pages.flatMap((p) => p.items);
   return (
     <section aria-label="Feedback" className="flex flex-col gap-4">
@@ -141,7 +142,7 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
               Public issue #{issue.number}
               <ExternalLink aria-hidden className="size-3.5" />
             </a>
-            <span className="text-muted-foreground"> · text agreed by {issue.by === "author" ? "the author" : "an admin"}</span>
+            <span className="text-muted-foreground"> · text agreed by {issue.by === "author" ? "the author" : "an operator"}</span>
           </p>
         ) : (
           repo && !item.sensitive && (
@@ -161,7 +162,7 @@ export function FeedbackReport({ item, repo }: { item: FeedbackItem; repo: strin
   );
 }
 
-/** Where an admin writes and confirms the public text. The author's own words are offered only if they agreed to publish them. */
+/** Where an operator writes and confirms the public text. The author's own words are offered only if they agreed to publish them. */
 function PublishDialog({ item, repo, onClose, onClosed }: { item: FeedbackItem; repo: string; onClose: () => void; onClosed: () => void }) {
   const { publish, refresh } = useWriteReport();
   const [title, setTitle] = useState(item.issue?.title ?? "");

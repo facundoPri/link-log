@@ -1,6 +1,6 @@
-import type { AdminUsageRow } from "../types";
+import type { OpsUsageRow } from "../types";
 
-type Totals = Omit<AdminUsageRow, "day" | "service" | "feature">;
+type Totals = Omit<OpsUsageRow, "day" | "service" | "feature">;
 
 const add = (a: Totals, b: Totals): Totals => ({
   calls: a.calls + b.calls,
@@ -13,10 +13,10 @@ const add = (a: Totals, b: Totals): Totals => ({
 });
 const NONE: Totals = { calls: 0, failed: 0, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: 0, unpricedCalls: 0 };
 
-export const totalOf = (rows: readonly AdminUsageRow[]) => rows.reduce<Totals>(add, NONE);
+export const totalOf = (rows: readonly OpsUsageRow[]) => rows.reduce<Totals>(add, NONE);
 
 /** The rows added up per value of `field`, in the order each value first appears. */
-export function totalsBy(rows: readonly AdminUsageRow[], field: "day" | "feature") {
+export function totalsBy(rows: readonly OpsUsageRow[], field: "day" | "feature") {
   const groups = new Map<string, Totals>();
   for (const row of rows) groups.set(row[field], add(groups.get(row[field]) ?? NONE, row));
   return [...groups];

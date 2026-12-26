@@ -4,6 +4,7 @@ node_modules
 # output
 out
 dist
+dist-ops
 *.tgz
 
 # code coverage
@@ -45,6 +46,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 !/docs/upload-api.md
 !/docs/slack.md
 !/docs/google-sign-in.md
+!/docs/operations-web.md
 !/docs/chrome-web-store-listing.md
 !/docs/chrome-web-store-ci.md
 !/docs/install-extension.md
