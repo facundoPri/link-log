@@ -6,6 +6,8 @@ An event finds its account by a random reference that the account's checkouts ca
 
 An account has one payment page at a time, whatever the plan and the interval, because each page could be paid. Whoever tries again gets the same one until the provider, asked, says that it expired. Neither time passing, nor an error, nor the user saying so proves that nothing was charged. Asking the provider ties a paid checkout's subscription to the account, but gives no plan: that is still only `subscription.paid`.
 
+How often a live plan is paid can change only from the end of the period paid on, and only with the simulator (`CREEM_SIMULATOR`): Creem documents no such change. The provider keeps it and carries it out at the renewal, and Linklog shows what the signed events say, as it does with a cancellation. Choosing it, withdrawing it and dropping it with a cancellation never touch what was paid for.
+
 Deleting an account writes down its live subscriptions in the same transaction, in a table without a user, and they are cancelled at the provider at once or by the cron, until it works. It also writes down the reference, because a checkout still open can be paid later. Only that record proves an account was deleted: an event that nothing explains never cancels anything.
 
 ## Considered Options
@@ -14,6 +16,8 @@ Deleting an account writes down its live subscriptions in the same transaction, 
 - **Ignore any event older than the last one applied.** A late payment would then be lost, and a failed payment that arrives first would hide the upgrade before it. The status and the plan's name each keep the date of their own newest news.
 - **Merge each payment into one row** (a start and an end). It takes one table less, but the start then depends on the order when a middle month comes last.
 - **Work out the end of a year here** (twelve months from the start). It could disagree by a day with what the provider charges around February 29, and would give a year for a payment that says something else.
+- **Keep the change of interval in Linklog and tell the provider at the renewal.** It would need no invented call, but the charge and the page could then disagree: a job that runs late or fails charges what the user had changed. It may be the only way with Creem itself, and is decided then.
+- **Cancel, and buy the other interval when the period ends.** It asks the user to choose twice, and leaves a gap without a plan.
 - **Ask the provider for the subscription on each event.** It would settle the order, at the cost of a call that can fail inside each webhook, and it needs the provider to be reachable to give what was paid.
 - **Open another page after a while without a confirmation, and warn not to pay twice.** It was the first version. A slow webhook and a user in a hurry are enough for two subscriptions.
 - **Give the plan when the provider, asked, says that the checkout is completed.** It would survive a lost webhook, but it trusts what its documentation doesn't say about that answer's dates and payment, and makes a second way to get a plan.
