@@ -181,7 +181,7 @@ By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated 
 - The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
 - Nobody can change plans or take back a cancellation from Linklog. How often a plan is paid can change only in the simulator. Creem's customer portal can change a plan and take back a cancellation, and two of its pages give different addresses for the call that opens it.
 - A change of interval whose event is lost stays unconfirmed until another event comes: asking again brings one. If the period ends first, the renewal's payment settles it, and it may be for the interval asked for.
-- When a request to change the interval fails and another event about the subscription comes right after, that event is taken as its news, also if it was about something else. The next event corrects it.
+- When a request to change the interval fails and another event about the subscription comes right after, that event is taken as its news, also if it was about something else. The next event corrects it. The same goes for two requests at once that reach the provider in the opposite order, or that it refuses both, while an event is late or lost.
 - A plan given by hand with another name hides the interval of the subscription under it, and a change to come. It can still be cancelled.
 - With two subscriptions, which takes Creem being wrong about a page, a change reaches only the one the page shows. Cancelling reaches both.
 - A cancellation asked for again before its event arrives asks Creem again (item 5 above). If Creem answers that with an error, the page says that it wasn't cancelled, until the event arrives.
