@@ -335,7 +335,7 @@ And for one with an API key:
 - **Turn it off**: remove `PLAN_LIMITS` and deploy. Every refusal and the plan in Usage go away at once. What was counted stays, and what is used while it is off is never counted.
 - **Remove it**: turn it off, roll the Worker back, then run `scripts/migrations/rollback/0040_plan_quotas.down.sql`. It loses every account's plan, so export `user_plans` first if anyone pays.
 
-- **Remove payments**: cancel the live subscriptions at the provider, roll the Worker back, then run, from the newest, the scripts in `scripts/migrations/rollback/`: `0044_payment_interval.down.sql`, `0043_payment_checkouts.down.sql` and `0042_payments.down.sql`, whose header lists the tables. Plans already paid end on their own.
+- **Remove payments**: cancel the live subscriptions at the provider, roll the Worker back, then run, from the newest, the scripts in `scripts/migrations/rollback/`: `0045_payment_interval.down.sql`, `0043_payment_checkouts.down.sql` and `0042_payments.down.sql`, whose header lists the tables. Plans already paid end on their own.
 
 ## Boundary with FAC-167
 

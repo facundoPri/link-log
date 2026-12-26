@@ -286,7 +286,7 @@ test("two accounts, one by the month and one by the year: neither changes the ot
 });
 
 test("what an account had before the interval was kept is monthly", async () => {
-  // As the Worker before 0044 writes it.
+  // As the Worker before 0045 writes it.
   w.db.sqlite.query("INSERT INTO payment_subscriptions(id,user_id,plan,plan_at,status,status_at) VALUES('sub_old',?,'plus',1,'active',1)").run(A.userId);
   w.db.sqlite.query("INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) VALUES(?,'ch_old','https://x','pro','pending',1)").run(B.userId);
   expect(await w.state(A)).toMatchObject({ subscription: { every: "month" } });
