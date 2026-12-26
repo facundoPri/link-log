@@ -141,7 +141,10 @@ export default (async (ctx) => {
   await page.getByRole("button", { name: "Decline the card" }).click();
   await check("The payment page says so", () => page.getByRole("alert").filter({ hasText: "declined" }).isVisible());
   await check("API: still Free, with no event", async () => (await state()).plan === "free" && d1("SELECT 1 FROM payment_events").length === 0);
+  // It asks about the page as it opens. Answered after the payment, it would rightly wait instead of being left behind.
+  const asks = tab.waitForResponse("**/api/payments/check");
   await usage(tab);
+  await asks;
   await check("The other tab offers the page with the declined card, once more", () => button(tab, "Continue to payment").isVisible());
   await page.getByRole("button", { name: "Pay, and leave it processing" }).click();
   await check("Back on Usage, waiting, with nothing to pay", async () => page.url() === `${ui}/settings/usage` && (await says(page, /Waiting for the payment to be confirmed/)) && (await block(page).getByRole("button").count()) === 0);
