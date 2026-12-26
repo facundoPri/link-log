@@ -1,5 +1,5 @@
-import type { AdminUsage, AdminUsageRow } from "../src/types";
-import { FREE_SERVICES, OTHER, featureOf } from "./usage-features";
+import type { OpsUsage, OpsUsageRow } from "../../src/types";
+import { FREE_SERVICES, OTHER, featureOf } from "../usage-features";
 
 type EventRow = { day: string; kind: string | null; service: string; calls: number; failed: number; input: number; output: number; browser_ms: number; usd: number; unpriced: number };
 
@@ -10,7 +10,7 @@ const SUMS = `count(*) calls,coalesce(sum(u.estimated_usd),0) usd,
 const FINISHED = "u.status IN ('done','failed') AND u.created_at>=?1 AND u.created_at<?2";
 
 /** What every user's finished provider calls used between two UTC days, both included, and the users who spent the most. */
-export async function adminUsage(db: D1Database, from: string, to: string): Promise<AdminUsage> {
+export async function usageReport(db: D1Database, from: string, to: string): Promise<OpsUsage> {
   const end = new Date(Date.parse(to) + 86_400_000).toISOString().slice(0, 10);
   const [events, users] = await Promise.all([
     db
@@ -31,7 +31,7 @@ export async function adminUsage(db: D1Database, from: string, to: string): Prom
       .all<{ id: string; email: string; calls: number; usd: number; unpriced: number }>(),
   ]);
   // Several batch kinds can belong to one feature.
-  const rows = new Map<string, AdminUsageRow>();
+  const rows = new Map<string, OpsUsageRow>();
   for (const e of events.results) {
     const feature = featureOf(e.kind, e.service)?.label ?? OTHER.label;
     const key = [e.day, e.service, feature].join("|");

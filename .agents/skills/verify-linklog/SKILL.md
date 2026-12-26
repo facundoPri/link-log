@@ -23,6 +23,7 @@ To test a pull request, `bun scripts/qa-up.ts <PR>` does the next three steps in
 bun install --frozen-lockfile        # once per checkout; a stale node_modules fails with "Could not resolve "hono""
 V up                                 # returns when the instance is usable (about 5 s)
 V up --fast-retries                  # Workflow retry backoffs become 1 s (attempt counts and timeouts unchanged)
+V up --ops                           # also the operations web, behind a made-up Cloudflare Access (features/operations-web.md)
 V up --var BROWSER_CONCURRENCY=1     # extra Worker vars; repeat --var as needed
 ```
 
@@ -50,9 +51,10 @@ This check only reads. Run it first, and again whenever something looks off. It 
 
 - `session`: the run's `session.json` exists.
 - `process`: the `serve` pid is alive.
-- `ports`: the UI and API listeners belong to this run's process group, not to someone else's dev server.
+- `ports`: the UI and API listeners, and with `--ops` those of the operations web, belong to this run's process group, not to someone else's dev server.
 - `qa worker`: `/api/__qa/health` answers `qa: true`, so the Worker has fixture edges and is not the paid product Worker.
 - `auth`: an anonymous `/api/library` gets 401 and Demo A gets 200.
+- `operations` (with `--ops`): its API answers 401 to nobody and 200 to the operator, through the real Service Binding.
 - `code`: no file under `src/`, `worker/`, `migrations/`, `qa/video/` or `scripts/` changed after launch.
 
 ## Drive
@@ -70,6 +72,7 @@ Write a new journey next to `add-link.ts` and copy its shape. Shared steps live 
 | `page` | Playwright page signed in as Demo A, already on the library |
 | `api.get(path)`, `api.send(method, path, body)`, `api.ensure(path, body)`, `api.library()`, `api.link(url)` | Worker API as Demo A, through the UI proxy. Paths omit `/api`. Writes send JSON and a trusted `Origin` |
 | `pageAs(1)`, `apiAs(1)` | Demo B, in its own browser context, for isolation checks |
+| `ops.url`, `ops.pageAs()`, `ops.api` | The operations web of an instance started with `--ops`: its address, a page and an API client of the operator |
 | `fixture(name, path)` | A fixture URL unique to this journey run, such as `https://article.qa.example/add-link-032946/one`. Reruns never dedupe into older links |
 | `step(text)` | Starts a step. Its millisecond offset into `video.webm` goes in the report |
 | `check(name, fn, { timeout })` | Polls `fn` until it returns something truthy and returns that value. The default timeout is 15 s. A failure stops the journey and saves `failed.png` |

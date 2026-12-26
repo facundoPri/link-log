@@ -6,11 +6,12 @@
 //    answered by the fake in fake-slack.ts while SLACK_CLIENT_ID is a qa-fake one;
 //    Google's token endpoint by the one in fake-google.ts while GOOGLE_CLIENT_ID is a qa-fake one;
 //    api.github.com is answered by the one in fake-github.ts while FEEDBACK_GITHUB_TOKEN is a qa-fake one;
+//    the keys of the made-up Access on this computer (scripts/local-access.ts) are the one fetch that goes through;
 //  - env.BROWSER: a fake Browser Rendering binding whose quickAction answers from the same catalog;
 //  - the YouTube transcript source: two fixture videos (qa/video/youtube.ts) have a transcript and none; other ids fail like an unreachable YouTube;
 //  - the Workflow step: with QA_FAST_RETRIES=1 every retry backoff is 1 s (product timing otherwise). The Slack
 //    import Workflow keeps product timing: a minute between history pages.
-import worker, { LinkWorkflow as ProductWorkflow, SlackImportWorkflow as ProductSlackImport } from "../../worker/index";
+import worker, { LinkWorkflow as ProductWorkflow, Operations as ProductOperations, SlackImportWorkflow as ProductSlackImport } from "../../worker/index";
 import { exceedsFixtureWindow, fixtureJev } from "../../worker/ai/fixture";
 import { FIXTURE_IP, fixtureFor, type BrowserSpec, type PreviewSpec } from "./fixtures";
 import { shellMarkdown, tiktokFixture } from "./tiktok";
@@ -178,6 +179,8 @@ globalThis.fetch = async function qaFetch(input: RequestInfo | URL, init?: Reque
   }
   if (url.hostname === "oauth2.googleapis.com" && current?.GOOGLE_CLIENT_ID?.startsWith("qa-fake")) return fakeGoogleToken(request, { firstUse: async (code) => (await hit(`google code ${code}`)) === 1 });
   if (url.hostname === "api.github.com" && current?.FEEDBACK_GITHUB_TOKEN?.startsWith("qa-fake")) return github.handle(request);
+  // The keys of the made-up Access on this computer (scripts/local-access.ts).
+  if (url.hostname === "127.0.0.1" && url.href === `${current?.OPS_ACCESS_TEAM_DOMAIN}/cdn-cgi/access/certs`) return realFetch(input as RequestInfo, init);
   if (current?.QA_ALLOW_NET === "1") return realFetch(input as RequestInfo, init);
   console.log(JSON.stringify({ event: "qa_blocked_fetch", host: url.hostname }));
   throw new TypeError(`QA harness blocked network access to ${url.hostname}`);
@@ -232,6 +235,13 @@ export class SlackImportWorkflow extends ProductSlackImport {
   }
 }
 
+/** What the operations web is bound to, with GitHub answered by the fake. */
+export class Operations extends ProductOperations {
+  constructor(ctx: ExecutionContext, env: QaEnv) {
+    super(ctx, qaEnv(env));
+  }
+}
+
 export default {
   queue: (batch, env) => (worker.queue as (b: typeof batch, e: Env) => Promise<void>)(batch, qaEnv(env)),
   scheduled: (event, env, ctx) => worker.scheduled!(event, qaEnv(env), ctx),
@@ -241,7 +251,7 @@ export default {
     if (url.pathname === "/api/__qa/health") return Response.json({ qa: true, fastRetries: env.QA_FAST_RETRIES === "1", jev: env.JEV_PROVIDER });
     // How many times the Worker called a slack.com method on the fake, e.g. ?method=apps.uninstall.
     if (url.pathname === "/api/__qa/slack-calls") return seen(env, `slack call ${url.searchParams.get("method")}`).then((calls) => Response.json({ calls }));
-    // Every metered provider call. The product answers with calls only to an admin, added up (ADR 0006).
+    // Every metered provider call. The product shows calls only to an operator, added up (ADR 0006).
     if (url.pathname === "/api/__qa/calls")
       return env.DB.prepare("SELECT batch_id,job_id,link_id,provider,service,operation,status FROM usage_events ORDER BY created_at DESC").all().then(({ results }) => Response.json({ events: results }));
     // The issues feedback made on the fake GitHub, as anyone on the internet would read them.

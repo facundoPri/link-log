@@ -180,8 +180,8 @@ try {
   assert.equal(owners!.cross_usage, 0);
   assert.equal(owners!.cross_tags, 0);
   assert.ok(String(owners!.key).startsWith("users/"), "R2 key is owner-prefixed");
-  // Nobody has ADMIN_EMAILS here: the calls stay in D1 and no route answers with them.
-  for (const path of ["/api/usage", "/api/admin/usage?from=2026-01-01&to=2026-01-01"]) assert.equal((await A.get(path)).status, 404);
+  // The calls stay in D1: only the operations web answers with them, added up, and it is not part of the app.
+  for (const path of ["/api/usage", "/api/admin/usage?from=2026-01-01&to=2026-01-01", "/api/ops/usage?from=2026-01-01&to=2026-01-01"]) assert.equal((await A.get(path)).status, 404);
   pass(`workflow jobs settled (${owners!.settled}) without cross-owner rows; R2 owner prefix; usage per owner`);
 
   // 6b. Browser view: per-account library id, a capture evaluated by Queue -> Workflow with the

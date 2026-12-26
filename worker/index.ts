@@ -7,10 +7,11 @@ import { dispatch, recover } from "./jobs";
 import { consumeJevJobs } from "./jev-queue";
 import { isJevQueue } from "./job-routing";
 import { finishCancellations, watchCheckouts } from "./payments";
+import { Operations } from "./ops/app";
 import { tidySlots } from "./slots";
 import { LinkWorkflow } from "./workflow";
 import { SlackImportWorkflow } from "./slack-import";
-export { LinkWorkflow, SlackImportWorkflow };
+export { LinkWorkflow, Operations, SlackImportWorkflow };
 
 const app = createApp();
 

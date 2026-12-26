@@ -4,4 +4,7 @@ import "./support/no-provider-network";
 
 mock.module("cloudflare:workers", () => ({
   WorkflowEntrypoint: class {},
+  WorkerEntrypoint: class {
+    constructor(protected ctx: unknown, protected env: unknown) {}
+  },
 }));

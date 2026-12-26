@@ -5,7 +5,6 @@ import { App } from "./App";
 import { forgetEarlyReads, rememberSignedIn } from "./api";
 import { authClient, onUnauthorized, signOutAndReset } from "./auth-client";
 import { AuthScreen, ResetPasswordScreen } from "./components/AuthScreen";
-import { AdminPage } from "./components/admin/AdminPage";
 import { SettingsWindow } from "./components/settings/SettingsWindow";
 import { settingsPath, settingsRoute } from "./lib/settings-route";
 import { goBackTo, navigate, usePath, useSearch } from "./navigation";
@@ -50,28 +49,21 @@ export function Root() {
   // from the previous user survives. Settings and the library share one cache.
   return (
     <AccountData key={data.user.id}>
-      {path === "/admin" || path.startsWith("/admin/") ? (
-        <AdminPage path={path} onNavigate={navigate} />
-      ) : (
-        <>
-          <App
-            account={account}
-            covered={!!settings}
-            onSignOut={signOut}
-            onSettings={() => navigate(settingsPath())}
-            onFeedback={(screen) => navigate(settingsPath("feedback", screen))}
-          />
-          <SettingsWindow
-            account={account}
-            route={settings}
-            onSection={(section, push) => navigate(settingsPath(section), { replace: !push })}
-            onList={() => goBackTo(settingsPath())}
-            onClose={() => navigate("/")}
-            onSignOut={signOut}
-            onAdmin={() => navigate("/admin")}
-          />
-        </>
-      )}
+      <App
+        account={account}
+        covered={!!settings}
+        onSignOut={signOut}
+        onSettings={() => navigate(settingsPath())}
+        onFeedback={(screen) => navigate(settingsPath("feedback", screen))}
+      />
+      <SettingsWindow
+        account={account}
+        route={settings}
+        onSection={(section, push) => navigate(settingsPath(section), { replace: !push })}
+        onList={() => goBackTo(settingsPath())}
+        onClose={() => navigate("/")}
+        onSignOut={signOut}
+      />
     </AccountData>
   );
 }

@@ -32,7 +32,7 @@ describe("addresses", () => {
 describe("search", () => {
   const key = (id: string, name: string, status: ApiKey["status"] = "active"): ApiKey => ({ id, name, prefix: "ll_ab12", createdAt: "2026-12-01T00:00:00.000Z", lastUsedAt: null, status });
   const acme = { teamId: "T1", teamName: "Acme", slackUserId: "U1" } as SlackConnection;
-  const all = { admin: true, feedback: true, google: false, slack: [acme], keys: [key("k1", "Shortcuts"), key("k2", "Old script", "revoked")] };
+  const all = { feedback: true, google: false, slack: [acme], keys: [key("k1", "Shortcuts"), key("k2", "Old script", "revoked")] };
   const find = (query: string, over: Partial<typeof all> | { slack: null } = {}) => searchSettings(settingsOptions({ ...all, ...over }), query).map((o) => o.title);
 
   test("finds the option itself, by its name, by another word for it, or by its section", () => {
@@ -56,8 +56,7 @@ describe("search", () => {
     expect(find("   ")).toEqual([]);
   });
   test("offers only what this account and server have", () => {
-    expect(find("admin")).toContain("Open admin");
-    expect(find("open admin", { admin: false })).toEqual([]);
+    for (const word of ["admin", "operations", "costs", "alerts"]) expect(find(word)).toEqual([]);
     expect(find("feedback", { feedback: false })).toEqual([]);
     expect(find("slack workspace", { slack: null })).toEqual([]);
     expect(find("disconnect", { slack: [] })).toEqual([]);

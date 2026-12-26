@@ -3,8 +3,8 @@
 // session cookie is good for both ports. It also comes back to Settings › Slack through the real callback without
 // ever visiting Slack: the state is read from the install's redirect, which is not followed, and the QA Worker's own
 // fake of Slack answers the code.
-// `up` reuses an existing dist/, so build first, and /admin needs Demo A as the admin:
-//   bun run build && LINKLOG_QA_OFFLINE=1 verify.ts up --var ADMIN_EMAILS=demo-a@linklog.test
+// `up` reuses an existing dist/, and --ops, which builds, also starts the operations web:
+//   LINKLOG_QA_OFFLINE=1 verify.ts up --ops
 //   LINKLOG_QA_OFFLINE=1 verify.ts run <this file>
 import type { Locator, Page, Response } from "playwright-core";
 import { fakeSlackCode } from "../../../../qa/video/fake-slack";
@@ -13,7 +13,7 @@ import { settle } from "../scripts/helpers";
 
 type Screen = (page: Page) => Locator;
 const region = (name: string): Screen => (page) => page.getByRole("region", { name, exact: true });
-const admin = (name: string): Screen => (page) => page.getByRole("main").getByRole("heading", { name, exact: true });
+const section = (name: string): Screen => (page) => page.getByRole("main").getByRole("heading", { name, exact: true });
 const library: Screen = (page) => page.getByRole("button", { name: "Add link" }).first();
 const signIn: Screen = (page) => page.getByLabel("Password");
 
@@ -28,19 +28,23 @@ const SIGNED_IN: Record<string, Screen> = {
   "/settings/slack": region("Slack"),
   "/settings/feedback": region("Send feedback"),
   "/feedback": region("Send feedback"),
-  "/admin": admin("Usage and costs"),
-  "/admin/feedback": admin("Feedback"),
-  "/admin/alerts": admin("Alerts"),
+  "/admin": library,
+};
+/** The operations web, a site of its own. */
+const OPERATIONS: Record<string, Screen> = {
+  "/": section("Usage and costs"),
+  "/feedback": section("Feedback"),
+  "/alerts": section("Alerts"),
+  "/alerts/": section("Alerts"),
 };
 const SIGNED_OUT: Record<string, Screen> = {
   "/": signIn,
   "/settings/slack": signIn,
-  "/admin/alerts": signIn,
   "/reset-password": (page) => page.getByRole("heading", { level: 1, name: "Reset link expired" }),
   "/privacy": (page) => page.getByRole("heading", { level: 1, name: /privacy/i }),
 };
 
-export default (async ({ page, worker, step, check, shot, note }) => {
+export default (async ({ page, ops, worker, step, check, shot, note }) => {
   const outside = new Set<string>();
   /** Nothing leaves the machine; what tried to is written down. */
   const stayLocal = (p: Page) =>
@@ -62,10 +66,10 @@ export default (async ({ page, worker, step, check, shot, note }) => {
   const shows = (p: Page, screen: Screen) => screen(p).waitFor({ timeout: 5000 }).then(() => true, () => false);
 
   /** Opens and reloads every address first, so the note has all of them even when the first check fails. */
-  const visit = async (p: Page, screens: Record<string, Screen>, name: string) => {
+  const visit = async (p: Page, screens: Record<string, Screen>, name: string, site = worker) => {
     const seen: Record<string, { opens: boolean; reloads: boolean; files: string[] }> = {};
     for (const [address, screen] of Object.entries(screens)) {
-      const files = await filesOf(p, () => p.goto(worker + address));
+      const files = await filesOf(p, () => p.goto(site + address));
       const opens = await shows(p, screen);
       files.push(...(await filesOf(p, () => p.reload())));
       seen[address] = { opens, reloads: await shows(p, screen), files: [...new Set(files)] };
@@ -86,14 +90,16 @@ export default (async ({ page, worker, step, check, shot, note }) => {
   await shows(page, region("Slack"));
   await settle(page);
   await shot("01-settings-slack");
-  await step("Alerts by its own address");
-  await page.goto(`${worker}/admin/alerts`);
-  await shows(page, admin("Alerts"));
-  await settle(page);
-  await shot("02-admin-alerts");
 
   await step("Every signed-in address opens and reloads");
   await visit(page, SIGNED_IN, "signed-in");
+
+  await step("Every address of the operations web opens and reloads");
+  const operator = await ops.pageAs();
+  await stayLocal(operator);
+  await visit(operator, OPERATIONS, "operations", ops.url);
+  await settle(operator);
+  await shot("02-operations-alerts", operator);
 
   await step("Back from Slack: the callback lands on Settings › Slack and says how it went");
   /** Starts an install as "Add to Slack" does, up to the redirect to Slack, and returns the state Slack would send back. */

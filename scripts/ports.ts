@@ -7,6 +7,16 @@ export function uiPort() {
 export function apiPort() {
   return Number(process.env.LINKLOG_API_PORT) || 8787;
 }
+/** The operations web and its Worker (LINKLOG_OPS=1): next to the app's unless LINKLOG_OPS_PORT / LINKLOG_OPS_API_PORT say otherwise. */
+export function opsPort() {
+  return Number(process.env.LINKLOG_OPS_PORT) || uiPort() + 1;
+}
+export function opsApiPort() {
+  return Number(process.env.LINKLOG_OPS_API_PORT) || apiPort() + 1;
+}
+export function opsUrl() {
+  return `http://${HOST}:${opsPort()}`;
+}
 export function uiUrl() {
   return `http://${HOST}:${uiPort()}`;
 }
@@ -49,3 +59,9 @@ export function slotPorts(index: number) {
     testBrowser: { ui: 3010 + 10 * index, api: 8790 + 100 * index, site: 3099 - 2 * index, otherApp: 3098 - 2 * index },
   };
 }
+
+/** The people of the made-up Cloudflare Access in front of the local operations web (scripts/local-access.ts). */
+export const LOCAL_OPERATOR = "operator@linklog.test";
+/** Access lets this one in, and Linklog does not: it is not on OPERATOR_EMAILS. */
+export const LOCAL_GUEST = "guest@linklog.test";
+export const LOCAL_AUDIENCE = "linklog_local_operations";

@@ -2,10 +2,10 @@
 // or delay beyond its timeout what reported the alert.
 import type { Alert } from "../src/types";
 import { alertCause, alertTitle } from "../src/alerts";
-import { adminEmails } from "./admin";
 import { readConfig } from "./config";
 import { errorType } from "./http/context";
 import { consume } from "./limits";
+import { opsConfig } from "./ops/config";
 
 /** Per destination, so an alert that keeps closing and coming back can't flood anyone. */
 const DAILY_NOTICES = { window: 86_400, max: 20 };
@@ -16,26 +16,25 @@ const JOB_NOTICE_COUNT = 5;
 type Destination = { name: "email" | "slack"; send(alert: Notice): Promise<void> };
 type Notice = Pick<Alert, "id" | "kind" | "subject" | "cause" | "episode" | "count" | "openedAt">;
 
-const lines = (alert: Notice, url: string) => [
+const lines = (alert: Notice, url: string | null) => [
   alertTitle(alert),
   alertCause(alert),
   `Times: ${alert.count}. Since: ${alert.openedAt}.${alert.episode > 1 ? " It had been resolved before." : ""}`,
-  url,
+  ...(url ? [url] : []),
 ];
 
-async function destinations(env: Env): Promise<Destination[]> {
+function destinations(env: Env): Destination[] {
   const found: Destination[] = [];
-  const panel = () => `${readConfig(env).baseURL}/admin/alerts`;
-  const admins = env.ALERT_EMAIL !== "1" ? [] : await env.DB.prepare('SELECT email FROM user WHERE "emailVerified"=1 AND lower(email) IN (SELECT value FROM json_each(?))')
-    .bind(JSON.stringify(adminEmails(env))).all<{ email: string }>().then((r) => r.results, failed("email"));
-  // With nobody to write to there is no destination yet, so an admin who verifies later still hears of what is open.
-  if (admins.length)
+  const ops = opsConfig(env);
+  // Slack hears of alerts even where there is no operations web to read them on.
+  const panel = ops && `${ops.origin}/alerts`;
+  if (ops && env.ALERT_EMAIL === "1")
     found.push({
       name: "email",
       async send(alert) {
-        const text = lines(alert, panel());
+        const text = lines(alert, panel);
         await env.EMAIL.send({
-          to: admins.map((r) => r.email),
+          to: ops.operators,
           from: readConfig(env).emailFrom,
           subject: `Linklog alert: ${text[0]}`,
           text: `${text.join("\n\n")}\n`,
@@ -53,7 +52,7 @@ async function destinations(env: Env): Promise<Destination[]> {
           const res = await fetch(hook, {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ text: lines(alert, panel()).join("\n") }),
+            body: JSON.stringify({ text: lines(alert, panel).join("\n") }),
             signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
           });
           await res.body?.cancel();
@@ -65,11 +64,6 @@ async function destinations(env: Env): Promise<Destination[]> {
   return found;
 }
 
-const failed = (destination: string) => (error: unknown) => {
-  console.error(JSON.stringify({ event: "alert_notice_failed", destination, errorType: errorType(error) }));
-  return [];
-};
-
 /** How long a run may take to send a notice before another run may send it. Also the wait after a failed send. */
 const CLAIM_MS = 4 * 60_000;
 
@@ -79,7 +73,7 @@ const CLAIM_MS = 4 * 60_000;
  * destination that is down is not asked again by every fault, and no notice is lost. It never throws.
  */
 export async function sendNotices(env: Env) {
-  for (const { name, send } of await destinations(env)) {
+  for (const { name, send } of destinations(env)) {
     const [episode, claimed] = [`${name}_episode`, `${name}_claimed_at`];
     try {
       for (;;) {
@@ -97,7 +91,7 @@ export async function sendNotices(env: Env) {
           .bind(alert.episode, now, alert.id).run();
       }
     } catch (error) {
-      failed(name)(error);
+      console.error(JSON.stringify({ event: "alert_notice_failed", destination: name, errorType: errorType(error) }));
     }
   }
 }

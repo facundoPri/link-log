@@ -1,7 +1,24 @@
 // The private feedback inbox (FAC-639, ADR 0007).
-import type { FeedbackContext, FeedbackItem, FeedbackKind, FeedbackStatus, IssueError, IssueState } from "../src/feedback";
+import { MAX_ISSUE_TITLE, MAX_MESSAGE, publicTextProblem, type FeedbackContext, type FeedbackItem, type FeedbackKind, type FeedbackStatus, type IssueError, type IssueState, type PublicText } from "../src/feedback";
 import { HttpError, badRequest, notFound } from "./http/context";
 import { LIMITS, chargeOrThrow } from "./limits";
+
+/** Text of 1 to `max` characters, without the space around it. */
+export function textOf(value: unknown, max: number, what: string) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text || text.length > max) throw badRequest(`${what} must have 1 to ${max} characters.`);
+  return text;
+}
+
+/** The text of a public issue, with the explicit agreement to publish it. */
+export function publicTextOf(value: unknown): PublicText {
+  const { title, body, consent } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  if (consent !== true) throw badRequest("Publishing needs an explicit agreement: send consent as true.");
+  const text = { title: textOf(title, MAX_ISSUE_TITLE, "The public title"), body: textOf(body, MAX_MESSAGE, "The public text") };
+  const problem = publicTextProblem(text);
+  if (problem) throw badRequest(problem);
+  return text;
+}
 
 export type NewReport = { id: string; kind: FeedbackKind; message: string; canContact: boolean; sensitive: boolean; context: FeedbackContext };
 
@@ -62,7 +79,7 @@ export async function readReport(db: D1Database, id: string) {
 }
 
 /**
- * Changes what the admin keeps on a report. Absent fields stay as they are, and so does the author's own sensitive mark.
+ * Changes what the operators keep on a report. Absent fields stay as they are, and so does the author's own sensitive mark.
  * A report whose issue is public, or may be, can't be marked as sensitive: the mark promises there is none.
  */
 export async function updateReport(db: D1Database, id: string, change: { status?: FeedbackStatus; note?: string; sensitive?: boolean }) {

@@ -18,7 +18,7 @@ export const FAILURE_MESSAGES = {
 } as const;
 export type FailureReason = keyof typeof FAILURE_MESSAGES;
 
-// Jev failures say whether the provider was called. What a call cost is the admin's to know, never said here (ADR 0006).
+// Jev failures say whether the provider was called. What a call cost is the operators' to know, never said here (ADR 0006).
 export const JEV_FAILURE_MESSAGES = {
   storage_busy: "Failed before calling Jev: saved data was briefly unavailable.",
   before_call: "Failed before calling Jev.",

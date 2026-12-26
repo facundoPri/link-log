@@ -7,7 +7,8 @@ import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { headed } from "../../../../scripts/headed";
 import { blockHosts, fontArgs } from "../../../../scripts/qa-offline";
 import { SLACK_HOSTS } from "./slack";
-import type { Session } from "./verify";
+import { LOCAL_OPERATOR } from "../../../../scripts/ports";
+import { signInToOperations, type Session } from "./verify";
 
 const VIEWPORT = { width: 1280, height: 820 };
 const ROOT = resolve(realpathSync(import.meta.dir), "../../../..");
@@ -30,6 +31,14 @@ export type JourneyContext = {
   ui: string;
   /** The Worker itself, which also serves the built app (dist/) with its real response headers; `ui` is the dev server. */
   worker: string;
+  /** The operations web, on an instance started with `--ops`; using it on another one fails the journey. */
+  ops: {
+    url: string;
+    /** Its API as the operator, through the made-up Cloudflare Access. Paths start with `/ops`. */
+    api: Api;
+    /** A page of it, in its own context and video: the operator's, or that of another address Access lets in; null, signed out. */
+    pageAs: (email?: string | null) => Promise<Page>;
+  };
   accounts: { label: string; email: string; password: string }[];
   /** A signed-in page for another account (1 = Demo B), in its own context and video. */
   pageAs: (account: number) => Promise<Page>;
@@ -100,18 +109,29 @@ export async function runJourney(file: string, s: Session, dir: string, { headed
   const args = [...blockHosts(await fontArgs(), SLACK_HOSTS), "--proxy-server=direct://"];
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, headless: !headed(wantHeaded), args });
   const contexts: BrowserContext[] = [];
-  const signedIn = async (account: number) => {
+  const newContext = async () => {
     const context = await browser.newContext({
       viewport: VIEWPORT,
       recordVideo: { dir: join(dir, `.video-${contexts.length}`), size: VIEWPORT },
       permissions: ["clipboard-read", "clipboard-write"],
     });
     contexts.push(context);
-    await context.addCookies(s.accounts[account]!.cookie.split("; ").map((pair) => ({ name: pair.slice(0, pair.indexOf("=")), value: pair.slice(pair.indexOf("=") + 1), url: s.ui })));
+    return context;
+  };
+  const addCookies = (context: BrowserContext, cookie: string, url: string) =>
+    context.addCookies(cookie.split("; ").map((pair) => ({ name: pair.slice(0, pair.indexOf("=")), value: pair.slice(pair.indexOf("=") + 1), url })));
+  const signedIn = async (account: number) => {
+    const context = await newContext();
+    await addCookies(context, s.accounts[account]!.cookie, s.ui);
     const page = await context.newPage();
     await page.goto(s.ui);
     return page;
   };
+  const opsUrl = () => {
+    if (!s.ops) throw new Error("This journey needs the operations web: start the instance with `verify.ts up --ops`.");
+    return s.ops;
+  };
+  const opsCookie = s.ops ? await signInToOperations(s.ops) : "";
   const page = await signedIn(0);
   const run = `${new Date(t0).toISOString().slice(11, 19).replace(/:/g, "")}`;
   const name = file.split("/").pop()!.replace(/\.ts$/, "");
@@ -121,6 +141,21 @@ export async function runJourney(file: string, s: Session, dir: string, { headed
     api: makeApi(s.ui, s.accounts[0]!.cookie),
     ui: s.ui,
     worker: s.api,
+    ops: {
+      get url() {
+        return opsUrl();
+      },
+      get api() {
+        return makeApi(opsUrl(), opsCookie);
+      },
+      async pageAs(email = LOCAL_OPERATOR) {
+        const url = opsUrl(), context = await newContext();
+        if (email) await addCookies(context, email === LOCAL_OPERATOR ? opsCookie : await signInToOperations(url, email), url);
+        const opened = await context.newPage();
+        await opened.goto(url);
+        return opened;
+      },
+    },
     accounts: s.accounts.map(({ label, email, password }) => ({ label, email, password })),
     pageAs: signedIn,
     apiAs: (account) => makeApi(s.ui, s.accounts[account]!.cookie),

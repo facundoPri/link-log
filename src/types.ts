@@ -223,8 +223,6 @@ export type DomainCount = { name: string; count: number; favicon: string | null 
 export type SavedUrl = { id: string; url: string; original_url: string };
 /** `GET /api/settings`. */
 export type Settings = {
-  /** Shows the link to `/admin`. The server checks the permission again on every admin request. */
-  admin: boolean;
   /** Only while the server has payments. */
   payments?: true;
 };
@@ -273,7 +271,7 @@ export type Usage = {
   };
 };
 /** What one service was used for on one UTC day, over every user. `usd` is an estimate at list price (ADR 0001). */
-export type AdminUsageRow = {
+export type OpsUsageRow = {
   day: string;
   service: string;
   feature: string;
@@ -286,11 +284,11 @@ export type AdminUsageRow = {
   /** Finished calls without an estimate: a pricing gap to fix, never a free call. */
   unpricedCalls: number;
 };
-/** `GET /api/admin/usage`: finished provider calls from `from` to `to` (UTC days, both included), and the 20 users who spent the most. */
-export type AdminUsage = {
+/** `GET /api/ops/usage`: finished provider calls from `from` to `to` (UTC days, both included), and the 20 users who spent the most. */
+export type OpsUsage = {
   from: string;
   to: string;
-  rows: AdminUsageRow[];
+  rows: OpsUsageRow[];
   users: { id: string; email: string; calls: number; usd: number; unpricedCalls: number }[];
 };
 /** An API key as Settings shows it, mapped from the API key plugin's list. The secret is only in the create response. */
@@ -315,7 +313,7 @@ export type SlackChannel = { id: string; name: string; isPrivate: boolean };
 export type SlackImport = { channelId: string; status: "running" | "cancelled" | "done" | "failed"; reason: string | null; messagesRead: number; linksFound: number };
 
 /**
- * A group of the same fault, for admins (`/api/admin/alerts`). Every label comes from the code, never from a user's
+ * A group of the same fault, for operators (`/api/ops/alerts`). Every label comes from the code, never from a user's
  * data. `episode` grows each time a resolved alert comes back, and `count` is the occurrences of the current one.
  */
 export type Alert = {
@@ -326,7 +324,7 @@ export type Alert = {
   /** Why: an error's type, a job's failure reason or a label of ours (`over_limit`). */
   cause: string;
   status: "open" | "resolved";
-  /** Who closed it: an admin, or the service working again. */
+  /** Who closed it: an operator (`admin`), or the service working again. */
   resolution: "admin" | "recovered" | null;
   episode: number;
   count: number;
@@ -339,5 +337,5 @@ export type Alert = {
   /** Grows with every change to any alert: of two copies of one alert, the higher is the newer. */
   seq: number;
 };
-/** The alerts as they are now, and the cursor to follow their changes from (`/api/admin/alerts/stream?after=`). */
+/** The alerts as they are now, and the cursor to follow their changes from (`/api/ops/alerts/stream?after=`). */
 export type AlertFeed = { alerts: Alert[]; cursor: number };

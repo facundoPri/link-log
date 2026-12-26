@@ -1,11 +1,12 @@
 // Usage by feature, from real runs: a Link saved over HTTP, run through the Worker's workflow or Jev queue with the
 // Browser Rendering call faked (it answers with the browser time it used), then read back: the runs from the user's
-// GET /api/usage/summary, the units and cost from the admin's GET /api/admin/usage. No feature is capped; every run
+// GET /api/usage/summary, the units and cost from the operators' GET /api/ops/usage. No feature is capped; every run
 // is counted, retries included.
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { fakes, resetClock, setup } from "./worker-harness";
+import { OPS_VARS, opsClient } from "./support/ops";
 import { recover } from "../worker/jobs";
-import type { AdminUsage, AdminUsageRow, Usage } from "../src/types";
+import type { OpsUsage, OpsUsageRow, Usage } from "../src/types";
 
 let spy: ReturnType<typeof spyOn>;
 beforeEach(() => void (spy = spyOn(console, "log").mockImplementation(() => {})));
@@ -22,15 +23,15 @@ const renders = (ms: number) => () => new Response(JSON.stringify({ success: tru
 const save = async (s: S, url: string) => (await s.api("/links", "POST", { url })).data.id as string;
 const runAll = async (s: S) => { while (s.sent.length || s.jevSent.length) await s.runQueued(); };
 const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-/** Each feature's runs, with the units and cost the admin report gives it, and the report's totals. */
+/** Each feature's runs, with the units and cost the operators' report gives it, and the report's totals. */
 const features = async (s: S) => {
   const summary = await s.api("/usage/summary");
-  Object.assign(s.env as object, { ADMIN_EMAILS: "lifecycle@example.test" }); // the harness's account
-  const report = await s.api(`/admin/usage?from=${day(Date.now() - 86_400_000)}&to=${day(Date.now())}`);
+  Object.assign(s.env as object, OPS_VARS);
+  const report = await opsClient(s.env)(`/api/ops/usage?from=${day(Date.now() - 86_400_000)}&to=${day(Date.now())}`);
   expect([summary.status, report.status]).toEqual([200, 200]);
-  const all = (report.data as AdminUsage).rows;
-  const sum = (rows: AdminUsageRow[], key: "inputTokens" | "outputTokens" | "browserMs" | "usd" | "unpricedCalls") => rows.reduce((n, r) => n + r[key], 0);
-  const unitsOf = (rows: AdminUsageRow[]) => ({ inputTokens: sum(rows, "inputTokens"), outputTokens: sum(rows, "outputTokens"), browserMs: sum(rows, "browserMs"), usd: sum(rows, "usd"), unpricedCalls: sum(rows, "unpricedCalls") });
+  const all = ((await report.json()) as OpsUsage).rows;
+  const sum = (rows: OpsUsageRow[], key: "inputTokens" | "outputTokens" | "browserMs" | "usd" | "unpricedCalls") => rows.reduce((n, r) => n + r[key], 0);
+  const unitsOf = (rows: OpsUsageRow[]) => ({ inputTokens: sum(rows, "inputTokens"), outputTokens: sum(rows, "outputTokens"), browserMs: sum(rows, "browserMs"), usd: sum(rows, "usd"), unpricedCalls: sum(rows, "unpricedCalls") });
   const rows = (summary.data as Usage).month.features.map((f) => [f.key, { runs: f.runs, ...unitsOf(all.filter((r) => r.feature === f.label)) }]);
   return { rows: Object.fromEntries(rows) as Record<string, Row>, total: unitsOf(all) };
 };

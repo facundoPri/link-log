@@ -1,10 +1,11 @@
-// FAC-638: provider tokens, browser time, prices and costs are for admins only. Real metered runs (an extraction, an
+// FAC-638: provider tokens, browser time, prices and costs are for operators only, on their own web. Real metered runs (an extraction, an
 // auto-tag, a lens, a browser evaluation), then every private read and the replies of the writes that carry batches: none
-// may hold those fields, and an admin gets on them exactly what anyone else gets.
+// may hold those fields, whatever the server's settings for the operations web.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { createApp } from "../worker/http/app";
 import { lensFingerprint } from "@linklog/browser-protocol";
 import { FAKE_CREEM_ENV } from "../qa/video/fake-creem";
+import { OPS_VARS } from "./support/ops";
 import { fakes, resetClock, setup } from "./worker-harness";
 
 const FORBIDDEN = /token|usd|cost|price|rate_snapshot|browser_?ms|^usage$|^provider_|duration|^jev_/i;
@@ -44,7 +45,7 @@ async function metered() {
   return { s, link, lens, batch: autotag.data.batchId as string, replies: [autotag.data, applied.data] };
 }
 
-test("no private read answers with tokens, browser time, prices or costs, and an admin reads the same", async () => {
+test("no private read answers with tokens, browser time, prices or costs, and neither does an operator's own account", async () => {
   const { s, link, lens, batch } = await metered();
   const samples: Record<string, string> = {
     "/library": "/library",
@@ -61,30 +62,31 @@ test("no private read answers with tokens, browser time, prices or costs, and an
     "/open-failures": "/open-failures",
     "/browser/catalog": "/browser/catalog",
     "/usage/summary": "/usage/summary",
+    "/settings": "/settings",
     "/payments/subscription": "/payments/subscription",
     "/sign-in-methods": "/sign-in-methods",
   };
-  // Settings differs by design (`admin`), and feedback (404 without an admin) answers only a repository's name; the others read YouTube, Slack or a browser request, never metered calls.
-  const elsewhere = ["/settings", "/feedback", "/browser/youtube/:videoId/transcript", "/browser/evaluations/:requestId{[A-Za-z0-9_-]{1,80}}"];
+  // Feedback (404 without an inbox) answers only a repository's name; the others read YouTube, Slack or a browser request, never metered calls.
+  const elsewhere = ["/feedback", "/browser/youtube/:videoId/transcript", "/browser/evaluations/:requestId{[A-Za-z0-9_-]{1,80}}"];
   const reads = createApp().routes
-    .filter((r) => r.method === "GET" && r.path.startsWith("/api/") && !/^\/api\/(auth|admin|slack)\//.test(r.path))
+    .filter((r) => r.method === "GET" && r.path.startsWith("/api/") && !/^\/api\/(auth|slack)\//.test(r.path))
     .map((r) => r.path.slice("/api".length));
   // A new read has to be listed here, so its answer is checked too.
   expect([...new Set(reads)].sort()).toEqual([...Object.keys(samples), ...elsewhere].sort());
 
   for (const path of Object.values(samples)) {
-    Object.assign(s.env as object, { ADMIN_EMAILS: undefined });
+    for (const name of Object.keys(OPS_VARS)) delete (s.env as unknown as Record<string, unknown>)[name];
     const user = await s.api(path);
     expect([path, user.status]).toEqual([path, 200]);
     expect([path, costFields(user.data)]).toEqual([path, []]);
-    Object.assign(s.env as object, { ADMIN_EMAILS: EMAIL });
+    Object.assign(s.env as object, OPS_VARS, { OPERATOR_EMAILS: EMAIL });
     expect((await s.api(path)).data).toEqual(user.data);
   }
 });
 
 test("the writes that answer with batches carry none either, whole or as a patch", async () => {
   const { s, link, lens, replies } = await metered();
-  Object.assign(s.env as object, { ADMIN_EMAILS: EMAIL });
+  Object.assign(s.env as object, OPS_VARS, { OPERATOR_EMAILS: EMAIL });
   for (const headers of [{}, { "x-linklog-patch": "1" }] as Record<string, string>[]) {
     const run = await s.api("/batches", "POST", { kind: "lens", ids: [link], lensId: lens }, headers);
     expect(run.status).toBe(200);

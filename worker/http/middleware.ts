@@ -1,13 +1,13 @@
 import { isAPIError } from "better-auth/api";
+import type { HonoRequest } from "hono";
 import { createMiddleware } from "hono/factory";
 import { reportError } from "../alerts";
 import { findBySecret } from "../api-key-table";
-import { isAdmin } from "../admin";
 import { createAuth } from "../auth";
 import { ConfigError, hostAllowed, readConfig } from "../config";
 import { LIMITS, chargeOrThrow, type Limit, type QuotaCode } from "../limits";
 import { json } from "../store";
-import { HttpError, errorType, type AppContext, type AppEnv } from "./context";
+import { HttpError, errorType, type AppEnv } from "./context";
 
 let configErrorLogged = false;
 
@@ -30,18 +30,17 @@ export const withConfig = createMiddleware<AppEnv>(async (c, next) => {
 });
 
 /**
- * Same-origin JSON for writes. Origin is required: the browser always sends it on these fetches,
- * and a cookie alone must never authorize a cross-site write.
+ * The refusal of a write that is not same-origin JSON, or null. Origin is required: the browser always sends it on these
+ * fetches, and a cookie alone must never authorize a cross-site write.
  */
-export const sameOriginWrites = createMiddleware<AppEnv>(async (c, next) => {
-  if (c.req.method !== "GET" && c.req.method !== "HEAD") {
-    if (c.req.header("origin") !== c.get("config").baseURL) return json({ error: "Origin not allowed." }, 403);
-    const site = c.req.header("sec-fetch-site");
-    if (site && site !== "same-origin") return json({ error: "Origin not allowed." }, 403);
-    if (!c.req.header("content-type")?.includes("application/json")) return json({ error: "JSON required." }, 415);
-  }
-  await next();
-});
+export function crossSiteWrite(request: HonoRequest, origin: string) {
+  if (request.method === "GET" || request.method === "HEAD") return null;
+  if (request.header("origin") !== origin) return json({ error: "Origin not allowed." }, 403);
+  const site = request.header("sec-fetch-site");
+  if (site && site !== "same-origin") return json({ error: "Origin not allowed." }, 403);
+  return request.header("content-type")?.includes("application/json") ? null : json({ error: "JSON required." }, 415);
+}
+export const sameOriginWrites = createMiddleware<AppEnv>(async (c, next) => crossSiteWrite(c.req, c.get("config").baseURL) ?? (await next()));
 
 /**
  * Every private route: a valid D1 session becomes the request Principal. Only a missing, expired
@@ -61,14 +60,7 @@ export const requireSession = createMiddleware<AppEnv>(async (c, next) => {
     }
   }
   if (!session) return json({ error: "Sign in to continue." }, 401);
-  c.set("principal", { kind: "session", userId: session.user.id, sessionId: session.session.id, admin: isAdmin(c.env, session.user) });
-  await next();
-});
-
-/** Admin routes, behind `requireSession`: a user who is not an admin gets the 404 of a route that does not exist. */
-export const requireAdmin = createMiddleware<AppEnv>(async (c, next) => {
-  const principal = c.get("principal");
-  if (principal.kind !== "session" || !principal.admin) return json({ error: "Not found." }, 404);
+  c.set("principal", { kind: "session", userId: session.user.id, sessionId: session.session.id });
   await next();
 });
 
@@ -108,10 +100,10 @@ export async function readBoundedBytes(request: Request, max: number) {
 }
 
 /** A bounded JSON object body ({} for GET and HEAD). */
-async function readJsonObject(c: AppContext): Promise<Record<string, unknown>> {
-  if (c.req.method === "GET" || c.req.method === "HEAD") return {};
-  if (Number(c.req.header("content-length") || 0) > MAX_BODY_BYTES) throw new HttpError(413, "Request too large.");
-  const raw = await readBounded(c.req.raw, MAX_BODY_BYTES);
+export async function readJsonObject(request: HonoRequest): Promise<Record<string, unknown>> {
+  if (request.method === "GET" || request.method === "HEAD") return {};
+  if (Number(request.header("content-length") || 0) > MAX_BODY_BYTES) throw new HttpError(413, "Request too large.");
+  const raw = await readBounded(request.raw, MAX_BODY_BYTES);
   let body: unknown;
   try {
     body = raw ? JSON.parse(raw) : {};
@@ -140,7 +132,7 @@ export const writeQuotaAndBody = createMiddleware<AppEnv>(async (c, next) => {
       ? { key: `${own.key}:${userId}`, limit: own.limit, cost: 1, code: own.code }
       : { key: `writes:${userId}`, limit: LIMITS.writesPerUser, cost: 1, code: "writes" }]);
   }
-  c.set("body", await readJsonObject(c));
+  c.set("body", await readJsonObject(c.req));
   await next();
 });
 

@@ -1,10 +1,11 @@
 import { Hono } from "hono";
 import { alertStream, readFeed, resolveAlert } from "../alerts";
-import { HttpError, badRequest, notFound, type AppEnv } from "../http/context";
+import { HttpError, badRequest, notFound } from "../http/context";
 import { json } from "../store";
+import type { OpsEnv } from "./app";
 
-/** The error feed, mounted under `/api/admin/alerts` behind `requireAdmin`. */
-export const alertRoutes = new Hono<AppEnv>()
+/** The error feed, mounted under `/api/ops/alerts`. */
+export const alertRoutes = new Hono<OpsEnv>()
   .get("/", async (c) => json(await readFeed(c.env.DB)))
   .get("/stream", (c) => {
     const after = c.req.header("last-event-id") ?? c.req.query("after") ?? "0";

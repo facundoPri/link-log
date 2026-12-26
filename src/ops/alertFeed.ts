@@ -1,13 +1,13 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { alertCause, alertTitle } from "./alerts";
-import { api, apiRead } from "./api";
-import type { Alert, AlertFeed } from "./types";
+import { alertCause, alertTitle } from "../alerts";
+import { opsRead, opsWrite } from "./api";
+import type { Alert, AlertFeed } from "../types";
 
-export const alertsKey = ["admin-alerts"] as const;
+export const alertsKey = ["alerts"] as const;
 /** Whether changes are being pushed right now. Apart from the feed: writing it there would clear the feed's own error. */
-export const alertsLiveKey = ["admin-alerts-live"] as const;
+export const alertsLiveKey = ["alerts-live"] as const;
 
 /** Joins two copies of the feed: each alert once, in its newest version, open ones first and then the latest seen. */
 export function mergeFeed(held: AlertFeed | undefined, news: AlertFeed): AlertFeed {
@@ -21,15 +21,15 @@ export function mergeFeed(held: AlertFeed | undefined, news: AlertFeed): AlertFe
 /** Adds news to the feed on the page. Without one (never read, or refused since) there is nothing to add to. */
 const write = (client: QueryClient, news: AlertFeed) => client.setQueryData<AlertFeed>(alertsKey, (held) => held && mergeFeed(held, news));
 
-/** Reads the feed. An answer of 401 or 404 means this user may not read it any more, so the page forgets what it holds. */
+/** Reads the feed. An answer of 401 or 403 means this person may not read it any more, so the page forgets what it holds. */
 export const alertsQuery = (client: QueryClient) => ({
   queryKey: alertsKey,
   queryFn: async ({ signal }: { signal: AbortSignal }) => {
     try {
-      const news = await apiRead<AlertFeed>("/admin/alerts", signal);
+      const news = await opsRead<AlertFeed>("/alerts", signal);
       return mergeFeed(client.getQueryData<AlertFeed>(alertsKey), news);
     } catch (error) {
-      if ([401, 404].includes((error as { status?: number }).status ?? 0)) client.getQueryCache().find({ queryKey: alertsKey })?.setState({ data: undefined });
+      if ([401, 403].includes((error as { status?: number }).status ?? 0)) client.getQueryCache().find({ queryKey: alertsKey })?.setState({ data: undefined });
       throw error;
     }
   },
@@ -57,7 +57,7 @@ export function followAlerts({ Source, cursor, onAlert, onLive, onLost }: {
   let grace: ReturnType<typeof setTimeout> | undefined;
   let wait = RETRY_MS;
   const connect = () => {
-    const opened = (source = new Source(`/api/admin/alerts/stream?after=${cursor()}`));
+    const opened = (source = new Source(`/api/ops/alerts/stream?after=${cursor()}`));
     opened.addEventListener("open", () => {
       clearTimeout(grace);
       grace = undefined;
@@ -92,7 +92,7 @@ const onVisibility = (changed: () => void) => {
 };
 
 /**
- * Follows the feed while an admin page is in view, and shows a notice for each alert that opens. A hidden tab holds no
+ * Follows the feed while the operations web is in view, and shows a notice for each alert that opens. A hidden tab holds no
  * stream; it catches up from the cursor when it is back.
  */
 export function useAlertWatch(onView: () => void) {
@@ -123,12 +123,12 @@ export function useAlertWatch(onView: () => void) {
   }, [client, following, onView, refetch]);
 }
 
-/** Resolves the episode the admin is looking at. True when it did. */
+/** Resolves the episode the operator is looking at. True when it did. */
 export function useResolveAlert() {
   const client = useQueryClient();
   return async ({ id, episode }: Alert) => {
     try {
-      const alert = await api<Alert>("/admin/alerts/resolve", "POST", { id, episode });
+      const alert = await opsWrite<Alert>("/alerts/resolve", "POST", { id, episode });
       write(client, { alerts: [alert], cursor: 0 });
       return true;
     } catch (error) {

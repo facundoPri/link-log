@@ -1,17 +1,18 @@
-// FAC-639: POST /api/feedback stores a report in the private inbox, and only an admin reads it back.
+// FAC-639: POST /api/feedback stores a report in the private inbox, and only an operator, on the operations web, reads it back.
 import { beforeEach, describe, expect, test } from "bun:test";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
 import { testApiKey, testSession } from "./support/auth.test-instance";
+import { OPERATOR, OPS_VARS, opsClient } from "./support/ops";
 
 type Who = { userId: string; cookie: string };
-let db: TestD1, call: ReturnType<typeof client>, admin: Who, ana: Who, ben: Who;
+let db: TestD1, call: ReturnType<typeof client>, ops: ReturnType<typeof opsClient>, ana: Who, ben: Who;
 
 beforeEach(async () => {
   db = await TestD1.migrated();
-  const { env } = makeEnv(db, { ADMIN_EMAILS: "admin@example.test" });
+  const { env } = makeEnv(db, OPS_VARS);
   call = client(env);
-  admin = await testSession(env, "admin@example.test");
+  ops = opsClient(env);
   ana = await testSession(env, "ana@example.test");
   ben = await testSession(env, "ben@example.test");
 });
@@ -19,13 +20,13 @@ beforeEach(async () => {
 const report = (over: Record<string, unknown> = {}) => ({ id: crypto.randomUUID(), kind: "bug", message: "The list jumps to the top.", ...over });
 const send = (who: Who, body: unknown) => call("/api/feedback", { cookie: who.cookie, body });
 const inbox = async (query = "") => {
-  const res = await call(`/api/admin/feedback${query}`, { cookie: admin.cookie });
+  const res = await ops(`/api/ops/feedback${query}`);
   expect(res.status).toBe(200);
   return (await res.json()) as { items: Record<string, any>[]; next: string | null };
 };
 
 describe("sending a report", () => {
-  test("it reaches the admin's inbox as new, with what the user wrote", async () => {
+  test("it reaches the operators' inbox as new, with what the user wrote", async () => {
     const body = report();
     const res = await send(ana, body);
     expect(res.status).toBe(201);
@@ -42,12 +43,33 @@ describe("sending a report", () => {
     expect((await inbox()).items).toMatchObject([{ id, message: "From Ana" }]);
   });
 
-  test("a server without an admin takes no reports: nobody could read them", async () => {
-    const without = client(makeEnv(db, { ADMIN_EMAILS: " , " }).env);
+  test.each([
+    ["nothing configured", { OPS_URL: undefined, OPS_ACCESS_TEAM_DOMAIN: undefined, OPS_ACCESS_AUD: undefined, OPERATOR_EMAILS: undefined, FEEDBACK_INBOX: undefined }],
+    ["an operations web whose inbox nobody said is in use", { FEEDBACK_INBOX: undefined }],
+    ["the inbox turned off", { FEEDBACK_INBOX: "0" }],
+    ["the inbox on and no operator", { OPERATOR_EMAILS: " , " }],
+    ["the inbox on and half an operations web", { OPS_ACCESS_AUD: undefined }],
+    ["only what opened /admin before", { OPERATOR_EMAILS: undefined, ADMIN_EMAILS: OPERATOR }],
+  ])("a server with %s takes no reports: nobody could read them", async (_, over) => {
+    const without = client(makeEnv(db, { ...OPS_VARS, ...over }).env);
     expect((await without("/api/feedback", { cookie: ana.cookie })).status).toBe(404);
     expect((await without("/api/feedback", { cookie: ana.cookie, body: report() })).status).toBe(404);
     expect((await inbox()).items).toEqual([]);
     expect((await call("/api/feedback", { cookie: ana.cookie })).status).toBe(200);
+  });
+
+  test("turning the inbox off keeps the reports, and the operators still read them", async () => {
+    await send(ana, report());
+    const off = opsClient(makeEnv(db, { ...OPS_VARS, FEEDBACK_INBOX: undefined }).env);
+    expect(((await (await off("/api/ops/feedback")).json()) as { items: unknown[] }).items).toHaveLength(1);
+  });
+
+  test("deleting the account takes its reports out of the inbox, and nobody else's", async () => {
+    await send(ana, report({ message: "From Ana", canContact: true }));
+    await send(ben, report({ message: "From Ben" }));
+    expect((await call("/api/account", { method: "DELETE", cookie: ana.cookie, body: { email: "ana@example.test" } })).status).toBe(200);
+    expect((await inbox()).items).toMatchObject([{ message: "From Ben" }]);
+    expect(db.sqlite.query("SELECT count(*) n FROM feedback").get()).toEqual({ n: 1 });
   });
 
   test("sending the same report again, after an answer that got lost, stores it once", async () => {
@@ -102,7 +124,7 @@ describe("sending a report", () => {
   });
 });
 
-const patch = (id: string, body: unknown, who = admin) => call(`/api/admin/feedback/${id}`, { method: "PATCH", cookie: who.cookie, body });
+const patch = (id: string, body: unknown) => ops(`/api/ops/feedback/${id}`, { method: "PATCH", body });
 const sent = async (over: Record<string, unknown> = {}, who = ana) => {
   const body = report(over);
   expect((await send(who, body)).status).toBe(201);
@@ -110,29 +132,19 @@ const sent = async (over: Record<string, unknown> = {}, who = ana) => {
 };
 
 describe("who reaches it", () => {
-  test("only a session sends, and only an admin's session reads or changes the inbox", async () => {
-    const id = await sent();
-    const { key } = await testApiKey(makeEnv(db).env, admin.userId);
+  // Who opens the inbox is in tests/ops-access.test.ts.
+  test("only a session sends: neither an API key nor another site does", async () => {
+    const { key } = await testApiKey(makeEnv(db).env, ana.userId);
     const bearer = { headers: { authorization: `Bearer ${key}` } };
-    const routes = [
-      { path: "/api/admin/feedback", init: {} },
-      { path: `/api/admin/feedback/${id}`, init: { method: "PATCH", body: { status: "closed" } } },
-      { path: `/api/admin/feedback/${id}/issue`, init: { body: { title: "T", body: "B", consent: true } } },
-    ];
-    for (const { path, init } of routes) {
-      expect((await call(path, { ...init, cookie: ana.cookie })).status).toBe(404);
-      expect((await call(path, init)).status).toBe(401);
-      expect((await call(path, { ...init, ...bearer })).status).toBe(401);
-    }
     expect((await call("/api/feedback", { body: report() })).status).toBe(401);
     expect((await call("/api/feedback", { body: report(), ...bearer })).status).toBe(401);
     expect((await call("/api/v1/feedback", { body: report(), ...bearer })).status).toBe(404);
     expect((await call("/api/feedback", { cookie: ana.cookie, body: report(), origin: "https://elsewhere.example" })).status).toBe(403);
-    expect((await inbox()).items).toMatchObject([{ id, status: "new" }]);
+    expect((await inbox()).items).toEqual([]);
   });
 });
 
-describe("the admin's inbox", () => {
+describe("the operators' inbox", () => {
   test("a status and a note stay on the report, and the status filters the list", async () => {
     const first = await sent({ message: "First" }), second = await sent({ message: "Second" });
     expect((await patch(first, { status: "planned", note: "  Same as the scroll bug.  " })).status).toBe(200);
@@ -143,7 +155,7 @@ describe("the admin's inbox", () => {
 
   test("refuses an unknown status, a note over 2,000 characters and a report that does not exist", async () => {
     const id = await sent();
-    expect((await call("/api/admin/feedback?status=lost", { cookie: admin.cookie })).status).toBe(400);
+    expect((await ops("/api/ops/feedback?status=lost")).status).toBe(400);
     expect((await patch(id, { status: "lost" })).status).toBe(400);
     expect((await patch(id, { note: "a".repeat(2001) })).status).toBe(400);
     expect((await patch(crypto.randomUUID(), { status: "closed" })).status).toBe(404);
@@ -161,6 +173,6 @@ describe("the admin's inbox", () => {
     }
     expect(pages.map((p) => p.length)).toEqual([30, 30, 5]);
     expect(pages.flat()).toEqual(Array.from({ length: 65 }, (_, i) => `Report ${64 - i}`));
-    expect((await call("/api/admin/feedback?cursor=nonsense", { cookie: admin.cookie })).status).toBe(400);
+    expect((await ops("/api/ops/feedback?cursor=nonsense")).status).toBe(400);
   });
 });

@@ -1,25 +1,24 @@
-// FAC-642: the private error feed. Real faults of the service show up grouped in /api/admin/alerts and are pushed
-// while an admin watches, without anything from a user's library or account.
+// FAC-642: the private error feed. Real faults of the service show up grouped in /api/ops/alerts and are pushed
+// while an operator watches, without anything from a user's library or account.
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Alert, AlertFeed } from "../src/types";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv } from "./support/env";
-import { testApiKey, testSession } from "./support/auth.test-instance";
-
-const ADMIN = "admin@example.test";
+import { testSession } from "./support/auth.test-instance";
+import { OPS_VARS, opsClient } from "./support/ops";
 let db: TestD1;
-let admin: { userId: string; cookie: string }, user: { userId: string; cookie: string };
-let call: ReturnType<typeof client>;
+let user: { userId: string; cookie: string };
+let call: ReturnType<typeof client>, ops: ReturnType<typeof opsClient>;
 
 beforeEach(async () => {
   db = await TestD1.migrated();
-  const { env } = makeEnv(db, { ADMIN_EMAILS: ADMIN });
-  admin = await testSession(env, ADMIN);
+  const { env } = makeEnv(db, OPS_VARS);
   user = await testSession(env, "user@example.test");
   call = client(env);
+  ops = opsClient(env);
 });
 
-const feed = async () => (await (await call("/api/admin/alerts", { cookie: admin.cookie })).json()) as AlertFeed;
+const feed = async () => (await (await ops("/api/ops/alerts")).json()) as AlertFeed;
 /** A user's library read that fails inside the Worker: a table it needs is gone for the duration of the request. */
 const failLibrary = async (path = "/api/library") => {
   db.sqlite.exec("ALTER TABLE lenses RENAME TO lenses_gone");
@@ -60,11 +59,11 @@ describe("request errors", () => {
     const send = () => call("/api/feedback", { cookie: user.cookie, body: { id: crypto.randomUUID(), kind: "bug", message: "My private report" } });
     db.sqlite.exec("ALTER TABLE feedback RENAME TO feedback_gone");
     expect((await send()).status).toBe(500);
-    expect((await call("/api/admin/feedback", { cookie: admin.cookie })).status).toBe(500);
+    expect((await ops("/api/ops/feedback")).status).toBe(500);
     db.sqlite.exec("ALTER TABLE feedback_gone RENAME TO feedback");
     expect((await send()).status).toBe(201);
     expect((await call("/api/usage/summary", { cookie: user.cookie, headers: { "x-linklog-rows": "compact" } })).status).toBe(409);
-    expect((await feed()).alerts.map((a) => a.subject).sort()).toEqual(["GET /api/admin/feedback", "POST /api/feedback"]);
+    expect((await feed()).alerts.map((a) => a.subject).sort()).toEqual(["GET /api/ops/feedback", "POST /api/feedback"]);
     expect(JSON.stringify(db.sqlite.query("SELECT * FROM alerts").all())).not.toContain("private report");
   });
 
@@ -76,7 +75,7 @@ describe("request errors", () => {
 
 describe("faults behind the answer", () => {
   test("a sign-in email that could not be sent, without its address or link", async () => {
-    const { env } = makeEnv(db, { ADMIN_EMAILS: ADMIN, EMAIL: { send: async () => { throw new Error("rejected newcomer@example.test https://x.test/?token=abc"); } } });
+    const { env } = makeEnv(db, { ...OPS_VARS, EMAIL: { send: async () => { throw new Error("rejected newcomer@example.test https://x.test/?token=abc"); } } });
     await client(env)("/api/auth/sign-up/email", { body: { email: "newcomer@example.test", password: "correct horse battery", name: "New" } });
     expect((await feed()).alerts).toMatchObject([{ kind: "background", subject: "auth_email/verify", cause: "Error" }]);
     expect(JSON.stringify(db.sqlite.query("SELECT * FROM alerts").all())).not.toMatch(/newcomer|token|x\.test/);
@@ -91,16 +90,16 @@ describe("faults behind the answer", () => {
 
   test.each(["https://leak.test/?q=secret", "Private title"])("an error whose type is not an error's name is stored as unknown: %s", async (name) => {
     const odd = Object.assign(new Error("x"), { name });
-    const { env } = makeEnv(db, { ADMIN_EMAILS: ADMIN, EMAIL: { send: async () => { throw odd; } } });
-    await client(env)("/api/auth/sign-in/magic-link", { body: { email: ADMIN } });
+    const { env } = makeEnv(db, { ...OPS_VARS, EMAIL: { send: async () => { throw odd; } } });
+    await client(env)("/api/auth/sign-in/magic-link", { body: { email: "user@example.test" } });
     expect((await feed()).alerts).toMatchObject([{ subject: "auth_email/magic", cause: "unknown" }]);
   });
 });
 
 describe("resolving", () => {
-  const resolve = (id: string, episode: number, cookie = admin.cookie) => call("/api/admin/alerts/resolve", { cookie, body: { id, episode } });
+  const resolve = (id: string, episode: number) => ops("/api/ops/alerts/resolve", { body: { id, episode } });
 
-  test("an admin closes an alert, and the next occurrence opens it again as a new episode", async () => {
+  test("an operator closes an alert, and the next occurrence opens it again as a new episode", async () => {
     await failLibrary();
     await failLibrary();
     const [open] = (await feed()).alerts;
@@ -126,31 +125,14 @@ describe("resolving", () => {
 
   test("an unknown alert is 404 and a malformed request 400", async () => {
     expect((await resolve("request:nope:Error", 1)).status).toBe(404);
-    expect((await call("/api/admin/alerts/resolve", { cookie: admin.cookie, body: { id: 3 } })).status).toBe(400);
-  });
-});
-
-describe("who sees the alerts", () => {
-  const paths: [string, { method?: string; body?: unknown }][] = [
-    ["/api/admin/alerts", {}],
-    ["/api/admin/alerts/stream", {}],
-    ["/api/admin/alerts/resolve", { body: { id: "request:GET /api/library:SQLiteError", episode: 1 } }],
-  ];
-  test.each(paths)("only an admin's session, not their API key: %s", async (path, init) => {
-    const { key } = await testApiKey(makeEnv(db).env, admin.userId);
-    await failLibrary();
-    expect((await call(path, { ...init, cookie: user.cookie })).status).toBe(404);
-    expect((await call(path, init)).status).toBe(401);
-    for (const headers of [{ authorization: `Bearer ${key}` }, { "x-api-key": key }] as Record<string, string>[])
-      expect((await call(path, { ...init, headers })).status).toBe(401);
-    expect((await feed()).alerts[0]).toMatchObject({ status: "open" });
+    expect((await ops("/api/ops/alerts/resolve", { body: { id: 3 } })).status).toBe(400);
   });
 });
 
 describe("live updates", () => {
   /** Opens the stream as the browser's EventSource does and reads it, event by event. */
   const watch = async (after: number | string, headers: Record<string, string> = {}) => {
-    const response = await call(`/api/admin/alerts/stream?after=${after}`, { cookie: admin.cookie, headers });
+    const response = await ops(`/api/ops/alerts/stream?after=${after}`, { headers });
     const reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let text = "";
@@ -174,7 +156,7 @@ describe("live updates", () => {
     return { response, take, close: () => reader.cancel() };
   };
 
-  test("an alert that opens while an admin watches is pushed", async () => {
+  test("an alert that opens while an operator watches is pushed", async () => {
     const live = await watch((await feed()).cursor);
     expect(live.response.headers.get("content-type")).toContain("text/event-stream");
     expect(live.response.headers.get("cache-control")).toContain("no-store");
@@ -189,7 +171,7 @@ describe("live updates", () => {
     const { cursor, alerts } = await feed();
     // Missed while disconnected: the known alert twice more, resolved and back, and a new one.
     await failLibrary();
-    await call("/api/admin/alerts/resolve", { cookie: admin.cookie, body: { id: alerts[0]!.id, episode: 1 } });
+    await ops("/api/ops/alerts/resolve", { body: { id: alerts[0]!.id, episode: 1 } });
     await failLibrary();
     db.sqlite.exec("ALTER TABLE usage_events RENAME TO usage_gone");
     await call("/api/usage/summary", { cookie: user.cookie });
@@ -207,6 +189,6 @@ describe("live updates", () => {
   });
 
   test.each(["-1", "x", "1.5"])("a cursor that is not one is refused: %s", async (after) => {
-    expect((await call(`/api/admin/alerts/stream?after=${after}`, { cookie: admin.cookie })).status).toBe(400);
+    expect((await ops(`/api/ops/alerts/stream?after=${after}`)).status).toBe(400);
   });
 });

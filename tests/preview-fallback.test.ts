@@ -43,7 +43,7 @@ test("automatic: a final content failure with a preview gets the preview as cont
   expect((await s.api("/library")).data.settings).toBeUndefined();
   // The preview fallback is not a setting: it stays automatic.
   expect((await s.api("/settings", "PUT", { preview_fallback: false })).status).toBe(404);
-  expect((await s.api("/settings")).data).toEqual({ admin: false });
+  expect((await s.api("/settings")).data).toEqual({});
   fakes.meta = { status: "ready", description: "What the page is about." };
   fakes.content = { throws: "Markdown: HTTP 404" };
   const id = await save(s, "https://fb.example/a");

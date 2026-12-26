@@ -224,11 +224,11 @@ describe("CSRF, origins and policies", () => {
 
   test("the API is private by default: no session, no route discovery", async () => {
     const { call, env } = await setup();
-    expect((await call("/api/admin")).status).toBe(401);
+    expect((await call("/api/ops")).status).toBe(401);
     expect((await call("/api/library")).status).toBe(401);
     expect((await call("/api/library", { method: "POST", body: {} })).status).toBe(401);
     const { cookie } = await testSession(env, "routes@example.test");
-    expect((await call("/api/admin", { cookie })).status).toBe(404);
+    expect((await call("/api/ops", { cookie })).status).toBe(404);
     expect((await call("/api/library", { method: "POST", body: {}, cookie })).status).toBe(404);
     expect((await call("/api/auth/sign-in/email", { method: "PUT", body: {} })).status).toBe(405);
     expect((await call("/api/auth/update-user", { body: { name: "x" } })).status).toBe(404);

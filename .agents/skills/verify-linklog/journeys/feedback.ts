@@ -1,19 +1,22 @@
 // feedback (FAC-639): Demo B, a user, sends reports from a desktop with the keyboard and from a phone: one private after the
 // connection failed, one agreed for a public issue, two whose issue goes wrong, one sensitive, and one over the hourly
-// limit. Demo A, the admin, reads them on /admin/feedback, triages them and publishes. GitHub is the fake in
+// limit. An operator, who has no Linklog account, reads them on the operations web, triages them and publishes. GitHub is the fake in
 // qa/video/fake-github.ts; the journey reads what it holds to prove that nothing private got there and nothing twice.
 //
-// Needs an admin, and a fresh instance (a user sends five reports an hour):
-//   bun $V up --var ADMIN_EMAILS=demo-a@linklog.test
+// Needs the operations web, and a fresh instance (a user sends five reports an hour):
+//   bun $V up --ops
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { Page } from "playwright-core";
+import { waitForMail } from "../../../../scripts/lib/local-mail";
 import type { FeedbackItem } from "../../../../src/feedback";
 import type { Journey } from "../scripts/journey";
-import { openSection, settle, widthSweep } from "../scripts/helpers";
+import { onlyLibrary, openSection, settle, widthSweep } from "../scripts/helpers";
 
 const PRIVATE = "Private detail: it happened on my clinic's page.";
 
-export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, note }) => {
-  const inbox = async () => ((await api.get("/admin/feedback")) as { items: FeedbackItem[] }).items;
+export default (async ({ api, apiAs, pageAs, ops, ui, step, check, shot, aria, note, d1 }) => {
+  const inbox = async () => ((await ops.api.get("/ops/feedback")) as { items: FeedbackItem[] }).items;
   const byMessage = async (text: string) => (await inbox()).find((i) => i.message.startsWith(text));
   const issues = async () => ((await api.get("/__qa/github-issues")) as { issues: { title: string; body: string }[] }).issues;
   const user = await pageAs(1);
@@ -33,7 +36,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await user.keyboard.press("Enter");
   await check("The form is a section of Settings", async () => (await heading(user, "Send feedback").isVisible()) && new URL(user.url()).pathname === "/settings/feedback");
   await check("Private is chosen, and it says what goes with the report", async () =>
-    (await user.getByRole("radio", { name: "Only the admins" }).isChecked()) && (await user.getByText(/Sent with it, for the admins only: Library, Chrome \d+, 1280 px wide\./).isVisible()));
+    (await user.getByRole("radio", { name: "Only the people who run this server" }).isChecked()) && (await user.getByText(/Sent with it, and never public: Library, Chrome \d+, 1280 px wide\./).isVisible()));
   await widthSweep(asUser, "02-form");
   await aria("02-form", user);
 
@@ -69,7 +72,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await user.goto(`${ui}/settings`);
   await openSection(user, "Send feedback");
   await user.getByLabel("Message").fill(`The list jumps after a delete. ${PRIVATE}`);
-  await user.getByRole("radio", { name: "The admins, and a public issue on GitHub" }).check();
+  await user.getByRole("radio", { name: "The people who run it, and a public issue on GitHub" }).check();
   await check("The public text starts empty", async () => (await user.getByLabel("Public text").inputValue()) === "");
   await user.getByRole("button", { name: "Copy my message here" }).click();
   await check("The message is copied only when asked", async () => (await user.getByLabel("Public text").inputValue()).includes(PRIVATE));
@@ -94,7 +97,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   const publicReport = async (message: string, title: string) => {
     await user.getByRole("button", { name: "Send another" }).click();
     await user.getByLabel("Message").fill(`${message} ${PRIVATE}`);
-    await user.getByRole("radio", { name: "The admins, and a public issue on GitHub" }).check();
+    await user.getByRole("radio", { name: "The people who run it, and a public issue on GitHub" }).check();
     await user.getByLabel("Public title").fill(title);
     await user.getByLabel("Public text").fill("A public description.");
     await user.getByRole("button", { name: "Review public issue" }).click();
@@ -105,7 +108,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
 
   await step("GitHub refuses one issue and loses the answer to another: both reports are saved");
   await publicReport("Refused issue.", "Refused [qa:422-once]");
-  await check("It says the issue was not created and that sending again isn't needed", () => user.getByText("The public issue could not be created. An admin can take it from here. You don’t need to send it again.").isVisible());
+  await check("It says the issue was not created and that sending again isn't needed", () => user.getByText("The public issue could not be created. They can take it from here. You don’t need to send it again.").isVisible());
   await settle(user);
   await shot("08-issue-refused", user);
   await publicReport("Lost answer.", "Lost [qa:lost]");
@@ -129,25 +132,29 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await shot("09-hourly-limit", user);
 
   await step("Demo B can't open the inbox");
-  const refused = await apiAs(1).get("/admin/feedback").then(() => "ok", (e: Error) => e.message);
-  await check("API: 404", () => refused.includes("→ 404"));
+  for (const path of ["/ops/feedback", "/admin/feedback"])
+    await check(`API: ${path} is 404`, () => apiAs(1).get(path).then(() => false, (e: Error) => e.message.includes("→ 404")));
   await user.goto(`${ui}/admin/feedback`);
-  await check("Page: not found", () => heading(user, "Page not found").isVisible());
+  await check("Page: the old address is only the library", () => onlyLibrary(user));
   await shot("10-user-admin-page", user);
+  const stranger = await ops.pageAs(null);
+  await check("The operations web asks for a sign-in of its own", () => heading(stranger, "Sign in to the local operations web").isVisible());
+  await shot("10-operations-sign-in", stranger);
 
-  await step("Demo A, the admin, opens the inbox from the admin navigation");
-  await page.goto(`${ui}/admin`);
-  await page.getByRole("navigation", { name: "Admin" }).getByRole("link", { name: "Feedback" }).click();
+  await step("The operator signs in and opens the inbox from the navigation");
+  const page = stranger, onOps = { page, check, note, shot: (name: string) => shot(name, page) };
+  await page.getByRole("button", { name: "Continue as operator@linklog.test" }).click();
+  await page.getByRole("navigation", { name: "Operations" }).getByRole("link", { name: "Feedback" }).click();
   const card = (text: string) => page.getByRole("article").filter({ hasText: text });
   await check("The five reports are there", async () => (await page.getByRole("article").count()) === 5);
   await check("Text is shown as typed, and only who agreed can be contacted", async () =>
     (await card("Keyboard report").getByText("<b>not bold</b> @someone").isVisible()) &&
     (await card("Keyboard report").getByText("No contact").isVisible()) && (await card("a made-up security problem").getByText("demo-b@linklog.test").isVisible()));
   await check("The sensitive one can't be published", async () => (await card("a made-up security problem").getByRole("button", { name: /public issue|Try again/ }).count()) === 0);
-  await widthSweep({ page, check, note, shot }, "11-inbox");
-  await aria("11-inbox");
+  await widthSweep(onOps, "11-inbox");
+  await aria("11-inbox", page);
 
-  await step("The admin tries the refused issue again, with the text the author agreed to");
+  await step("The operator tries the refused issue again, with the text the author agreed to");
   await card("Refused issue.").getByRole("button", { name: "Try again…" }).click();
   const dialog = page.getByRole("dialog", { name: "Public issue on GitHub" });
   await dialog.waitFor();
@@ -168,14 +175,14 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await check("It links the issue GitHub already had", () => card("Lost answer.").getByRole("link", { name: "Public issue #2" }).isVisible());
   await check("GitHub holds three issues, one per report", async () => (await issues()).length === 3);
 
-  await step("From a private report the admin publishes their own summary, on a phone");
+  await step("From a private report the operator publishes their own summary, on a phone");
   await page.setViewportSize({ width: 390, height: 820 });
   await card("Keyboard report").getByRole("button", { name: "Create public issue…" }).click();
   await check("The author's words are not offered", async () => (await dialog.getByLabel("Public text").inputValue()) === "" && (await dialog.getByText(/did not agree to publish their words/).isVisible()));
   await dialog.getByLabel("Public title").fill("Formatting in reports");
   await dialog.getByLabel("Public text").fill("A user expects plain text to stay plain.");
   await dialog.getByRole("checkbox").check();
-  await widthSweep({ page, check, note, shot }, "12-publish-dialog");
+  await widthSweep(onOps, "12-publish-dialog");
   await dialog.getByRole("button", { name: "Publish on GitHub" }).click();
   await check("It is published", () => card("Keyboard report").getByRole("link", { name: "Public issue #4" }).isVisible());
 
@@ -192,7 +199,7 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   await page.getByLabel("Show").selectOption("planned");
   await check("Planned does, with its note", async () => (await card("The list jumps").getByLabel("Private note").inputValue()) === "Same cause as the scroll bug.");
   await settle(page);
-  await shot("13-planned");
+  await shot("13-planned", page);
 
   await step("What is public holds nothing private");
   const all = await issues();
@@ -200,4 +207,21 @@ export default (async ({ page, api, apiAs, pageAs, ui, step, check, shot, aria, 
   const text = JSON.stringify(all);
   await check("No private message, account or context, and mentions are inert", () =>
     !["Private detail", "clinic", "demo-b", "px wide", "Chrome", "Sensitive", "@someone", "#12"].some((secret) => text.includes(secret)));
+
+  await step("A person who deletes their account takes their reports out of the inbox, and nobody else's");
+  const run = resolve(readFileSync(".cache/verify-linklog/current", "utf8").trim());
+  process.env.LINKLOG_MAIL_DIR = resolve(run, ".wrangler/tmp/email");
+  const email = `leaving-${Date.now() % 1_000_000}@linklog.test`, since = Date.now();
+  await check("Another person asks for a sign-in link", async () => (await fetch(`${ui}/api/auth/sign-in/magic-link`, { method: "POST", headers: { origin: ui, "content-type": "application/json" }, body: JSON.stringify({ email, callbackURL: "/" }) })).ok, { timeout: 75_000 });
+  const cookie = (await fetch(await waitForMail(email, "magic", since), { redirect: "manual" })).headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+  const asLeaving = (method: string, path: string, body: unknown) =>
+    fetch(`${ui}/api${path}`, { method, headers: { Cookie: cookie, Origin: ui, "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.status);
+  await asLeaving("POST", "/feedback", { id: crypto.randomUUID(), kind: "other", message: "I am leaving.", canContact: true });
+  await check("The inbox has it, with the address they agreed to give", async () => (await byMessage("I am leaving."))?.email === email);
+  await check("The account is deleted", async () => (await asLeaving("DELETE", "/account", { email })) === 200, { timeout: 500 });
+  await check("Its report is gone and the other five stay", async () => !(await byMessage("I am leaving.")) && (await inbox()).length === 5);
+  await check("D1 doesn't have it either", () => d1("SELECT id FROM feedback").length === 5);
+  await page.reload();
+  await page.getByLabel("Show").selectOption("all");
+  await check("Nor does the page", async () => (await page.getByRole("article").count()) === 5 && (await card("I am leaving.").count()) === 0);
 }) satisfies Journey;

@@ -1,11 +1,11 @@
-// admin-alerts (FAC-642): an admin watches the panel while synthetic faults happen. They show up without a reload,
-// grouped, on every admin page; the page catches up after losing the network; alerts are resolved by hand or recover;
-// it lives next to the feedback inbox; and another account sees none of it. It also measures how long an alert takes to reach the screen.
-// Needs a fresh instance with Demo A as the admin, and a synthetic Slack webhook that the QA Worker answers itself:
-//   verify.ts up --fast-retries --var ADMIN_EMAILS=demo-a@linklog.test --var ALERT_EMAIL=1 \
+// ops-alerts (FAC-642): an operator watches the operations web while synthetic faults happen. They show up without a reload,
+// grouped, on every page of it; the page catches up after losing the network; alerts are resolved by hand or recover;
+// it lives next to the feedback inbox; and the app shows none of it. It also measures how long an alert takes to reach the screen.
+// Needs a fresh instance with the operations web, and a synthetic Slack webhook that the QA Worker answers itself:
+//   verify.ts up --ops --fast-retries --var ALERT_EMAIL=1 \
 //     --var ALERT_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/qa/synthetic
 import type { Page } from "playwright-core";
-import { settle, widthSweep } from "../scripts/helpers";
+import { onlyLibrary, settle, widthSweep } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 
 const TITLE = "Reading pages is failing (web)";
@@ -26,7 +26,10 @@ const recordCounts = (page: Page) =>
   }, TITLE);
 
 export default (async (ctx) => {
-  const { page, api, apiAs, pageAs, ui, fixture, step, check, shot, aria, note, d1 } = ctx;
+  const { api, ops, ui, fixture, step, check, note, d1 } = ctx;
+  const page = await ops.pageAs();
+  const shot = (name: string, p = page) => ctx.shot(name, p), aria = (name: string) => ctx.aria(name, page);
+  const onOps = { page, check, note, shot };
   let n = 0;
   /** A page our reader can't open: Browser Rendering refuses our credentials (`service_unavailable`). */
   const fail = (links = 1) => api.send("POST", "/import", { urls: Array.from({ length: links }, () => fixture("browser-auth", `fault-${n++}`)) });
@@ -36,12 +39,12 @@ export default (async (ctx) => {
   const slackCalls = async () => (await api.get("/__qa/slack-calls?method=incoming-webhook")).calls as number;
 
   await step("The alerts page is empty and live");
-  await page.goto(`${ui}/admin/alerts`);
+  await page.goto(`${ops.url}/alerts`);
   await check("no open alerts", () => page.getByText("No open alerts").isVisible());
   await check("the page is live", () => live.isVisible());
   await shot("01-empty-live");
 
-  await step("On another admin page, a fault shows a notice and a number in the navigation, with no reload");
+  await step("On another page, a fault shows a notice and a number in the navigation, with no reload");
   await page.getByRole("link", { name: "Usage and costs" }).click();
   await check("the usage page is open", () => page.getByRole("heading", { name: "Usage and costs" }).isVisible());
   await page.evaluate(() => void ((window as any).__same = true));
@@ -81,7 +84,7 @@ export default (async (ctx) => {
   await page.context().setOffline(true);
   await check("the page says it is not live", () => page.getByText("Connecting…").isVisible(), { timeout: 60_000 });
   await fail(3);
-  await check("the faults happened meanwhile", async () => (await api.get("/admin/alerts")).alerts[0].count === SAMPLES + 24, { timeout: 40_000 });
+  await check("the faults happened meanwhile", async () => (await ops.api.get("/ops/alerts")).alerts[0].count === SAMPLES + 24, { timeout: 40_000 });
   await check("the page still shows the old count", () => open.getByText(`${SAMPLES + 21} times`).isVisible());
   await shot("04-offline");
   await page.context().setOffline(false);
@@ -92,14 +95,14 @@ export default (async (ctx) => {
 
   await step("Resolve it; the next fault brings it back as a new one");
   await open.getByRole("button", { name: `Resolve: ${TITLE}` }).click();
-  await check("it moves to Resolved", () => resolved.getByText(/Resolved by an admin/).isVisible());
+  await check("it moves to Resolved", () => resolved.getByText(/Resolved by an operator/).isVisible());
   await check("the keyboard focus stays on the page's section", () => page.evaluate(() => document.activeElement?.id === "alerts-title"));
-  await check("the API agrees", async () => (await api.get("/admin/alerts")).alerts[0].resolution === "admin");
+  await check("the API agrees", async () => (await ops.api.get("/ops/alerts")).alerts[0].resolution === "admin");
   await shot("06-resolved");
 
-  await step("It comes back while the admin writes in the feedback inbox, which keeps their text and their place");
+  await step("It comes back while the operator writes in the feedback inbox, which keeps their text and their place");
   await api.send("POST", "/feedback", { id: crypto.randomUUID(), kind: "idea", message: REPORT });
-  const nav = page.getByRole("navigation", { name: "Admin" });
+  const nav = page.getByRole("navigation", { name: "Operations" });
   await check("the navigation holds the three sections", async () => (await nav.getByRole("link").allInnerTexts()).join() === "Usage and costs,Feedback,Alerts");
   await nav.getByRole("link", { name: "Feedback" }).press("Enter");
   const report = page.getByRole("article").filter({ hasText: REPORT });
@@ -110,9 +113,9 @@ export default (async (ctx) => {
   await check("the notice shows over the inbox", () => page.getByText(TITLE).isVisible(), { timeout: 40_000 });
   await check("the navigation counts it here too", () => nav.getByRole("link", { name: /Alerts\s*1 open/ }).isVisible());
   await check("the text and the focus are where they were", async () => (await draft.inputValue()) === "A note that is not saved yet" && (await draft.evaluate((el) => document.activeElement === el)));
-  await widthSweep(ctx, "06-inbox-and-alert");
+  await widthSweep(onOps, "06-inbox-and-alert");
   await report.getByRole("button", { name: "Save note" }).click();
-  await check("the note is saved", async () => (await api.get("/admin/feedback")).items.some((i: { message: string; note: string }) => i.message === REPORT && i.note === "A note that is not saved yet"));
+  await check("the note is saved", async () => (await ops.api.get("/ops/feedback")).items.some((i: { message: string; note: string }) => i.message === REPORT && i.note === "A note that is not saved yet"));
   await nav.getByRole("link", { name: /^Alerts/ }).click();
   await check("it is open again, counting from one", () => open.getByText("Once").isVisible());
   await check("and says it came back", () => open.getByText("Came back after being resolved").isVisible());
@@ -127,18 +130,17 @@ export default (async (ctx) => {
   await shot("07-recovered");
 
   await step("Nothing of the user is in the feed");
-  const feed = JSON.stringify(await api.get("/admin/alerts"));
+  const feed = JSON.stringify(await ops.api.get("/ops/alerts"));
   await check("no URL, host, title or email", () => !/qa\.example|fault-|https?:|@|Article|Synthetic|note/.test(feed));
   await note("feed", JSON.parse(feed));
 
-  await step("Another account sees no alerts, by page or API");
-  const b = await pageAs(1);
-  await b.goto(`${ui}/admin/alerts`);
-  await check("the page does not exist for them", () => b.getByText("Page not found").isVisible());
-  for (const path of ["/admin/alerts", "/admin/alerts/stream", "/admin/feedback"])
-    await check(`${path} answers 404`, () => apiAs(1).get(path).then(() => false, (e: Error) => e.message.includes("404")));
-  await shot("08-other-account", b);
+  await step("The app has none of it, by page or API");
+  await ctx.page.goto(`${ui}/admin/alerts`);
+  await check("the old address is only the library", () => onlyLibrary(ctx.page));
+  for (const path of ["/ops/alerts", "/ops/alerts/stream", "/admin/alerts"])
+    await check(`${path} answers 404`, () => api.get(path).then(() => false, (e: Error) => e.message.includes("→ 404")));
+  await shot("08-app", ctx.page);
 
   await step("Widths");
-  await widthSweep(ctx, "09-alerts");
+  await widthSweep(onOps, "09-alerts");
 }) satisfies Journey;

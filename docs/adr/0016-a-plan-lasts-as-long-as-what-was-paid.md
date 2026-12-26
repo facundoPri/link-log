@@ -24,7 +24,7 @@ Deleting an account writes down its live subscriptions in the same transaction, 
 - A lost webhook ends a plan early instead of leaving it free of charge. The provider tries 5 times in a day, and an event can be sent again by hand.
 - Cancelling, a failed payment, a refund and a dispute leave the paid month or year whole. Refunds and disputes are written in `payment_events` and wait for a policy.
 - An event that nothing ties to an account yet, a refund included, is refused with a 503, so the provider sends it again. One that still has no account after 10 minutes shows as an alert. That includes every event of a live subscription if these tables are lost or restored to an earlier day.
-- A checkout paid after its account was deleted is cancelled, and an admin gets an alert, because the money was taken and a refund is a person's decision.
+- A checkout paid after its account was deleted is cancelled, and the operators get an alert, because the money was taken and a refund is a person's decision.
 - A checkout is refused while a subscription is live and while there is paid time left, because a new one would charge for those days again. Someone who cancelled at once waits for the paid month or year to end.
 - With two subscriptions at once, the one paid for longest names the plan, so days of Pro can turn into Plus. It takes a page that the provider called expired and was paid all the same.
 - Someone who left a page open for a month of Plus can pay for it at any time, but can't choose Pro, or a year, until the provider says that the page expired. Its documentation has no way to end a page sooner and doesn't say when it expires.

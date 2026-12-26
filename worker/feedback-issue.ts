@@ -83,7 +83,7 @@ export async function publishForAuthor(env: Env, userId: string, id: string, tex
       if (error instanceof HttpError) return sentIssue(env.DB, id);
       throw error;
     });
-  // The text stays with the report, so an admin can publish it.
+  // The text stays with the report, so an operator can publish it.
   await env.DB.prepare("UPDATE feedback SET issue_state='failed',issue_error='limit',issue_by=?,issue_title=?,issue_body=? WHERE id=? AND issue_state IS NULL").bind(asked.by, asked.title, asked.body, id).run();
   return sentIssue(env.DB, id);
 }

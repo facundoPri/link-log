@@ -38,7 +38,6 @@ export type SettingsWindowProps = {
   onList: () => void;
   onClose: () => void;
   onSignOut: () => void;
-  onAdmin: () => void;
 };
 
 /** Settings, in a window over the library: the library stays as it was, and only the open section scrolls. */
@@ -128,10 +127,10 @@ function reveal(pane: () => HTMLElement | null, { id, control }: SettingsOption)
 const NAV_ROW = "flex w-full items-center gap-2.5 rounded-md px-2 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /** The sections and the search on the left, the open one on the right; on a phone, one or the other. */
-function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin }: SettingsWindowProps & { route: SettingsRoute }) {
+function Panes({ account, route, onSection, onList, onClose, onSignOut }: SettingsWindowProps & { route: SettingsRoute }) {
   const chosen = route.section;
   const section = chosen ?? "account";
-  const settings = useSettings().data, admin = !!settings?.admin;
+  const settings = useSettings().data;
   const feedback = useTakesFeedback();
   const connections = useSlackConnections().data;
   const slack = connections === null ? null : (connections?.connections ?? []);
@@ -148,7 +147,7 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin 
   const target = useRef<SettingsOption | null>(null);
   const [jump, setJump] = useState(0);
   const listId = useId();
-  const found = query.trim() ? searchSettings(settingsOptions({ admin, feedback, slack, keys, google: !!signIns, payments: !!settings?.payments }), query) : null;
+  const found = query.trim() ? searchSettings(settingsOptions({ feedback, slack, keys, google: !!signIns, payments: !!settings?.payments }), query) : null;
   const active = found?.[Math.min(picked, found.length - 1)];
   const activeId = active && `${listId}-${active.id}`;
 
@@ -200,7 +199,7 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin 
   };
   const close = <Button variant="ghost" size="icon-sm" aria-label="Close settings" className="rounded-full text-muted-foreground" onClick={onClose}><X /></Button>;
   const body: Record<SettingsSection, () => ReactNode> = {
-    account: () => <AccountSection account={account} admin={admin} onSignOut={onSignOut} onAdmin={onAdmin} />,
+    account: () => <AccountSection account={account} onSignOut={onSignOut} />,
     usage: () => <UsageSection />,
     browser: () => <><Heading>Loading tabs</Heading><LoadSettings /></>,
     "api-keys": () => <ApiKeysSection newKey={newKey} />,
@@ -326,7 +325,7 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut, onAdmin 
   );
 }
 
-export function AccountSection({ account, admin, onSignOut, onAdmin }: Pick<SettingsWindowProps, "account" | "onSignOut" | "onAdmin"> & { admin: boolean }) {
+export function AccountSection({ account, onSignOut }: Pick<SettingsWindowProps, "account" | "onSignOut">) {
   // Google and an emailed link come back here with the outcome in the address.
   useEffect(() => showConnectOutcome(window.location, window.history, toast, account.email), [account.email]);
   return (
@@ -337,14 +336,6 @@ export function AccountSection({ account, admin, onSignOut, onAdmin }: Pick<Sett
       <Row id="sign-out" label="Sign out" hint="Ends your session in this browser">
         <Button variant="outline" size="sm" onClick={onSignOut}><LogOut />Sign out</Button>
       </Row>
-      {admin && (
-        <>
-          <Heading>Admin</Heading>
-          <Row id="admin" label="What everyone’s work used, and what it cost" hint="Only accounts named in this server’s configuration see this">
-            <Button variant="outline" size="sm" onClick={onAdmin}>Open admin</Button>
-          </Row>
-        </>
-      )}
       <Heading>Your data</Heading>
       <DeleteAccount email={account.email} />
     </>

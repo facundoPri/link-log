@@ -2,7 +2,7 @@
 
 Two things start a whole stack and a real Chromium: `verify.ts up` (the `verify-linklog` skill) and `bun run test:browser`. This machine runs at most **two** of them at once, because they compete for CPU, ports and the owner's screen. `scripts/slots.ts` keeps a machine-wide ledger (`~/.linklog/slots`, override `LINKLOG_SLOTS_DIR`) of who may run one. Its header comment lists every command. Any checkout's copy of the script works; coordinators use the main checkout's. Run it as `bun scripts/slots.ts <command>`.
 
-A lease has a `kind` (`verify`, `test-browser` or `desktop`), an `index` (0 or 1) that fixes its ports, and a deadline (30 min by default). The ports follow the index: verify UI/API 3400/9100 and 3410/9110; `test:browser` 3010/8790/3099/3098 and 3020/8890/3097/3096. CI (`CI` set) never touches the ledger.
+A lease has a `kind` (`verify`, `test-browser` or `desktop`), an `index` (0 or 1) that fixes its ports, and a deadline (30 min by default). The ports follow the index: verify UI/API 3400/9100 and 3410/9110 (with `--ops`, also the next port of each); `test:browser` 3010/8790/3099/3098 and 3020/8890/3097/3096. CI (`CI` set) never touches the ledger.
 
 ## Coordinator protocol
 

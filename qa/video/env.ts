@@ -20,10 +20,12 @@ export type EnvOptions = {
   jev?: "fixture" | "fake-typesafe";
   /** Every Workflow retry backoff becomes 1 s (QA config only; product timing otherwise). */
   fastRetries?: boolean;
+  /** Also run the operations web, on the ports after the app's. */
+  ops?: boolean;
   /** Extra Worker vars, e.g. { BROWSER_CONCURRENCY: "1" }. */
   vars?: Record<string, string>;
 };
-export const envKey = (o: EnvOptions = {}) => JSON.stringify([o.jev ?? "fixture", !!o.fastRetries, o.vars ?? {}]);
+export const envKey = (o: EnvOptions = {}) => JSON.stringify([o.jev ?? "fixture", !!o.fastRetries, !!o.ops, o.vars ?? {}]);
 
 const stripComments = (s: string) => s.replace(/^\s*\/\/.*$/gm, "");
 
@@ -55,15 +57,17 @@ async function writeConfig(options: EnvOptions) {
   return path;
 }
 
-export type QaEnv = { cookie: string; ui: string; api: string; options: EnvOptions; stop: () => Promise<void> };
+export type QaEnv = { cookie: string; ui: string; api: string; ops?: string; options: EnvOptions; stop: () => Promise<void> };
 
 /** `keepState`: restart on the previous run's D1/R2 instead of wiping it (a scenario that changes the Worker
  * configuration mid-chapter, like the plan's "restart the same persist dir under another profile"). */
 export async function startEnv(options: EnvOptions = {}, { keepState = false } = {}): Promise<QaEnv> {
-  for (const port of [UI_PORT, API_PORT])
+  const ports = [UI_PORT, API_PORT, ...(options.ops ? [UI_PORT + 1, API_PORT + 1] : [])];
+  for (const port of ports)
     if (await portBusy(port)) throw new Error(`Port ${port} is in use. Stop that process or set QA_UI_PORT / QA_API_PORT.`);
   await mkdir(resolve(OUT, "logs"), { recursive: true });
-  if (!existsSync(resolve(ROOT, "dist/index.html"))) {
+  // The operations web is served from its build, unlike the app's page.
+  if (options.ops || !existsSync(resolve(ROOT, "dist/index.html"))) {
     const build = Bun.spawn(["bun", "scripts/build.ts"], { cwd: ROOT, stdout: "inherit", stderr: "inherit" });
     if ((await build.exited) !== 0) throw new Error("bun scripts/build.ts failed");
   }
@@ -89,6 +93,7 @@ export async function startEnv(options: EnvOptions = {}, { keepState = false } =
       LINKLOG_WRANGLER_CONFIG: config,
       LINKLOG_PERSIST_TO: persist,
       LINKLOG_NO_HMR: "1",
+      LINKLOG_OPS: options.ops ? "1" : "0",
     },
     stdout: Bun.file(log),
     stderr: Bun.file(resolve(OUT, "logs/dev.err.log")),
@@ -97,7 +102,7 @@ export async function startEnv(options: EnvOptions = {}, { keepState = false } =
     proc.kill("SIGTERM");
     await Promise.race([proc.exited, Bun.sleep(5000)]);
     // wrangler/workerd children that outlive dev.ts on our ports are ours: stop them too.
-    for (const port of [UI_PORT, API_PORT]) {
+    for (const port of ports) {
       const pids = (await new Response(Bun.spawn(["lsof", "-ti", `tcp:${port}`, "-sTCP:LISTEN"]).stdout).text()).split(/\s+/).filter(Boolean);
       for (const pid of pids) try { process.kill(Number(pid), "SIGTERM"); } catch {}
     }
@@ -109,7 +114,7 @@ export async function startEnv(options: EnvOptions = {}, { keepState = false } =
         process.env.LINKLOG_MAIL_DIR = resolve(OUT, ".wrangler/tmp/email");
         const session = await ensureFixture(API, UI, FIXTURES[0]!);
         await ensureFixture(API, UI, FIXTURES[1]!);
-        return { cookie: session.cookie, ui: UI, api: API, options, stop };
+        return { cookie: session.cookie, ui: UI, api: API, ops: options.ops ? `http://127.0.0.1:${UI_PORT + 1}` : undefined, options, stop };
       }
     } catch {}
     if (proc.exitCode !== null) throw new Error(`dev exited (${proc.exitCode}); see qa/out/logs/dev.err.log`);

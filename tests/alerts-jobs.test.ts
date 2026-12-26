@@ -5,6 +5,7 @@ import type { AlertFeed } from "../src/types";
 import { LinkFailure } from "../worker/failures";
 import { dispatch, fakes, resetClock, setup, tick } from "./worker-harness";
 import { runCron } from "./support/env";
+import { OPS_VARS, opsClient } from "./support/ops";
 
 afterEach(resetClock);
 const realFetch = globalThis.fetch;
@@ -13,10 +14,10 @@ afterEach(() => void (globalThis.fetch = realFetch));
 type S = Awaited<ReturnType<typeof setup>>;
 const start = async (options?: Parameters<typeof setup>[0]) => {
   const s = await setup(options);
-  Object.assign(s.env, { ADMIN_EMAILS: "lifecycle@example.test", ALLOW_FIXTURE_JEV: "1" });
+  Object.assign(s.env, { ...OPS_VARS, ALLOW_FIXTURE_JEV: "1" });
   return s;
 };
-const alerts = async (s: S) => ((await s.api("/admin/alerts")).data as AlertFeed).alerts;
+const alerts = async (s: S) => ((await (await opsClient(s.env)("/api/ops/alerts")).json()) as AlertFeed).alerts;
 const groups = async (s: S) => (await alerts(s)).map((a) => [a.subject, a.cause, a.count]);
 /** Saves `n` links. Their extraction is queued, not run. */
 const save = async (s: S, n: number, base = "https://private.example/secret-path") =>

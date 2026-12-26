@@ -1,13 +1,13 @@
-// FAC-638: the admin's usage report: totals, by feature, by day and by user, with a missing price said out loud.
+// FAC-638: the operators' usage report: totals, by feature, by day and by user, with a missing price said out loud.
 import { describe, expect, test } from "bun:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AdminUsageReport, AdminUsageSection } from "../src/components/admin/AdminUsage";
-import { lastDays } from "../src/lib/admin-usage";
-import type { AdminUsage, AdminUsageRow } from "../src/types";
+import { CostsReport, CostsSection } from "../src/ops/Usage";
+import { lastDays } from "../src/ops/usage-totals";
+import type { OpsUsage, OpsUsageRow } from "../src/types";
 
-const row = (over: Partial<AdminUsageRow>): AdminUsageRow => ({ day: "2026-12-02", service: "jev", feature: "Autotag", calls: 1, failed: 0, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: 0, unpricedCalls: 0, ...over });
-const usage: AdminUsage = {
+const row = (over: Partial<OpsUsageRow>): OpsUsageRow => ({ day: "2026-12-02", service: "jev", feature: "Autotag", calls: 1, failed: 0, inputTokens: 0, outputTokens: 0, browserMs: 0, usd: 0, unpricedCalls: 0, ...over });
+const usage: OpsUsage = {
   from: "2026-12-01",
   to: "2026-12-02",
   rows: [
@@ -17,7 +17,7 @@ const usage: AdminUsage = {
   ],
   users: [{ id: "u1", email: "ana@example.test", calls: 16, usd: 0.0513, unpricedCalls: 3 }],
 };
-const html = (u: AdminUsage) => renderToStaticMarkup(<AdminUsageReport usage={u} />);
+const html = (u: OpsUsage) => renderToStaticMarkup(<CostsReport usage={u} />);
 /** The text of each cell of the row that starts with `head`, in the table named `table`. */
 const cells = (markup: string, table: string, head: string) => {
   const body = markup.match(new RegExp(`<table aria-label="${table}".*?</table>`, "s"))![0];
@@ -64,10 +64,10 @@ describe("the report", () => {
 
 test("a refresh that fails keeps the report it had, with the error above it", () => {
   const client = new QueryClient(), days = lastDays(30);
-  const key = ["admin", "usage", days.from, days.to];
+  const key = ["usage", days.from, days.to];
   client.setQueryData(key, usage);
   client.getQueryCache().find({ queryKey: key })!.setState({ status: "error", error: new Error("Could not reach Linklog.") });
-  const markup = renderToStaticMarkup(<QueryClientProvider client={client}><AdminUsageSection /></QueryClientProvider>);
+  const markup = renderToStaticMarkup(<QueryClientProvider client={client}><CostsSection /></QueryClientProvider>);
   expect(markup).toContain("Could not reach Linklog.");
   expect(markup).toContain('aria-label="By feature"');
 });

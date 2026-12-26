@@ -1,9 +1,9 @@
 import { useCallback, useMemo } from "react";
-import { queryOptions, keepPreviousData, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { queryOptions, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api, apiRead } from "./api";
 import { batchJobsKey, heldLinks, isLive, POLL_MS, reloadLinks, usePatchLibrary } from "./library";
-import type { AdminUsage, Batch, Job, LibraryPatch, Settings, Usage } from "./types";
+import type { Batch, Job, LibraryPatch, Settings, Usage } from "./types";
 
 export { batchJobsKey };
 
@@ -153,21 +153,12 @@ export function useInvalidateUsage() {
 
 export const settingsKey = ["settings"] as const;
 
-/** What the page knows about the signed-in user: whether to show the way to /admin. */
+/** What the page knows about the server: whether it has payments. */
 export function useSettings() {
   return useQuery({
     queryKey: settingsKey,
     queryFn: ({ signal }) => apiRead<Settings>("/settings", signal),
     // Kept while no view reads it, for as long as the account's client lives.
     gcTime: Infinity,
-  });
-}
-
-/** The admin report for these UTC days. The last period stays on screen while another one loads. */
-export function useAdminUsage(days: { from: string; to: string }) {
-  return useQuery({
-    queryKey: ["admin", "usage", days.from, days.to],
-    queryFn: ({ signal }) => apiRead<AdminUsage>(`/admin/usage?from=${days.from}&to=${days.to}`, signal),
-    placeholderData: keepPreviousData,
   });
 }

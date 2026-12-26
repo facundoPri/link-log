@@ -1,9 +1,9 @@
-// admin-alert-signals (FAC-177): the alerts that are not a failed request or job. With synthetic calls and costs, the
+// ops-alert-signals (FAC-177): the alerts that are not a failed request or job. With synthetic calls and costs, the
 // panel shows a day that costs too much, calls without a price, sign-in emails near their daily cap and a Slack import
 // that broke. Each appears on its own, once. The cost is resolved, recovers and comes back; the email alert recovers.
 // The notices stay off: do not set ALERT_EMAIL or ALERT_SLACK_WEBHOOK_URL.
-// Needs a fresh instance with Demo A as the admin and a small email cap (`up` already spends 2 of the 5):
-//   LINKLOG_RECOVERY_MS=5000 verify.ts up --fast-retries --var ADMIN_EMAILS=demo-a@linklog.test --var AUTH_EMAIL_DAILY_LIMIT=5
+// Needs a fresh instance with the operations web and a small email cap (`up` already spends 2 of the 5):
+//   LINKLOG_RECOVERY_MS=5000 verify.ts up --ops --fast-retries --var AUTH_EMAIL_DAILY_LIMIT=5
 import { settle, widthSweep } from "../scripts/helpers";
 import type { Journey } from "../scripts/journey";
 import { answerSlackAuthorize } from "../scripts/slack";
@@ -15,11 +15,13 @@ const DAY = 86_400_000;
 const CRON = { timeout: 75_000 };
 
 export default (async (ctx) => {
-  const { page, api, apiAs, pageAs, ui, fixture, step, check, shot, aria, note, d1 } = ctx;
+  const { api, ops, ui, fixture, step, check, note, d1 } = ctx;
+  const page = await ops.pageAs();
+  const shot = (name: string) => ctx.shot(name, page), aria = (name: string) => ctx.aria(name, page);
   const list = (name: string, text: string) => page.getByRole("list", { name }).getByRole("listitem").filter({ hasText: text });
   const open = (text: string) => list("Open alerts", text);
   const resolved = (text: string) => list("Resolved alerts", text);
-  const alerts = async () => (await api.get("/admin/alerts")).alerts as { id: string; status: string; count: number; firstSeenAt: string }[];
+  const alerts = async () => (await ops.api.get("/ops/alerts")).alerts as { id: string; status: string; count: number; firstSeenAt: string }[];
   const alert = async (id: string) => (await alerts()).find((a) => a.id === id);
   /** Two more runs of the cron, so "it did not count again" has something to prove. Each one deletes this old counter. */
   const twoCronRuns = async () => {
@@ -46,7 +48,7 @@ export default (async (ctx) => {
   await check("the page is read", async () => { const l = await api.link(link); return l && !l.processing && l.content_state === "ready"; }, { timeout: 40_000 });
   await api.send("POST", "/batches", { kind: "autotag", ids: [(await api.link(link))!.id] });
   await check("the fixture answered a call that has no price", () => d1("SELECT 1 FROM usage_events WHERE provider='fixture' AND status='done' AND estimated_usd IS NULL").length > 0, { timeout: 40_000 });
-  await page.goto(`${ui}/admin/alerts`);
+  await page.goto(`${ops.url}/alerts`);
   await twoCronRuns();
   await check("no open alerts", () => page.getByText("No open alerts").isVisible());
   await shot("01-no-noise");
@@ -61,7 +63,7 @@ export default (async (ctx) => {
 
   await step("Resolved, the same day does not bring it back; past $5 it is another alert");
   await open(COST).getByRole("button", { name: `Resolve: ${COST}` }).click();
-  await check("it moves to Resolved", () => resolved(COST).getByText(/Resolved by an admin/).isVisible());
+  await check("it moves to Resolved", () => resolved(COST).getByText(/Resolved by an operator/).isVisible());
   meter({ usd: 0.5 });
   await twoCronRuns();
   await check("still resolved", async () => (await alert("spend:daily:over_usual"))?.status === "resolved" && !(await alert("spend:daily:over_limit")));
@@ -87,24 +89,24 @@ export default (async (ctx) => {
   await check("the alert is on the screen", () => open(EMAILS).isVisible());
   await check("the 4th email opened it, not the 3rd", async () => Date.parse((await alert("limit:auth_email:near_daily_limit"))!.firstSeenAt) >= fourth);
 
-  await step("A Slack import that can't read its token fails for the user and is an alert for the admin");
+  await step("A Slack import that can't read its token fails for the user and is an alert for the operator");
   const team = `T0QX${Date.now() % 1_000_000}`, teamName = `QA Signals ${team}`;
-  await page.goto(`${ui}/settings/slack`);
-  await answerSlackAuthorize(page, { team, teamName, user: "U_A1" });
-  const slack = page.getByRole("region", { name: "Slack" });
+  await ctx.page.goto(`${ui}/settings/slack`);
+  await answerSlackAuthorize(ctx.page, { team, teamName, user: "U_A1" });
+  const slack = ctx.page.getByRole("region", { name: "Slack" });
   await slack.getByRole("link", { name: "Add to Slack" }).click();
-  await slack.getByRole("listitem").filter({ has: page.getByRole("heading", { name: teamName }) }).getByRole("checkbox", { name: /read-later/ }).click();
+  await slack.getByRole("listitem").filter({ has: ctx.page.getByRole("heading", { name: teamName }) }).getByRole("checkbox", { name: /read-later/ }).click();
   await check("the channel is allowed", async () => (await api.get("/slack/connections")).connections.some((c: { teamId: string; channels: string[] }) => c.teamId === team && c.channels.includes("C0READ1")));
   await api.send("POST", `/slack/connections/${team}/U_A1/channels/C0READ1/import`, {});
   // Broken once the import runs, and again after it: the route that starts one already refuses an unreadable token.
   d1("UPDATE slack_connections SET bot_token='unreadable' WHERE team_id=?", team);
   await check("the import failed", async () => (await api.get(`/slack/connections/${team}/U_A1/imports`)).imports[0]?.status === "failed", { timeout: 100_000 });
-  await page.goto(`${ui}/admin/alerts`);
+  await page.goto(`${ops.url}/alerts`);
   await check("the alert is there", () => open("slack/import is failing in the background").getByText(/can't read a stored Slack token/).isVisible());
   await settle(page);
   await shot("03-every-signal");
   await aria("03-every-signal");
-  await widthSweep(ctx, "04-signals");
+  await widthSweep({ page, check, note, shot }, "04-signals");
 
   await step("Two days later without another, the daily alerts recover; a new expensive day brings the cost back");
   d1("UPDATE usage_events SET created_at=? WHERE id LIKE 'qa-signal-%' AND estimated_usd>=0.5", new Date(Date.now() - 2 * DAY).toISOString());
@@ -117,13 +119,7 @@ export default (async (ctx) => {
   await shot("06-came-back");
 
   await step("Nothing of a user is in the feed");
-  const feed = JSON.stringify(await api.get("/admin/alerts"));
+  const feed = JSON.stringify(await ops.api.get("/ops/alerts"));
   await check("no URL, title, email, team or channel", () => !/qa\.example|https?:|@|Article|signals"|T0QX|QA Signals|C0READ1|U_A1/.test(feed) && !feed.includes(owner));
   await note("feed", JSON.parse(feed));
-
-  await step("Another account sees none of it");
-  const b = await pageAs(1);
-  await b.goto(`${ui}/admin/alerts`);
-  await check("the page does not exist for them", () => b.getByText("Page not found").isVisible());
-  await check("nor does the API", () => apiAs(1).get("/admin/alerts").then(() => false, (e: Error) => e.message.includes("404")));
 }) satisfies Journey;

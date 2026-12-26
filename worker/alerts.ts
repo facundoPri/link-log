@@ -217,7 +217,7 @@ export async function reportEmailUse(env: Env, { key, limit }: { key: string; li
 
 /**
  * The cron's pass over the alerts: their state first, then the notices that are due. A check that fails stops neither
- * the others nor the notices. Request and background alerts stay open until an admin closes them, since nothing proves
+ * the others nor the notices. Request and background alerts stay open until an operator closes them, since nothing proves
  * they are fixed.
  */
 export async function watchAlerts(env: Env) {
@@ -240,7 +240,7 @@ export async function readFeed(db: D1Database): Promise<AlertFeed> {
   return { alerts: results, cursor: Math.max(0, ...results.map((a) => a.seq)) };
 }
 
-/** Closes an open alert's current episode for an admin. Null when that episode is not the open one any more. */
+/** Closes an open alert's current episode for an operator. Null when that episode is not the open one any more. */
 export const resolveAlert = (db: D1Database, id: string, episode: number) =>
   db.prepare(`UPDATE alerts SET status='resolved',resolution='admin',resolved_at=?,seq=${NEXT_SEQ} WHERE id=? AND episode=? AND status='open' RETURNING ${COLUMNS}`)
     .bind(new Date().toISOString(), id, episode).first<Alert>();
@@ -248,7 +248,7 @@ export const resolveAlert = (db: D1Database, id: string, episode: number) =>
 const POLL_MS = 1_000;
 /** Under the 10 s after which an idle connection may be dropped on the way. */
 const HEARTBEAT_POLLS = 5;
-/** Each stream is short, so a session that ended or an admin taken off the list stops receiving within this time. */
+/** Each stream is short, so an Access session that ended or an operator taken off the list stops receiving within this time. */
 const STREAM_MS = 40_000;
 const RECONNECT_MS = 500;
 
@@ -269,7 +269,7 @@ export function alertStream(db: D1Database, after: number) {
       for (let poll = 1; !cancelled; poll++) {
         const { results } = await db.prepare(`SELECT ${COLUMNS} FROM alerts WHERE seq>? ORDER BY seq LIMIT 50`).bind(cursor).all<Alert>();
         if (cancelled) return;
-        // Also with news in hand: the next stream sends them, once it has checked the admin again.
+        // Also with news in hand: the next stream sends them, once it has checked the operator again.
         if (Date.now() >= ends) return controller.close();
         if (results.length) {
           cursor = results.at(-1)!.seq;

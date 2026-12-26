@@ -6,5 +6,5 @@ A signed-in user deletes their own account in Settings by typing its email. The 
 
 - **A grace period with a way back.** It would keep the data of someone who asked for it to be gone, and every read, job and sign-in would have to know about accounts waiting to be deleted.
 - **Asking for the password again.** Accounts that sign in with a link by email have none. Typing the email prevents a mistake, not someone using an open session, who can already read and delete everything in the library.
-- **Stopping when Slack refuses.** A workspace that is rate limited or already gone would keep the user from leaving. An admin can still remove the app in Slack.
+- **Stopping when Slack refuses.** A workspace that is rate limited or already gone would keep the user from leaving. A workspace admin can still remove the app in Slack.
 - **Better Auth's `/delete-user`.** It deletes only the rows, so it stays disabled.

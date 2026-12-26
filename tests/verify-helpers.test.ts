@@ -131,10 +131,11 @@ describe("widthSweep", () => {
     expect(page.events.filter((e) => e.startsWith("viewport"))).toEqual(["viewport 768x900", "viewport 1000x700"]);
   });
 
-  test("puts the viewport back when a width fails", async () => {
+  test("puts the viewport back when a width fails, and waits for the page to settle in it", async () => {
     const page = fakePage({ overflow: (w) => ({ viewport: w, scrollWidth: w + 50, offenders: [] }) });
     await expect(widthSweep(fakeCtx(page), "x", { widths: [390] })).rejects.toThrow();
-    expect(page.events.at(-1)).toBe("viewport 1000x700");
+    expect(page.events.at(-2)).toBe("viewport 1000x700");
+    expect(page.events.at(-1)).toMatch(/^settle/);
   });
 });
 
