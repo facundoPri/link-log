@@ -289,31 +289,33 @@ export async function requestCancellation(env: Env, creem: Creem, userId: string
 }
 
 /** The subscription the page speaks of. Of several, one that may still charge (saying that nothing renews would hide it), else the newest. */
-const CURRENT = `SELECT id,plan,every,next_every,status,(SELECT ends_at FROM payment_periods WHERE subscription_id=s.id ORDER BY starts_at DESC,ends_at DESC LIMIT 1) paid_until
+const CURRENT = `SELECT id,plan,every,next_every,asked_every,asked_at,status,status_at,(SELECT ends_at FROM payment_periods WHERE subscription_id=s.id ORDER BY starts_at DESC,ends_at DESC LIMIT 1) paid_until
   FROM payment_subscriptions s WHERE user_id=? ORDER BY CASE status WHEN 'canceled' THEN 2 WHEN 'scheduled_cancel' THEN 1 ELSE 0 END,status_at DESC LIMIT 1`;
-type Current = { id: string; plan: string | null; every: PayEvery; next_every: PayEvery | null; status: string; paid_until: number | null };
+type Current = { id: string; plan: string | null; every: PayEvery; next_every: PayEvery | null; asked_every: PayEvery | null; asked_at: number | null; status: string; status_at: number; paid_until: number | null };
 
 /** The next payment of a subscription, where how often it is paid can change. Undefined: it can't, or there is no next payment. */
 function renewalOf({ simulated, products }: Creem, sub: Current, now: number): Payments["renewal"] {
   if (!simulated || !RENEWING.includes(sub.status) || products.filter((p) => p.plan === sub.plan).length < 2) return undefined;
-  return { every: sub.next_every ?? sub.every, at: sub.paid_until && sub.paid_until > now ? new Date(sub.paid_until).toISOString() : null };
+  const unconfirmed = sub.asked_every && sub.asked_at! > sub.status_at;
+  return { every: sub.next_every ?? sub.every, ...(unconfirmed && { asked: sub.asked_every! }), at: sub.paid_until && sub.paid_until > now ? new Date(sub.paid_until).toISOString() : null };
 }
 
 /**
  * Has the subscription paid `every` month or year from the end of the period paid on. How it is paid now withdraws a change
  * asked for before. `at` is the end the user was shown: a page from before a renewal would otherwise change the next one.
- * As with a cancellation, only the signed event changes what Linklog shows, and the renewal's payment what it gives.
+ * Only the signed event says that it will be so, and only the renewal's payment gives time. The request is written down first:
+ * if its answer or its event is lost, every tab still says that the change may be on its way, and can take it back.
  */
 export async function requestInterval(env: Env, creem: Creem, userId: string, every: PayEvery, at: string, now = Date.now()) {
   const sub = await env.DB.prepare(CURRENT).bind(userId).first<Current>();
   const product = creem.products.find((p) => p.plan === sub?.plan && p.every === every);
   const refused = () => new HttpError(409, "Your subscription changed since this page showed it. Check what it says now.", "interval-refused");
-  if (!sub || !product || sub.status !== "active" || renewalOf(creem, sub, now)?.at !== at) throw refused();
-  const changed = await renewAs(sub.id, product, sub.paid_until!).catch((error) => {
-    console.error(JSON.stringify({ event: "payment_interval_failed", error: error instanceof Error ? error.message.slice(0, 80) : "unknown" }));
-    throw new HttpError(502, "The change wasn’t confirmed. Try again.", "payments-unavailable");
-  });
-  if (!changed) throw refused();
+  if (!sub || !product || renewalOf(creem, sub, now)?.at !== at) throw refused();
+  const write = (asked: PayEvery | null, askedAt: number | null) => env.DB.prepare("UPDATE payment_subscriptions SET asked_every=?,asked_at=? WHERE id=?").bind(asked, askedAt, sub.id).run();
+  await write(every, Math.max(now, sub.status_at + 1));
+  if (await renewAs(sub.id, product, sub.paid_until!)) return;
+  await write(sub.asked_every, sub.asked_at);
+  throw refused();
 }
 
 export type SubscriptionState = Pick<Payments, "plan" | "endsAt" | "renewsAt" | "renewal" | "subscription" | "checkout">;

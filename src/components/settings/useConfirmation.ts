@@ -4,25 +4,24 @@ import { api } from "../../api";
 import { authClient } from "../../auth-client";
 import { usageSummaryKey } from "../../entities";
 import { backFromPaying, forgetPaying } from "../../lib/back-from-paying";
-import { subscriptionView, waitingFor, type Asked } from "../../lib/subscription";
+import { subscriptionView, waitingFor } from "../../lib/subscription";
 import type { Payments } from "../../types";
 
 /**
- * What this tab asked for, and for which account, kept across a reload. It only makes the page wait: nothing here
+ * That this tab asked to cancel, and for which account, kept across a reload. It only makes the page wait: nothing here
  * is sent to the server. A payment needs no such mark: the server knows which page the account has open.
  */
 const ASKED = "linklog.subscription-asked";
-function readAsked(userId: string | undefined): Asked | null {
+function readCancelling(userId: string | undefined) {
   try {
-    const kept = userId && sessionStorage.getItem(ASKED);
-    return (["cancel", "month", "year"] as const).find((asked) => kept === `${asked}:${userId}`) ?? null;
+    return !!userId && sessionStorage.getItem(ASKED) === `cancel:${userId}`;
   } catch {
-    return null;
+    return false;
   }
 }
-function keepAsked(asked: Asked | null, userId: string | undefined) {
+function keepCancelling(cancelling: boolean, userId: string | undefined) {
   try {
-    if (asked && userId) sessionStorage.setItem(ASKED, `${asked}:${userId}`);
+    if (cancelling && userId) sessionStorage.setItem(ASKED, `cancel:${userId}`);
     else sessionStorage.removeItem(ASKED);
   } catch {}
 }
@@ -31,20 +30,20 @@ function keepAsked(asked: Asked | null, userId: string | undefined) {
 const SOON_MS = 3000, LATER_MS = 30_000, LATE_MS = 60_000, ASK_MS = 10_000;
 
 /**
- * Waits for the signed event that confirms a payment, a cancellation or a change of how often it is paid. `late`: a minute went by without it. It also asks
+ * Waits for the signed event that confirms a payment or a cancellation. `late`: a minute went by without it. It also asks
  * the server to look at the payment page left open, when the block shows and when the user wants: `checking`, `failed`,
  * or `unchanged` when the user asked and there was no news.
  */
 export function useConfirmation(payments: Payments) {
   const client = useQueryClient();
   const userId = authClient.useSession().data?.user.id;
-  const [asked, setAsked] = useState(() => readAsked(userId));
+  const [cancelling, setCancelling] = useState(() => readCancelling(userId));
   const [late, setLate] = useState(false);
   const [payingUntil, setPayingUntil] = useState(() => backFromPaying());
   const view = subscriptionView(payments, !!payingUntil);
   /** The provider still says that the page the browser came back from paying can be paid. */
   const behind = !!payingUntil && view.confirming && !!payments.checkout?.open;
-  const waiting = waitingFor(asked, view), unsettled = view.confirming || !!view.resume;
+  const waiting = waitingFor(cancelling, view), unsettled = view.confirming || !!view.resume;
   const [waited, setWaited] = useState(waiting);
   if (waiting !== waited) {
     setWaited(waiting);
@@ -56,10 +55,10 @@ export function useConfirmation(payments: Payments) {
     if (!payingUntil) forgetPaying();
   }, [payingUntil]);
   // It arrived, whichever way it went.
-  if (asked && waiting !== (asked === "cancel" ? "cancel" : "change")) setAsked(null);
+  if (cancelling && waiting !== "cancel") setCancelling(false);
   useEffect(() => {
-    if (!asked) keepAsked(null, userId);
-  }, [asked, userId]);
+    if (!cancelling) keepCancelling(false, userId);
+  }, [cancelling, userId]);
 
   const refresh = useCallback(() => client.invalidateQueries({ queryKey: usageSummaryKey }), [client]);
   useEffect(() => {
@@ -101,10 +100,10 @@ export function useConfirmation(payments: Payments) {
     return () => clearInterval(again);
   }, [behind, check]);
 
-  /** Starts to wait for what was just asked for. */
-  const wait = (now: Asked) => {
-    keepAsked(now, userId);
-    setAsked(now);
+  /** Starts to wait for the cancellation just asked for. */
+  const cancelled = () => {
+    keepCancelling(true, userId);
+    setCancelling(true);
     // It gets a minute of its own.
     setPayingUntil(0);
     setLate(false);
@@ -114,5 +113,5 @@ export function useConfirmation(payments: Payments) {
     setLate(false);
     void (unsettled ? check(true) : refresh());
   };
-  return { view, waiting, late, checking, failed: unsettled ? failed : null, unchanged, wait, refresh, checkAgain };
+  return { view, waiting, late, checking, failed: unsettled ? failed : null, unchanged, cancelled, refresh, checkAgain };
 }

@@ -8,7 +8,10 @@ import { paymentsWorker, unseal } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000";
 let w: Awaited<ReturnType<typeof paymentsWorker>>, A: Awaited<ReturnType<typeof w.signIn>>, simulator: ReturnType<typeof creemSimulator>;
-afterEach(unseal);
+afterEach(() => {
+  unseal();
+  setSystemTime();
+});
 beforeEach(async () => {
   w = await paymentsWorker();
   A = await w.signIn("a@example.test");
@@ -98,6 +101,10 @@ test("a subscription renews, fails, is cancelled by Linklog and ends", async () 
   const id = subscription();
   await control({ action: "fail", id });
   expect(await w.state(A)).toMatchObject({ plan: "plus", endsAt, subscription: { status: "past_due" } });
+  // Not before the paid period ends.
+  await control({ action: "renew", id });
+  expect(await w.state(A)).toMatchObject({ endsAt });
+  setSystemTime(new Date(endsAt!));
   await control({ action: "renew", id });
   expect(Date.parse((await w.state(A)).endsAt!)).toBeGreaterThan(Date.parse(endsAt!) + 26 * 86_400_000);
   await simulator.cancelled(id, "scheduled");
@@ -113,8 +120,10 @@ test("its page says what a subscription renews as, and offers no renewal of a ca
   await simulator.renewAs(id, FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY, Date.parse(endsAt!));
   expect(await list()).toContain(`Plus every month, active, paid until ${endsAt}, then every year`);
   await simulator.cancelled(id, "scheduled");
+  setSystemTime(new Date(endsAt!));
   expect([(await list()).includes("then every year"), (await list()).includes(">Renew<"), (await list()).includes("End it")]).toEqual([false, false, true]);
   await control({ action: "renew", id });
+  setSystemTime();
   expect(await w.state(A)).toMatchObject({ endsAt, subscription: { status: "scheduled_cancel" } });
 });
 
@@ -138,8 +147,11 @@ test("a year is sold, renewed and shown as a year; a short one is a year about t
     await post(address, { action: "pay" });
     expect(await w.state(A)).toMatchObject({ plan: "pro", endsAt: "2029-02-28T10:00:00.000Z", subscription: { every: "year" } });
     expect(await (await simulator.handle(new Request(ORIGIN + SIMULATOR_PATH)))!.text()).toContain("Pro every year, active, paid until 2029-02-28T10:00:00.000Z");
+    setSystemTime(new Date("2029-02-28T10:00:00.000Z"));
+    w.db.sqlite.query("UPDATE session SET expiresAt=?").run("2029-03-01T10:00:00.000Z");
     await control({ action: "renew", id: subscription() });
     expect((await w.state(A)).endsAt).toBe("2030-02-28T10:00:00.000Z");
+    setSystemTime(new Date("2028-02-29T10:00:00.000Z"));
     const B = await w.signIn("short@example.test");
     await post(simulatedCheckout(await w.checkout(B, "plus", "year"), ORIGIN), { action: "pay", time: "short" });
     expect(w.planRow(B.userId)).toMatchObject({ plan: "plus", started_at: Date.parse("2027-02-28T10:01:00.000Z"), ends_at: Date.parse("2028-02-29T10:01:00.000Z") });

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode, type RefObject } from "react";
 import { Loader2 } from "lucide-react";
 import { api } from "../../api";
-import { cancelText, changeText, offerText, periodsText, type Asked, type Periods, type SubscriptionView, type Waiting } from "../../lib/subscription";
+import { cancelText, changeText, INTERVAL, offerText, periodsText, type Periods, type SubscriptionView, type Waiting } from "../../lib/subscription";
 import { settingsRoute } from "../../lib/settings-route";
 import type { PaidPlanOffer, PayEvery, Payments } from "../../types";
 import { Heading, Row } from "./parts";
@@ -21,13 +21,27 @@ const WAITING: Record<Waiting, string> = {
 const LATE: Record<Waiting, string> = {
   payment: "This is taking longer than usual. Don’t pay again: your plan shows here once the payment is confirmed.",
   cancel: "The cancellation hasn’t been confirmed yet. You can check again, or cancel again.",
-  change: "The change hasn’t been confirmed yet. You can check again, or ask for it again.",
+  change: "The change hasn’t been confirmed yet. You can check again, ask for it again, or keep what you have.",
 };
 
 /** Settings › Usage, only where the server has payments: the plan, choosing one, how often it is paid next, and cancelling. */
 export function Subscription({ payments }: { payments: Payments }) {
-  const { view, waiting, late, checking, failed, unchanged, wait, refresh, checkAgain } = useConfirmation(payments);
+  const { view, waiting, late, checking, failed, unchanged, cancelled, refresh, checkAgain } = useConfirmation(payments);
   const { resume, periods } = view;
+  /** Why the last change was refused. It stays here, because what offered that change goes. */
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const change = async (every: PayEvery, at: string) => {
+    setRefusal(null);
+    try {
+      await api("/payments/interval", "POST", { every, at });
+    } catch (e) {
+      if ((e as { data?: { code?: string } }).data?.code !== "interval-refused") throw e;
+      setRefusal(message(e));
+    } finally {
+      // Whatever it answered, the server wrote the request down or knows better.
+      await refresh();
+    }
+  };
   const here = useRef(false);
   useEffect(() => {
     here.current = true;
@@ -58,10 +72,11 @@ export function Subscription({ payments }: { payments: Payments }) {
       <Heading>Subscription</Heading>
       <Row label={view.name} hint={view.text}>
         {view.cancel && (
-          <Confirmed trigger="Cancel subscription" busyTrigger="Cancelling…" waiting={waiting === "cancel" && !late} title="Cancel your subscription?" text={cancelText(payments)} keep="Keep it" confirm="Cancel subscription" destructive ask={() => api("/payments/cancel", "POST", {})} onAsked={() => wait("cancel")} />
+          <AskFirst trigger="Cancel subscription" busyTrigger="Cancelling…" waiting={waiting === "cancel" && !late} title="Cancel your subscription?" text={cancelText(payments)} keep="Keep it" confirm="Cancel subscription" destructive onConfirm={() => api("/payments/cancel", "POST", {}).then(cancelled)} />
         )}
       </Row>
-      {periods && <PeriodsPaid periods={periods} intervals={payments.every} waiting={waiting === "change" && !late} onAsked={wait} onRefused={refresh} />}
+      {periods && <PeriodsPaid periods={periods} intervals={payments.every} waiting={waiting === "change" && !late} onChange={change} />}
+      <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{refusal}</p>
       <p role="status" className="sr-only">{news}</p>
       <Progress waiting={waiting} late={late} checking={!!resume && checking} unchanged={!!resume && unchanged} />
       {resume && <Resume resume={resume} checking={checking} onCheck={checkAgain} here={here} onAnswered={refresh} />}
@@ -132,7 +147,7 @@ function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOff
       {intervals.length > 1 && (
         <Row label="How often you pay" hint="The limits are the same, and start over every month.">
           <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" aria-disabled={!!opening} className="shrink-0 aria-disabled:opacity-50" value={every} onValueChange={(next) => next && !opening && setEvery(next as PayEvery)}>
-            {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="text-xs">{each === "year" ? "Yearly" : "Monthly"}</ToggleGroupItem>)}
+            {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="text-xs">{INTERVAL[each].name}</ToggleGroupItem>)}
           </ToggleGroup>
         </Row>
       )}
@@ -147,59 +162,62 @@ function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOff
   );
 }
 
-const LY: Record<PayEvery, string> = { month: "monthly", year: "yearly" };
-/** The period paid for and the one after it. The other interval can be chosen for that one until it starts, and withdrawn. */
-function PeriodsPaid({ periods, intervals, waiting, onAsked, onRefused }: { periods: Periods; intervals: PayEvery[]; waiting: boolean; onAsked: (asked: Asked) => void; onRefused: () => void }) {
-  const { now, next, at, change } = periods, text = periodsText(periods), other = intervals.find((every) => every !== now);
-  const ask = (every: PayEvery) => api("/payments/interval", "POST", { every, at });
+/**
+ * The period paid for and the one after it. The other interval can be chosen for that one until it starts, and withdrawn.
+ * While what was asked for isn't confirmed it can also be taken back: the provider may have it.
+ */
+function PeriodsPaid({ periods, intervals, waiting, onChange }: { periods: Periods; intervals: PayEvery[]; waiting: boolean; onChange: (every: PayEvery, at: string) => Promise<void> }) {
+  const { now, next, asked, at } = periods, text = periodsText(periods);
+  const other = (than: PayEvery) => intervals.filter((every) => every !== than);
   return (
     <>
       <Row label="Current period" hint={text.current} />
       <Row label="Next period" hint={text.next}>
-        {change && other && (next === now
-          ? <Confirmed trigger={`Switch to ${LY[other]}`} busyTrigger="Switching…" waiting={waiting} title={`Pay ${LY[other]} from the next period?`} text={changeText(other, periods)} keep={`Keep ${LY[now]}`} confirm={`Switch to ${LY[other]}`} ask={() => ask(other)} onAsked={() => onAsked(other)} onRefused={onRefused} />
-          : <Withdraw waiting={waiting} ask={() => ask(now)} onAsked={() => onAsked(now)} onRefused={onRefused}>Keep {LY[now]}</Withdraw>)}
+        <div className="flex max-w-[50%] shrink-0 flex-col items-end gap-2">
+          {(asked ? [asked, ...other(asked)] : other(next)).map((every) => {
+            const { as } = INTERVAL[every], busy = waiting && every === asked, ask = () => onChange(every, at);
+            // A renewal meanwhile closes the dialog: open, it would go on to ask about another period.
+            return every === now
+              ? <Withdraw key={every} waiting={busy} onWithdraw={ask}>Keep {as}</Withdraw>
+              : <AskFirst key={`${every} ${at}`} trigger={`Switch to ${as}`} busyTrigger="Switching…" waiting={busy} title={`Pay ${as} from the next period?`} text={changeText(every, periods)} keep={`Keep ${INTERVAL[now].as}`} confirm={`Switch to ${as}`} onConfirm={ask} />;
+          })}
+        </div>
       </Row>
     </>
   );
 }
 
-type Ask = { waiting: boolean; ask: () => Promise<unknown>; onAsked: () => void; /** It failed: what the page shows may be old. */ onRefused?: () => void };
-/** Asks the server once at a time, and keeps what it answered when it failed. */
-function useAsk({ ask, onAsked, onRefused }: Omit<Ask, "waiting">) {
+/** Runs `ask` once at a time, and keeps why it failed. */
+function useAsk(ask: () => Promise<unknown>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Whether it went through. */
   const send = async () => {
-    if (busy) return;
+    if (busy) return false;
     setBusy(true);
     setError(null);
-    try {
-      await ask();
-      setBusy(false);
-      onAsked();
-    } catch (e) {
-      setError(message(e));
-      setBusy(false);
-      onRefused?.();
-    }
+    const failure = await ask().then(() => null, message);
+    setError(failure);
+    setBusy(false);
+    return failure === null;
   };
   return { busy, error, send };
 }
 
 /** Undoes a change that hasn't happened, so it asks nothing first. */
-function Withdraw({ waiting, children, ...asking }: Ask & { children: ReactNode }) {
-  const { busy, error, send } = useAsk(asking);
+function Withdraw({ waiting, onWithdraw, children }: { waiting: boolean; onWithdraw: () => Promise<unknown>; children: ReactNode }) {
+  const { busy, error, send } = useAsk(onWithdraw);
   return (
-    <div className="flex max-w-[50%] shrink-0 flex-col items-end gap-1">
+    <>
       <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={busy || waiting} onClick={() => !waiting && void send()}>{(busy || waiting) && <Busy />}{children}</Button>
       <p role="alert" className="text-right text-sm text-destructive empty:hidden">{error}</p>
-    </div>
+    </>
   );
 }
 
-type Question = { title: string; text: string; keep: string; confirm: string; destructive?: boolean };
+type Question = { title: string; text: string; keep: string; confirm: string; destructive?: boolean; onConfirm: () => Promise<unknown> };
 /** A button that says what it does, and asks, before doing it. */
-function Confirmed({ trigger, busyTrigger, waiting, onAsked, ...question }: Ask & Question & { trigger: string; busyTrigger: string }) {
+function AskFirst({ trigger, busyTrigger, waiting, ...question }: Question & { trigger: string; busyTrigger: string; waiting: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   return (
@@ -208,21 +226,21 @@ function Confirmed({ trigger, busyTrigger, waiting, onAsked, ...question }: Ask 
         <Button variant="outline" size="sm" className="shrink-0 aria-disabled:opacity-50" aria-disabled={waiting}>{waiting ? busyTrigger : trigger}</Button>
       </AlertDialogTrigger>
       <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
-        <Confirmation {...question} onBusy={setBusy} onAsked={() => { setOpen(false); onAsked(); }} />
+        <Confirmation {...question} onBusy={setBusy} onDone={() => setOpen(false)} />
       </AlertDialogContent>
     </AlertDialog>
   );
 }
 
 /** Mounted with the dialog, so an error goes when it closes. */
-function Confirmation({ title, text, keep, confirm, destructive, onBusy, ask, ...asking }: Omit<Ask, "waiting"> & Question & { onBusy: (busy: boolean) => void }) {
-  const { busy, error, send } = useAsk({
-    ...asking,
-    ask: () => {
-      onBusy(true);
-      return ask().finally(() => onBusy(false));
-    },
-  });
+function Confirmation({ title, text, keep, confirm, destructive, onConfirm, onBusy, onDone }: Question & { onBusy: (busy: boolean) => void; onDone: () => void }) {
+  const { busy, error, send } = useAsk(onConfirm);
+  const yes = async () => {
+    onBusy(true);
+    const done = await send();
+    onBusy(false);
+    if (done) onDone();
+  };
   return (
     <>
       <AlertDialogHeader className="place-items-start text-left">
@@ -232,7 +250,7 @@ function Confirmation({ title, text, keep, confirm, destructive, onBusy, ask, ..
       <p role="alert" className="text-sm text-destructive empty:hidden">{error}</p>
       <AlertDialogFooter>
         <AlertDialogCancel disabled={busy}>{keep}</AlertDialogCancel>
-        <Button variant={destructive ? "destructive" : "default"} className="aria-disabled:opacity-50" aria-disabled={busy} onClick={() => void send()}>{busy && <Busy />}{confirm}</Button>
+        <Button variant={destructive ? "destructive" : "default"} className="aria-disabled:opacity-50" aria-disabled={busy} onClick={() => !busy && void yes()}>{busy && <Busy />}{confirm}</Button>
       </AlertDialogFooter>
     </>
   );

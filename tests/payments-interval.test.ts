@@ -8,7 +8,7 @@ import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/c
 import { FAKE_CREEM_ENV, fakeCreem } from "../qa/video/fake-creem";
 import type { PayEvery } from "../src/types";
 import { addMonths } from "../worker/plans";
-import { paymentsWorker, unseal } from "./support/payments";
+import { orders, paymentsWorker, unseal } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000", DAY = 86_400_000, START = Date.parse("2027-01-31T10:00:00.000Z");
 const { CREEM_PRODUCT_PLUS: PLUS, CREEM_PRODUCT_PLUS_YEARLY: PLUS_YEARLY, CREEM_PRODUCT_PRO_YEARLY: PRO_YEARLY } = FAKE_CREEM_ENV;
@@ -17,13 +17,16 @@ const iso = (ms: number) => new Date(ms).toISOString();
 const after = (start: number, every: PayEvery) => addMonths(start, every === "year" ? 12 : 1);
 type Who = { cookie: string; userId: string };
 let w: Awaited<ReturnType<typeof paymentsWorker>>, A: Who, B: Who, simulator: ReturnType<typeof creemSimulator>;
+let stored: string | null;
+/** The last event the simulator holds back. */
+const held = () => (JSON.parse(stored!) as { held: CreemEvent[] }).held.at(-1)!;
 /** Every signed event the simulator sent, to send again or in another order. */
 let sent: CreemEvent[];
 
 const start = async (overrides = {}) => {
   w = await paymentsWorker(overrides);
   [A, B] = [await w.signIn("a@example.test"), await w.signIn("b@example.test")];
-  let stored: string | null = null;
+  stored = null;
   sent = [];
   simulator = creemSimulator({ read: async () => stored, write: async (text) => void (stored = text), deliver: async (event) => (sent.push(event), (await w.send(event)).status) });
   w.creem.answer = simulated;
@@ -165,6 +168,17 @@ for (const now of ["month", "year"] as const) {
       expect(await state()).toMatchObject({ plan: "plus", endsAt: iso(after(end, next)), subscription: { every: next, status: "active" } });
     });
 
+    test("a payment that failed before the end: the change can still be withdrawn, and the failure stays said", async () => {
+      const id = await buy(now);
+      await ask(next);
+      await control("fail", id);
+      expect(await ask(now)).toMatchObject({ status: 200 });
+      expect(await state()).toMatchObject({ subscription: { every: now, status: "past_due" }, renewal: { every: now, at: iso(end) } });
+      travel(end);
+      await control("renew", id);
+      expect(await state()).toMatchObject({ subscription: { every: now, status: "active" } });
+    });
+
     test("every order of its events, each sent twice, ends the same", async () => {
       const id = await buy(now);
       await ask(next);
@@ -174,7 +188,6 @@ for (const now of ["month", "year"] as const) {
       await control("renew", id);
       const [final, plan] = [await state(), w.planRow(A.userId)], events = sent.filter((e) => e.eventType !== "checkout.completed");
       expect([final.subscription!.every, events.length]).toEqual([next, 5]);
-      const orders = <T,>(items: T[]): T[][] => (items.length < 2 ? [items] : items.flatMap((x, i) => orders(items.toSpliced(i, 1)).map((rest) => [x, ...rest])));
       for (const order of orders(events)) {
         for (const table of ["user_plans", "payment_subscriptions", "payment_events"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
         await w.deliver(...order.flatMap((e) => [e, e]));
@@ -236,14 +249,47 @@ describe("repeated requests and other tabs", () => {
     expect(await state()).toEqual(renewed);
   });
 
-  test("renewed at the provider with its event still on its way: the change is refused there", async () => {
-    const id = await buy("month");
-    travel(after(START, "month") - 1000);
-    await control("hold");
-    await control("renew", id);
+  test("the provider has another period than Linklog knows of: it refuses, and what was asked for before stays as it was", async () => {
+    const id = await buy("month"), end = after(START, "month"), sub = creemSubscription(await w.checkout(B), { subscriptionId: id, metadata: false });
+    await w.deliver(sub.paid(START + 1, { start: end, end: after(end, "month") }));
     expect(await ask("year")).toMatchObject({ status: 409, code: "interval-refused" });
+    expect(changes()).toHaveLength(1);
+    expect((await state()).renewal).toEqual({ every: "month", at: iso(after(end, "month")) });
+  });
+
+  test("nothing is charged for the next period while the paid one runs", async () => {
+    const id = await buy("month");
+    await ask("year");
+    const before = await state();
+    travel(after(START, "month") - 1);
+    await control("renew", id);
+    expect([await state(), periods().length]).toEqual([before, 1]);
+  });
+
+  test("asked for in one tab and not confirmed, another tab knows, and can take it back", async () => {
+    const id = await buy("month");
+    await control("hold");
+    await ask("year");
+    expect((await state()).renewal).toEqual({ every: "month", asked: "year", at: iso(after(START, "month")) });
+    expect(await ask("month")).toMatchObject({ status: 200 });
+    expect((await state()).renewal).toMatchObject({ every: "month", asked: "month" });
+    // The two events, in order: each says how it is by then, and the last one settles it.
     await control("next");
-    expect(await state()).toMatchObject({ subscription: { every: "month" }, renewal: { every: "month" } });
+    await control("next");
+    expect((await state()).renewal).toEqual({ every: "month", at: iso(after(START, "month")) });
+    travel(after(START, "month"));
+    await control("renew", id);
+    expect((await state()).subscription!.every).toBe("month");
+  });
+
+  test("two changes of the same date: the same one stays, whichever arrives first", async () => {
+    const url = await w.checkout(A), sub = creemSubscription(url), period = { start: START, end: after(START, "month") };
+    const [change, none] = [sub.is("update", START + 1, period, { next: PLUS_YEARLY }), sub.is("update", START + 1, period)];
+    for (const events of [[change, none], [none, change]]) {
+      for (const table of ["user_plans", "payment_subscriptions", "payment_events"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
+      await w.deliver(sub.paid(START, period), ...events);
+      expect((await state()).renewal!.every).toBe("year");
+    }
   });
 
   test("cancelled in one tab and changed in another at once: it never renews", async () => {
@@ -268,16 +314,17 @@ describe("the provider doesn't answer as it should", () => {
     const before = await state(), log = spyOn(console, "error").mockImplementation(() => {});
     for (const answer of [() => new Response("no", { status: 500 }), () => { throw new Error("reset"); }]) {
       w.creem.answer = answer;
-      expect(await ask("year")).toEqual({ status: 502, code: "payments-unavailable", error: "The change wasn’t confirmed. Try again." });
+      expect(await ask("year")).toEqual({ status: 502, code: "payments-unavailable", error: "The change wasn't confirmed. Try again." });
     }
     // No id of the provider's is written down.
     expect(log.mock.calls.map(String).join()).toMatch(/payment_interval_failed/);
     expect(log.mock.calls.map(String).join()).not.toMatch(/sub_|prod_/);
     log.mockRestore();
-    expect(await state()).toEqual(before);
+    // Nobody knows whether it was made, so it isn't said to be: only that it was asked for.
+    expect(await state()).toEqual({ ...before, renewal: { ...before.renewal!, asked: "year" } });
     w.creem.answer = simulated;
     expect(await ask("year")).toMatchObject({ status: 200 });
-    expect(await state()).toMatchObject({ renewal: { every: "year" } });
+    expect((await state()).renewal).toEqual({ every: "year", at: before.renewal!.at });
   });
 
   test("it made the change and the answer was lost: the event says what will happen, and asking again is the same", async () => {
@@ -292,19 +339,35 @@ describe("the provider doesn't answer as it should", () => {
     expect(await state()).toMatchObject({ renewal: { every: "year" } });
   });
 
-  test("confirmed late: until the event comes, the page is told what was known", async () => {
+  test("confirmed late: until the event comes, the page is told what was known and what was asked for", async () => {
     await buy("year");
     const before = await state();
     await control("hold");
     expect(await ask("month")).toMatchObject({ status: 200 });
-    expect(await state()).toEqual(before);
+    expect(await state()).toEqual({ ...before, renewal: { ...before.renewal!, asked: "month" } });
     await control("next");
-    expect(await state()).toMatchObject({ renewal: { every: "month" } });
+    expect((await state()).renewal).toEqual({ every: "month", at: before.renewal!.at });
+  });
+
+  test("the change made, and both its answer and its event lost: it still says that it isn't confirmed, and the renewal's payment settles it", async () => {
+    const id = await buy("month"), end = after(START, "month"), log = spyOn(console, "error").mockImplementation(() => {});
+    await control("hold");
+    w.creem.answer = async (request) => (await simulated(request), new Response("late", { status: 504 }));
+    expect(await ask("year")).toMatchObject({ status: 502 });
+    log.mockRestore();
+    expect((await state()).renewal).toEqual({ every: "month", asked: "year", at: iso(end) });
+    travel(end);
+    expect(await state()).toMatchObject({ plan: "free", renewal: { every: "month", asked: "year", at: null } });
+    await control("renew", id);
+    // Its own event never came.
+    await w.deliver(held());
+    expect(await state()).toMatchObject({ plan: "plus", subscription: { every: "year" }, renewal: { every: "year", at: iso(after(end, "year")) } });
+    expect((await state()).renewal).not.toHaveProperty("asked");
   });
 });
 
 describe("who and what it is for", () => {
-  test("only the account's own subscription, and only in good standing", async () => {
+  test("only the account's own subscription", async () => {
     const at = iso(after(START, "month"));
     expect(await ask("year", { at })).toMatchObject({ status: 409, code: "interval-refused" });
     const id = await buy("month");
@@ -312,8 +375,6 @@ describe("who and what it is for", () => {
     const theirs = await state(B);
     expect(await ask("year")).toMatchObject({ status: 200 });
     expect([await state(B), changes().map((c) => c.url.split("/").at(-2))]).toEqual([theirs, [id]]);
-    await control("fail", id);
-    expect(await ask("month", { at })).toMatchObject({ status: 409 });
     expect((await w.call("/api/payments/interval", { body: { every: "year", at } })).status).toBe(401);
     expect((await w.call("/api/payments/interval", { cookie: A.cookie, body: { every: "year", at }, origin: "https://evil.example" })).status).toBe(403);
   });

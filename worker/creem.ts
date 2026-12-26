@@ -49,7 +49,7 @@ const call = ({ apiKey }: Creem, path: string, init: RequestInit) =>
   });
 const post = (creem: Creem, path: string, body: unknown) => call(creem, path, { method: "POST", body: JSON.stringify(body) });
 
-/** Every failure to open or look up a checkout says the same: nothing is known, so nothing changes. */
+/** Every failure of these calls says the same: nothing is known, so nothing changes. */
 function unavailable(event: string, message: string, error: unknown) {
   console.error(JSON.stringify({ event, error: error instanceof Error ? error.message.slice(0, 80) : "unknown" }));
   return new HttpError(502, message, "payments-unavailable");
@@ -102,15 +102,19 @@ export async function cancelSubscription(creem: Creem, id: string, when: "now" |
  * This is not Creem's: its documentation only describes changes that take effect at once (docs/plans-and-quotas.md).
  */
 export async function renewAs(id: string, product: Product, periodEnd: number) {
-  const res = await fetch(`${SIMULATOR}/subscriptions/${encodeURIComponent(id)}/next-product`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ product_id: product.id, period_end: periodEnd }),
-    redirect: "manual",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  if (!res.ok && res.status !== 409) throw new Error(`The simulator answered ${res.status} to a change of interval.`);
-  return res.ok;
+  try {
+    const res = await fetch(`${SIMULATOR}/subscriptions/${encodeURIComponent(id)}/next-product`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ product_id: product.id, period_end: periodEnd }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok && res.status !== 409) throw new Error(`The simulator answered ${res.status}`);
+    return res.ok;
+  } catch (error) {
+    throw unavailable("payment_interval_failed", "The change wasn't confirmed. Try again.", error);
+  }
 }
 
 /** Whether `signature` is the hex HMAC-SHA256 of the exact bytes received. crypto.subtle.verify compares in constant time. */

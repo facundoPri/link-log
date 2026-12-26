@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { askedOf, creemSubscription, type CreemEvent } from "../qa/video/creem-events";
 import { FAKE_CREEM_ENV } from "../qa/video/fake-creem";
 import { addMonths, planAt } from "../worker/plans";
-import { paymentsWorker, unseal } from "./support/payments";
+import { orders, paymentsWorker, unseal } from "./support/payments";
 
 const DAY = 86_400_000;
 type Worker = Awaited<ReturnType<typeof paymentsWorker>>;
@@ -40,8 +40,6 @@ const buy = async (plan = "plus", every: Every = "year", who = A) => {
   return sub;
 };
 const created = () => w.creem.calls.filter((c) => c.method === "POST" && c.url.endsWith("/checkouts"));
-/** Every order of `items`. */
-const orders = <T,>(items: T[]): T[][] => (items.length < 2 ? [items] : items.flatMap((x, i) => orders(items.toSpliced(i, 1)).map((rest) => [x, ...rest])));
 
 describe("choosing how often to pay", () => {
   test("each plan and interval is a product of its own, and Creem learns nothing more", async () => {

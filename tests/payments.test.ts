@@ -8,7 +8,7 @@ import { deleteRows } from "../worker/delete-account";
 import { applyEvent, finishCancellations, readEvent } from "../worker/payments";
 import { testSession } from "./support/auth.test-instance";
 import { makeEnv, client, runCron } from "./support/env";
-import { paymentsWorker, unseal } from "./support/payments";
+import { orders, paymentsWorker, unseal } from "./support/payments";
 
 const DAY = 86_400_000;
 /** A monthly period that starts `days` from now. */
@@ -490,7 +490,6 @@ describe("repeated, late and out of order", () => {
   });
 
   /** Every order of `items`. */
-  const orders = <T,>(items: T[]): T[][] => (items.length < 2 ? [items] : items.flatMap((x, i) => orders(items.toSpliced(i, 1)).map((rest) => [x, ...rest])));
   type Sub = ReturnType<typeof creemSubscription>;
   const PRO = { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO };
   // Each in the order it happened, with what it ends in.

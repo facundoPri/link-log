@@ -130,6 +130,8 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
         } else if (!renews(sold)) {
           return;
         } else if (action === "renew") {
+          // No provider charges for a period while the one before it is running.
+          if (sold.period.end > Date.now()) return;
           sold.product = sold.next ?? sold.product;
           delete sold.next;
           sold.period = { start: sold.period.end, end: addMonths(sold.period.end, soldAs(sold.product).months) };
@@ -147,7 +149,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
     const rows = Object.entries(sold).map(([id, one]) =>
       `<li>${planName(one.product)}, ${one.status}, paid until ${new Date(one.period.end).toISOString()}${one.next ? `, then every ${soldAs(one.next).every}` : ""}
-<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? button("renew", "Renew") + button("fail", "Fail the payment") : ""}${button("end", "End it")}</form></li>`);
+<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${button("end", "End it")}</form></li>`);
     return page(
       "Simulated subscriptions",
       `<ul>${[...pages, ...rows].join("") || "<li>None yet</li>"}</ul>
@@ -178,10 +180,10 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
     renewAs: (id, productId, periodEnd) =>
       change(async (state) => {
         const sold = state.sold[id];
-        if (!sold || sold.status !== "active" || sold.period.end !== periodEnd || periodEnd <= Date.now() || soldAs(productId).name !== soldAs(sold.product).name) return false;
+        if (!sold || !renews(sold) || sold.period.end !== periodEnd || periodEnd <= Date.now() || soldAs(productId).name !== soldAs(sold.product).name) return false;
         if (productId === sold.product) delete sold.next;
         else sold.next = productId;
-        await report(state, id, sold, "update");
+        await report(state, id, sold, sold.status === "past_due" ? "past_due" : "update");
         return true;
       }),
   } satisfies FakeSubscriptions & Record<string, unknown>;
