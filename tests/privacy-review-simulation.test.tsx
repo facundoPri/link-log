@@ -35,7 +35,7 @@ describe("when it shows, and what is past by then", () => {
 });
 
 describe("what it says", () => {
-  const text = (change: DataUseChange) => renderToStaticMarkup(<DataUseNotice change={change} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const text = (change: DataUseChange) => renderToStaticMarkup(<DataUseNotice change={change} covered={false} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
   test("the two new uses, and each date as future or past", () => {
     const before = text(at(FIRST)!), between = text(at("2031-02-20T00:00:00Z")!), after = text(at("2031-03-05T00:00:00Z")!);
     expect(before).toContain("Linklog starts using account data in two new ways on February 15, 2031 (UTC)");
@@ -48,6 +48,9 @@ describe("what it says", () => {
       expect(said).toContain("Email addresses: to send notices about the service");
       expect(said).toContain("Activity and libraries: to count what each account uses of its plan");
     }
+  });
+  test("the region that announces it is polite and starts empty: a reader only says what is put in one it already knows", () => {
+    for (const covered of [false, true]) expect(renderToStaticMarkup(<DataUseNotice change={at(FIRST)!} covered={covered} />)).toMatch(/^<p role="status" aria-live="polite" class="sr-only"><\/p><section /);
   });
   test("not why this account has it, nor whose it is", () => {
     expect(text(at(FIRST)!)).not.toMatch(/review|bounce|verif|deliver|couldn|fail|@|policy|published/i);
