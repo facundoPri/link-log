@@ -23,7 +23,7 @@ export async function saveAutoTagSelection(
   const statements = [
     db
       .prepare("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'autotag',?,?)")
-      .bind(id, userId, JSON.stringify({ tags }), now),
+      .bind(id, userId, JSON.stringify({ tags, autoTagSelection: true }), now),
     db
       .prepare(
         `INSERT INTO jobs(id,batch_id,link_id,status,created_at,quota_key)

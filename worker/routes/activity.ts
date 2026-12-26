@@ -52,7 +52,10 @@ export const activityRoutes = new Hono<AppEnv>()
     const ids = rows.results.map(r => r.link_id).filter(id => !only || only.has(id));
     if (!ids.length) throw badRequest("Nothing to retry.");
     const extracted = new Set(rows.results.filter(r => r.prerequisite_job_id).map(r => r.link_id));
-    return submit(c, ids, batch.kind, JSON.parse(batch.config).lens?.id, batch.id, batch.kind === "autotag" ? id => extracted.has(id) : undefined);
+    // Pre-selection batches keep their original retry contract, including retries from older clients.
+    const config = JSON.parse(batch.config);
+    const retrySelection = batch.kind === "autotag" && config.autoTagSelection === true;
+    return submit(c, ids, batch.kind, config.lens?.id, batch.id, retrySelection ? id => extracted.has(id) : undefined);
   })
   .delete("/jobs/:id", async (c) => {
     try {
