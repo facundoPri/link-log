@@ -223,11 +223,11 @@ export default (async ({ page, api, fixture, step, check, shot, note }) => {
   const noContent = page.getByRole("alertdialog", { name: "3 of 4 links have no content yet" });
   await check("Auto-tag asks about the 3 links without content", () => noContent.isVisible());
   await noContent.getByRole("button", { name: "Extract, then auto-tag" }).click();
-  await check("API: an extract batch of 3 and an auto-tag batch of 4 started", async () => {
+  await check("API: the flow starts as one auto-tag action of 4", async () => {
     const bs = (await api.library()).batches;
-    return bs.some((b) => b.kind === "extract" && b.total === 3) && bs.some((b) => b.kind === "autotag" && b.total === 4);
+    return !bs.some((b) => b.kind === "extract" && b.total === 3) && bs.some((b) => b.kind === "autotag" && b.total === 4);
   });
-  await check("API: both batches settle", async () => (await api.library()).batches.filter((b) => b.kind === "extract" || b.kind === "autotag").every((b) => b.active === 0), { timeout: 120_000 });
+  await check("API: the action settles", async () => (await api.library()).batches.filter((b) => b.kind === "extract" || b.kind === "autotag").every((b) => b.active === 0), { timeout: 120_000 });
   const flowCard = page.getByRole("region", { name: "Auto-tag results" });
   await check("One card: Auto-tag, 3 of 4 failed", () => flowCard.getByText("3 of 4 failed").isVisible());
   await page.waitForTimeout(500);

@@ -88,7 +88,12 @@ const reasonOf = (j: Pick<Job, "error" | "reason">) => j.error ?? failureMessage
 /** Grouped by what went wrong, the most common first. */
 function byReason<T extends Pick<Job, "error" | "reason">>(failed: T[]): [string, T[]][] {
   const groups = new Map<string, T[]>();
-  for (const j of failed) groups.set(reasonOf(j), [...(groups.get(reasonOf(j)) ?? []), j]);
+  for (const j of failed) {
+    const reason = reasonOf(j);
+    const group = groups.get(reason);
+    if (group) group.push(j);
+    else groups.set(reason, [j]);
+  }
   return [...groups].sort((a, b) => b[1].length - a[1].length);
 }
 
@@ -265,6 +270,7 @@ function BatchRow({ open, onToggle, ...props }: BatchProps & { open: boolean; on
   const live = b.active > 0;
   const attention = !live && failures.length > 0;
   const cancelled = b.cancelled === b.total;
+  const autoTag = b.kind === "autotag";
   const Icon = live ? Loader2 : attention || b.failed ? CircleAlert : cancelled ? Ban : Check;
   return (
     <div className={cn(open && "bg-muted/40")}>
@@ -288,8 +294,13 @@ function BatchRow({ open, onToggle, ...props }: BatchProps & { open: boolean; on
               {live ? `${b.done + b.failed} of ${b.total - b.cancelled}` : attention ? `${failures.length} failed` : whenOf(b.created_at)}
             </span>
           </span>
-          {live && <ResultBar batch={b} />}
-          {live && <span className="block truncate text-2xs text-muted-foreground tabular">{[sourceOf(b), b.failed && `${b.failed} failed`, b.waiting && `${b.waiting} waiting for extraction`].filter(Boolean).join(" · ")}</span>}
+          {(live || (autoTag && attention)) && <ResultBar batch={b} />}
+          {autoTag && (live || attention) && (
+            <span className="block text-2xs text-muted-foreground tabular">
+              {[`${b.done} tagged`, itemsOf(b), b.cancelled && `${b.cancelled} cancelled`].filter(Boolean).join(" · ")}
+            </span>
+          )}
+          {live && <span className="block truncate text-2xs text-muted-foreground tabular">{[sourceOf(b), b.failed && `${b.failed} failed`, b.waiting && `${b.waiting} waiting`].filter(Boolean).join(" · ")}</span>}
           {attention && <span className="block truncate text-2xs text-muted-foreground">{relativeTime(b.created_at)} · {byReason(failures)[0]![0]}</span>}
         </span>
         <ChevronDown aria-hidden className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none", open && "rotate-180")} />
