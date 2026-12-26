@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { alertCause, alertTitle } from "../alerts";
-import { ops } from "./api";
+import { opsRead, opsWrite } from "./api";
 import type { Alert, AlertFeed } from "../types";
 
 export const alertsKey = ["alerts"] as const;
@@ -26,7 +26,7 @@ export const alertsQuery = (client: QueryClient) => ({
   queryKey: alertsKey,
   queryFn: async ({ signal }: { signal: AbortSignal }) => {
     try {
-      const news = await ops<AlertFeed>("/alerts", { signal });
+      const news = await opsRead<AlertFeed>("/alerts", signal);
       return mergeFeed(client.getQueryData<AlertFeed>(alertsKey), news);
     } catch (error) {
       if ([401, 403].includes((error as { status?: number }).status ?? 0)) client.getQueryCache().find({ queryKey: alertsKey })?.setState({ data: undefined });
@@ -128,7 +128,7 @@ export function useResolveAlert() {
   const client = useQueryClient();
   return async ({ id, episode }: Alert) => {
     try {
-      const alert = await ops<Alert>("/alerts/resolve", { method: "POST", body: { id, episode } });
+      const alert = await opsWrite<Alert>("/alerts/resolve", "POST", { id, episode });
       write(client, { alerts: [alert], cursor: 0 });
       return true;
     } catch (error) {

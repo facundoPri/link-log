@@ -228,7 +228,7 @@ describe("repeated, late and out of order", () => {
     expect(w.rows("SELECT cause FROM alerts")).toEqual([{ cause: "no_new_time" }]);
   });
 
-  test("moved to a month inside a year already paid: it is charged for time it had, so an admin hears of it in either order, and the page says when it charges next", async () => {
+  test("moved to a month inside a year already paid: it is charged for time it had, so an operator hears of it in either order, and the page says when it charges next", async () => {
     const now = Date.now(), month = paidFrom(now + 10 * DAY, "month");
     for (const [i, who] of [A, B].entries()) {
       const sub = await buy("plus", "year", who), events = [sub.paid(now, paidFrom(now)), sub.paid(month.start, month, { productId: PLUS })];

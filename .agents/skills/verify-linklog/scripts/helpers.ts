@@ -96,7 +96,11 @@ export async function widthSweep(ctx: SweepContext, name: string, opts: { widths
       );
     }
   } finally {
-    if (before) await page.setViewportSize(before);
+    if (before) {
+      await page.setViewportSize(before);
+      // What changes with the width (a sheet that becomes a docked panel) is on the page twice until it ends.
+      await settle(page);
+    }
   }
   return measured;
 }

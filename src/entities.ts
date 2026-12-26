@@ -153,7 +153,7 @@ export function useInvalidateUsage() {
 
 export const settingsKey = ["settings"] as const;
 
-/** What the page knows about the signed-in user: whether its server has payments. */
+/** What the page knows about the server: whether it has payments. */
 export function useSettings() {
   return useQuery({
     queryKey: settingsKey,

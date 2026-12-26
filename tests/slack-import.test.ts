@@ -541,7 +541,7 @@ describe("alerts", () => {
   const alerts = () => db.sqlite.query("SELECT kind,subject,cause,status,episode,count FROM alerts").all() as { cause: string }[];
   const open = (cause: string, over = {}) => ({ kind: "background", subject: "slack/import", cause, status: "open", episode: 1, count: 1, ...over });
 
-  test("an import Slack stopped answering is one alert per import, and after an admin resolves it the next one reopens it", async () => {
+  test("an import Slack stopped answering is one alert per import, and after an operator resolves it the next one reopens it", async () => {
     historyAnswer = refuse("internal_error");
     await importChannel(env, startRow("run1"), engine().step);
     await importChannel(env, startRow("run2"), engine().step);

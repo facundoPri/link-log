@@ -358,7 +358,7 @@ describe("a failure part way", () => {
       expect(error.mock.calls).toEqual([[JSON.stringify({ event: "account_sweep_deferred", detail: "Error: internal error" })]]);
       expect([exists(A.userId), (await call("/api/library", { cookie: A.cookie })).status]).toEqual([false, 401]);
       expect(keysOf(A.userId)).toHaveLength(1);
-      // Past its hour and still failing: it stays on the list and the failure reaches the admins' alerts.
+      // Past its hour and still failing: it stays on the list and the failure reaches the operators' alerts.
       age(2 * HOUR_MS);
       expect(await runCron(env)).toBe(1);
       expect(pending()).toEqual([A.userId]);

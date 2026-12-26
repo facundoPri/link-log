@@ -313,7 +313,7 @@ describe("who may send an event", () => {
     nothing();
   });
 
-  test("a payment that doesn't say what it paid for is a fault, so Creem sends it again and an admin hears of it", async () => {
+  test("a payment that doesn't say what it paid for is a fault, so Creem sends it again and an operator hears of it", async () => {
     for (const dates of [{ current_period_end_date: undefined }, { current_period_end_date: "soon" }, { current_period_end_date: event.object.current_period_start_date }])
       expect((await w.send({ ...event, object: { ...event.object, ...dates, last_transaction: undefined } })).status).toBe(500);
     nothing();
@@ -439,7 +439,7 @@ describe("the life of a subscription", () => {
     expect(w.rows("SELECT * FROM user_plans")).toEqual([]);
   });
 
-  test("a product charged at another interval than it was set up with, or an unknown one, gives nothing, and an admin hears that it was paid", async () => {
+  test("a product charged at another interval than it was set up with, or an unknown one, gives nothing, and an operator hears that it was paid", async () => {
     const sub = await subscribe(A);
     for (const over of [{ product: { billing_period: "every-year" } }, { productId: "prod_other" }]) await w.deliver(sub.paid(at(0), month(0), over));
     expect(w.rows("SELECT * FROM user_plans")).toEqual([]);
@@ -553,7 +553,7 @@ describe("repeated, late and out of order", () => {
           expect(w.rows("SELECT * FROM payment_cancellations")).toEqual([]);
         }, 60_000);
 
-  test("an event nothing ties to an account is asked for again, and an admin hears of it only when it goes on", async () => {
+  test("an event nothing ties to an account is asked for again, and an operator hears of it only when it goes on", async () => {
     const sub = await subscribe(A, "plus", { metadata: false }), minutes = (n: number) => Date.now() - n * 60_000;
     for (const event of [sub.paid(minutes(1), month(0)), sub.is("canceled", minutes(1), month(0)), sub.refund(minutes(1)), sub.dispute(minutes(1))]) expect([event.eventType, (await w.send(event)).status]).toEqual([event.eventType, 503]);
     expect(w.rows("SELECT * FROM alerts")).toEqual([]);
@@ -706,7 +706,7 @@ describe("deleting the account", () => {
     for (const table of ["payment_subscriptions", "payment_periods", "payment_events", "user_plans"]) expect(w.rows(`SELECT * FROM ${table}`)).toEqual([]);
   });
 
-  test("tables lost while the user is still there cancel nobody: an admin hears of it instead", async () => {
+  test("tables lost while the user is still there cancel nobody: an operator hears of it instead", async () => {
     const a = await subscribe(A);
     await w.deliver(a.paid(at(-30), month(-30)));
     for (const table of ["payment_periods", "payment_events", "payment_subscriptions", "payment_accounts"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
@@ -767,7 +767,7 @@ describe("deleting the account", () => {
     expect(cancels()).toEqual([]);
   });
 
-  test("a checkout paid after the account was deleted is cancelled too, and an admin hears of the payment", async () => {
+  test("a checkout paid after the account was deleted is cancelled too, and an operator hears of the payment", async () => {
     const a = await subscribe(A);
     await remove(A, "a@example.test");
     // Whatever was sold: the money was taken.

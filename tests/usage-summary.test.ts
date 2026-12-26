@@ -269,7 +269,7 @@ function seedCall(run: ReturnType<typeof seedRun>, service: string, { status = "
     .run(crypto.randomUUID(), run.userId, run.batchId, run.jobId, run.linkId, service, status, at);
 }
 
-// What the calls cost is on the admin report: tests/admin-usage.test.ts.
+// What the calls cost is on the operators' report: tests/ops-usage.test.ts.
 describe("this month's runs by feature", () => {
   test("a user with no activity has every feature at zero, in a fixed order", async () => {
     const features = await featuresOf(A);

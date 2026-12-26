@@ -1,7 +1,7 @@
 // The feedback inbox on the client (FAC-639): the one helper per read and mutation.
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import type { FeedbackItem, FeedbackStatus, PublicText } from "../feedback";
-import { ops } from "./api";
+import { opsRead, opsWrite } from "./api";
 
 type Page = { items: FeedbackItem[]; next: string | null };
 const inboxKey = ["feedback"] as const;
@@ -10,7 +10,7 @@ export const useFeedbackInbox = (status: FeedbackStatus | "all") =>
     queryKey: [...inboxKey, status],
     queryFn: ({ signal, pageParam }) => {
       const query = new URLSearchParams({ ...(status !== "all" && { status }), ...(pageParam && { cursor: pageParam }) });
-      return ops<Page>(`/feedback?${query}`, { signal });
+      return opsRead<Page>(`/feedback?${query}`, signal);
     },
     initialPageParam: "",
     getNextPageParam: (page) => page.next,
@@ -28,8 +28,8 @@ export function useWriteReport() {
     return item;
   };
   return {
-    update: (id: string, change: { status?: FeedbackStatus; note?: string; sensitive?: boolean }) => write(ops<FeedbackItem>(`/feedback/${id}`, { method: "PATCH", body: change })),
-    publish: (id: string, text: PublicText) => write(ops<FeedbackItem>(`/feedback/${id}/issue`, { method: "POST", body: { ...text, consent: true } })),
+    update: (id: string, change: { status?: FeedbackStatus; note?: string; sensitive?: boolean }) => write(opsWrite<FeedbackItem>(`/feedback/${id}`, "PATCH", change)),
+    publish: (id: string, text: PublicText) => write(opsWrite<FeedbackItem>(`/feedback/${id}/issue`, "POST", { ...text, consent: true })),
     refresh: () => client.invalidateQueries({ queryKey: inboxKey }),
   };
 }

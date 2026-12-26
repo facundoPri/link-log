@@ -7,6 +7,7 @@ import { TestD1 } from "./support/d1";
 import { TEST_ORIGIN, client, makeEnv } from "./support/env";
 import { testApiKey, testSession } from "./support/auth.test-instance";
 import { APP_PAGE, JWKS, OPERATOR, OPS_ORIGIN, OPS_VARS, TEAM, accessToken, opsClient, useTestKeys } from "./support/ops";
+import { takesFeedback } from "../worker/ops/config";
 
 const USAGE = "/api/ops/usage?from=2026-12-01&to=2026-12-01";
 let db: TestD1;
@@ -120,7 +121,7 @@ describe("who opens the operations web", () => {
   });
 
   test("not a signed token without a person's address, as a service token's", async () => {
-    for (const email of [null, "", 3, [OPERATOR]]) expect([401, 403]).toContain(await status({ token: await accessToken({ email }) }));
+    for (const email of [null, "", 3, [OPERATOR]]) expect(await status({ token: await accessToken({ email }) })).toBe(401);
   });
 
   test("not somebody Access let in who is not on this server's list", async () => {
@@ -137,6 +138,10 @@ describe("who opens the operations web", () => {
     ["the app's own address", { OPS_URL: TEST_ORIGIN }],
     ["an address without HTTPS", { OPS_URL: "http://ops.linklog.test" }],
     ["more than an origin", { OPS_URL: `${OPS_ORIGIN}/panel` }],
+    ["operators separated by something else", { OPERATOR_EMAILS: `${OPERATOR};b@example.test` }],
+    ["operators separated by spaces", { OPERATOR_EMAILS: `${OPERATOR} b@example.test` }],
+    ["operators in quotes", { OPERATOR_EMAILS: `"${OPERATOR}"` }],
+    ["an operator that is not an address", { OPERATOR_EMAILS: `${OPERATOR}, everyone` }],
     ["an issuer that is not Access", { OPS_ACCESS_TEAM_DOMAIN: "https://evil.example" }],
     ["an issuer that only looks like Access", { OPS_ACCESS_TEAM_DOMAIN: "https://cloudflareaccess.com.evil.example" }],
     ["an issuer without HTTPS", { OPS_ACCESS_TEAM_DOMAIN: TEAM.replace("https", "http") }],
@@ -158,6 +163,19 @@ describe("who opens the operations web", () => {
     expect(text).toContain("not configured");
     for (const value of [TEAM, OPERATOR, OPS_VARS.OPS_ACCESS_AUD]) expect([text, ...quiet.flatMap((s) => s.mock.calls.flat())].join()).not.toContain(value);
   });
+});
+
+test.each([{ ADMIN_EMAILS: OPERATOR }, { ALERT_EMAIL: "1" }, { FEEDBACK_INBOX: "1" }])("a server that expected somebody to run it says in its logs that nobody can: %j", (set) => {
+  const lines = (over: object) => {
+    for (const s of quiet) s.mockClear();
+    // A server that never asked for any of it says nothing, and forgets what the last one said.
+    takesFeedback({ ...server(), OPS_URL: undefined, OPS_ACCESS_TEAM_DOMAIN: undefined, OPS_ACCESS_AUD: undefined, OPERATOR_EMAILS: undefined, FEEDBACK_INBOX: undefined, ...over } as Env);
+    return quiet.flatMap((s) => s.mock.calls.flat()).filter((l) => String(l).includes("ops_config_error"));
+  };
+  expect(lines({})).toEqual([]);
+  expect(lines(set)).toHaveLength(1);
+  expect(lines(set)).toHaveLength(0);
+  expect(lines({})).toEqual([]);
 });
 
 describe("the team's keys", () => {

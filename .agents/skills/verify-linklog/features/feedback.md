@@ -29,7 +29,7 @@ Preconditions:
 - **Publish.** `getByRole("radio", { name: "The people who run it, and a public issue on GitHub" })`, `getByLabel("Public title")`, `getByLabel("Public text")`, then the buttons and checkbox `Review public issue`, `Publish this text on GitHub, where anyone can read it` and `Send and publish`. The confirmation has the link `public issue on GitHub`. The public text starts empty; `Copy my message here` fills it.
 - **GitHub.** The QA Worker answers `api.github.com` with `qa/video/fake-github.ts`. A marker in the title picks a failure: `[qa:503]`, `[qa:422-once]`, `[qa:lost]` (created, answer dropped) or `[qa:dropped]` (nothing created). `api.get("/__qa/github-issues")` returns what anyone could read there.
 - **Inbox.** `getByRole("article").filter({ hasText: message })`; `Create public issue…` or `Try again…` opens the dialog `Public issue on GitHub`; fill `Public title` and `Public text`, tick the review checkbox, then `Publish on GitHub`. The card then links `Public issue #<n>` and takes the focus. API, with `ops.api`: `GET /ops/feedback` (`?status=new`, `&cursor=<next>`), `PATCH /ops/feedback/:id`, `POST /ops/feedback/:id/issue`.
-- **Without an operations web.** On a plain `V up`, `journeys/feedback-off.ts`: no entry in the menu or Settings, and `/feedback` says the server takes none.
+- **Without an operations web.** On `V up --var ADMIN_EMAILS=demo-a@linklog.test --var FEEDBACK_INBOX=1`, `journeys/feedback-off.ts`: no entry in the menu or Settings, and `/feedback` says the server takes none.
 - Reference: `journeys/feedback.ts`.
 
 ## Gotchas

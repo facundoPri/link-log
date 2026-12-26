@@ -182,6 +182,11 @@ async function up() {
   const guard = requireLease("verify", { root: ROOT });
   const lease = guard?.lease;
   const giveUp = () => (guard?.owned ? release(lease!.id) : undefined);
+  /** With wrangler's inspector ports, which are the API ports + 1000. */
+  const portsNeeded = (ui: number, api: number) => {
+    const ports = portsOf(ui, api, flag("--ops"));
+    return [...ports, ...ports.filter((p) => p >= api).map((p) => p + 1000)];
+  };
   try {
     const running = lease && instanceOn(lease.id);
     if (running) throw new Error(`Lease ${lease.id} already runs an instance (${rel(running)}). Run \`down\` first.`);
@@ -192,11 +197,11 @@ async function up() {
     } else if (!ui || !api) {
       for (let k = 0; k < 20 && !ui; k++) {
         const [u, a] = [3400 + k * 10, 9100 + k * 10];
-        if (!(await portBusy(u)) && !(await portBusy(a)) && !(await portBusy(a + 1000))) [ui, api] = [u, a];
+        if (!(await Promise.all(portsNeeded(u, a).map(portBusy))).includes(true)) [ui, api] = [u, a];
       }
       if (!ui) throw new Error("No free port pair between 3400/9100 and 3590/9290. Pass --ui-port and --api-port.");
     }
-    if (lease) assertPortsFree([...portsOf(ui, api, flag("--ops")), api + 1000, ...(flag("--ops") ? [api + 1001] : [])]); // before any run dir or process exists
+    if (lease) assertPortsFree(portsNeeded(ui, api)); // before any run dir or process exists
     const runDir = join(BASE, `${stamp()}-${ui}`);
     mkdirSync(join(runDir, "logs"), { recursive: true });
     if (lease) writeFileSync(join(runDir, "slot"), lease.id);

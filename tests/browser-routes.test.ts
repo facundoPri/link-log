@@ -90,7 +90,7 @@ describe("Browser contracts", () => {
     expect(res.data.targets[0]).toMatchObject({ state: "failed", error: "The page snapshot could not be stored. Evaluate the tab again." });
     expect(queued).toHaveLength(0);
     expect(db.sqlite.query("SELECT count(*) n FROM usage_events").get()).toEqual({ n: 0 });
-    // It is our storage's fault, so an admin hears about it.
+    // It is our storage's fault, so an operator hears about it.
     expect(db.sqlite.query("SELECT kind,subject,cause,count FROM alerts").all()).toEqual([{ kind: "job", subject: "browser-lens", cause: "unknown", count: 1 }]);
   });
 

@@ -32,11 +32,11 @@ browser ──► Cloudflare Access ──► linklog-ops ──► Service Bind
 | `OPERATOR_EMAILS` | Who operates the server, separated by commas |
 | `FEEDBACK_INBOX` | `1` once you have opened the inbox. Only then can people send feedback. Without the four above it does nothing. |
 
-They are optional secrets rather than `vars`, so a public repository doesn't hold them, each takes effect at once, and a deploy keeps them.
+A value that is not valid closes everything, as a missing one does. They are optional secrets rather than `vars`, so a public repository doesn't hold them, each takes effect at once, and a deploy keeps them.
 
 ## Try it on your computer
 
-Everything here is made up: accounts, sign-in, GitHub, email and Slack. Nothing leaves the computer.
+Everything here is made up: accounts, sign-in, GitHub, email and Slack. Nothing leaves the computer, except that the browser asks Google for the font, as in the app.
 
 ```sh
 bun install --frozen-lockfile
@@ -56,24 +56,20 @@ To develop on it, `bun run dev:ops` adds it to your own local library, on port 3
 
 ## Turning it on (owner, once)
 
-Do it in this order: every step before the last leaves the server closed.
+Do it in this order. The first two steps can be done before this version is deployed: the one before ignores these names, so `/admin` and the alert emails stop for less time.
 
-1. **Deploy the app** with this version. A merge to `main` does it. `/admin` and **Send feedback** are gone from then on, until you finish.
-2. **Create the Access application**, before the address exists. In the Cloudflare dashboard: **Zero Trust › Access controls › Applications › Create new application › Self-hosted and private**, with the public hostname you chose for the operations web. Add one **Allow** policy that includes only your own email address. Use no *Bypass* and no *Everyone*. Copy the application's AUD tag.
-3. **Tell the Linklog Worker.** Paste each value only into Wrangler's prompt:
+1. **Create the Access application**, before the address exists. In the Cloudflare dashboard: **Zero Trust › Access controls › Applications › Create new application › Self-hosted and private**, with the public hostname you chose for the operations web. Add one **Allow** policy that includes only your own email address. Use no *Bypass* and no *Everyone*. Copy the application's AUD tag.
+2. **Tell the Linklog Worker.** Paste each value only into Wrangler's prompt:
    ```sh
    bunx wrangler secret put OPS_URL --env production
    bunx wrangler secret put OPS_ACCESS_TEAM_DOMAIN --env production
    bunx wrangler secret put OPS_ACCESS_AUD --env production
    bunx wrangler secret put OPERATOR_EMAILS --env production
    ```
-4. **Give the operations web its address.** Add it to `wrangler.ops.jsonc`:
-   ```jsonc
-   "routes": [{ "pattern": "ops.example.com", "custom_domain": true }],
-   ```
-   and deploy. CI never deploys this Worker, so repeat it after a change to its pages:
+3. **Deploy the app** with this version. A merge to `main` does it. From then on `/admin` is gone, **Send feedback** is closed until step 6, and alerts are emailed (`ALERT_EMAIL=1`) only if step 2 is done.
+4. **Deploy the operations web with its address.** The hostname goes in the command and not in `wrangler.ops.jsonc`, which stays as it is. CI never deploys this Worker: repeat the same command after a change to its pages.
    ```sh
-   bun run build && bunx wrangler deploy -c wrangler.ops.jsonc
+   bun run build && bunx wrangler deploy -c wrangler.ops.jsonc --domain ops.example.com
    ```
 5. **Check it.** In a private window the address must ask you to sign in with Access, and then show your email and the three sections. The app must still have nothing at `/api/ops/session` (404 when signed in).
 6. **Open the inbox to people.** Only when the Feedback section opens for you:
@@ -96,9 +92,9 @@ Public issues need `FEEDBACK_GITHUB_REPO` and `FEEDBACK_GITHUB_TOKEN` as well ([
 ## Self-hosting
 
 - **You never set `ADMIN_EMAILS`:** nothing changes.
-- **You did:** that setting is now ignored. After the update `/admin` is gone and **Send feedback** is closed until you follow the steps above. Nothing is deleted: what people sent is in D1, in the table `feedback`. `ALERT_EMAIL=1` needs `OPERATOR_EMAILS` and the rest of the table to write to anyone. Slack notices go on without it.
+- **You did:** that setting now opens nothing, and the log line `ops_config_error` says so. After the update `/admin` is gone and **Send feedback** is closed until you follow the steps above. Nothing is deleted: what people sent is in D1, in the table `feedback`. `ALERT_EMAIL=1` needs `OPERATOR_EMAILS` and the rest of the table to write to anyone. Slack notices go on without it.
 - You need a domain on Cloudflare and Cloudflare Access. There is no other sign-in: the entrypoint only believes keys from `*.cloudflareaccess.com`.
-- If your Linklog Worker isn't called `linklog`, change `service` in `wrangler.ops.jsonc`.
+- If your Linklog Worker isn't called `linklog`, change `service` in `wrangler.ops.jsonc`, and in `tests/bundle.test.ts`, which checks that file.
 
 ## Testing
 

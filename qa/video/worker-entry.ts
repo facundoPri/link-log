@@ -6,6 +6,7 @@
 //    answered by the fake in fake-slack.ts while SLACK_CLIENT_ID is a qa-fake one;
 //    Google's token endpoint by the one in fake-google.ts while GOOGLE_CLIENT_ID is a qa-fake one;
 //    api.github.com is answered by the one in fake-github.ts while FEEDBACK_GITHUB_TOKEN is a qa-fake one;
+//    the keys of the made-up Access on this computer (scripts/local-access.ts) are the one fetch that goes through;
 //  - env.BROWSER: a fake Browser Rendering binding whose quickAction answers from the same catalog;
 //  - the YouTube transcript source: two fixture videos (qa/video/youtube.ts) have a transcript and none; other ids fail like an unreachable YouTube;
 //  - the Workflow step: with QA_FAST_RETRIES=1 every retry backoff is 1 s (product timing otherwise). The Slack
@@ -250,7 +251,7 @@ export default {
     if (url.pathname === "/api/__qa/health") return Response.json({ qa: true, fastRetries: env.QA_FAST_RETRIES === "1", jev: env.JEV_PROVIDER });
     // How many times the Worker called a slack.com method on the fake, e.g. ?method=apps.uninstall.
     if (url.pathname === "/api/__qa/slack-calls") return seen(env, `slack call ${url.searchParams.get("method")}`).then((calls) => Response.json({ calls }));
-    // Every metered provider call. The product answers with calls only to an admin, added up (ADR 0006).
+    // Every metered provider call. The product shows calls only to an operator, added up (ADR 0006).
     if (url.pathname === "/api/__qa/calls")
       return env.DB.prepare("SELECT batch_id,job_id,link_id,provider,service,operation,status FROM usage_events ORDER BY created_at DESC").all().then(({ results }) => Response.json({ events: results }));
     // The issues feedback made on the fake GitHub, as anyone on the internet would read them.

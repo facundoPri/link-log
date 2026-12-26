@@ -5,7 +5,10 @@
 //
 // Needs the operations web, and a fresh instance (a user sends five reports an hour):
 //   bun $V up --ops
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { Page } from "playwright-core";
+import { waitForMail } from "../../../../scripts/lib/local-mail";
 import type { FeedbackItem } from "../../../../src/feedback";
 import type { Journey } from "../scripts/journey";
 import { onlyLibrary, openSection, settle, widthSweep } from "../scripts/helpers";
@@ -205,12 +208,20 @@ export default (async ({ api, apiAs, pageAs, ops, ui, step, check, shot, aria, n
   await check("No private message, account or context, and mentions are inert", () =>
     !["Private detail", "clinic", "demo-b", "px wide", "Chrome", "Sensitive", "@someone", "#12"].some((secret) => text.includes(secret)));
 
-  await step("Deleting the account deletes its reports; what was agreed to be public stays on GitHub");
-  await apiAs(1).send("DELETE", "/account", { email: "demo-b@linklog.test" });
-  await check("The inbox is empty", async () => (await inbox()).length === 0);
-  await check("D1 keeps no report", () => d1("SELECT id FROM feedback").length === 0);
+  await step("A person who deletes their account takes their reports out of the inbox, and nobody else's");
+  const run = resolve(readFileSync(".cache/verify-linklog/current", "utf8").trim());
+  process.env.LINKLOG_MAIL_DIR = resolve(run, ".wrangler/tmp/email");
+  const email = `leaving-${Date.now() % 1_000_000}@linklog.test`, since = Date.now();
+  await check("Another person asks for a sign-in link", async () => (await fetch(`${ui}/api/auth/sign-in/magic-link`, { method: "POST", headers: { origin: ui, "content-type": "application/json" }, body: JSON.stringify({ email, callbackURL: "/" }) })).ok, { timeout: 75_000 });
+  const cookie = (await fetch(await waitForMail(email, "magic", since), { redirect: "manual" })).headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+  const asLeaving = (method: string, path: string, body: unknown) =>
+    fetch(`${ui}/api${path}`, { method, headers: { Cookie: cookie, Origin: ui, "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.status);
+  await asLeaving("POST", "/feedback", { id: crypto.randomUUID(), kind: "other", message: "I am leaving.", canContact: true });
+  await check("The inbox has it, with the address they agreed to give", async () => (await byMessage("I am leaving."))?.email === email);
+  await check("The account is deleted", async () => (await asLeaving("DELETE", "/account", { email })) === 200, { timeout: 500 });
+  await check("Its report is gone and the other five stay", async () => !(await byMessage("I am leaving.")) && (await inbox()).length === 5);
+  await check("D1 doesn't have it either", () => d1("SELECT id FROM feedback").length === 5);
   await page.reload();
   await page.getByLabel("Show").selectOption("all");
-  await check("So is the page", () => page.getByText("No feedback yet.").isVisible());
-  await shot("14-after-deletion", page);
+  await check("Nor does the page", async () => (await page.getByRole("article").count()) === 5 && (await card("I am leaving.").count()) === 0);
 }) satisfies Journey;

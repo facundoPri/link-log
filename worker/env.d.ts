@@ -55,6 +55,8 @@ interface Env {
   OPERATOR_EMAILS?: string;
   /** "1" lets people send feedback, once somebody reads the inbox. It needs the four above. Unset: no feedback. */
   FEEDBACK_INBOX?: string;
+  /** Who opened /admin before there was an operations web. It gives nobody anything: only read to say in the logs that it stopped working. */
+  ADMIN_EMAILS?: string;
   /** "1" emails new alerts to the operators (worker/alert-notices.ts). Unset: no email. */
   ALERT_EMAIL?: string;
   /** Secret: a Slack incoming webhook that gets new alerts. Unset: nothing goes to Slack. */

@@ -48,7 +48,7 @@ const boundedWrites = createMiddleware<OpsEnv>(async (c, next) => {
  * The operations API, under /api/ops. Nothing in the app mounts it: its only door is `Operations` below. It answers with
  * costs, reports and alerts, and never with what is in a user's library.
  */
-export function createOpsApp() {
+function createOpsApp() {
   const app = new Hono<OpsEnv>();
   app.use("*", protectiveHeaders, requireOperator, boundedWrites);
   app.get("/api/ops/session", (c) => json({ operator: c.get("operator"), publicRepo: githubTarget(c.env)?.repo ?? null }));

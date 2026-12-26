@@ -17,7 +17,7 @@ Everything is closed until it is configured. Sending feedback also needs `FEEDBA
 
 ## Consequences
 
-- A server that used `ADMIN_EMAILS` loses `/admin` and stops taking feedback until its operations web is set up. The variable is ignored and nothing is deleted.
+- A server that used `ADMIN_EMAILS` loses `/admin` and stops taking feedback until its operations web is set up. The variable opens nothing, the logs say so, and nothing is deleted.
 - Operating from the web needs a domain on Cloudflare and Cloudflare Access. Without them the app works, without feedback.
 - `linklog-ops` is deployed by hand, after the app when the API between them changes.
 - The database still says `admin` where an operator did something (`issue_by`, `sensitive_by`, `resolution`). Renaming it would need a migration and gain nothing.

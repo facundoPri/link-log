@@ -5,7 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { billedUnits, formatUsd } from "../lib/usage-format";
 import { cn } from "../lib/utils";
 import type { OpsUsage } from "../types";
-import { ops } from "./api";
+import { opsRead } from "./api";
 import { lastDays, totalOf, totalsBy } from "./usage-totals";
 
 const PERIODS = [7, 30, 90];
@@ -14,7 +14,7 @@ const count = new Intl.NumberFormat("en");
 
 /** The report for these UTC days. The last period stays on screen while another one loads. */
 const useOpsUsage = ({ from, to }: { from: string; to: string }) =>
-  useQuery({ queryKey: ["usage", from, to], queryFn: ({ signal }) => ops<OpsUsage>(`/usage?from=${from}&to=${to}`, { signal }), placeholderData: keepPreviousData });
+  useQuery({ queryKey: ["usage", from, to], queryFn: ({ signal }) => opsRead<OpsUsage>(`/usage?from=${from}&to=${to}`, signal), placeholderData: keepPreviousData });
 
 /** What every user's work used at the providers and its estimated cost, over the last days. */
 export function CostsSection() {
