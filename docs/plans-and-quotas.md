@@ -88,7 +88,7 @@ Quotas read one row per account and nothing else about payments:
 | no row | Free |
 | `plan` | `plus` or `pro` |
 | `started_at` (Unix ms) | Start of the last stretch paid without a gap. It fixes the day the monthly limits start over, whatever the payment covers |
-| `ends_at` (Unix ms, or NULL) | From then on the account is Free, with no job or cron needed. NULL is only for a plan given by hand with no end, which no payment replaces. Any other date set by hand is worked out again at the next event. To give a subscriber more time, add a period to `payment_periods` that starts no later than the current end, and set `ends_at` to its end: both, because a cancelled subscription may never send another event. Someone who goes on paying uses that time up with their own renewals: each one inside it is the alert `no_new_time`, and the page says that it renews when the added time ends |
+| `ends_at` (Unix ms, or NULL) | From then on the account is Free, with no job or cron needed. NULL is only for a plan given by hand with no end, which no payment replaces. Any other date set by hand is worked out again at the next event. To give a subscriber more time, add a period to `payment_periods` that starts no later than the current end, and set `ends_at` to its end: both, because a cancelled subscription may never send another event. Someone who goes on paying uses that time up with their own renewals: each one inside it is the alert `no_new_time`, and until the next of them arrives the page says that it renews when the added time ends |
 
 `worker/payments.ts` is its only writer:
 
