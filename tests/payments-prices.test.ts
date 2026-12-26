@@ -1,6 +1,5 @@
-// FAC-176: the amounts of the payment simulator (the owner's, 2026-12-26). They are for tests only and written once, in
-// qa/video/fake-creem.ts: what Settings shows, what the simulator charges and what its events say all come from there, and
-// no deployed Worker has any. What the page says with them is in tests/subscription-ui.test.tsx.
+// FAC-176: the amounts of the payment simulator (the owner's, 2026-12-26). They are for tests only and chosen in
+// qa/video/fake-creem.ts, for what Settings shows, what the simulator charges and what its events say. No deployed Worker has any. What the page says with them is in tests/subscription-ui.test.tsx.
 import { afterEach, expect, test } from "bun:test";
 import { FAKE_CREEM_ENV, FAKE_PRODUCTS } from "../qa/video/fake-creem";
 import { paymentsWorker, unseal } from "./support/payments";

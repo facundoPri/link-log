@@ -58,6 +58,7 @@ export function creemSubscription(checkoutUrl: string, { metadata = true, subscr
     /** Any other event about the subscription: `subscription.<name>`. */
     is: (name: "active" | "update" | "canceled" | "scheduled_cancel" | "past_due" | "unpaid" | "expired" | "paused" | "trialing", at: number, period: Period, over: Over = {}) =>
       event(`subscription.${name}`, at, subscription(name === "update" || name === "expired" ? "active" : name, at, period, over)),
+    /** This and the dispute are of the first payment: what was bought at the checkout. */
     refund: (at: number, amount = price) => event("refund.created", at, { id: id("ref"), object: "refund", status: "succeeded", refund_amount: amount, refund_currency: "USD", reason: "requested_by_customer", transaction: { id: id("tran"), amount_paid: price, refunded_amount: amount, status: amount < price ? "partialRefund" : "refunded" }, subscription: { id: subscriptionId, object: "subscription", status: "canceled", ...(metadata ? { metadata: asked.metadata } : {}) }, customer }),
     dispute: (at: number) => event("dispute.created", at, { id: id("disp"), object: "dispute", amount: price, currency: "USD", subscription: { id: subscriptionId, object: "subscription", status: "active", ...(metadata ? { metadata: asked.metadata } : {}) }, customer }),
   };

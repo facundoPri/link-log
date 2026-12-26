@@ -93,7 +93,7 @@ describe("moving to the other interval when the period paid ends", () => {
       for (const part of [`Renews on ${until} for ${is.split("for ")[1]}.`, `Current period ${is}, until ${until}`, `Next period ${is}, from ${until}`, `Switch to ${not}`]) expect(text).toContain(part);
       expect(text).not.toMatch(/Keep (monthly|yearly)|from then on/);
       expect(subscriptionView(renewing(now, now)).periods).toEqual({ now, next: now, asked: undefined, until, at: endsAt, failed: false, price: { month: 500, year: 5000 } });
-      expect(changeText(other, subscriptionView(renewing(now, now)).periods!)).toStartWith(`Nothing is charged today, and you keep the ${now} you already paid for.`);
+      expect(changeText(other, subscriptionView(renewing(now, now)).periods!)).toStartWith(`Nothing is charged now, and you keep the ${now} you already paid for.`);
     }
   });
   test("once chosen, what it is now, what comes next, from when and for how much, and how to undo it", () => {
@@ -105,21 +105,34 @@ describe("moving to the other interval when the period paid ends", () => {
       expect(cancelText(renewing(now, now))).not.toContain("either");
     }
   });
-  test("before it is confirmed: how much, on which date, that nothing is charged today and what stays", () => {
+  test("before it is confirmed: how much, on which date, that nothing is charged now and what stays", () => {
     const pro = (now: PayEvery) => subscriptionView(payments("pro", "active", { subscription: { plan: "pro", every: now, status: "active" }, renewal: { every: now, at: endsAt } })).periods!;
-    const rest = "Your limits stay the same and still start over every month. You can undo this until then.";
+    const rest = "Your limits stay the same and still start over every month. You can undo this until that date.";
     expect(plain(changeText("year", subscriptionView(renewing("month", "month")).periods!)).split("\n\n")).toEqual([
-      "Nothing is charged today, and you keep the month you already paid for.",
+      "Nothing is charged now, and you keep the month you already paid for.",
       `On ${until}, when it ends, you pay USD 50 for a year, and again every year until you cancel. 12 monthly payments would be USD 60: you save USD 10 (2 months).`,
       rest,
     ]);
     expect(plain(changeText("month", subscriptionView(renewing("year", "year")).periods!)).split("\n\n")).toEqual([
-      "Nothing is charged today, and you keep the year you already paid for.",
+      "Nothing is charged now, and you keep the year you already paid for.",
       `On ${until}, when it ends, you pay USD 5 for a month, and again every month until you cancel. 12 monthly payments are USD 60, which is USD 10 more than a year.`,
       rest,
     ]);
     expect(plain(changeText("year", pro("month")))).toContain(`On ${until}, when it ends, you pay USD 100 for a year, and again every year until you cancel. 12 monthly payments would be USD 120: you save USD 20 (2 months).`);
     expect(plain(changeText("month", pro("year")))).toContain("you pay USD 10 for a month, and again every month until you cancel. 12 monthly payments are USD 120, which is USD 20 more than a year.");
+  });
+  test("after a failed payment the dialog doesn't promise the charge either", () => {
+    expect(plain(changeText("year", subscriptionView(renewing("month", "month", "past_due")).periods!))).toContain(`Your last payment didn’t go through. If it does, from ${until} you pay USD 50 for a year, and again every year until you cancel.`);
+  });
+  test("a cancellation asked for in this tab and not confirmed: no renewal, amount or change is promised meanwhile", () => {
+    for (const state of [renewing("month", "month"), renewing("month", "year"), renewing("year", "month", "active", "year"), renewing("year", "year", "past_due"), payments("pro", "active", { renewsAt: "2026-12-30T12:00:00.000Z" })]) {
+      const { text, periods, cancel } = subscriptionView(state, false, true);
+      expect(text).toMatch(new RegExp(`You keep (Plus|Pro) until ${until}\\.$`));
+      expect(text).not.toMatch(/USD|Renews|from then on/);
+      expect([periods, cancel]).toEqual([null, true]);
+    }
+    // Confirmed, it says what it always says.
+    expect(subscriptionView(payments("plus", "scheduled_cancel"), false, true)).toEqual(subscriptionView(payments("plus", "scheduled_cancel")));
   });
   test("a change whose price isn't known is not offered: nobody agrees to an amount they can't see", () => {
     for (const state of [{ ...renewing("month", "month"), plans: unpriced }, { ...renewing("month", "month"), plans: unpriced.map((p) => ({ ...p, price: { month: 500 } })) }]) {
@@ -205,7 +218,7 @@ function settingsUsage(payments?: Payments) {
     month: { start: "2026-12-01T00:00:00.000Z", links: 7, web: 7, apiKeys: [], slack: [], features: [] },
     ...(payments && { payments }),
   });
-  return renderToStaticMarkup(<QueryClientProvider client={client}><UsageSection /></QueryClientProvider>).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replace(/ (?=[,.])/g, "");
+  return renderToStaticMarkup(<QueryClientProvider client={client}><UsageSection /></QueryClientProvider>).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 }
 
 describe("Settings > Usage", () => {

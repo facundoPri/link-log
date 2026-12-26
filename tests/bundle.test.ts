@@ -30,8 +30,14 @@ test("the payment simulator is not deployed, and no deployed environment has a p
   expect(workerCode).toContain("https://test-api.creem.io/v1");
   for (const needle of SIMULATOR) expect([needle, workerCode.includes(needle)]).toEqual([needle, false]);
   expect(readFileSync("wrangler.jsonc", "utf8")).not.toMatch(/creem/i);
-  // Nor an amount: the test prices are the simulator's configuration, not the product's.
-  for (const file of new Bun.Glob("{src,worker,apps/landing}/**/*.{ts,tsx,html,astro}").scanSync(".")) if (!file.includes("node_modules")) expect([file, /(USD|US\$)[\s\u00a0]?\d/.test(readFileSync(file, "utf8"))]).toEqual([file, false]);
+  // Nor an amount, written out or in cents: the test prices are the simulator's configuration, not the product's.
+  const AMOUNT = /(USD|US\$)\s?\d|\b(price|month|year)"?:\s*\{?\s*\d{3}/;
+  for (const example of ["USD 5", "price: 500", "price: { month: 500, year: 5000 }", '"year": 5000']) expect(example).toMatch(AMOUNT);
+  for (const dir of ["src", "worker", "apps/landing/src"]) {
+    const files = [...new Bun.Glob("**/*.{ts,tsx,html,astro,json}").scanSync(dir)];
+    expect([dir, files.length > 5]).toEqual([dir, true]);
+    for (const file of files) expect([dir, file, AMOUNT.exec(readFileSync(join(dir, file), "utf8"))?.[0]]).toEqual([dir, file, undefined]);
+  }
   for (const workflow of readdirSync(".github/workflows")) expect([workflow, /creem/i.test(readFileSync(join(".github/workflows", workflow), "utf8"))]).toEqual([workflow, false]);
 });
 

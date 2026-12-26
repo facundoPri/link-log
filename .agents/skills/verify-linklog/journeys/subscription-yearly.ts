@@ -60,7 +60,7 @@ export default (async (ctx) => {
   await step("The page of a year of Plus, left without paying: no other can be opened, for any plan or interval");
   await button(page, "Choose Plus").click();
   await paying(page);
-  await check("It sells a year, for that total", async () => (await page.getByText("Linklog Plus, every year.").isVisible()) && (await page.getByText("Total today: USD 50, for a year. Then USD 50 every year until you cancel.").isVisible()));
+  await check("It sells a year, for that total", async () => (await page.getByText("Linklog Plus, every year.").isVisible()) && (await page.getByText("Total today: USD 50, for a year. Then USD 50 every year until you cancel. 12 monthly payments would be USD 60: a year saves USD 10.").isVisible()));
   await shot("02-simulated-year");
   const first = pageId(page.url());
   await page.getByRole("link", { name: "Leave without paying" }).click();

@@ -29,13 +29,14 @@ const ACTIVE = ["active", "trialing"], FAILED = ["past_due", "unpaid"], ENDING =
  * An account can be on Free and still have a subscription: its payment is not confirmed yet, or failed. Another can't be
  * bought then (the server refuses it), so it says why and offers to cancel the one there is. A payment page left open
  * is the same: a second one could be paid too, so it offers the first. `paying`: the browser just came back from paying
- * there. The provider's word may be behind, so for a while there is nothing to pay.
+ * there. The provider's word may be behind, so for a while there is nothing to pay. `cancelling`: this tab asked to cancel.
+ * Until that is confirmed the server still speaks of a renewal, which must not be promised.
  */
-export function subscriptionView({ plan, endsAt, renewsAt, renewal, subscription, checkout, plans }: Payments, paying = false): SubscriptionView {
+export function subscriptionView({ plan, endsAt, renewsAt, renewal, subscription, checkout, plans }: Payments, paying = false, cancelling = false): SubscriptionView {
   const status = subscription?.status ?? "canceled", live = status !== "canceled";
   // The next payment is for what was chosen for it, if that is known.
   const next = renewal ? (renewal.asked ? null : renewal.every) : subscription?.every;
-  /** " of USD 5", or nothing where the amount isn't known. */
+  /** What the plan costs, after `word`, or nothing where that isn't known. */
   const amount = (word: string, id?: string | null, every?: PayEvery | null) => {
     const cents = every && plans.find((p) => p.id === id)?.price?.[every];
     return cents ? ` ${word} ${money(cents)}` : "";
@@ -59,13 +60,13 @@ export function subscriptionView({ plan, endsAt, renewsAt, renewal, subscription
   const offer = plans.find((p) => p.id === plan), name = offer?.name ?? plan, { month, year } = offer?.price ?? {};
   // How it is paid is the subscription's: a plan given by hand has none.
   const paid = endsAt && subscription?.plan === plan && subscription.every;
-  const periods = subscription?.plan === plan && subscription.every && renewal?.at && month && year ? { now: subscription.every, next: renewal.every, asked: renewal.asked, until: endOf(renewal.at), at: renewal.at, failed: FAILED.includes(status), price: { month, year } } : null;
+  const periods = subscription?.plan === plan && subscription.every && renewal?.at && month && year && !cancelling ? { now: subscription.every, next: renewal.every, asked: renewal.asked, until: endOf(renewal.at), at: renewal.at, failed: FAILED.includes(status), price: { month, year } } : null;
   const then = periods && !periods.asked && periods.next !== periods.now ? `, and from then on it’s paid ${INTERVAL[periods.next].as}` : "";
   const due = subscription?.plan === plan ? amount("for", plan, next) : "";
   const until = endsAt && endOf(endsAt), keep = `You keep ${name} until ${until}.`;
   const text = !until
     ? `You have ${name} with no end date.`
-    : !subscription
+    : !subscription || (cancelling && !ENDING.includes(status))
       ? keep
       : ACTIVE.includes(status)
         ? renewsAt === undefined ? `Renews on ${until}${due}${then}.` : renewsAt ? `Renews on ${endOf(renewsAt)}${due}${then}. ${keep}` : keep
@@ -102,12 +103,12 @@ export function priceText({ price }: PaidPlanOffer, every: PayEvery) {
 }
 
 /** What moving to `every` from the next period on does, said before it is done. In paragraphs. */
-export function changeText(every: PayEvery, { now, until, price }: Periods) {
-  const compared = against(every, price);
+export function changeText(every: PayEvery, { now, until, failed, price }: Periods) {
+  const compared = against(every, price), pay = `you pay ${money(price[every])} for a ${every}, and again every ${every} until you cancel.`;
   return [
-    `Nothing is charged today, and you keep the ${now} you already paid for.`,
-    `On ${until}, when it ends, you pay ${money(price[every])} for a ${every}, and again every ${every} until you cancel.${compared ? ` ${compared}` : ""}`,
-    "Your limits stay the same and still start over every month. You can undo this until then.",
+    `Nothing is charged now, and you keep the ${now} you already paid for.`,
+    `${failed ? `Your last payment didn’t go through. If it does, from ${until}` : `On ${until}, when it ends,`} ${pay}${compared ? ` ${compared}` : ""}`,
+    "Your limits stay the same and still start over every month. You can undo this until that date.",
   ].join("\n\n");
 }
 

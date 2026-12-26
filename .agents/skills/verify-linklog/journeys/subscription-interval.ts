@@ -47,6 +47,11 @@ export default (async (ctx) => {
   /** What the simulator charged for each subscription, in the order they were bought, and what it charges next. */
   const charged = async () => [...(await simulated()).matchAll(/Charged: (.*)/g)].map(([, line]) => line!.replace(/ on [^,<]*?Z/g, ""));
   const dialog = (p: Page, every: "monthly" | "yearly") => p.getByRole("alertdialog", { name: `Pay ${every} from the next period?` });
+  /** Whether the dialog says that nothing is charged now, what is kept, and from which day what is paid. */
+  const tells = async (p: Page, every: "monthly" | "yearly", kept: "month" | "year", ends: number, pays: string) => {
+    const text = (await dialog(p, every).innerText()).replace(/\s+/g, " "), day = new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric" }).format(ends);
+    return text.includes(`Nothing is charged now, and you keep the ${kept} you already paid for. On ${day}, `) && text.includes(`, when it ends, ${pays} Your limits stay the same and still start over every month. You can undo this until that date.`) && !/\$|%|Creem/.test(text);
+  };
   const change = async (p: Page, every: "monthly" | "yearly") => {
     await button(p, `Switch to ${every}`).click();
     await dialog(p, every).getByRole("button", { name: `Switch to ${every}` }).click();
@@ -66,7 +71,11 @@ export default (async (ctx) => {
   await buyShort(page, "Plus", "month");
   const bought = plan(A), used = await links();
   await check("The month under way, and the same one next", async () => (await says(page, /^Monthly for USD\s5, until /)) && (await says(page, /^Monthly for USD\s5, from /)) && (await says(page, /^Renews on .* for USD\s5\.$/)));
-  await change(page, "yearly");
+  await button(page, "Switch to yearly").click();
+  await check("The dialog: nothing now, and Plus's year from the end of the month", () => tells(page, "yearly", "month", bought.ends_at, "you pay USD 50 for a year, and again every year until you cancel. 12 monthly payments would be USD 60: you save USD 10 (2 months)."));
+  await settle(page);
+  await shot("00-dialog-yearly");
+  await dialog(page, "yearly").getByRole("button", { name: "Switch to yearly" }).click();
   await check("Now a month, next a year, and from when", async () => (await says(page, /^Monthly for USD\s5, until /)) && (await says(page, /^Yearly for USD\s50, from /)) && (await says(page, /^Renews on .* for USD\s50, and from then on it’s paid yearly\.$/)) && (await button(page, "Keep monthly").isVisible()));
   await page.reload();
   await check("The same after a reload", async () => (await says(page, /^Yearly for USD\s50, from /)) && (await block(page).getByText("Plus, paid monthly", { exact: true }).isVisible()));
@@ -81,7 +90,7 @@ export default (async (ctx) => {
   const theirPage = await buyShort(phone, "Pro", "year");
   const theirs = plan(B);
   await button(phone, "Switch to monthly").click();
-  await check("The dialog: nothing today, and Pro's month from the end of the year", async () => /Nothing is charged today, and you keep the year you already paid for\.\s+On .*, when it ends, you pay USD\s10 for a month, and again every month until you cancel\. 12 monthly payments are USD\s120, which is USD\s20 more than a year\./.test(await dialog(phone, "monthly").innerText()));
+  await check("The dialog: nothing now, and Pro's month from the end of the year", () => tells(phone, "monthly", "year", theirs.ends_at, "you pay USD 10 for a month, and again every month until you cancel. 12 monthly payments are USD 120, which is USD 20 more than a year."));
   await settle(phone);
   await shot("02-phone-dialog", phone);
   await dialog(phone, "monthly").getByRole("button", { name: "Switch to monthly" }).click();
@@ -117,11 +126,7 @@ export default (async (ctx) => {
   await step("With a year paid, Demo A reads what changing to a month does, and keeps the year");
   await button(page, "Switch to monthly").focus();
   await page.keyboard.press("Enter");
-  await check("The dialog: nothing today, how much and from when, the limits and that it can be undone", async () => {
-    const text = await dialog(page, "monthly").innerText();
-    const { ends_at } = plan(A), when = new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric" }).format(ends_at);
-    return /Nothing is charged today, and you keep the year you already paid for\./.test(text) && new RegExp(`On ${when}.*, when it ends, you pay USD\\s5 for a month, and again every month until you cancel\\. 12 monthly payments are USD\\s60, which is USD\\s10 more than a year\\.`).test(text) && /Your limits stay the same.*You can undo this until then/.test(text) && !/\$|%|Creem/.test(text);
-  });
+  await check("The dialog: nothing now, how much and from when, the limits and that it can be undone", () => tells(page, "monthly", "year", plan(A).ends_at, "you pay USD 5 for a month, and again every month until you cancel. 12 monthly payments are USD 60, which is USD 10 more than a year."));
   await widthSweep(ctx, "06-change-dialog");
   await aria("06-change-dialog");
   await dialog(page, "monthly").getByRole("button", { name: "Keep yearly" }).click();
@@ -172,8 +177,11 @@ export default (async (ctx) => {
 
   await step("On the phone, a dialog left open while the plan renews elsewhere doesn't go on to ask about another period");
   await button(phone, "Switch to yearly").click();
-  await dialog(phone, "yearly").waitFor();
-  const month = periods(B).at(-1)!, renewed = { start: month.ends_at, end: addMonths(month.ends_at, 1) };
+  const month = periods(B).at(-1)!;
+  await check("The dialog: nothing now, and Pro's year from the end of the month", () => tells(phone, "yearly", "month", month.ends_at, "you pay USD 100 for a year, and again every year until you cancel. 12 monthly payments would be USD 120: you save USD 20 (2 months)."));
+  await settle(phone);
+  await shot("10-phone-dialog-yearly", phone);
+  const renewed = { start: month.ends_at, end: addMonths(month.ends_at, 1) };
   await postCreemEvent(ui, creemSubscription(theirPage, { subscriptionId: hers! }).paid(Date.now(), renewed, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }));
   await dialog(phone, "yearly").getByRole("button", { name: "Switch to yearly" }).click();
   await check("Refused: the dialog closes, it says why, and shows the new date", async () => (await phone.getByRole("alertdialog").count()) === 0 && (await block(phone).getByRole("alert").filter({ hasText: "Your subscription changed" }).isVisible()) && (await state(apiB)).renewal.at === new Date(renewed.end).toISOString());

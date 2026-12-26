@@ -46,6 +46,7 @@ test("each page says the total and for how long, and each payment is written dow
     A = await w.signIn(`${plan}-${every}@example.test`);
     const address = await open(plan, every), page = await (await simulator.handle(new Request(address)))!.text();
     expect(page).toContain(`Total today: <strong>USD ${total}</strong>, for a ${every}. Then USD ${total} every ${every} until you cancel.`);
+    expect(page.includes(`12 monthly payments would be USD ${plan === "plus" ? 60 : 120}: a year saves USD ${plan === "plus" ? 10 : 20}.`)).toBe(every === "year");
     await post(address, { action: "decline" });
     expect(await list()).not.toContain(`Charged: USD ${total} on`);
     await post(address, { action: "pay" });

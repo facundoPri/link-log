@@ -201,11 +201,12 @@ export default (async (ctx) => {
   await button(page, "Cancel subscription").click();
   await dialog.getByRole("button", { name: "Cancel subscription" }).click();
   await check("It waits for the confirmation", async () => (await says(page, /Waiting for the cancellation/)) && (await button(page, "Cancelling…").getAttribute("aria-disabled")) === "true");
+  await check("Meanwhile it promises no renewal, amount or change", async () => (await says(page, /^You keep Plus until [^.]*\.$/)) && !/Renews|USD|Next period|Switch to/.test(await block(page).innerText()));
   await check("API: still active until then", async () => (await state()).subscription.status === "active");
   await settle(page);
   await shot("10-cancelling");
   await page.reload();
-  await check("A reload doesn't forget it", async () => (await says(page, /Waiting for the cancellation/)) && (await button(page, "Cancelling…").isVisible()));
+  await check("A reload doesn't forget it", async () => (await says(page, /Waiting for the cancellation/)) && (await button(page, "Cancelling…").isVisible()) && !/Renews|USD|Next period|Switch to/.test(await block(page).innerText()));
   const { endsAt } = await state();
   await creem({ action: "next" });
   await check("Usage says it ends, and offers nothing", async () => (await says(page, /^Ends on .*It won’t renew/)) && (await block(page).getByRole("button").count()) === 0);
@@ -224,7 +225,7 @@ export default (async (ctx) => {
   const theirs = subscriptionOf("demo-b@linklog.test"), ends = Date.parse((await state(apiB)).endsAt);
   await creem({ action: "fail", id: theirs });
   await phone.reload();
-  await check("It keeps Pro until the paid month ends", () => says(phone, /The last payment didn’t go through\. You keep Pro until/));
+  await check("It keeps Pro until the paid month ends", async () => (await says(phone, /The last payment didn’t go through\. You keep Pro until/) && (await says(phone, /^Monthly for USD\s10, if the payment goes through\.$/)));
   await shot("13-phone-failed", phone);
   await check("The paid month was still running", () => Date.now() < ends);
 

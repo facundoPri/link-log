@@ -23,6 +23,11 @@ const soldAs = (productId: string) => {
   const { name, billing_period, price } = FAKE_PRODUCTS[productId]!, yearly = billing_period === "every-year";
   return { name, every: yearly ? "year" : "month", months: yearly ? 12 : 1, price };
 };
+/** What a year of the same plan saves against 12 months. */
+const saving = (productId: string) => {
+  const { name, price } = soldAs(productId), months = 12 * Object.values(FAKE_PRODUCTS).find((p) => p.name === name && p.billing_period === "every-month")!.price;
+  return ` 12 monthly payments would be ${usd(months)}: a year saves ${usd(months - price)}.`;
+};
 const usd = (cents: number) => `USD ${cents / 100}`;
 /** One that was cancelled is never charged again. */
 const renews = ({ status }: Sold) => status === "active" || status === "past_due";
@@ -100,7 +105,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
     return page(
       "Simulated payment",
       `<p>Linklog ${name}, every ${every}. This page stands in for the payment provider in local tests. No money moves.</p>
-<p>Total today: <strong>${usd(price)}</strong>, for a ${every}. Then ${usd(price)} every ${every} until you cancel.</p>
+<p>Total today: <strong>${usd(price)}</strong>, for a ${every}. Then ${usd(price)} every ${every} until you cancel.${every === "year" ? saving(product_id) : ""}</p>
 ${action === "decline" ? '<p role="alert">The card was declined. Nothing was charged.</p>' : ""}
 <form method="post"><label>The paid ${every} ends in <select name="time"><option value="full">A ${every}</option><option value="short">1 minute</option></select></label>
 ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("processing", "Pay, and leave it processing")}${button("slow", "Pay, and still say it wasn't")}${button("decline", "Decline the card")}</form>

@@ -10,7 +10,7 @@ const IDS = {
 };
 /**
  * What the fake sells, as Creem keeps it. `price`: in US cents. These are the owner's amounts to test with (2026-12-26),
- * not final prices, and everything that shows or charges one takes it from here.
+ * not final prices, and this is where to change them. Linklog gets them in `CREEM_SIMULATOR_PRICES`, below.
  */
 export const FAKE_PRODUCTS: Record<string, { name: string; billing_period: "every-month" | "every-year"; price: number }> = {
   [IDS.CREEM_PRODUCT_PLUS]: { name: "Plus", billing_period: "every-month", price: 500 },
