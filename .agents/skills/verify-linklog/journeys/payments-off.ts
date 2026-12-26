@@ -10,6 +10,7 @@ export default (async ({ page, api, ui, step, check, shot }) => {
   await check("GET /payments/subscription", () => is404(api.get("/payments/subscription")));
   await check("POST /payments/check", () => is404(api.send("POST", "/payments/check", {})));
   await check("POST /payments/cancel", () => is404(api.send("POST", "/payments/cancel", {})));
+  await check("POST /payments/interval", () => is404(api.send("POST", "/payments/interval", { every: "year", at: "2027-01-31T10:00:00.000Z" })));
   await check("POST /payments/checkout", () => is404(api.send("POST", "/payments/checkout", { plan: "plus" })));
   await check("POST /payments/events", async () => (await postCreemEvent(ui, { id: "evt_1" })).status === 404);
 
