@@ -27,7 +27,7 @@ function keepCancelling(cancelling: boolean, userId: string | undefined) {
 }
 
 /** How often to look during the first minute, and after it. `ASK_MS`: how often to have the provider asked in that minute. */
-const SOON_MS = 3000, LATER_MS = 30_000, LATE_MS = 60_000, ASK_MS = 10_000;
+const SOON_MS = 3000, LATER_MS = 30_000, LATE_MS = 60_000, ASK_MS = 10_000, DAY_MS = 86_400_000;
 
 /**
  * Waits for the signed event that confirms a payment, a cancellation or a change of how often it is paid. `late`: a minute went by without it. It also asks
@@ -80,13 +80,21 @@ export function useConfirmation(payments: Payments) {
     };
   }, [waiting, unsettled, payingUntil, late, client]);
 
-  // What was paid for ends with the clock, with no event. (A longer wait than a timer can hold is for another visit.)
+  // What was paid for ends with the clock, with no event. This one may be ahead of the server's, so it goes on looking.
   const { endsAt } = payments;
   useEffect(() => {
-    const left = endsAt ? Date.parse(endsAt) - Date.now() + 1000 : 0;
-    if (left <= 0 || left > 2 ** 31 - 1) return;
-    const over = setTimeout(() => void refresh(), left);
-    return () => clearTimeout(over);
+    if (!endsAt) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      const left = Date.parse(endsAt) - Date.now();
+      // A timer can't hold a whole month.
+      timer = setTimeout(() => {
+        if (Date.parse(endsAt) <= Date.now()) void refresh();
+        wait();
+      }, left > 0 ? Math.min(left + 1000, DAY_MS) : LATER_MS);
+    };
+    wait();
+    return () => clearTimeout(timer);
   }, [endsAt, refresh]);
 
   const [checking, setChecking] = useState(false);

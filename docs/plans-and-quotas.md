@@ -143,7 +143,7 @@ What can cross on the way:
 A new payment page opens only when all of this is true, for any plan and however the last subscription ended:
 
 1. No paid time is left.
-2. The signed `subscription.canceled` has arrived.
+2. A signed event has said that it is `canceled`: `subscription.canceled`, or any other that says so.
 3. Creem, asked for that subscription (`GET /v1/subscriptions`), says that it is `canceled`, and that its last period ends exactly when the last one charged for here does. One cancelled just as it renewed may have been charged for another period whose event is still on its way: Creem then gives a later end, and nothing is on sale until that payment arrives and gives its time. One that never paid only has to be `canceled`.
 
 While Creem says anything else, or doesn't answer, no page opens, and the page says that it is waiting. It asks when it shows, every 10 seconds for a minute, and with "Check again". What Creem answers never gives or takes a plan, or changes a status: it only lets the next page open. A confirmed end is kept (`confirmed_end`), so it isn't asked again, unless a later payment moves it.
@@ -202,7 +202,7 @@ By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated 
 - The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
 - Nobody can change plans or take back a cancellation from Linklog. How often a plan is paid can change only in the simulator. Creem's customer portal can change a plan and take back a cancellation, and two of its pages give different addresses for the call that opens it.
 - A change of interval whose event is lost stays unconfirmed until another event comes: asking again brings one. If the period ends first, nothing can be bought until Creem says what it did.
-- When a request to change the interval fails, and another event says after it that the subscription is active, the choice is void, although the cancellation may still come. The plan then just ends, and they choose again when it does.
+- When a request to change the interval fails, and another event says after it that the subscription is active, the choice is void, although the cancellation may still come. The plan then just ends, and they choose again when it does. If that event comes while Creem is still answering the request, the page may say that the change isn't confirmed instead: asking again settles it.
 - Someone who chose the other interval can't take back from Linklog that the plan ends: Creem's `resume` is documented and nobody has tried it. They pay for either interval by hand.
 - Nobody is told by email that the time is over: they see it when they come back.
 - A plan given by hand, or any time beyond the subscription's own period, hides the change of interval. It can still be cancelled.

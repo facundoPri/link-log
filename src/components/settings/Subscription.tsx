@@ -141,14 +141,14 @@ function Resume({ resume: { offer, every }, checking, onCheck, ...page }: Paymen
 
 const EACH: Record<PayEvery, string> = { month: "Paid every month", year: "Paid once a year" };
 /** The plans on offer, and how often to pay for them where the server sells more than the month. Choosing one opens the payment page. */
-function Plans({ plans, intervals, initial, ...page }: PaymentPage & { plans: PaidPlanOffer[]; intervals: PayEvery[]; /** The interval set until another is chosen. */ initial: PayEvery }) {
+function Plans({ plans, intervals, initial, ...page }: PaymentPage & { plans: PaidPlanOffer[]; intervals: PayEvery[]; /** The interval set until another is picked. */ initial: PayEvery }) {
   const { opening, error, open } = usePaymentPage(page);
-  const [every, setEvery] = useState(initial);
+  const [picked, setPicked] = useState<PayEvery | null>(null), every = picked ?? initial;
   return (
     <>
       {intervals.length > 1 && (
         <Row label="How often you pay" hint="The limits are the same, and start over every month.">
-          <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" aria-disabled={!!opening} className="shrink-0 aria-disabled:opacity-50" value={every} onValueChange={(next) => next && !opening && setEvery(next as PayEvery)}>
+          <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" aria-disabled={!!opening} className="shrink-0 aria-disabled:opacity-50" value={every} onValueChange={(next) => next && !opening && setPicked(next as PayEvery)}>
             {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="text-xs">{INTERVAL[each].name}</ToggleGroupItem>)}
           </ToggleGroup>
         </Row>

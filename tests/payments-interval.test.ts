@@ -306,6 +306,18 @@ describe("nothing is on sale until Creem rules out another charge", () => {
     expect((await w.checkout(A)).length).toBeGreaterThan(0);
   });
 
+  test("time given by hand that Creem then charged for counts as charged, and an operator hears that it gave nothing new", async () => {
+    const id = await buy("month"), second = after(end, "month");
+    w.db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at,granted) VALUES(?,?,?,1)").run(id, end, second);
+    travel(end);
+    await control("renew", id);
+    expect(w.rows("SELECT cause FROM alerts")).toEqual([{ cause: "no_new_time" }]);
+    await cancel();
+    travel(second);
+    await control("end", id);
+    expect((await w.checkout(A)).length).toBeGreaterThan(0);
+  });
+
   test("asked twice at once, or from two tabs, it is one page and one payment", async () => {
     await over();
     const urls = await Promise.all([1, 2, 3].map(() => w.checkout(A, "plus", "year")));
