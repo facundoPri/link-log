@@ -89,13 +89,13 @@ export function useConfirmation(payments: Payments) {
       const left = Date.parse(endsAt) - Date.now();
       // A timer can't hold a whole month.
       timer = setTimeout(() => {
-        if (Date.parse(endsAt) <= Date.now()) void refresh();
+        if (Date.parse(endsAt) <= Date.now()) void client.invalidateQueries({ queryKey: usageSummaryKey }, { cancelRefetch: false });
         wait();
       }, left > 0 ? Math.min(left + 1000, DAY_MS) : LATER_MS);
     };
     wait();
     return () => clearTimeout(timer);
-  }, [endsAt, refresh]);
+  }, [endsAt, client]);
 
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
