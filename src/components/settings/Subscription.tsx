@@ -17,14 +17,16 @@ const WAITING: Record<Waiting, string> = {
   payment: "Waiting for the payment to be confirmed…",
   cancel: "Waiting for the cancellation to be confirmed…",
   change: "Waiting for the change to be confirmed…",
+  end: "Waiting for the end of your last subscription to be confirmed…",
 };
 const LATE: Record<Waiting, string> = {
   payment: "This is taking longer than usual. Don’t pay again: your plan shows here once the payment is confirmed.",
   cancel: "The cancellation hasn’t been confirmed yet, so you may still be charged. You can check again, or cancel again.",
-  change: "The change hasn’t been confirmed yet. You can check again, ask for it again, or keep what you have.",
+  change: "The change hasn’t been confirmed yet, so your plan may still renew as it is. You can check again, or ask for it again.",
+  end: "This is taking longer than usual. You can pay once it’s confirmed, so that you aren’t charged twice.",
 };
 
-/** Settings › Usage, only where the server has payments: the plan, choosing one, how often it is paid next, and cancelling. */
+/** Settings › Usage, only where the server has payments: the plan, choosing one, how it will be paid once it ends, and cancelling. */
 export function Subscription({ payments }: { payments: Payments }) {
   const { view, waiting, late, checking, failed, unchanged, cancelled, changed, refresh, checkAgain } = useConfirmation(payments);
   const { resume, periods } = view;
@@ -83,7 +85,7 @@ export function Subscription({ payments }: { payments: Payments }) {
       {waiting && (late || failed) && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{failed}</p>
       {/* What it says is about these plans on offer: it goes with them. */}
-      {view.choose && <Plans plans={payments.plans} intervals={payments.every} here={here} onAnswered={refresh} />}
+      {view.choose && <Plans plans={payments.plans} intervals={payments.every} initial={view.chosen ?? "month"} here={here} onAnswered={refresh} />}
     </div>
   );
 }
@@ -139,14 +141,14 @@ function Resume({ resume: { offer, every }, checking, onCheck, ...page }: Paymen
 
 const EACH: Record<PayEvery, string> = { month: "Paid every month", year: "Paid once a year" };
 /** The plans on offer, and how often to pay for them where the server sells more than the month. Choosing one opens the payment page. */
-function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOffer[]; intervals: PayEvery[] }) {
+function Plans({ plans, intervals, initial, ...page }: PaymentPage & { plans: PaidPlanOffer[]; intervals: PayEvery[]; /** The interval set until another is picked. */ initial: PayEvery }) {
   const { opening, error, open } = usePaymentPage(page);
-  const [every, setEvery] = useState<PayEvery>("month");
+  const [picked, setPicked] = useState<PayEvery | null>(null), every = picked ?? initial;
   return (
     <>
       {intervals.length > 1 && (
         <Row label="How often you pay" hint="The limits are the same, and start over every month.">
-          <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" aria-disabled={!!opening} className="shrink-0 aria-disabled:opacity-50" value={every} onValueChange={(next) => next && !opening && setEvery(next as PayEvery)}>
+          <ToggleGroup type="single" variant="outline" size="sm" aria-label="How often you pay" aria-disabled={!!opening} className="shrink-0 aria-disabled:opacity-50" value={every} onValueChange={(next) => next && !opening && setPicked(next as PayEvery)}>
             {intervals.map((each) => <ToggleGroupItem key={each} value={each} className="text-xs">{INTERVAL[each].name}</ToggleGroupItem>)}
           </ToggleGroup>
         </Row>
@@ -167,23 +169,22 @@ function Plans({ plans, intervals, ...page }: PaymentPage & { plans: PaidPlanOff
 }
 
 /**
- * The period paid for and the one after it. The other interval can be chosen for that one until it starts, and withdrawn.
- * While what was asked for isn't confirmed it can also be taken back: the provider may have it.
+ * The period paid for and what comes after it. The other interval can be chosen for that until the period ends: the plan then
+ * doesn't renew, and it is paid for by hand. Once that is confirmed, choosing the other one again changes nothing else.
  */
 function PeriodsPaid({ periods, intervals, waiting, onChange }: { periods: Periods; intervals: PayEvery[]; waiting: boolean; onChange: (every: PayEvery, at: string) => Promise<void> }) {
-  const { now, next, asked, at } = periods, text = periodsText(periods);
-  const other = (than: PayEvery) => intervals.filter((every) => every !== than);
+  const { now, chosen, confirmed, at } = periods, text = periodsText(periods);
   return (
     <>
       <Row label="Current period" hint={text.current} />
       <Row label="Next period" hint={text.next}>
         <div className="flex max-w-[50%] shrink-0 flex-col items-end gap-2">
-          {(asked ? [asked, ...other(asked)] : other(next)).map((every) => {
-            const { as } = INTERVAL[every], busy = waiting && every === asked, ask = () => onChange(every, at);
+          {intervals.filter((every) => every !== (confirmed ? chosen : now)).map((every) => {
+            const { as } = INTERVAL[every], ask = () => onChange(every, at);
             // A renewal meanwhile closes the dialog: open, it would go on to ask about another period.
-            return every === now
-              ? <Withdraw key={every} waiting={busy} onWithdraw={ask}>Keep {as}</Withdraw>
-              : <AskFirst key={`${every} ${at}`} trigger={`Switch to ${as}`} busyTrigger="Switching…" waiting={busy} title={`Pay ${as} from the next period?`} text={changeText(every, periods)} keep={asked ? "Close" : `Keep ${INTERVAL[now].as}`} confirm={`Switch to ${as}`} onConfirm={ask} />;
+            return confirmed
+              ? <Instead key={every} onChoose={ask}>Choose {as} instead</Instead>
+              : <AskFirst key={`${every} ${at}`} trigger={`Switch to ${as}`} busyTrigger="Switching…" waiting={waiting} title={`Pay ${as} from the next period?`} text={changeText(every, periods)} keep={chosen ? "Close" : `Keep ${INTERVAL[now].as}`} confirm={`Switch to ${as}`} onConfirm={ask} />;
           })}
         </div>
       </Row>
@@ -208,14 +209,12 @@ function useAsk(ask: () => Promise<unknown>) {
   return { busy, error, send };
 }
 
-/** Undoes a change that hasn't happened, so it asks nothing first. */
-function Withdraw({ waiting, onWithdraw, children }: { waiting: boolean; onWithdraw: () => Promise<unknown>; children: ReactNode }) {
-  const { busy, error, send } = useAsk(onWithdraw);
-  // After a failure it can be tried again at once, although what was asked for may still be on its way.
-  const wait = busy || (waiting && !error);
+/** Changes what will be paid for by hand. It charges nothing and can be changed back, so it asks nothing first. */
+function Instead({ onChoose, children }: { onChoose: () => Promise<unknown>; children: ReactNode }) {
+  const { busy, error, send } = useAsk(onChoose);
   return (
     <>
-      <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={wait} onClick={() => !wait && void send()}>{wait && <Busy />}{children}</Button>
+      <Button variant="outline" size="sm" className="aria-disabled:opacity-50" aria-disabled={busy} onClick={() => !busy && void send()}>{busy && <Busy />}{children}</Button>
       <p role="alert" className="text-right text-sm text-destructive empty:hidden">{error}</p>
     </>
   );

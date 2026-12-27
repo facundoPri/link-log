@@ -1,13 +1,14 @@
-// subscription-interval (FAC-176): changing how often a live plan is paid, from the next period on, against the simulated
-// Creem, the only one that can do it. Demo A, on a desktop: a month of Plus that ends in a minute, told to go on by the
-// year; it renews that way with nothing more to choose. Then, with that year paid, the change to a month: the dialog, the
-// late confirmation, seen from another tab, an error, withdrawing it, and cancelling with it pending, which leaves nothing to renew.
-// Demo B, on a phone: a year of Pro, to a month. Each says what is charged and when, in test prices, and the simulator charges
-// that and nothing sooner. Choosing charges nothing, gives no time and doesn't touch the limits.
+// subscription-interval (FAC-176): moving a live plan between the month and the year, by paying again once what was paid for
+// ends, against the simulated Creem. Demo A, on a desktop: a month of Plus that ends in a minute, told to go on by the year. It
+// isn't charged: the plan ends, nothing is on sale until Creem confirms it, and then they pay for the year by hand. With
+// that year: the dialog, an error, the late confirmation, another tab, choosing again, the cancellation taken back at Creem,
+// and cancelling. Demo B, on a phone: a year of Pro to a month, paid by hand; then a month that was charged again
+// at Creem without a word, which opens no page and is kept whole. Each says the date, what is paid by hand and that it is
+// Free otherwise, and the simulator charges nothing by itself.
 // Start with: V up --var PLAN_LIMITS=1. Use a fresh instance.
 import type { Page } from "playwright-core";
-import { creemSubscription, postCreemEvent, SIMULATOR_PATH } from "../../../../qa/video/creem-events";
-import { FAKE_CREEM_ENV, isCreem } from "../../../../qa/video/fake-creem";
+import { SIMULATOR_PATH } from "../../../../qa/video/creem-events";
+import { isCreem } from "../../../../qa/video/fake-creem";
 import { addMonths } from "../../../../worker/plans";
 import type { Journey } from "../scripts/journey";
 import { settle, widthSweep } from "../scripts/helpers";
@@ -22,35 +23,33 @@ export default (async (ctx) => {
   const block = (p: Page) => p.getByRole("region", { name: "Usage" }).locator("[data-option=subscription]");
   const says = (p: Page, text: string | RegExp) => block(p).getByText(text).first().isVisible();
   const button = (p: Page, name: string) => block(p).getByRole("button", { name, exact: true });
-  const focused = (p: Page, name: string) => button(p, name).evaluate((el) => el === document.activeElement);
   const usage = async (p: Page) => {
     await p.goto(`${ui}/settings/usage`);
     await block(p).getByRole("heading", { name: "Subscription" }).waitFor();
   };
   const state = (who = api) => who.get("/payments/subscription");
-  const creem = async (fields: Record<string, string>) => {
-    const res = await fetch(ui + SIMULATOR_PATH, { method: "POST", body: new URLSearchParams(fields), redirect: "manual" });
-    if (res.status !== 303) throw new Error(`The simulator answered ${res.status}`);
+  const creem = async (...actions: Record<string, string>[]) => {
+    for (const fields of actions) {
+      const res = await fetch(ui + SIMULATOR_PATH, { method: "POST", body: new URLSearchParams(fields), redirect: "manual" });
+      if (res.status !== 303) throw new Error(`The simulator answered ${res.status}`);
+    }
   };
-  const simulated = async () => (await fetch(ui + SIMULATOR_PATH)).text();
-  /** Buys a plan for a period that ends in a minute, and gives the address of the payment page. */
-  const buyShort = async (p: Page, plan: "Plus" | "Pro", every: "month" | "year") => {
-    await usage(p);
-    if (every === "year") await block(p).getByRole("radio", { name: "yearly" }).click();
+  /** What the simulator charged for each subscription, and what it charges next. */
+  const charged = async () => [...(await (await fetch(ui + SIMULATOR_PATH)).text()).matchAll(/Charged: (.*)/g)].map(([, line]) => line!.replace(/ on [^,<]*?Z/g, ""));
+  /** Pays on the page that choosing `plan` opens. */
+  const buy = async (p: Page, plan: "Plus" | "Pro", every: "month" | "year", ends: "short" | "full" = "short") => {
     await button(p, `Choose ${plan}`).click();
-    await p.getByLabel(`The paid ${every} ends in`).selectOption("short");
-    const address = p.url();
+    await p.getByText(`Linklog ${plan}, every ${every}.`).waitFor();
+    await p.getByLabel(`The paid ${every} ends in`).selectOption(ends);
     await p.getByRole("button", { name: "Pay", exact: true }).click();
     await block(p).getByText(`${plan}, paid ${every}ly`, { exact: true }).waitFor();
-    return address;
   };
-  /** What the simulator charged for each subscription, in the order they were bought, and what it charges next. */
-  const charged = async () => [...(await simulated()).matchAll(/Charged: (.*)/g)].map(([, line]) => line!.replace(/ on [^,<]*?Z/g, ""));
   const dialog = (p: Page, every: "monthly" | "yearly") => p.getByRole("alertdialog", { name: `Pay ${every} from the next period?` });
-  /** Whether the dialog says that nothing is charged now, what is kept, and from which day what is paid. */
-  const tells = async (p: Page, every: "monthly" | "yearly", kept: "month" | "year", ends: number, pays: string) => {
-    const text = (await dialog(p, every).innerText()).replace(/\s+/g, " "), day = new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric" }).format(ends);
-    return text.includes(`Nothing is charged now, and you keep the ${kept} you already paid for. On ${day}, `) && text.includes(`, when it ends, ${pays} Your limits stay the same and still start over every month. You can undo this until that date.`) && !/\$|%|Creem/.test(text);
+  const day = (at: number) => new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric" }).format(at);
+  /** Whether the dialog says that nothing is charged now, until when the plan is kept, what to pay by hand and what happens otherwise. */
+  const tells = async (p: Page, plan: string, every: "monthly" | "yearly", ends: number, pays: string) => {
+    const text = (await dialog(p, every).innerText()).replace(/\s+/g, " ");
+    return text.includes(`Nothing is charged now. You keep ${plan} until ${day(ends)}, `) && text.includes(`From that date, as soon as the end is confirmed, you pay by hand: come back here and pay ${pays}`) && text.includes("If you don’t pay, your account goes to Free on that date. Nothing you saved is deleted") && text.includes("not take back that your plan ends then") && !/\$|%|Creem/.test(text);
   };
   const change = async (p: Page, every: "monthly" | "yearly") => {
     await button(p, `Switch to ${every}`).click();
@@ -58,158 +57,170 @@ export default (async (ctx) => {
   };
   const of = (email: string) => `(SELECT id FROM "user" WHERE email='${email}')`;
   const plan = (email: string) => d1(`SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=${of(email)}`)[0] as { plan: string; started_at: number; ends_at: number };
-  const subscriptions = (email: string) => d1(`SELECT id FROM payment_subscriptions WHERE user_id=${of(email)}`).map((r) => r.id as string);
+  /** The subscriptions, the first one bought first. */
+  const subscriptions = (email: string) => d1(`SELECT s.id FROM payment_subscriptions s JOIN payment_periods p ON p.subscription_id=s.id WHERE s.user_id=${of(email)} GROUP BY s.id ORDER BY min(p.starts_at)`).map((r) => r.id as string);
   const periods = (email: string) => d1(`SELECT starts_at,ends_at FROM payment_periods WHERE subscription_id IN (SELECT id FROM payment_subscriptions WHERE user_id=${of(email)}) ORDER BY starts_at`) as { starts_at: number; ends_at: number }[];
   const A = "demo-a@linklog.test", B = "demo-b@linklog.test";
+  const refused = async (who: typeof api, code: string) => (await Promise.all(["month", "year"].map((every) => who.send("POST", "/payments/checkout", { plan: "plus", every }).then(() => "opened", (e: Error) => e.message)))).every((m) => m.includes("→ 409") && m.includes(code));
   const links = async () => {
     const { plan } = await api.get("/usage/summary"), { used, max } = plan.limits.find((l: { meter: string }) => l.meter === "links");
     return JSON.stringify([used, max, plan.resetsAt]);
   };
-  const intervalIs = async (who: typeof api, now: string, next: string) => { const s = await state(who); return s.subscription.every === now && s.renewal?.every === next; };
 
-  await step("Demo A pays for a month of Plus that ends in a minute, and has it go on by the year");
-  await buyShort(page, "Plus", "month");
+  await step("Demo A pays for a month of Plus that ends in a minute, and chooses to go on by the year");
+  await usage(page);
+  await buy(page, "Plus", "month");
   const bought = plan(A), used = await links();
   await check("The month under way, and the same one next", async () => (await says(page, /^Monthly for USD\s5, until /)) && (await says(page, /^Monthly for USD\s5, from /)) && (await says(page, /^Renews on .* for USD\s5\.$/)));
   await button(page, "Switch to yearly").click();
-  await check("The dialog: nothing now, and Plus's year from the end of the month", () => tells(page, "yearly", "month", bought.ends_at, "you pay USD 50 for a year, and again every year until you cancel. 12 monthly payments would be USD 60: you save USD 10 (2 months)."));
+  await check("The dialog: the date, what to pay by hand, and Free without it", () => tells(page, "Plus", "yearly", bought.ends_at, "USD 50 for a year. It then renews every year until you cancel. 12 monthly payments would be USD 60: you save USD 10 (2 months)."));
   await settle(page);
   await shot("00-dialog-yearly");
   await dialog(page, "yearly").getByRole("button", { name: "Switch to yearly" }).click();
-  await check("Now a month, next a year, and from when", async () => (await says(page, /^Monthly for USD\s5, until /)) && (await says(page, /^Yearly for USD\s50, from /)) && (await says(page, /^Renews on .* for USD\s50, and from then on it’s paid yearly\.$/)) && (await button(page, "Keep monthly").isVisible()));
+  await check("It ends, nothing is charged by itself, and the year is paid from then on", async () => (await says(page, /^Ends on .*\. It won’t renew\.$/)) && (await says(page, /^Yearly for USD\s50, once you pay for it: nothing is charged by itself\. From .*, as soon as that end is confirmed, you can come back here and pay for a year\. If you don’t, your account goes to Free then\./)) && (await button(page, "Choose monthly instead").isVisible()) && (await button(page, "Cancel subscription").count()) === 0);
   await page.reload();
-  await check("The same after a reload", async () => (await says(page, /^Yearly for USD\s50, from /)) && (await block(page).getByText("Plus, paid monthly", { exact: true }).isVisible()));
-  await check("API: a month until the same end, then a year", async () => (await intervalIs(api, "month", "year")) && (await state()).renewal.at === (await state()).endsAt);
-  await check("D1 and API: it charged nothing, gave no time and left the limits as they were", async () => periods(A).length === 1 && JSON.stringify(plan(A)) === JSON.stringify(bought) && (await links()) === used);
-  await check("The simulator took one month, and takes the year next", async () => (await charged()).join() === "USD 5. Next charge: USD 50.");
+  await check("The same after a reload", async () => (await says(page, /^Yearly for USD\s50, once you pay/)) && (await block(page).getByText("Plus, paid monthly", { exact: true }).isVisible()));
+  await check("D1 and API: the plan, its end and the limits are as they were", async () => periods(A).length === 1 && JSON.stringify(plan(A)) === JSON.stringify(bought) && (await links()) === used);
+  await check("The simulator took one month, and takes nothing next", async () => (await charged()).join() === "USD 5.");
+  await check("API: no page opens while the month runs", () => refused(api, "already-subscribed"));
   await check("The month was still running", () => Date.now() < bought.ends_at);
   await settle(page);
-  await shot("01-scheduled-yearly");
+  await shot("01-chosen-yearly");
 
-  await step("Demo B, on a phone, pays for a year of Pro that ends in a minute, reads what changing costs, and has it go on by the month");
-  const theirPage = await buyShort(phone, "Pro", "year");
+  await step("Demo B, on a phone, pays for a year of Pro that ends in a minute, and chooses to go on by the month");
+  await usage(phone);
+  await block(phone).getByRole("radio", { name: "yearly" }).click();
+  await buy(phone, "Pro", "year");
   const theirs = plan(B);
   await button(phone, "Switch to monthly").click();
-  await check("The dialog: nothing now, and Pro's month from the end of the year", () => tells(phone, "monthly", "year", theirs.ends_at, "you pay USD 10 for a month, and again every month until you cancel. 12 monthly payments are USD 120, which is USD 20 more than a year."));
+  await check("The dialog says the same about a month", () => tells(phone, "Pro", "monthly", theirs.ends_at, "USD 10 for a month. It then renews every month until you cancel. 12 monthly payments are USD 120, which is USD 20 more than a year."));
   await settle(phone);
   await shot("02-phone-dialog", phone);
   await dialog(phone, "monthly").getByRole("button", { name: "Switch to monthly" }).click();
-  await check("Now a year, next a month", async () => (await says(phone, /^Yearly for USD\s100, until /)) && (await says(phone, /^Monthly for USD\s10, from /)) && (await says(phone, /^Renews on .* for USD\s10, and from then on/)) && (await button(phone, "Keep yearly").isVisible()));
-  await phone.reload();
-  await check("The same after a reload", () => says(phone, /^Monthly for USD\s10, from /));
+  await check("It ends, and the month is paid from then on", async () => (await says(phone, /^Ends on /)) && (await says(phone, /^Monthly for USD\s10, once you pay for it/)));
   await settle(phone);
-  await shot("03-phone-scheduled-monthly", phone);
-
-  await check("D1: the same period and the same end", () => periods(B).length === 1 && JSON.stringify(plan(B)) === JSON.stringify(theirs));
-  await check("The simulator took one year, and takes a month next", async () => (await charged())[1] === "USD 100. Next charge: USD 10.");
+  await shot("03-phone-chosen-monthly", phone);
   await check("The year was still running", () => Date.now() < theirs.ends_at);
-  await check("No payment page was opened for either change", async () => d1("SELECT 1 FROM payment_checkouts").length === 0 && !(await simulated()).includes("payment page open"));
 
-  await step("Both periods end with the clock: until the renewal is paid there is no plan, and nothing to choose");
-  await check("API: both on Free, with no event", async () => (await state()).plan === "free" && (await state(apiB)).plan === "free", { timeout: 75_000 });
-  await page.reload();
-  await check("It waits for the payment of a year", async () => (await says(page, /^The payment of USD\s50 for Plus, paid yearly, hasn’t been confirmed yet/)) && (await button(page, "Choose Plus").count()) === 0 && (await button(page, "Keep monthly").count()) === 0);
-  const [mine] = subscriptions(A), [hers] = subscriptions(B);
-  await creem({ action: "renew", id: mine! });
-  await creem({ action: "renew", id: hers! });
-  await check("Demo A: Plus paid yearly, without a reload or a choice", async () => (await block(page).getByText("Plus, paid yearly", { exact: true }).isVisible()) && (await says(page, /^Yearly for USD\s50, until /)) && (await says(page, /^Yearly for USD\s50, from /)));
-  await check("D1: a year from the end of that month, and the same subscription", () => { const [, second, more] = periods(A); return !more && second!.starts_at === bought.ends_at && second!.ends_at === addMonths(bought.ends_at, 12) && plan(A).started_at === bought.started_at && subscriptions(A).join() === mine; });
+  await step("The month ends with the clock: Free, and nothing on sale until Creem says that it is over");
+  await check("API: Demo A on Free, with no event", async () => (await state()).plan === "free", { timeout: 75_000 });
+  await check("The page left open notices by itself, and waits for the end to be confirmed", async () => (await says(page, /^Your plan ended\. You can pay for Plus, paid yearly, once it’s confirmed/)) && (await says(page, /Waiting for the end of your last subscription/)) && (await block(page).getByRole("button").count()) === 0);
+  await check("API: no page opens", () => refused(api, "already-subscribed"));
+  await widthSweep(ctx, "04-waiting-for-the-end");
+  await page.route("**/api/payments/check", (route) => route.fulfill({ status: 502, json: { error: "It couldn't be checked that your last subscription is over. Try again.", code: "payments-unavailable" } }));
+  const [first] = subscriptions(A);
+  await creem({ action: "end", id: first! });
+  await check("The signed end isn't enough: Creem has to answer, and it says why", async () => (await state()).settling === true && (await block(page).getByRole("alert").filter({ hasText: "couldn't be checked" }).isVisible()) && (await button(page, "Choose Plus").count()) === 0, { timeout: 20_000 });
+  await settle(page);
+  await shot("05-creem-does-not-answer");
+  await page.unroute("**/api/payments/check");
+  await button(page, "Check again").click();
+  await check("Then the plans, with the year already set, and nothing charged", async () => (await says(page, /^Your plan ended and nothing was charged\. Pay for Plus below to go on, yearly as you chose/)) && (await block(page).getByRole("radio", { name: "yearly" }).isChecked()) && (await button(page, "Choose Plus").isVisible()));
+  await widthSweep(ctx, "06-pay-by-hand");
+  await aria("06-pay-by-hand");
+  await check("The simulator took nothing more", async () => (await charged())[0] === "USD 5.");
+  await buy(page, "Plus", "year", "full");
+  await check("Plus by the year, from the day it was paid", () => { const [month, year, more] = periods(A); return !more && year!.starts_at >= month!.ends_at && year!.ends_at === addMonths(year!.starts_at, 12) && plan(A).ends_at === year!.ends_at && subscriptions(A).length === 2; });
+  await check("Each was charged once", async () => (await charged()).filter((line) => /USD 50?\b(?!0)/.test(line)).join(" ") === "USD 5. USD 50. Next charge: USD 50.");
+  await settle(page);
+  await shot("07-paid-yearly");
+
+  await step("The phone's year ended too: it pays for a month by hand");
+  await check("API: Demo B on Free", async () => (await state(apiB)).plan === "free", { timeout: 75_000 });
+  await creem({ action: "end", id: subscriptions(B)[0]! });
   await phone.reload();
-  await check("Demo B: Pro paid monthly", async () => (await block(phone).getByText("Pro, paid monthly", { exact: true }).isVisible()) && (await says(phone, /^Monthly for USD\s10, until /)));
-  await check("The simulator charged what each was told, once", async () => (await charged()).join(" ") === "USD 5, USD 50. Next charge: USD 50. USD 100, USD 10. Next charge: USD 10.");
-  await check("D1: a month from the end of that year, and the same subscription", () => { const [, second, more] = periods(B); return !more && second!.starts_at === theirs.ends_at && second!.ends_at === addMonths(theirs.ends_at, 1) && plan(B).started_at === theirs.started_at && subscriptions(B).join() === hers; });
-  await check("API: the limits of Plus count by the month, in a year too", async () => { const l = (await api.get("/usage/summary")).plan; return l.id === "plus" && Date.parse(l.resetsAt) <= addMonths(bought.ends_at, 1); });
-  await widthSweep(ctx, "04-renewed-yearly");
+  await check("The month is already set", async () => (await says(phone, /^Your plan ended and nothing was charged\. Pay for Pro below to go on, monthly as you chose/)) && (await block(phone).getByRole("radio", { name: "monthly" }).isChecked()));
   await settle(phone);
-  await shot("05-phone-renewed-monthly", phone);
+  await shot("08-phone-pay-by-hand", phone);
+  await buy(phone, "Pro", "month");
+  const month = periods(B)[1]!;
 
-  await step("With a year paid, Demo A reads what changing to a month does, and keeps the year");
+  await step("This time Creem renews that month and says nothing: taken back in its portal, charged, and only then cancelled");
+  await change(phone, "yearly");
+  await check("It ends, and the year is paid from then on", () => says(phone, /^Yearly for USD\s100, once you pay for it/));
+  await check("The month was still running", () => Date.now() < month.ends_at);
+  const [, second] = subscriptions(B);
+  await creem({ action: "hold" }, { action: "resume", id: second! });
+
+  await step("Meanwhile, with a year paid, Demo A reads what changing to a month does, and keeps the year");
   await button(page, "Switch to monthly").focus();
   await page.keyboard.press("Enter");
-  await check("The dialog: nothing now, how much and from when, the limits and that it can be undone", () => tells(page, "monthly", "year", plan(A).ends_at, "you pay USD 5 for a month, and again every month until you cancel. 12 monthly payments are USD 60, which is USD 10 more than a year."));
-  await widthSweep(ctx, "06-change-dialog");
-  await aria("06-change-dialog");
+  await check("The dialog", () => tells(page, "Plus", "monthly", plan(A).ends_at, "USD 5 for a month. It then renews every month until you cancel. 12 monthly payments are USD 60, which is USD 10 more than a year."));
+  await widthSweep(ctx, "09-change-dialog");
+  await aria("09-change-dialog");
   await dialog(page, "monthly").getByRole("button", { name: "Keep yearly" }).click();
-  await check("The keyboard is back on the button", () => focused(page, "Switch to monthly"));
-  await check("API: nothing changed", () => intervalIs(api, "year", "year"));
+  await check("The keyboard is back on the button", () => button(page, "Switch to monthly").evaluate((el) => el === document.activeElement));
+  await check("API: nothing was chosen", async () => { const s = await state(); return s.subscription.status === "active" && s.interval.chosen === null; });
+
+  await step("On the phone, the month is over and Creem only says that it is cancelled: the payment it took is still to be heard of");
+  await check("API: Demo B on Free", async () => (await state(apiB)).plan === "free", { timeout: 75_000 });
+  await creem({ action: "renew", id: second! }, { action: "end", id: second! }, { action: "last" });
+  await phone.reload();
+  await check("Nothing is on sale", async () => (await state(apiB)).settling === true && (await says(phone, /^Your plan ended\. You can pay for Pro, paid yearly, once it’s confirmed/)) && (await says(phone, /Waiting for the end/)) && (await block(phone).getByRole("button").count()) === 0);
+  await check("API: no page opens, for any interval", () => refused(apiB, "not-over"));
+  await settle(phone);
+  await shot("10-phone-not-over", phone);
+  await creem({ action: "next" }, { action: "next" });
+  await check("The month it took is kept whole, without a reload", async () => (await says(phone, /^Ends on .*It won’t renew\. You can choose a plan again then\.$/)) && plan(B).ends_at === addMonths(month.ends_at, 1));
+  await check("No page was opened for a year meanwhile", () => subscriptions(B).length === 2 && d1("SELECT 1 FROM payment_checkouts").length === 0);
+  await settle(phone);
+  await shot("11-phone-month-kept", phone);
 
   await step("The provider fails: it says so in the dialog, and trying again works; it is confirmed late");
   await page.route("**/api/payments/interval", (route) => route.fulfill({ status: 502, json: { error: "The change wasn't confirmed. Try again.", code: "payments-unavailable" } }));
   await change(page, "monthly");
-  await check("The error, with the button ready", async () => (await dialog(page, "monthly").getByRole("alert").filter({ hasText: "wasn't confirmed" }).isVisible()) && (await dialog(page, "monthly").getByRole("button", { name: "Switch to monthly" }).getAttribute("aria-disabled")) === "false");
-  await check("It can be closed, and doesn't promise that nothing was made", async () => (await dialog(page, "monthly").getByRole("button", { name: "Close" }).isVisible()) && (await dialog(page, "monthly").getByRole("button", { name: "Keep yearly" }).count()) === 0);
+  await check("The error, with the button ready, and no promise that nothing was done", async () => (await dialog(page, "monthly").getByRole("alert").filter({ hasText: "wasn't confirmed" }).isVisible()) && (await dialog(page, "monthly").getByRole("button", { name: "Switch to monthly" }).getAttribute("aria-disabled")) === "false" && (await dialog(page, "monthly").getByRole("button", { name: "Close" }).isVisible()));
   await settle(page);
-  await shot("07-change-failed");
+  await shot("12-change-failed");
   await page.unroute("**/api/payments/interval");
   await creem({ action: "hold" });
   let sent = 0;
   page.on("request", (r) => void (r.url().endsWith("/payments/interval") && sent++));
   await dialog(page, "monthly").getByRole("button", { name: "Switch to monthly" }).dblclick({ force: true }).catch(() => {});
-  await check("It waits for the confirmation, says what was asked for, and can take it back", async () => (await says(page, /Waiting for the change to be confirmed/)) && (await button(page, "Switching…").getAttribute("aria-disabled")) === "true" && (await says(page, /^Yearly for USD\s50, from .*You asked for monthly, for USD\s5, and it isn’t confirmed yet/)) && (await button(page, "Keep yearly").isVisible()));
+  await check("It waits, and says that it may still renew", async () => (await says(page, /Waiting for the change to be confirmed/)) && (await button(page, "Switching…").getAttribute("aria-disabled")) === "true" && (await says(page, /You asked to pay monthly from then on, and it isn’t confirmed yet: it may still renew yearly for USD\s50\.$/)) && !(await says(page, /Ends on/)));
   await check("A double click asked once", () => sent === 1);
   const tab = await page.context().newPage();
   await usage(tab);
-  await check("Another tab says the same", async () => (await says(tab, /You asked for monthly, for USD\s5, and it isn’t confirmed yet/)) && (await button(tab, "Keep yearly").isVisible()));
-  await widthSweep(ctx, "08-waiting-for-change");
+  await check("Another tab says the same", () => says(tab, /You asked to pay monthly from then on, and it isn’t confirmed yet/));
+  await widthSweep(ctx, "13-waiting-for-change");
   await creem({ action: "next" });
-  await check("Confirmed, without a reload", async () => (await says(page, /^Monthly for USD\s5, from /)) && (await button(page, "Keep yearly").isVisible()) && !(await says(page, /Waiting/)));
-  await widthSweep(ctx, "09-scheduled-monthly");
-  await aria("09-scheduled-monthly");
+  await check("Confirmed, without a reload", async () => (await says(page, /^Ends on /)) && (await says(page, /^Monthly for USD\s5, once you pay for it/)) && !(await says(page, /Waiting/)));
+  await widthSweep(ctx, "14-chosen-monthly");
+  await aria("14-chosen-monthly");
 
-  await step("Another tab sees it and withdraws it; the first one, left behind, still can say what it wants");
-  await button(tab, "Switch to monthly").waitFor({ state: "detached" });
-  // It fails after the server wrote it down, as when the provider's answer is lost.
-  await tab.route("**/api/payments/interval", async (route) => { await creem({ action: "hold" }); await route.fetch(); await route.fulfill({ status: 502, json: { error: "The change wasn't confirmed. Try again.", code: "payments-unavailable" } }); }, { times: 1 });
-  await button(tab, "Keep yearly").click();
-  await check("Withdrawing fails: it says so, and can be tried again at once", async () => (await block(tab).getByRole("alert").filter({ hasText: "wasn't confirmed" }).isVisible()) && (await button(tab, "Keep yearly").getAttribute("aria-disabled")) === "false" && (await says(tab, /You asked for yearly, for USD\s50, and it isn’t confirmed yet/)));
-  await creem({ action: "next" });
-  await button(tab, "Keep yearly").waitFor({ state: "detached" });
-  await change(tab, "monthly");
-  await button(tab, "Keep yearly").focus();
+  await step("Another tab chooses the year again: it is still paid by hand");
+  await button(tab, "Choose yearly instead").focus();
   await tab.keyboard.press("Enter");
-  await check("Withdrawn: a year again, and the keyboard is on the block", async () => (await says(tab, /^Yearly for USD\s50, from /)) && (await button(tab, "Switch to monthly").isVisible()) && (await block(tab).evaluate((el) => el === document.activeElement)));
-  await check("A screen reader hears it", async () => /^Plus, paid yearly\. Renews on [^,]+, [^.]*for USD\s50\.$/.test(await block(tab).getByRole("status").first().innerText()));
-  await check("API and simulator: the year goes on, and is the next charge", async () => (await intervalIs(api, "year", "year")) && (await charged())[0] === "USD 5, USD 50. Next charge: USD 50.");
-  await button(page, "Keep yearly").click();
-  await check("Asked twice, it is the same", async () => (await button(page, "Switch to monthly").isVisible()) && (await intervalIs(api, "year", "year")));
-  await change(page, "monthly");
-  await check("And it can be chosen again", () => button(page, "Keep yearly").isVisible());
+  await check("The year next, and the keyboard is on the block", async () => (await says(tab, /^Yearly for USD\s50, once you pay for it/)) && (await button(tab, "Choose monthly instead").isVisible()) && (await block(tab).evaluate((el) => el === document.activeElement)));
+  await check("API: it ends all the same", async () => { const s = await state(); return s.subscription.status === "scheduled_cancel" && s.interval.chosen === "year"; });
 
-  await step("On the phone, a dialog left open while the plan renews elsewhere doesn't go on to ask about another period");
-  await button(phone, "Switch to yearly").click();
-  const month = periods(B).at(-1)!;
-  await check("The dialog: nothing now, and Pro's year from the end of the month", () => tells(phone, "yearly", "month", month.ends_at, "you pay USD 100 for a year, and again every year until you cancel. 12 monthly payments would be USD 120: you save USD 20 (2 months)."));
-  await settle(phone);
-  await shot("10-phone-dialog-yearly", phone);
-  const renewed = { start: month.ends_at, end: addMonths(month.ends_at, 1) };
-  await postCreemEvent(ui, creemSubscription(theirPage, { subscriptionId: hers! }).paid(Date.now(), renewed, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }));
-  await dialog(phone, "yearly").getByRole("button", { name: "Switch to yearly" }).click();
-  await check("Refused: the dialog closes, it says why, and shows the new date", async () => (await phone.getByRole("alertdialog").count()) === 0 && (await block(phone).getByRole("alert").filter({ hasText: "Your subscription changed" }).isVisible()) && (await state(apiB)).renewal.at === new Date(renewed.end).toISOString());
-  await check("API: still a month next", () => intervalIs(apiB, "month", "month"));
-  await settle(phone);
-  await shot("10-phone-refused", phone);
+  await step("The cancellation is taken back at Creem: it renews as it was, and a page left behind is told");
+  await tab.close();
+  await creem({ action: "resume", id: subscriptions(A)[1]! });
+  await button(page, "Choose yearly instead").click();
+  await check("Refused, or already as it is: it shows that it renews by the year", async () => (await says(page, /^Renews on .* for USD\s50\.$/)) && (await says(page, /^Yearly for USD\s50, from /)) && (await button(page, "Switch to monthly").isVisible()) && (await state()).interval.chosen === null);
+  await settle(page);
+  await shot("15-taken-back");
 
-  await step("Demo A cancels with the change pending: the year stays whole, and nothing renews");
+  await step("Demo A chooses the month with its confirmation held back, and then cancels: the choice goes too");
   const before = JSON.stringify([plan(A), periods(A)]);
+  await creem({ action: "hold" });
+  await change(page, "monthly");
+  await button(page, "Switching…").waitFor();
   await button(page, "Cancel subscription").click();
   const cancelling = page.getByRole("alertdialog", { name: "Cancel your subscription?" });
-  await check("The dialog says that the change goes too", () => cancelling.getByText(/^You won’t be charged again\. It won’t change to monthly either\. You keep Plus until /).isVisible());
+  await check("The dialog says so", () => cancelling.getByText(/^You won’t be charged again\. It won’t change to monthly either\. You keep Plus until /).isVisible());
   await settle(page);
-  await shot("11-cancel-dialog");
+  await shot("16-cancel-dialog");
   await cancelling.getByRole("button", { name: "Cancel subscription" }).click();
-  await check("Only when it ends is left", async () => (await says(page, /^Ends on .*It won’t renew/)) && (await block(page).getByRole("button").count()) === 0 && !/Next period|USD/.test(await block(page).innerText()));
-  await widthSweep(ctx, "12-cancelled");
-  await change(tab, "monthly");
-  await check("The other tab still offered the change: it is refused, says why, and then shows the same", async () => (await block(tab).getByRole("alert").filter({ hasText: "Your subscription changed" }).isVisible()) && (await says(tab, /^Ends on .*It won’t renew/)) && (await block(tab).getByRole("button").count()) === 0 && (await dialog(tab, "monthly").count()) === 0);
-  await tab.close();
-  await creem({ action: "renew", id: mine! });
-  await check("The simulator has nothing to renew", async () => (await simulated()).includes("Plus every year, scheduled_cancel") && !(await simulated()).includes("scheduled_cancel, then") && (await charged())[0] === "USD 5, USD 50.");
+  await cancelling.waitFor({ state: "detached" });
+  await creem({ action: "next" }, { action: "next" });
+  await check("Only when it ends is left", async () => (await says(page, /^Ends on .*It won’t renew\. You can choose a plan again then\.$/)) && (await block(page).getByRole("button").count()) === 0 && !/Next period|USD/.test(await block(page).innerText()));
+  await widthSweep(ctx, "17-cancelled");
   await check("D1: the same year, nothing given back and nothing more paid", () => JSON.stringify([plan(A), periods(A)]) === before && d1("SELECT 1 FROM payment_events WHERE type LIKE 'refund%'").length === 0);
-  await check("API: every way to pay is refused until it ends", async () => (await Promise.all(["month", "year"].map((every) => api.send("POST", "/payments/checkout", { plan: "plus", every }).then(() => false, (e: Error) => e.message.includes("→ 409"))))).every(Boolean));
 
-  await step("Demo B was not touched, and no page asked for a Creem host");
-  await check("API: a month, and then another", () => intervalIs(apiB, "month", "month"));
+  await step("No page asked for a Creem host, and nothing was an alert");
   await check("No Creem host", () => asked.length === 0);
   await check("No alert", () => d1("SELECT 1 FROM alerts").length === 0);
-  await note("13-rows", { plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), subscriptions: d1("SELECT plan,every,next_every,status FROM payment_subscriptions"), periods: d1("SELECT starts_at,ends_at FROM payment_periods ORDER BY starts_at"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type") });
+  await note("18-rows", { plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), subscriptions: d1("SELECT plan,every,status,asked_every,confirmed_end FROM payment_subscriptions"), periods: d1("SELECT starts_at,ends_at FROM payment_periods ORDER BY starts_at"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type"), charged: await charged() });
 }) satisfies Journey;

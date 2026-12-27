@@ -29,7 +29,7 @@ export const FAKE_CREEM_ENV = {
 /** Not a real host: nothing answers it. */
 export const FAKE_CHECKOUT_ORIGIN = "https://checkout.creem.qa.example";
 
-/** Where worker/creem.ts asks for what Creem has no documented call for. */
+/** Where worker/creem.ts sends its calls with `CREEM_SIMULATOR`. */
 const SIMULATOR_HOST = "creem-simulator.invalid";
 /** Creem's hosts, the live one included: a fake that ignored it would let a call to it out. And the simulator's own. */
 export const isCreem = (hostname: string) => /(^|\.)creem\.io$/.test(hostname) || hostname === SIMULATOR_HOST;
@@ -39,26 +39,18 @@ export type FakeCheckout = Record<string, any> & { id: string; status: "pending"
 type Awaitable<T> = T | Promise<T>;
 export type FakeCheckouts = { get(id: string): Awaitable<FakeCheckout | undefined>; set(id: string, checkout: FakeCheckout): unknown };
 
-/** What whoever runs the fake does about a subscription that Linklog changes. */
+/** What whoever runs the fake knows of a subscription, and does when Linklog cancels it. */
 export type FakeSubscriptions = {
   cancelled(id: string, mode: "immediate" | "scheduled"): Awaitable<unknown>;
-  /** Has it renew as `productId` when the period that ends at `periodEnd` does, and gives the date of that change. Null: it can't. */
-  renewAs(id: string, productId: string, periodEnd: number): Awaitable<number | null>;
+  /** As it is now, whatever its events have said until then. */
+  get(id: string): Awaitable<{ id: string; status: string; current_period_end_date: string } | undefined>;
 };
 
 const refuse = (status: number, message: string) => Response.json({ trace_id: "qa", status, error: "Error", message: [message] }, { status });
 
 export async function fakeCreem(request: Request, checkouts: FakeCheckouts, subscriptions?: FakeSubscriptions): Promise<Response> {
   const url = new URL(request.url);
-  if (url.host === SIMULATOR_HOST) {
-    const id = /^\/v1\/subscriptions\/([^/]+)\/next-product$/.exec(url.pathname)?.[1];
-    if (request.method !== "POST" || !id) return refuse(404, "Not found.");
-    const { product_id, period_end } = (await request.json()) as { product_id: string; period_end: number };
-    if (!Object.hasOwn(FAKE_PRODUCTS, product_id)) return refuse(404, "Product not found.");
-    const at = subscriptions ? await subscriptions.renewAs(id, product_id, period_end) : Date.now();
-    return at ? Response.json({ id, next_product: product_id, updated_at: new Date(at).toISOString() }) : refuse(409, "It is not in force, or its period is another.");
-  }
-  if (url.host !== "test-api.creem.io") return refuse(403, "The fake only plays the test API.");
+  if (url.host !== "test-api.creem.io" && url.host !== SIMULATOR_HOST) return refuse(403, "The fake only plays the test API.");
   if (request.headers.get("x-api-key") !== FAKE_CREEM_ENV.CREEM_API_KEY) return refuse(401, "Invalid API key.");
   const body = (await request.json().catch(() => ({}))) as Record<string, any>;
   if (request.method === "POST" && url.pathname === "/v1/checkouts") {
@@ -73,6 +65,10 @@ export async function fakeCreem(request: Request, checkouts: FakeCheckouts, subs
   if (request.method === "GET" && url.pathname === "/v1/checkouts") {
     const checkout = await checkouts.get(url.searchParams.get("checkout_id") ?? "");
     return checkout ? Response.json(checkout) : refuse(404, "Checkout not found.");
+  }
+  if (request.method === "GET" && url.pathname === "/v1/subscriptions") {
+    const subscription = await subscriptions?.get(url.searchParams.get("subscription_id") ?? "");
+    return subscription ? Response.json({ object: "subscription", mode: "test", ...subscription }) : refuse(404, "Subscription not found.");
   }
   const cancel = /^\/v1\/subscriptions\/([^/]+)\/cancel$/.exec(url.pathname);
   if (request.method === "POST" && cancel) {

@@ -56,14 +56,14 @@ describe("a payment Creem hasn't confirmed", () => {
     expect(await w.state(A)).toEqual({ ...FREE, checkout: { plan: "pro", every: "month", open: true } });
     w.paidAt(url, sub);
     expect([await check(), await check()]).toEqual([200, 200]);
-    expect(w.creem.calls.at(-1)).toMatchObject({ method: "GET", url: `https://test-api.creem.io/v1/checkouts?checkout_id=${askedOf(url).checkoutId}` });
+    expect(w.creem.calls.at(-1)).toMatchObject({ method: "GET", url: `https://creem-simulator.invalid/v1/checkouts?checkout_id=${askedOf(url).checkoutId}` });
     expect(w.creem.inits.at(-1)).toEqual({ redirect: "manual", limited: true });
-    const waiting = { ...FREE, subscription: { plan: "pro", every: "month", status: "active" }, checkout: { plan: "pro", every: "month", open: false }, renewal: { every: "month", at: null } };
+    const waiting = { ...FREE, subscription: { plan: "pro", every: "month", status: "active" }, checkout: { plan: "pro", every: "month", open: false } };
     expect(await w.state(A)).toEqual(waiting);
     // The events come late, in any order, and count once.
     await w.deliver(sub.paid(start, from(start)), sub.completed(start), sub.paid(start, from(start)));
     const endsAt = new Date(from(start).end).toISOString();
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt, subscription: { plan: "pro", every: "month", status: "active" }, checkout: null, renewal: { every: "month", at: endsAt } });
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt, subscription: { plan: "pro", every: "month", status: "active" }, checkout: null, interval: { at: endsAt, chosen: null } });
     expect(w.rows("SELECT id FROM payment_subscriptions")).toEqual([{ id: sub.id }]);
   });
 

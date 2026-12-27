@@ -56,18 +56,22 @@ test("each page says the total and for how long, and each payment is written dow
   }
 });
 
-test("a change to come charges nothing until the renewal, and then the other price; a cancelled one has no next charge", async () => {
+test("the next charge is the same price, on the day the period ends; a cancelled one has none, until that is taken back", async () => {
   await post(await open("pro"), { action: "pay" });
   const { endsAt } = await w.state(A), id = subscription();
-  expect(await list()).toContain(`Next charge: USD 10 on ${endsAt}`);
-  await simulator.renewAs(id, FAKE_CREEM_ENV.CREEM_PRODUCT_PRO_YEARLY, Date.parse(endsAt!));
-  expect(await list()).toMatch(new RegExp(`Charged: USD 10 on [^,<]+\\. Next charge: USD 100 on ${endsAt}`));
-  setSystemTime(new Date(endsAt!));
-  await control({ action: "renew", id });
-  expect(await list()).toMatch(/Charged: USD 10 on [^,<]+, USD 100 on [^,<]+\. Next charge: USD 100 on /);
-  expect(sent.at(-1)!.object).toMatchObject({ product: { price: 10_000 }, last_transaction: { amount_paid: 10_000 } });
+  expect(await list()).toMatch(new RegExp(`Charged: USD 10 on [^,<]+\\. Next charge: USD 10 on ${endsAt}`));
   await simulator.cancelled(id, "scheduled");
-  expect(await list()).not.toContain("Next charge");
+  expect([(await list()).includes("Next charge"), (await list()).includes("Take the cancellation back")]).toEqual([false, true]);
+  await control({ action: "resume", id });
+  expect(await list()).toContain(`Next charge: USD 10 on ${endsAt}`);
+  expect(await w.state(A)).toMatchObject({ endsAt, subscription: { status: "active" } });
+  await simulator.cancelled(id, "scheduled");
+  setSystemTime(new Date(endsAt!));
+  // Once it is over there is nothing to take back.
+  expect(await list()).not.toContain("Take the cancellation back");
+  await control({ action: "resume", id });
+  await control({ action: "renew", id });
+  expect((await list()).match(/Charged: (.*)/)![1]).not.toContain(",");
 });
 
 test("a declined card or leaving gives nothing", async () => {
@@ -145,18 +149,29 @@ test("a subscription renews, fails, is cancelled by Linklog and ends", async () 
   expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "canceled" } });
 });
 
-test("its page says what a subscription renews as, and offers no renewal of a cancelled one", async () => {
+test("asked about a subscription, it says how it is now, whatever its events have told; one it didn't sell it doesn't know", async () => {
   await post(await open(), { action: "pay" });
-  const { endsAt } = await w.state(A), id = subscription();
-  expect(await list()).toMatch(/Plus every month, active, paid until [^,<]+\n/);
-  await simulator.renewAs(id, FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY, Date.parse(endsAt!));
-  expect(await list()).toContain(`Plus every month, active, paid until ${endsAt}, then every year`);
-  await simulator.cancelled(id, "scheduled");
+  const { endsAt } = await w.state(A), id = subscription(), ask = async (id: string) => {
+    const res = await fakeCreem(new Request(`https://test-api.creem.io/v1/subscriptions?subscription_id=${id}`, { headers: { "x-api-key": FAKE_CREEM_ENV.CREEM_API_KEY } }), simulator.checkouts, simulator);
+    return [res.status, await res.json()];
+  };
+  expect(await ask(id)).toMatchObject([200, { id, mode: "test", status: "active", current_period_end_date: endsAt }]);
+  await control({ action: "hold" });
   setSystemTime(new Date(endsAt!));
-  expect([(await list()).includes("then every year"), (await list()).includes(">Renew<"), (await list()).includes("End it")]).toEqual([false, false, true]);
   await control({ action: "renew", id });
-  setSystemTime();
-  expect(await w.state(A)).toMatchObject({ endsAt, subscription: { status: "scheduled_cancel" } });
+  await control({ action: "end", id });
+  const [, now] = (await ask(id)) as [number, { status: string; current_period_end_date: string }];
+  expect([now.status, now.current_period_end_date > endsAt!]).toEqual(["canceled", true]);
+  expect((await ask("sub_other"))[0]).toBe(404);
+  // The end first, and then what came before it.
+  expect(await list()).toContain("Send the last event first");
+  await control({ action: "last" });
+  expect(w.rows("SELECT status FROM payment_subscriptions")).toEqual([{ status: "canceled" }]);
+  await control({ action: "next" });
+  expect(w.rows("SELECT * FROM payment_periods")).toHaveLength(2);
+  // What is cancelled stays so.
+  await simulator.cancelled(id, "scheduled");
+  expect((await ask(id))[1]).toMatchObject({ status: "canceled" });
 });
 
 test("a month bought on a day the next one doesn't have ends on its last day, like the plan's own", async () => {

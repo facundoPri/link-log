@@ -126,7 +126,7 @@ describe("the life of a year", () => {
     await w.deliver(sub.completed(start));
     expect(await w.state(A)).toMatchObject({ plan: "free", subscription: { plan: "pro", every: "year", status: "active" }, checkout: { plan: "pro", every: "year", open: false } });
     await w.deliver(sub.paid(start, first));
-    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: "2028-03-10T15:00:00.000Z", subscription: { plan: "pro", every: "year", status: "active" }, checkout: null, renewal: { every: "year", at: "2028-03-10T15:00:00.000Z" } });
+    expect(await w.state(A)).toEqual({ plan: "pro", endsAt: "2028-03-10T15:00:00.000Z", subscription: { plan: "pro", every: "year", status: "active" }, checkout: null, interval: { at: "2028-03-10T15:00:00.000Z", chosen: null } });
 
     // Nothing paid when the year ends: it is Free from that moment, and the renewal brings the plan back for its own year.
     const at = (ms: number) => {
@@ -141,7 +141,7 @@ describe("the life of a year", () => {
 
     // Cancelled months before: it keeps the year, and stops at its end with no event at all.
     expect((await w.call("/api/payments/cancel", { cookie: A.cookie, body: {} })).status).toBe(200);
-    expect(w.creem.calls.at(-1)).toMatchObject({ url: `https://test-api.creem.io/v1/subscriptions/${sub.id}/cancel`, body: { mode: "scheduled", onExecute: "cancel" } });
+    expect(w.creem.calls.at(-1)).toMatchObject({ url: `https://creem-simulator.invalid/v1/subscriptions/${sub.id}/cancel`, body: { mode: "scheduled", onExecute: "cancel" } });
     await w.deliver(sub.is("scheduled_cancel", first.end + 2 * DAY, second), sub.is("canceled", first.end + 3 * DAY, second));
     expect(await at(second.end - 1)).toMatchObject({ plan: "pro", endsAt: iso(second.end), subscription: { status: "canceled" } });
     expect(await at(second.end)).toMatchObject({ plan: "free", endsAt: null, subscription: { status: "canceled" } });

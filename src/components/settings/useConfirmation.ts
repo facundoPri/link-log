@@ -27,11 +27,11 @@ function keepCancelling(cancelling: boolean, userId: string | undefined) {
 }
 
 /** How often to look during the first minute, and after it. `ASK_MS`: how often to have the provider asked in that minute. */
-const SOON_MS = 3000, LATER_MS = 30_000, LATE_MS = 60_000, ASK_MS = 10_000;
+const SOON_MS = 3000, LATER_MS = 30_000, LATE_MS = 60_000, ASK_MS = 10_000, DAY_MS = 86_400_000;
 
 /**
  * Waits for the signed event that confirms a payment, a cancellation or a change of how often it is paid. `late`: a minute went by without it. It also asks
- * the server to look at the payment page left open, when the block shows and when the user wants: `checking`, `failed`,
+ * the server to look at the payment page left open, or at the subscription that ended, when the block shows and when the user wants: `checking`, `failed`,
  * or `unchanged` when the user asked and there was no news.
  */
 export function useConfirmation(payments: Payments) {
@@ -43,7 +43,9 @@ export function useConfirmation(payments: Payments) {
   const view = subscriptionView(payments, !!payingUntil, cancelling);
   /** The provider still says that the page the browser came back from paying can be paid. */
   const behind = !!payingUntil && view.confirming && !!payments.checkout?.open;
-  const waiting = waitingFor(cancelling, view), unsettled = view.confirming || !!view.resume;
+  const waiting = waitingFor(cancelling, view), unsettled = view.confirming || !!view.resume || view.settling;
+  /** The signed end arrived, and the provider has to be asked whether it charged for more. */
+  const settling = !!payments.settling;
   const [waited, setWaited] = useState(waiting);
   if (waiting !== waited) {
     setWaited(waiting);
@@ -78,6 +80,23 @@ export function useConfirmation(payments: Payments) {
     };
   }, [waiting, unsettled, payingUntil, late, client]);
 
+  // What was paid for ends with the clock, with no event. This one may be ahead of the server's, so it goes on looking.
+  const { endsAt } = payments;
+  useEffect(() => {
+    if (!endsAt) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const wait = () => {
+      const left = Date.parse(endsAt) - Date.now();
+      // A timer can't hold a whole month.
+      timer = setTimeout(() => {
+        if (Date.parse(endsAt) <= Date.now()) void client.invalidateQueries({ queryKey: usageSummaryKey }, { cancelRefetch: false });
+        wait();
+      }, left > 0 ? Math.min(left + 1000, DAY_MS) : LATER_MS);
+    };
+    wait();
+    return () => clearTimeout(timer);
+  }, [endsAt, client]);
+
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [unchanged, setUnchanged] = useState(false);
@@ -93,12 +112,12 @@ export function useConfirmation(payments: Payments) {
   }, [refresh]);
   useEffect(() => {
     if (unsettled) void check();
-  }, [unsettled, check]);
+  }, [unsettled, settling, check]);
   useEffect(() => {
-    if (!behind) return;
+    if (!behind && !(settling && !late)) return;
     const again = setInterval(() => void check(), ASK_MS);
     return () => clearInterval(again);
-  }, [behind, check]);
+  }, [behind, settling, late, check]);
 
   /** Starts to wait for the cancellation just asked for. */
   const cancelled = () => {
