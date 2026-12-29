@@ -138,8 +138,10 @@ export default (async (ctx) => {
   await check("API: Free, with no event", async () => (await state(apiB)).plan === "free", { timeout: 75_000 });
   await check("API: the limits of Free", async () => (await limits(apiB)).id === "free" && (await linksOf(apiB)) === 100);
   await phone.reload();
-  // Creem says that it is over; until then the subscription is still open.
-  await check("Usage says that the subscription is still open", () => says(phone, /still open/));
+  // Until Creem says that it is over nothing is on sale, and it was cancelled already.
+  await check("Usage waits for the end to be confirmed, and offers nothing, not even to cancel again", async () => (await says(phone, /^Your plan ended\. You can choose one again once it’s confirmed that your last subscription is over\.$/)) && (await says(phone, /^Waiting for the end of your last subscription/)) && (await block(phone).getByRole("button").count()) === 0);
+  await settle(phone);
+  await shot("08b-phone-waits", phone);
   await creem({ action: "end", id: d1("SELECT s.id FROM payment_subscriptions s JOIN \"user\" u ON u.id=s.user_id WHERE u.email='demo-b@linklog.test'")[0]!.id as string });
   await phone.reload();
   await button(phone, "Choose Plus").click();

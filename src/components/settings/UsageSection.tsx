@@ -96,7 +96,7 @@ function Plan({ plan }: { plan: PlanUsage }) {
 }
 
 /** What is used of the plan when the server applies one, this hour's limit and what the month added up to. Amounts of work only: tokens and costs are the operators' (ADR 0006). */
-export function UsageSection() {
+export function UsageSection({ onHelp }: { onHelp?: () => void }) {
   const usage = useUsageSummary();
   const keys = useApiKeys().data;
   if (!usage.data)
@@ -106,7 +106,7 @@ export function UsageSection() {
   const name = monthName.format(new Date(month.start));
   return (
     <>
-      {payments && <Subscription payments={payments} />}
+      {payments && <Subscription payments={payments} onHelp={onHelp} />}
       {plan && <Plan plan={plan} />}
       <Heading>This hour</Heading>
       <Row id="links-left" label={left ? `${num(left)} ${left === 1 ? "link" : "links"} left` : "No links left"} hint="The web, your API keys and Slack share this limit. Duplicates do not count.">

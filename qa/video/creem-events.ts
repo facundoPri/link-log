@@ -54,6 +54,8 @@ export function creemSubscription(checkoutUrl: string, { metadata = true, subscr
       ...subscription("active", at, period, over),
       last_transaction: { id: id("tran"), object: "transaction", amount: priceOf(over.productId ?? asked.product_id), amount_paid: priceOf(over.productId ?? asked.product_id), currency: "USD", type: "invoice", status: "paid", subscription: subscriptionId, customer: null, period_start: period.start, period_end: period.end, created_at: at },
     }),
+    /** The end of a period that was not to renew, told as `subscription.expired`: hours later, and already `canceled`. */
+    ended: (at: number, period: Period, over: Over = {}) => event("subscription.expired", at, subscription("canceled", at, period, over)),
     /** Any other event about the subscription: `subscription.<name>`. */
     is: (name: "active" | "update" | "canceled" | "scheduled_cancel" | "past_due" | "unpaid" | "expired" | "paused" | "trialing", at: number, period: Period, over: Over = {}) =>
       event(`subscription.${name}`, at, subscription(name === "update" || name === "expired" ? "active" : name, at, period, over)),

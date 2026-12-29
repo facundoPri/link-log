@@ -81,7 +81,7 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 - **Only Creem's signed event changes what it says.** After paying or cancelling, the page asks the server every 3 seconds for a minute, then says that it isn't confirmed yet and asks every 30. Nothing in the address the browser comes back to is believed: a `checkout_id` in it only makes that tab wait, for a minute at most, and have Creem asked every 10 seconds, instead of offering to go on with a payment that Creem may be slow to know of. Everything Creem adds to the address is taken off at once. For a cancellation, the tab remembers that this account asked for it, and all that does is make the page wait.
 - **One payment page per account**, for one plan and one interval, kept in `payment_checkouts`, because each one could be paid. Whoever tries again (after a minute, a reload, from another tab or twice at once) gets the same page while Creem says `pending`, and none while it says `processing` or `completed`. A new one opens only once Creem says `expired`, or once what the last one sold is known to be paid and is over. Time, silence, an error or the user's word are never taken as proof that nothing was charged. A declined card leaves the same page to pay on.
 - **The page asks Creem** (`POST /api/payments/check`) when it shows a page left open, and with "Check again". A completed checkout ties its subscription to the account at once, as `checkout.completed` does. The plan still waits for the signed `subscription.paid`.
-- **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and what was paid for ended. Another checkout would be a 409, so the page says why and offers to cancel. With several subscriptions it shows one that may still charge.
+- **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and what was paid for ended. Another checkout would be a 409, so the page says why and offers to cancel, unless it was cancelled already: then it only waits for its end to be confirmed, however long that takes, and says so without a date. With several subscriptions it shows one that may still charge.
 - **What is assumed only for the simulator**, and the owner decides before charging ([Undecided](#undecided)): people cancel in Linklog; someone who cancelled chooses a plan again once the paid month or year ends, which can be a year away; cancelling a year stops the next one, keeps the plan until what was paid for ends and gives nothing back; someone with a plan can move it from the month to the year, or back, only by paying again once the period paid ends; and the month is chosen until the user says otherwise.
 
 Quotas read one row per account and nothing else about payments:
@@ -143,10 +143,10 @@ What can cross on the way:
 A new payment page opens only when all of this is true, for any plan and however the last subscription ended:
 
 1. No paid time is left.
-2. A signed event has said that it is `canceled`: `subscription.canceled`, or any other that says so.
+2. A signed event has said that it is `canceled`: `subscription.canceled`, or any other that says so. It can come many hours after the end, also as `subscription.expired` with that status.
 3. Creem, asked for that subscription (`GET /v1/subscriptions`), says that it is `canceled`, and that its last period ends exactly when the last one charged for here does. One cancelled just as it renewed may have been charged for another period whose event is still on its way: Creem then gives a later end, and nothing is on sale until that payment arrives and gives its time. One that never paid only has to be `canceled`.
 
-While Creem says anything else, or doesn't answer, no page opens, and the page says that it is waiting. It asks when it shows, every 10 seconds for a minute, and with "Check again". What Creem answers never gives or takes a plan, or changes a status: it only lets the next page open. A confirmed end is kept (`confirmed_end`), so it isn't asked again, unless a later payment moves it.
+While Creem says anything else, or doesn't answer, no page opens, and the page says that it is waiting. It asks when it shows, every 10 seconds for a minute once the signed end arrives, and with "Check again", which gives it another minute. The same goes with a payment page left open, when the last subscription turns out to have charged for more. If that doesn't confirm it either, it says where to ask for help: Send feedback, where the server takes it. What Creem answers never gives or takes a plan, or changes a status: it only lets the next page open. A confirmed end is kept (`confirmed_end`), so it isn't asked again, unless a later payment moves it.
 
 ### What Creem's documentation says
 
@@ -209,7 +209,7 @@ By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated 
 - With two subscriptions, which takes Creem being wrong about a page, a change reaches only the one the page shows. Cancelling reaches both.
 - A cancellation, or a change of interval, asked for again before its event arrives asks Creem to cancel again (item 5 above). If Creem answers that with an error, the page says that it wasn't done, until the event arrives.
 - A subscription Creem says it doesn't know can't be cancelled from the page, and no event will end it: someone has to look at it.
-- A user whose `subscription.canceled` was lost can't buy again until Creem sends it again. Nor can one whose last subscription Creem doesn't know, or gives another end for.
+- A user whose last event, the one that says `canceled`, was lost can't buy again until Creem sends it again, and can't bring it by cancelling once more. The page sends them to Send feedback; a server that takes none (without `FEEDBACK_INBOX`) shows nowhere to ask. Nor can one whose last subscription Creem doesn't know, or gives another end for.
 - Someone who cancelled at once can't buy again until the month or year they paid ends.
 - Someone who left a page open for one plan and interval can't choose any other until Creem says that the page expired, and nobody can say when that is (item 14). They can pay for the first one at any time.
 - If Creem goes on failing when asked about a page, or no longer knows it, nothing can be bought until it answers: another page could be a second charge. A page known to be paid that stays unconfirmed for 10 minutes is an alert. If every event is lost and the user never opens Settings > Usage again, nobody knows that it was paid. See [below](#an-account-that-cant-buy).
@@ -228,7 +228,7 @@ Three things lead here. The page goes on saying that the end of the last subscri
    ```
 
 2. If it was paid for a plan, send its events again from Creem, `checkout.completed` too. The plan arrives and the row goes on its own. That Creem doesn't know the page is no proof that it wasn't paid: look for a payment by the customer, or by the account's `ref` in `payment_accounts`.
-3. If that page sold a subscription that is still live **in Creem** (a trial, for example), cancel it there first, whether or not Linklog knows it. If Linklog does, the account can't buy until its `subscription.canceled` arrives.
+3. If that page sold a subscription that is still live **in Creem** (a trial, for example), cancel it there first, whether or not Linklog knows it. If Linklog does, the account can't buy until an event that says it is `canceled` arrives.
 4. Only then, remove the row by hand, and only when Creem shows that the page can't be paid any more **and** one of these is true of this page, not of an older one: nothing was charged; the charge was given back (a product charged at another interval than its configuration says, sold by mistake); or the month or year it paid for is over and is in `payment_periods` under the subscription this page sold. `last_paid_until` alone doesn't say that: it can be from an earlier purchase.
 
    ```sql
@@ -237,9 +237,9 @@ Three things lead here. The page goes on saying that the end of the last subscri
 
 #### The last subscription isn't confirmed as over
 
-1. Find it: `SELECT s.id, s.confirmed_end, max(p.ends_at) FROM payment_subscriptions s LEFT JOIN payment_periods p ON p.subscription_id=s.id AND NOT p.granted WHERE s.status='canceled' AND s.user_id=(SELECT id FROM user WHERE email='…') GROUP BY s.id`.
+1. The user may have written with Send feedback. The inbox says who only if they let us email them. Find it: `SELECT s.id, s.status, s.confirmed_end, max(p.ends_at) FROM payment_subscriptions s LEFT JOIN payment_periods p ON p.subscription_id=s.id AND NOT p.granted WHERE s.status IN ('scheduled_cancel','canceled') AND s.user_id=(SELECT id FROM user WHERE email='…') GROUP BY s.id`. One still `scheduled_cancel` waits for the event that says `canceled`, which can come many hours after the end, as `subscription.expired` too. If Creem shows that it was sent, send it again from there.
 2. Look for it in Creem. If it charged for a period that isn't here, send that `subscription.paid` again: the account gets that time, and waits for its end.
-3. Only if Creem shows that it is cancelled and that every payment of it is here, set `confirmed_end` by hand to the `ends_at` of its period not `granted` that starts last, or to 0 if it has none.
+3. Only if Creem shows that it is cancelled and that every payment of it is here, set `confirmed_end` by hand to the `ends_at` of its period not `granted` that starts last, or to 0 if it has none. That opens nothing for one still `scheduled_cancel`: it needs the event.
 
 ## Undecided
 

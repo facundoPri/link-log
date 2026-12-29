@@ -356,6 +356,81 @@ describe("nothing is on sale until Creem rules out another charge", () => {
   });
 });
 
+// The end of a cancelled period can come late, and as `subscription.expired`, not `subscription.canceled`, with the status `canceled` and the end it always had.
+describe("the end is told 13 hours late, as subscription.expired", () => {
+  const HOUR = 3_600_000;
+  for (const now of ["month", "year"] as const) {
+    const next = other(now), end = after(START, now), told = end + 13 * HOUR;
+    const waiting = { plan: "free", endsAt: null, subscription: { plan: "plus", every: now, status: "scheduled_cancel" }, checkout: null, interval: { at: null, chosen: next } };
+    /** Over for `told - end`, with nothing heard. */
+    const unheard = async () => {
+      const id = await buy(now);
+      await ask(next);
+      travel(end);
+      return id;
+    };
+
+    test(`from the ${now} to the ${next}: Free all that time and nothing to pay on, then one payment by hand for what was chosen`, async () => {
+      const id = await unheard();
+      for (let at = end; at < told; at += HOUR) {
+        travel(at);
+        expect([at, await state(), await check(), await refusal(next), await refusal(now), await refusal(next, "pro")]).toEqual([at, waiting, 200, SUBSCRIBED, SUBSCRIBED, SUBSCRIBED]);
+      }
+      // Creem isn't even asked: no answer of its could open a page without the signed event.
+      expect([pages(), reads().length, periods().length]).toEqual([1, 0, 1]);
+
+      travel(told);
+      await control("end", id);
+      const event = sent.at(-1)!;
+      expect([event.eventType, event.object.status, event.object.current_period_end_date, Date.parse(event.object.updated_at)]).toEqual(["subscription.expired", "canceled", iso(end), told]);
+      const settling = { ...waiting, subscription: { ...waiting.subscription, status: "canceled" }, settling: true as const };
+      expect([await state(), pages(), reads().length]).toEqual([settling, 1, 0]);
+
+      // Its answer: canceled, and the same end.
+      expect(await check()).toBe(200);
+      const { settling: _, ...open } = settling;
+      expect([await state(), reads().length, pages()]).toEqual([open, 1, 1]);
+
+      // Two tabs and a retry: one page, for what was chosen, paid once.
+      const urls = await Promise.all([1, 2].map(() => w.checkout(A, "plus", next)));
+      expect([new Set([...urls, await w.checkout(A, "plus", next)]).size, await refusal(now), w.rows("SELECT plan,every FROM payment_checkouts")]).toEqual([1, [409, "checkout-open"], [{ plan: "plus", every: next }]]);
+      await pay(urls[0]!);
+      await pay(urls[1]!);
+      const paid = { plan: "plus", endsAt: iso(after(told, next)), subscription: { plan: "plus", every: next, status: "active" }, checkout: null, interval: { at: iso(after(told, next)), chosen: null } };
+      expect([await state(), periods()]).toEqual([paid, [{ starts_at: START, ends_at: end }, { starts_at: told, ends_at: after(told, next) }]]);
+
+      // The old one's end told again, sent by hand, or as subscription.canceled after all, says nothing about the new one.
+      travel(told + HOUR);
+      await w.deliver(event, { ...event, id: "evt_by_hand", created_at: Date.now() }, { ...event, id: "evt_canceled", eventType: "subscription.canceled", created_at: Date.now(), object: { ...event.object, updated_at: iso(Date.now()) } });
+      expect([await state(), await refusal(now), w.rows("SELECT * FROM alerts")]).toEqual([paid, SUBSCRIBED, []]);
+    });
+
+    test(`from the ${now} to the ${next}: that event opens nothing while Creem says another status or end`, async () => {
+      const id = await unheard();
+      travel(told);
+      await control("end", id);
+      for (const more of [{ status: "scheduled_cancel" }, { status: "active" }, { status: "expired" }, { current_period_end_date: iso(end + 1) }, { current_period_end_date: iso(after(end, now)) }]) {
+        w.creem.answer = async (request) => (request.method === "GET" ? Response.json({ ...((await (await simulated(request)).json()) as object), ...more }) : simulated(request));
+        expect([more, await check(), await refusal(next), (await state()).settling]).toEqual([more, 200, NOT_OVER, true]);
+      }
+      w.creem.answer = simulated;
+      expect((await w.checkout(A, "plus", next)).length).toBeGreaterThan(0);
+      expect(pages()).toBe(2);
+    });
+
+    test(`from the ${now} to the ${next}: it counts also if its date is older than the cancellation's, or if it is heard of first`, async () => {
+      await buy(now);
+      await control("hold");
+      await ask(next);
+      const [scheduled] = (JSON.parse(stored!) as { held: CreemEvent[] }).held;
+      travel(told);
+      const over = { ...scheduled!, id: "evt_expired", eventType: "subscription.expired", created_at: told, object: { ...scheduled!.object, status: "canceled", updated_at: iso(START - 1) } };
+      await w.deliver(over, scheduled!);
+      expect(await state()).toMatchObject({ plan: "free", subscription: { status: "canceled" }, interval: { at: null, chosen: next }, settling: true });
+    });
+  }
+});
+
 describe("the cancellation is taken back at the provider", () => {
   const end = after(START, "month");
   test("it goes on as it was: the choice is void, it renews by the month, and no page opens", async () => {
