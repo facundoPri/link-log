@@ -23,12 +23,12 @@ const LATE: Record<Waiting, string> = {
   payment: "This is taking longer than usual. Don’t pay again: your plan shows here once the payment is confirmed.",
   cancel: "The cancellation hasn’t been confirmed yet, so you may still be charged. You can check again, or cancel again.",
   change: "The change hasn’t been confirmed yet, so your plan may still renew as it is. You can check again, or ask for it again.",
-  end: "This is taking longer than usual. You can pay once it’s confirmed, so that you aren’t charged twice.",
+  end: "The payment provider hasn’t confirmed it yet. Waiting for it keeps you from being charged twice.",
 };
 
 /** Settings › Usage, only where the server has payments: the plan, choosing one, how it will be paid once it ends, and cancelling. */
-export function Subscription({ payments }: { payments: Payments }) {
-  const { view, waiting, late, checking, failed, unchanged, cancelled, changed, refresh, checkAgain } = useConfirmation(payments);
+export function Subscription({ payments, onHelp }: { payments: Payments; /** Opens the way to write to the people who run this server, if it has one. */ onHelp?: () => void }) {
+  const { view, waiting, late, checking, failed, unchanged, cancelled, changed, refresh, checkAgain, stuck } = useConfirmation(payments);
   const { resume, periods } = view;
   /** Why the last change was refused. It stays here, because what offered that change goes. */
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -84,6 +84,12 @@ export function Subscription({ payments }: { payments: Payments }) {
       {resume && <Resume resume={resume} checking={checking} onCheck={checkAgain} here={here} onAnswered={refresh} />}
       {waiting && (late || failed) && <Button variant="outline" size="sm" className="mb-2" onClick={checkAgain}>Check again</Button>}
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{failed}</p>
+      {/* A report only carries the address if its author lets it, and nothing else in it says whose subscription it is. */}
+      <p role="status" className={stuck && onHelp ? "py-1 text-[13px] text-muted-foreground" : "sr-only"}>
+        {stuck && onHelp && <>
+          If checking again doesn’t help, <button type="button" className="rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={onHelp}>send feedback</button> and let us email you, so that someone can find your subscription.
+        </>}
+      </p>
       {/* What it says is about these plans on offer: it goes with them. */}
       {view.choose && <Plans plans={payments.plans} intervals={payments.every} initial={view.chosen ?? "month"} here={here} onAnswered={refresh} />}
     </div>

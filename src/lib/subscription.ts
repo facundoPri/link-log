@@ -46,8 +46,8 @@ export function subscriptionView({ plan, endsAt, renewsAt, interval, settling: u
     const offer = !live && !paying && checkout?.open && plans.find((p) => p.id === checkout.plan);
     const resume = offer ? { offer, every: checkout!.every } : null;
     const confirming = live ? ACTIVE.includes(status) : !!checkout && !resume;
-    // Someone who chose how to go on has nothing left to cancel: the end only has to be confirmed.
-    const settling = !checkout && (!!unconfirmed || (!!chosen && status === "scheduled_cancel"));
+    // It was already cancelled, so there is nothing left to cancel: the end only has to be confirmed.
+    const settling = !checkout && (!!unconfirmed || status === "scheduled_cancel");
     const bought = live ? subscription : checkout, awaited = plans.find((p) => p.id === bought?.plan), last = plans.find((p) => p.id === subscription?.plan)?.name;
     const text = live && cancelling
       ? "You asked to cancel. If a payment already went through, you keep the time it paid for."
@@ -80,7 +80,7 @@ export function subscriptionView({ plan, endsAt, renewsAt, interval, settling: u
     : !subscription || (cancelling && !confirmed)
       ? keep
       : confirmed
-        ? `Ends on ${until}. It won’t renew.${periods?.chosen ? "" : " You can choose a plan again then."}`
+        ? `Ends on ${until}. It won’t renew.${periods?.chosen ? "" : " You can choose a plan again once that end is confirmed."}`
         : periods?.chosen
           ? `${failed}${keep} You asked to pay ${INTERVAL[periods.chosen].as} from then on, and it isn’t confirmed yet: it may still${renewing}.`
           : ACTIVE.includes(status)
