@@ -118,16 +118,12 @@ async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, 
     if (now - createdAt > UNMATCHED_ALERT_MS) await paymentAlert(env, "event", "unmatched");
     return "unmatched";
   }
-  // Its account was deleted.
-  if (type === "subscription.canceled")
+  // Its account was deleted. That it was cancelled settles nothing here: that news can be older than a charge, and nothing
+  // keeps the date of either. `finishCancellations` asks Creem how it is now.
+  if (paid || type === "checkout.completed" || state?.status === "canceled")
+    // One that charged after Creem was last asked about it is asked for again. A late event from before asks for nothing.
     await env.DB
-      .prepare("INSERT INTO payment_cancellations(subscription_id,requested_at,cancelled_at) VALUES(?1,?2,?2) ON CONFLICT DO UPDATE SET cancelled_at=coalesce(cancelled_at,excluded.cancelled_at)")
-      .bind(subscriptionId, now)
-      .run();
-  else if (paid || type === "checkout.completed")
-    // One that charged after it was cancelled was not: it is asked for again. A late event from before asks for nothing.
-    await env.DB
-      .prepare("INSERT INTO payment_cancellations(subscription_id,requested_at) VALUES(?,?) ON CONFLICT DO UPDATE SET cancelled_at=NULL,tried_at=NULL WHERE ? AND cancelled_at<?")
+      .prepare("INSERT INTO payment_cancellations(subscription_id,requested_at) VALUES(?,?) ON CONFLICT DO UPDATE SET cancelled_at=NULL,tried_at=NULL WHERE ? AND coalesce(tried_at,cancelled_at,0)<?")
       .bind(subscriptionId, now, paid ? 1 : 0, state!.at)
       .run();
   if (paid) await paymentAlert(env, "paid", "deleted_account");
@@ -242,11 +238,13 @@ const SUBSCRIBED = "SELECT 1 FROM payment_subscriptions WHERE user_id=?1 AND sta
 const LAST_END = "(SELECT ends_at FROM payment_periods WHERE subscription_id=s.id ORDER BY starts_at DESC,ends_at DESC LIMIT 1)";
 /** The same, of the periods Creem charged for: time given by hand isn't one it knows. */
 const CHARGED_END = LAST_END.replace("s.id", "s.id AND NOT granted");
+/** Creem said that the subscription `s` was over, with the last period it charged for that is known here as its last. */
+const CONFIRMED = `s.confirmed_end IS coalesce(${CHARGED_END},0)`;
 /**
  * The account's cancelled subscriptions that Creem hasn't confirmed as over. One cancelled just as it renewed may have been
  * charged for a period whose event is still on its way, so until it does nothing else is sold.
  */
-const UNCONFIRMED = `SELECT s.id,${CHARGED_END} ends FROM payment_subscriptions s WHERE s.user_id=?1 AND s.status='canceled' AND s.confirmed_end IS NOT coalesce(${CHARGED_END},0)`;
+const UNCONFIRMED = `SELECT s.id,${CHARGED_END} ends FROM payment_subscriptions s WHERE s.user_id=?1 AND s.status='canceled' AND NOT ${CONFIRMED}`;
 /**
  * Asks Creem about them, and writes down each one it says is cancelled, with the last period known here as its last. That holds
  * for good: a cancelled one never comes back, and another payment of it would change that end. True: none is left. When Creem
@@ -404,10 +402,18 @@ export async function paymentsOf(env: Env, userId: string): Promise<Payments | u
 
 /**
  * For the transaction that deletes a user, before their rows go: notes the subscriptions to cancel at Creem, the ones
- * already cancelled (for their late events), and the reference a checkout still open would be paid with.
+ * it confirmed as over (for their late events), and the reference a checkout still open would be paid with. That an event
+ * called one cancelled isn't enough: it can be older than a charge. What Creem confirmed is about the charges known by then,
+ * so the last one's date is its `tried_at`, and a newer charge opens it again. One sent again by hand has a new date, but
+ * never one after the newest news of the subscription.
  */
 export const forgetPayments = (db: D1Database, userId: string, now: number) => [
-  db.prepare("INSERT INTO payment_cancellations(subscription_id,requested_at,cancelled_at) SELECT id,?1,CASE status WHEN 'canceled' THEN ?1 END FROM payment_subscriptions WHERE user_id=?2 ON CONFLICT DO NOTHING").bind(now, userId),
+  db.prepare(
+    `INSERT INTO payment_cancellations(subscription_id,requested_at,tried_at,cancelled_at)
+     SELECT id,?1,iif(confirmed,charged_at,NULL),iif(confirmed,?1,NULL) FROM (SELECT s.id,
+       min(s.status_at,coalesce((SELECT max(created_at) FROM payment_events WHERE user_id=?2 AND subscription_id=s.id AND type='subscription.paid'),0)) charged_at,
+       s.status='canceled' AND ${CONFIRMED} confirmed FROM payment_subscriptions s WHERE s.user_id=?2) WHERE true ON CONFLICT DO NOTHING`,
+  ).bind(now, userId),
   db.prepare("INSERT INTO payment_deleted_refs(ref) SELECT ref FROM payment_accounts WHERE user_id=? ON CONFLICT DO NOTHING").bind(userId),
 ];
 
@@ -415,8 +421,9 @@ export const forgetPayments = (db: D1Database, userId: string, now: number) => [
 const REMEMBER_MS = 180 * 86_400_000;
 /**
  * Cancels at Creem the subscriptions of deleted accounts, right after the deletion and from the cron until it works.
- * The ones never tried go first, then the ones tried longest ago, up to `limit`. One that fails doesn't stop the rest;
- * the failure is thrown at the end, so it becomes an alert.
+ * The ones never tried go first, then the ones tried longest ago, up to `limit`. One that Creem refuses to cancel is
+ * done only if Creem says that it is cancelled now. One that fails doesn't stop the rest; the failure is thrown at the
+ * end, so it becomes an alert.
  */
 export async function finishCancellations(env: Env, now = Date.now(), limit = 20) {
   await env.DB.prepare("DELETE FROM payment_cancellations WHERE cancelled_at<?").bind(now - REMEMBER_MS).run();
@@ -428,8 +435,12 @@ export async function finishCancellations(env: Env, now = Date.now(), limit = 20
   for (const { id } of results) {
     await env.DB.prepare("UPDATE payment_cancellations SET tried_at=? WHERE subscription_id=?").bind(now, id).run();
     try {
-      await cancelSubscription(creem, id);
-      await env.DB.prepare("UPDATE payment_cancellations SET cancelled_at=? WHERE subscription_id=?").bind(now, id).run();
+      await cancelSubscription(creem, id).catch(async (refused) => {
+        const known = await retrieveSubscription(creem, id).catch(() => null);
+        if (known?.status !== "canceled") throw refused;
+      });
+      // Unless a charge was told of meanwhile, or another run is on it: the answer can be older than that.
+      await env.DB.prepare("UPDATE payment_cancellations SET cancelled_at=?1 WHERE subscription_id=?2 AND tried_at=?1").bind(now, id).run();
     } catch (error) {
       failure ??= error;
     }
