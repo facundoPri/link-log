@@ -164,6 +164,42 @@ describe("news without a date", () => {
     expect((await w.state(A)).plan).toBe("plus");
   });
 
+  test("a payment without one settles only the failure of its own renewal", async () => {
+    const sub = await paid();
+    travel(second.start + 10 * DAY);
+    await w.deliver(sub.is("past_due", second.start + 9 * DAY, second, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }), undated(sub.paid(second.start, second)));
+    expect(await w.state(A)).toMatchObject({ plan: "plus", endsAt: iso(second.end), subscription: { status: "past_due" } });
+  });
+
+  test("a cancellation told for the first time counts without one, and has no 72 hours", async () => {
+    const sub = await paid(), failure = sub.is("past_due", first.end - 3 * HOUR, first), cancelled = undated(sub.is("scheduled_cancel", first.end - 2 * HOUR, first));
+    await w.deliver(failure, cancelled);
+    travel(first.end);
+    expect([await status(), (await w.state(A)).plan]).toEqual(["scheduled_cancel", "free"]);
+  });
+
+  test("one from a period already renewed, or told before it was taken back, does not", async () => {
+    const sub = await paid();
+    await w.deliver(sub.paid(second.start, second), undated(sub.is("scheduled_cancel", START + DAY, first), second.start + DAY));
+    expect(await status()).toBe("active");
+    await w.deliver(sub.is("scheduled_cancel", second.start + DAY, second), sub.is("update", second.start + 2 * DAY, second), undated(sub.is("scheduled_cancel", second.start + DAY, second), second.start + 3 * DAY));
+    expect(await status()).toBe("active");
+  });
+
+  test("a cancellation that says neither when nor of which period changes nothing, and is taken", async () => {
+    const sub = await paid(), event = undated(sub.is("scheduled_cancel", START + DAY, first));
+    await w.deliver({ ...event, object: { ...event.object, current_period_start_date: undefined, current_period_end_date: undefined, last_transaction: undefined } });
+    expect(await status()).toBe("active");
+  });
+
+  test("the newest of two subscriptions is the one shown, even if nothing of it has a date", async () => {
+    const old = await paid();
+    await w.deliver(old.is("canceled", first.end, first));
+    travel(second.start + 5 * DAY);
+    w.db.sqlite.query("INSERT INTO payment_subscriptions(id,user_id,plan,every,plan_at,status,status_at) VALUES('sub_new',?,'plus','year',1,'canceled',?)").run(A.userId, second.start + DAY - Date.parse("2020-01-01T00:00:00.000Z"));
+    expect((await w.state(A)).subscription).toMatchObject({ every: "year" });
+  });
+
   test("it never voids the choice to pay by hand for the other interval, and a renewal after it does", async () => {
     const sub = await paid(), choice = () => w.rows("SELECT asked_every FROM payment_subscriptions")[0]!.asked_every;
     w.db.sqlite.query("UPDATE payment_subscriptions SET asked_every='year',asked_at=?").run(START + 3 * DAY);
@@ -196,9 +232,9 @@ describe("news without a date", () => {
     expect([await status(), (await w.state(A)).endsAt, await refused()]).toEqual(["canceled", iso(first.end), [409, "already-subscribed"]]);
   });
 
-  test("a charge without one, after the account was deleted, is still cancelled", async () => {
-    const sub = await paid();
-    await w.deliver(sub.is("canceled", START + DAY, first));
+  test("a charge without one, after the account was deleted, is still cancelled, and one already known isn't asked about again", async () => {
+    const sub = await buy();
+    await w.deliver(undated(sub.completed(START)), undated(sub.paid(START, first)), undated(sub.is("canceled", START + DAY, first)));
     travel(first.end + HOUR);
     await w.call("/api/payments/check", { cookie: A.cookie, body: {} });
     await deleteRows(w.env.DB, { id: A.userId, email: "a@example.test" });
@@ -207,6 +243,7 @@ describe("news without a date", () => {
     expect(waiting()).toBe(0);
     // One from before says nothing new.
     await w.send(undated(sub.is("canceled", START + DAY, first)));
+    await w.send(undated(sub.paid(START, first)));
     expect(waiting()).toBe(0);
     await w.send(undated(sub.paid(first.end + 2 * HOUR, second)));
     expect(waiting()).toBe(1);
@@ -216,9 +253,29 @@ describe("news without a date", () => {
 describe("in any order", () => {
   const first = paidFrom(START), second = paidFrom(first.end), third = paidFrom(second.end);
   type Sub = ReturnType<typeof creemSubscription>;
-  const lives: Record<string, { events: (s: Sub) => CreemEvent[]; status: string; end: number }> = {
+  const lives: Record<string, { events: (s: Sub) => CreemEvent[]; status: string; end: number; plan?: string }> = {
     "cancelled, with an old payment sent again without a date": {
       events: (s) => [s.paid(START, first), s.is("scheduled_cancel", START + DAY, first), undated(s.paid(START, first), START + 2 * DAY), undated(s.is("active", START, first), START + 2 * DAY)],
+      status: "scheduled_cancel", end: first.end,
+    },
+    "a renewal without a date, after an upgrade and a cancellation taken back that have one": {
+      events: (s) => [s.paid(START, first), s.is("update", START + DAY, first, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }), s.is("scheduled_cancel", START + 2 * DAY, first), undated(s.paid(second.start, second))],
+      status: "active", end: second.end, plan: "plus",
+    },
+    "a charge that failed, and went through on another day, told without a date": {
+      events: (s) => [s.paid(START, first), s.is("past_due", first.end + 1000, first), undated(s.paid(first.end + DAY, second))],
+      status: "active", end: second.end,
+    },
+    "a renewal without a date, and an upgrade whose charge failed later": {
+      events: (s) => [s.paid(START, first), undated(s.paid(second.start, second)), s.is("past_due", second.start + 9 * DAY, second, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO })],
+      status: "past_due", end: second.end,
+    },
+    "a cancellation without a date after a renewal, in the period it is of": {
+      events: (s) => [s.paid(START, first), s.paid(second.start, second), undated(s.is("scheduled_cancel", second.start + DAY, second))],
+      status: "scheduled_cancel", end: second.end,
+    },
+    "a charge that failed, and then a cancellation without a date": {
+      events: (s) => [s.paid(START, first), s.is("past_due", first.end - 3 * HOUR, first), undated(s.is("scheduled_cancel", first.end - 2 * HOUR, first))],
       status: "scheduled_cancel", end: first.end,
     },
     "three payments, the second sent twice, once without a date": {
@@ -230,7 +287,7 @@ describe("in any order", () => {
       status: "past_due", end: second.end + GRACE_MS,
     },
   };
-  for (const [name, { events, status: last, end }] of Object.entries(lives))
+  for (const [name, { events, status: last, end, plan = "plus" }] of Object.entries(lives))
     test(`it ends the same: ${name}`, async () => {
       const sub = await buy(), all = events(sub);
       travel(Math.min(end - 1, third.start + 2 * DAY));
@@ -238,7 +295,7 @@ describe("in any order", () => {
         for (const table of ["user_plans", "payment_subscriptions", "payment_events"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
         for (const i of order) expect((await w.send(all[i]!)).status).toBe(200);
         const state = await w.state(A);
-        expect([order, state.subscription!.status, state.endsAt]).toEqual([order, last, iso(end)]);
+        expect([order, state.plan, state.subscription!.status, state.endsAt]).toEqual([order, plan, last, iso(end)]);
       }
     }, 60_000);
 });
