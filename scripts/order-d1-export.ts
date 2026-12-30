@@ -2,8 +2,8 @@
 // the tables they refer to (`batches` before "user"), so restoring it as it is fails: "no such table: main.user". The copy
 // has the same statements with every CREATE TABLE first. The original isn't changed.
 //
-// It also keeps `BEGIN TRANSACTION` out of the texts, written in two halves that SQLite joins: `wrangler d1 execute --local`
-// deletes it and the next `COMMIT;` wherever they are, and refuses a file that has it twice.
+// It also keeps `BEGIN TRANSACTION` out of the texts, with a replace() that puts it back: `wrangler d1 execute --local`
+// deletes it and the first `COMMIT;` of the file, wherever they are, and refuses a file that has it twice.
 //
 //   bun scripts/order-d1-export.ts local/linklog.sql local/linklog.restore.sql
 //
@@ -19,6 +19,15 @@ const TEXT = String.raw`'[^'\n\r]*(?:''[^'\n\r]*)*'`, CR = String.raw`replace\($
 const VALUE = String.raw`(?:NULL|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|X'[0-9a-f]*'|${TEXT}|${CR}|replace\((?:${TEXT}|${CR}),'\\n',char\(10\)\))`;
 const NAME = `"(?:[^"\\n]|"")+"`;
 const ROW = new RegExp(`^INSERT INTO ${NAME} \\(${NAME}(?:,${NAME})*\\) VALUES\\(${VALUE}(?:,${VALUE})*\\);$`);
+
+const PHRASE = "BEGIN TRANSACTION";
+/** The same row, without the phrase in it. */
+function withoutPhrase(row: string) {
+  if (!row.includes(PHRASE)) return row;
+  let mark = "BEGIN_TRANSACTION";
+  while (row.includes(mark)) mark += "_";
+  return row.replace(new RegExp(TEXT, "g"), (text) => (text.includes(PHRASE) ? `replace(${text.replaceAll(PHRASE, mark)},'${mark}','BEGIN'||' TRANSACTION')` : text));
+}
 
 /** The export with its tables first. Throws if it isn't laid out as expected. */
 export function tablesFirst(sql: string) {
@@ -65,8 +74,11 @@ export function tablesFirst(sql: string) {
       else if (/^CREATE (UNIQUE )?(INDEX|TRIGGER|VIEW) /.test(line)) {
         if (!rest.length) checkReferences();
         rest.push((statement = create(at)));
-      } else if (!rest.length && (line === COUNTERS || ROW.test(line))) run(line), rows.push(line.replaceAll("BEGIN TRANSACTION", "BEGIN'||' TRANSACTION"));
-      else throw new Error(`The line at character ${at} isn't one that an export has there.`);
+      } else if (!rest.length && (line === COUNTERS || ROW.test(line))) {
+        const row = withoutPhrase(line);
+        run(row);
+        rows.push(row);
+      } else throw new Error(`The line at character ${at} isn't one that an export has there.`);
       at += statement.length + 1;
     }
     if (!tables.length) throw new Error("The export creates no table.");

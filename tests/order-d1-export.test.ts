@@ -33,12 +33,12 @@ test("every table is created first, and nothing else moves or changes", () => {
 });
 
 test("no text has BEGIN TRANSACTION for wrangler to delete, and each is still the same", () => {
-  const text = "BEGIN TRANSACTION; it''s; COMMIT;\\nBEGIN TRANSACTION;", table = "CREATE TABLE a (v TEXT);";
-  const copy = tablesFirst(lines(START, table, `INSERT INTO "a" ("v") VALUES(replace('${text}','\\n',char(10)));`));
+  const text = "BEGIN TRANSACTION; it''s; COMMIT;\\nBEGIN_TRANSACTION BEGIN TRANSACTION_;", many = "BEGIN TRANSACTION;".repeat(3000), table = "CREATE TABLE a (v TEXT);";
+  const copy = tablesFirst(lines(START, table, `INSERT INTO "a" ("v") VALUES(replace('${text}','\\n',char(10)));`, `INSERT INTO "a" ("v") VALUES('${many}');`));
   expect(copy).not.toContain("BEGIN TRANSACTION");
   const db = new Database(":memory:");
   for (const statement of statements(copy)) db.query(statement).run();
-  expect(db.query("SELECT v FROM a").all()).toEqual([{ v: "BEGIN TRANSACTION; it's; COMMIT;\nBEGIN TRANSACTION;" }]);
+  expect(db.query("SELECT v FROM a").all()).toEqual([{ v: "BEGIN TRANSACTION; it's; COMMIT;\nBEGIN_TRANSACTION BEGIN TRANSACTION_;" }, { v: many }]);
 });
 
 test("it stops at an export that isn't laid out as expected", () => {

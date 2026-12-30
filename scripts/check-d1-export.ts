@@ -89,15 +89,14 @@ test("a D1 with the search index can be exported, restored and indexed again", a
 
     // `d1 export --local` reads the state folder next to the configuration, so it gets one of its own.
     await exportFrom(first, file);
-    const sizes = statements(readFileSync(file, "utf8")).map((s) => Buffer.byteLength(s));
-    console.log(`export: ${sizes.length} statements, the longest of ${Math.max(...sizes)} bytes`);
-    expect(Math.max(...sizes)).toBeLessThan(100_000);
-
     const original = readFileSync(file, "utf8"), copy = join(dir, "restore.sql"), direct = join(dir, "direct");
     mkdirSync(direct);
     await Bun.$`bun scripts/order-d1-export.ts ${file} ${copy}`.quiet();
     expect(readFileSync(file, "utf8")).toBe(original);
     expect(readFileSync(copy, "utf8")).toBe(tablesFirst(original));
+    const sizes = statements(readFileSync(copy, "utf8")).map((s) => Buffer.byteLength(s));
+    console.log(`copy: ${sizes.length} statements, the longest of ${Math.max(...sizes)} bytes`);
+    expect(Math.max(...sizes)).toBeLessThan(100_000);
     // The day the export can be restored as it is, this fails: the copy, its script and its docs can go.
     await expect(d1(direct, "execute", "--yes", "--file", file)).rejects.toThrow("no such table: main.user");
     await d1(second, "execute", "--yes", "--file", copy);
