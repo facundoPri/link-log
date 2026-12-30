@@ -4,40 +4,60 @@
 //
 //   bun scripts/order-d1-export.ts local/linklog.sql local/linklog.restore.sql
 //
-// It doesn't parse SQL. SQLite reads the export in memory and says which tables it creates, and the text of each has to be in
-// the file exactly once, at the start of a line. If not, or if SQLite can't read the file, it stops and writes nothing.
+// It doesn't parse SQL. It only takes the layout that wrangler 4 writes, which it checks from the first character to the last:
+// each table followed by its rows, one INSERT per line with the line breaks of the texts escaped, then the counters of
+// AUTOINCREMENT, the indexes and the triggers. SQLite reads the export in memory to say what each of those is and how many
+// rows there are. At anything else it stops and writes nothing.
 import { Database } from "bun:sqlite";
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const START = "PRAGMA defer_foreign_keys=TRUE;\n";
 
-/** The export with its tables first. Throws if it isn't written as expected. */
+type Item = { type: string; name: string; sql: string };
+
+/** The export with its tables first. Throws if it isn't laid out as expected. */
 export function tablesFirst(sql: string) {
   if (!sql.startsWith(START)) throw new Error(`Not a D1 export: it doesn't start with ${START.trim()}`);
   const db = new Database(":memory:");
-  let tables: { name: string; sql: string }[];
+  let at = START.length, tables = "", rows = "", rest = "";
+  /** Takes `item`'s own statement, which has to be the next thing in the export. */
+  const create = (item: Item) => {
+    // SQLite drops the IF NOT EXISTS that the export adds to some tables.
+    const text = [item.sql, item.sql.replace(/^CREATE TABLE /, "CREATE TABLE IF NOT EXISTS ")].map((t) => `${t};`).find((t) => sql.startsWith(t, at));
+    const end = at + (text?.length ?? 0);
+    if (!text || (end < sql.length && sql[end] !== "\n")) throw new Error(`Expected the statement that creates the ${item.type} "${item.name}" at character ${at}.`);
+    at = end + 1;
+    return `${text}\n`;
+  };
   try {
     db.exec("PRAGMA foreign_keys=OFF");
     db.exec(sql);
-    tables = db.query("SELECT name,sql FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid").all() as typeof tables;
+    const items = db.query("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type<>'table',name='sqlite_sequence',type,rowid").all() as Item[];
+    for (const item of items) {
+      if (item.type !== "table") {
+        rest += create(item);
+        continue;
+      }
+      // SQLite makes this one by itself, so the export empties it instead of creating it.
+      if (item.name === "sqlite_sequence") rows += create({ ...item, sql: "DELETE FROM sqlite_sequence" });
+      else tables += create(item);
+      let written = 0;
+      for (const start = `INSERT INTO "${item.name}" (`; sql.startsWith(start, at); written++) {
+        const end = sql.indexOf("\n", at), line = sql.slice(at, end < 0 ? sql.length : end);
+        // An odd number of quotes: the line ends inside a text, so the export doesn't escape line breaks.
+        if (!line.endsWith(");") || line.split("'").length % 2 === 0) throw new Error(`Expected a whole row of "${item.name}" in the line at character ${at}.`);
+        rows += `${line}\n`;
+        at += line.length + 1;
+      }
+      // Bun's exec() says nothing of a row that a constraint refused, unless it is the last one.
+      const { loaded } = db.query(`SELECT count(*) loaded FROM "${item.name}"`).get() as { loaded: number };
+      if (loaded !== written) throw new Error(`"${item.name}" has ${written} rows in the export and SQLite took ${loaded}.`);
+    }
+    if (!items.length || at < sql.length) throw new Error(`Expected ${items.length ? "nothing more" : "a table"} at character ${at}.`);
   } finally {
     db.close();
   }
-  if (!tables.length) throw new Error("The export creates no table.");
-  const found = tables.map((table) => {
-    // SQLite drops the IF NOT EXISTS that the export adds to some.
-    const texts = [table.sql, table.sql.replace(/^CREATE TABLE /, "CREATE TABLE IF NOT EXISTS ")].map((text) => `\n${text};\n`);
-    const places = [...new Set(texts)].flatMap((text) => {
-      const at: { start: number; end: number }[] = [];
-      for (let i = sql.indexOf(text); i >= 0; i = sql.indexOf(text, i + 1)) at.push({ start: i + 1, end: i + text.length });
-      return at;
-    });
-    if (places.length !== 1) throw new Error(`The statement that creates "${table.name}" is in the export ${places.length} times, not once.`);
-    return places[0]!;
-  }).sort((a, b) => a.start - b.start);
-  let rest = "", from = START.length;
-  for (const { start, end } of found) (rest += sql.slice(from, start)), (from = end);
-  return START + found.map(({ start, end }) => sql.slice(start, end)).join("") + rest + sql.slice(from);
+  return START + tables + rows + rest;
 }
 
 if (import.meta.main) {
@@ -46,8 +66,17 @@ if (import.meta.main) {
     if (!input || !output || more.length) throw new Error("Usage: bun scripts/order-d1-export.ts <export.sql> <copy.sql>");
     const bytes = readFileSync(input), sql = bytes.toString("utf8");
     if (!Buffer.from(sql).equals(bytes)) throw new Error("The export isn't UTF-8.");
+    const copy = tablesFirst(sql);
     // `wx`: never over a file that is there, the original included. Only its owner can read it: it has everything in the database.
-    writeFileSync(output, tablesFirst(sql), { flag: "wx", mode: 0o600 });
+    const file = openSync(output, "wx", 0o600);
+    try {
+      writeFileSync(file, copy);
+    } catch (error) {
+      rmSync(output);
+      throw error;
+    } finally {
+      closeSync(file);
+    }
     console.log(`Wrote ${output}. Restore that one, into an empty database.`);
   } catch (error) {
     console.error(`${error instanceof Error ? error.message : error}\nNothing was written.`);

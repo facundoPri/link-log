@@ -12,27 +12,42 @@ const ROW = `INSERT INTO "child" ("id","parent") VALUES(replace('It''s; a\\nCREA
 const PARENT = `CREATE TABLE IF NOT EXISTS "parent" (id TEXT PRIMARY KEY);\n`;
 const REST = `INSERT INTO "parent" ("id") VALUES('p');\nCREATE INDEX child_parent ON child(parent);\nCREATE TRIGGER t AFTER INSERT ON child BEGIN\n  DELETE FROM child;\nEND;`;
 const EXPORT = START + CHILD + ROW + PARENT + REST;
+const COUNTED = "CREATE TABLE counted (id INTEGER PRIMARY KEY AUTOINCREMENT);\n", COUNTER = `DELETE FROM sqlite_sequence;\nINSERT INTO "sqlite_sequence" ("name","seq") VALUES('counted',7);\n`;
 
 test("every table is created first, and nothing else moves or changes", () => {
   const copy = tablesFirst(EXPORT);
-  expect(copy).toBe(START + CHILD + PARENT + ROW + REST);
+  expect(copy).toBe(`${START + CHILD + PARENT + ROW + REST}\n`);
   const db = new Database(":memory:");
   db.exec("PRAGMA foreign_keys=ON; BEGIN;");
   db.exec(copy);
   db.exec("COMMIT");
   expect(db.query("SELECT * FROM child").all()).toEqual([{ id: "It's; a\nCREATE TABLE child (id);", parent: "p" }]);
-  expect(tablesFirst(copy)).toBe(copy);
 });
 
-test("it stops at an export that isn't written as expected", () => {
-  expect(() => tablesFirst(CHILD + PARENT)).toThrow("Not a D1 export");
-  expect(() => tablesFirst(START)).toThrow("creates no table");
+test("the counters of AUTOINCREMENT come back", () => {
+  const copy = tablesFirst(START + COUNTED + `INSERT INTO "counted" ("id") VALUES(3);\n` + PARENT + COUNTER);
+  expect(copy).toBe(START + COUNTED + PARENT + `INSERT INTO "counted" ("id") VALUES(3);\n` + COUNTER);
+  const db = new Database(":memory:");
+  db.exec(copy);
+  expect(db.query("SELECT seq FROM sqlite_sequence").all()).toEqual([{ seq: 7 }]);
+});
+
+test("it stops at an export that isn't laid out as expected", () => {
+  const stops = (sql: string, message: string) => expect(() => tablesFirst(sql)).toThrow(message);
+  stops(CHILD + PARENT, "Not a D1 export");
+  stops(START, "Expected a table");
   // Cut short.
   expect(() => tablesFirst(EXPORT.slice(0, EXPORT.indexOf("char(10)")))).toThrow();
-  // Two statements on one line.
-  expect(() => tablesFirst(EXPORT.replace(`;\n${PARENT}`, `; ${PARENT}`))).toThrow('creates "parent" is in the export 0 times');
-  // A text with its line breaks as they are, which has the whole statement of a table.
-  expect(() => tablesFirst(EXPORT.replace("VALUES('p')", `VALUES('p'),('\n${PARENT}')`))).toThrow('creates "parent" is in the export 2 times');
+  // More than one statement on a line, or one it doesn't know.
+  stops(EXPORT.replace(`;\n${PARENT}`, `; ${PARENT}`), "Expected");
+  stops(EXPORT.replace(PARENT, `SELECT 1;\n${PARENT}`), 'creates the table "parent"');
+  stops(`${EXPORT}\nSELECT 1;`, "Expected nothing more");
+  // A text with its line breaks as they are, even one that has the whole statement of a table.
+  stops(EXPORT.replace("VALUES('p')", `VALUES('p\n${PARENT}')`), 'whole row of "parent"');
+  stops(EXPORT.replace("VALUES('p')", `VALUES('p);\nINSERT INTO "parent" (')`), 'whole row of "parent"');
+  stops(`${START}CREATE TABLE a (v TEXT DEFAULT '\nCREATE TABLE b (id);\n');\n  CREATE TABLE b (id);`, 'creates the table "b"');
+  // A row that SQLite refuses, with another after it.
+  stops(EXPORT.replace(`VALUES('p');\n`, `VALUES('p');\nINSERT INTO "parent" ("id") VALUES('p');\nINSERT INTO "parent" ("id") VALUES('q');\n`), "has 3 rows in the export and SQLite took 2");
 });
 
 test("the command writes a private copy, never over a file, and nothing when it stops", () => {

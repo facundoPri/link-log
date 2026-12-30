@@ -109,10 +109,12 @@ test("a D1 with the search index can be exported, restored and indexed again", a
 
     const rebuild = /```sql\n([\s\S]*?)```/.exec(readFileSync("docs/mcp.md", "utf8"))![1]!;
     // The index lost: the statements docs/mcp.md gives mark everything as pending, and it comes back the same.
-    db.sqlite.exec("DELETE FROM link_words; DELETE FROM link_texts;");
-    // One link got its row back meanwhile, as when it is saved between two of the statements.
-    db.sqlite.exec("INSERT INTO link_texts(link_id,pending) SELECT id,1 FROM links LIMIT 1");
+    // One link is there already, as when it is saved and indexed between two of the statements: it is left alone.
+    const kept = "(SELECT min(id) FROM links WHERE content_key IS NOT NULL)";
+    db.sqlite.exec(`DELETE FROM link_words WHERE link_id<>${kept}`);
+    db.sqlite.exec(`DELETE FROM link_texts WHERE link_id<>${kept}`);
     db.sqlite.exec(rebuild.split("\n").filter((line) => !line.startsWith("DELETE")).join("\n"));
+    expect(db.sqlite.query("SELECT count(*) n FROM link_texts WHERE pending=0 AND title_pending=0").get()).toEqual({ n: 1 });
     await indexContents({ ...env, DB: db.d1 } as Env);
     expect(rows(db)).toEqual(before);
     db.sqlite.exec(rebuild);
