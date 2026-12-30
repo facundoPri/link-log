@@ -4,60 +4,68 @@
 //
 //   bun scripts/order-d1-export.ts local/linklog.sql local/linklog.restore.sql
 //
-// It doesn't parse SQL. It only takes the layout that wrangler 4 writes, which it checks from the first character to the last:
-// each table followed by its rows, one INSERT per line with the line breaks of the texts escaped, then the counters of
-// AUTOINCREMENT, the indexes and the triggers. SQLite reads the export in memory to say what each of those is and how many
-// rows there are. At anything else it stops and writes nothing.
+// It isn't a SQL parser. It knows the layout that wrangler 4 writes from a local D1 (`dumpSql` in miniflare): tables, each
+// with its rows, one per line and only of plain values; then the indexes, triggers and views. SQLite, in memory, runs each
+// statement by itself and says where each CREATE ends. At anything else it stops: it doesn't run it, and writes nothing.
 import { Database } from "bun:sqlite";
-import { closeSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
-const START = "PRAGMA defer_foreign_keys=TRUE;\n";
-
-type Item = { type: string; name: string; sql: string };
+const START = "PRAGMA defer_foreign_keys=TRUE;", COUNTERS = "DELETE FROM sqlite_sequence;";
+// A text has no line break: each is written as \n or \r, with a replace() around the text that puts it back.
+const TEXT = String.raw`'[^'\n\r]*(?:''[^'\n\r]*)*'`, CR = String.raw`replace\(${TEXT},'\\r',char\(13\)\)`;
+const VALUE = String.raw`(?:NULL|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|X'[0-9a-f]*'|${TEXT}|${CR}|replace\((?:${TEXT}|${CR}),'\\n',char\(10\)\))`;
+const NAME = `"(?:[^"\\n]|"")+"`;
+const ROW = new RegExp(`^INSERT INTO ${NAME} \\(${NAME}(?:,${NAME})*\\) VALUES\\(${VALUE}(?:,${VALUE})*\\);$`);
 
 /** The export with its tables first. Throws if it isn't laid out as expected. */
 export function tablesFirst(sql: string) {
-  if (!sql.startsWith(START)) throw new Error(`Not a D1 export: it doesn't start with ${START.trim()}`);
+  const tables: string[] = [], rows: string[] = [], rest: string[] = [];
   const db = new Database(":memory:");
-  let at = START.length, tables = "", rows = "", rest = "";
-  /** Takes `item`'s own statement, which has to be the next thing in the export. */
-  const create = (item: Item) => {
-    // SQLite drops the IF NOT EXISTS that the export adds to some tables.
-    const text = [item.sql, item.sql.replace(/^CREATE TABLE /, "CREATE TABLE IF NOT EXISTS ")].map((t) => `${t};`).find((t) => sql.startsWith(t, at));
-    const end = at + (text?.length ?? 0);
-    if (!text || (end < sql.length && sql[end] !== "\n")) throw new Error(`Expected the statement that creates the ${item.type} "${item.name}" at character ${at}.`);
-    at = end + 1;
-    return `${text}\n`;
+  const run = (statement: string) => {
+    const prepared = db.prepare(statement);
+    try {
+      prepared.run();
+    } finally {
+      prepared.finalize();
+    }
   };
-  try {
-    db.exec("PRAGMA foreign_keys=OFF");
-    db.exec(sql);
-    const items = db.query("SELECT type,name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type<>'table',name='sqlite_sequence',type,rowid").all() as Item[];
-    for (const item of items) {
-      if (item.type !== "table") {
-        rest += create(item);
+  /** The CREATE statement at the start of a line, `from`: up to the first `;` that ends a line and leaves a whole statement. */
+  const create = (from: number) => {
+    let error: unknown;
+    for (let end = sql.indexOf(";", from); end >= 0; end = sql.indexOf(";", end + 1)) {
+      if (end + 1 < sql.length && sql[end + 1] !== "\n") continue;
+      const text = sql.slice(from, end + 1);
+      try {
+        run(text);
+      } catch (e) {
+        error = e;
         continue;
       }
-      // SQLite makes this one by itself, so the export empties it instead of creating it.
-      if (item.name === "sqlite_sequence") rows += create({ ...item, sql: "DELETE FROM sqlite_sequence" });
-      else tables += create(item);
-      let written = 0;
-      for (const start = `INSERT INTO "${item.name}" (`; sql.startsWith(start, at); written++) {
-        const end = sql.indexOf("\n", at), line = sql.slice(at, end < 0 ? sql.length : end);
-        // An odd number of quotes: the line ends inside a text, so the export doesn't escape line breaks.
-        if (!line.endsWith(");") || line.split("'").length % 2 === 0) throw new Error(`Expected a whole row of "${item.name}" in the line at character ${at}.`);
-        rows += `${line}\n`;
-        at += line.length + 1;
-      }
-      // Bun's exec() says nothing of a row that a constraint refused, unless it is the last one.
-      const { loaded } = db.query(`SELECT count(*) loaded FROM "${item.name}"`).get() as { loaded: number };
-      if (loaded !== written) throw new Error(`"${item.name}" has ${written} rows in the export and SQLite took ${loaded}.`);
+      // What SQLite kept has to be all of it. It drops the IF NOT EXISTS that the export adds to some tables.
+      const kept = db.query("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY rowid DESC LIMIT 1").get() as { sql: string } | null;
+      if (`${kept?.sql};` !== text.replace(/^CREATE TABLE IF NOT EXISTS /, "CREATE TABLE ")) break;
+      return text;
     }
-    if (!items.length || at < sql.length) throw new Error(`Expected ${items.length ? "nothing more" : "a table"} at character ${at}.`);
+    throw new Error(`Expected one whole CREATE statement at character ${from}. ${error ?? ""}`);
+  };
+  try {
+    db.exec("PRAGMA foreign_keys=OFF; BEGIN;");
+    if (!sql.startsWith(`${START}\n`)) throw new Error(`Not a D1 export: it doesn't start with ${START}`);
+    for (let at = START.length + 1; at < sql.length; ) {
+      const end = sql.indexOf("\n", at), line = sql.slice(at, end < 0 ? sql.length : end);
+      let statement = line;
+      if (!rest.length && line.startsWith("CREATE TABLE ")) tables.push((statement = create(at)));
+      else if (/^CREATE (UNIQUE )?(INDEX|TRIGGER|VIEW) /.test(line)) rest.push((statement = create(at)));
+      else if (!rest.length && (line === COUNTERS || ROW.test(line))) run(line), rows.push(line);
+      else throw new Error(`The line at character ${at} isn't one that an export has there.`);
+      at += statement.length + 1;
+    }
+    if (!tables.length) throw new Error("The export creates no table.");
+    if (db.query("PRAGMA foreign_key_check").get()) throw new Error("Some rows refer to others that aren't in the export. It may be cut short.");
   } finally {
     db.close();
   }
-  return START + tables + rows + rest;
+  return [START, ...tables, ...rows, ...rest].join("\n") + (sql.endsWith("\n") ? "\n" : "");
 }
 
 if (import.meta.main) {
@@ -66,20 +74,19 @@ if (import.meta.main) {
     if (!input || !output || more.length) throw new Error("Usage: bun scripts/order-d1-export.ts <export.sql> <copy.sql>");
     const bytes = readFileSync(input), sql = bytes.toString("utf8");
     if (!Buffer.from(sql).equals(bytes)) throw new Error("The export isn't UTF-8.");
-    const copy = tablesFirst(sql);
-    // `wx`: never over a file that is there, the original included. Only its owner can read it: it has everything in the database.
-    const file = openSync(output, "wx", 0o600);
+    const copy = tablesFirst(sql), part = `${output}.part`;
+    // Neither goes over a file that is there, the original included, and `output` only exists once it is whole. Only its owner
+    // can read it: it has everything in the database.
+    writeFileSync(part, "", { flag: "wx", mode: 0o600 });
     try {
-      writeFileSync(file, copy);
-    } catch (error) {
-      rmSync(output);
-      throw error;
+      writeFileSync(part, copy);
+      linkSync(part, output);
     } finally {
-      closeSync(file);
+      rmSync(part);
     }
     console.log(`Wrote ${output}. Restore that one, into an empty database.`);
   } catch (error) {
-    console.error(`${error instanceof Error ? error.message : error}\nNothing was written.`);
+    console.error(`${error instanceof Error ? error.message : error}\nNo copy was written.`);
     process.exit(1);
   }
 }

@@ -118,6 +118,7 @@ test("a D1 with the search index can be exported, restored and indexed again", a
     await indexContents({ ...env, DB: db.d1 } as Env);
     expect(rows(db)).toEqual(before);
     db.sqlite.exec(rebuild);
+    expect(db.sqlite.query("SELECT (SELECT count(*) FROM link_words) words,(SELECT count(*) FROM link_texts WHERE title_pending=0) done").get()).toEqual({ words: 0, done: 0 });
     await indexContents({ ...env, DB: db.d1 } as Env);
     expect(rows(db)).toEqual(before);
     expect(await search(db)).toEqual(found);

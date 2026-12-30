@@ -156,7 +156,7 @@ A word is letters and digits together, so text in Chinese, Japanese or Thai, wit
 
 ## Export and restore
 
-The index has no virtual table (FTS5) on purpose: D1 can't restore the export of a database that has one. The export needs one step before it can be restored, with or without the index:
+The index has no virtual table (FTS5) on purpose: D1 can't restore the export of a database that has one. The export needs one step before it can be restored, with or without the index. These are the commands for a deployed database, but **only their local version has been tried** (see below):
 
 ```sh
 bunx wrangler d1 export <database> --remote --output local/linklog.sql
@@ -164,7 +164,7 @@ bun scripts/order-d1-export.ts local/linklog.sql local/linklog.restore.sql
 bunx wrangler d1 execute <another, empty database> --remote --file local/linklog.restore.sql
 ```
 
-Restored as it is, a local export fails with `no such table: main.user` as soon as there is one saved job: it has the rows of `batches` before the statement that creates the `user` table they refer to. The script writes a copy with every `CREATE TABLE` first, then the rows, then the indexes and triggers, each as it was. It leaves the original alone and never writes over a file. It takes only the layout that wrangler writes locally, checked whole, and stops without writing at anything else. Both files have everything in the database, so keep them in `local/` (create it first), which the pre-commit hook keeps out of the repo, and delete them afterwards.
+Restored as it is, a local export fails with `no such table: main.user` as soon as there is one saved job: it has the rows of `batches` before the statement that creates the `user` table they refer to. The script writes a copy with every `CREATE TABLE` first, then the rows, then the indexes and triggers, each as it was. It leaves the original alone and never writes over a file. It takes only the layout that wrangler writes locally, checked line by line, and stops without writing at anything else. Both files have everything in the database, so keep them in `local/` (create it first), which the pre-commit hook keeps out of the repo, and delete them afterwards.
 
 One thing a local export itself changes: in a text that has both a line break and the two characters `\n` (or a carriage return and `\r`), those two characters come back as a break. The file has them written the same way, so no script can tell. It takes both in one value, such as a page's description that quotes code over several lines. The JSON that Linklog stores is all on one line, so it comes back whole.
 
