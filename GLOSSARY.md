@@ -74,7 +74,7 @@ _Avoid_: Plan (what the account may use), membership
 ## Programmatic access
 
 **API key**:
-A named, user-owned secret that lets a script or an assistant save URLs to that user's library, search it, or both, as its owner picked when creating it. What it may do never changes. See [ADR 0019](docs/adr/0019-a-key-does-only-what-it-was-created-for.md).
+A named, user-owned secret that lets a script or an assistant save URLs to that user's library, search it, or both, as its owner picked when creating it. What it may do never changes. Its secret starts with `lk_`, or `lks_` if it only searches. See [ADR 0019](docs/adr/0019-a-key-does-only-what-it-was-created-for.md).
 _Avoid_: Token, API token, credential
 
 **Revoked API key**:

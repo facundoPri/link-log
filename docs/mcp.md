@@ -9,7 +9,7 @@ It runs no AI. Saving starts the page fetch every saved link gets, but no auto-t
 1. In Linklog, open **Settings › API keys**. Name the key after the assistant and pick what it can do:
    - **Save links** lets it add URLs.
    - **Search your library** lets it read titles, addresses, saved content, tags and lens results. The assistant's provider will see what it reads.
-2. Click **Create key** and copy the secret (`lk_…`). It is shown once.
+2. Click **Create key** and copy the secret. It is shown once. It starts with `lk_`, or with `lks_` if the key only searches.
 3. Connect the assistant with one of the blocks below. `$LINKLOG_URL` is your Linklog address, for example `https://linklog.facundopri.com`, and `$LINKLOG_KEY` is the secret.
 
 An assistant only sees the tools its key allows. A key made before keys had permissions only saves. Nothing can add a permission to a key: create another one.
@@ -110,11 +110,11 @@ Answers, newest first:
 }
 ```
 
-- Texts are cut: 300 characters of title and description, 400 of `snippet` (the words around the match in the content). The whole content is not returned.
+- Texts are cut: 300 characters of title and description, 400 of `snippet` (the text around the first match in the content). The whole content is not returned.
 - `total` counts every match and comes with the first page. No `nextCursor` means it was the last.
 - `content` is the state of the saved content: `ready`, `partial`, `queued`, `failed` or `missing`.
 - `lenses` has the results of the lenses you filtered by. They are the ones already in Linklog: a link that lens never evaluated doesn't match, and nothing is evaluated.
-- `notIndexedYet` says how many links have content that can't be searched yet. It goes down by itself.
+- `notIndexedYet` says how many links have a title or content that can't be searched yet. It goes down by itself.
 
 ### `list_filters` (needs Search your library)
 
@@ -146,9 +146,33 @@ Over the request limit the answer is `429` with `Retry-After`. A tool that refus
 
 ## How search works
 
-`migrations/0049_link_search.sql` adds an FTS5 table with each link's title and content. Triggers copy the title and, when a link's content changes, drop the old text and mark the link as pending. `worker/search-index.ts` copies pending contents from R2: up to 100 every 5 minutes, and up to 20 of the owner's right before a search. After the deploy that adds it, a library of 3,000 links takes about 2 and a half hours to be indexed whole. Titles are searchable at once.
+`migrations/0049_link_search.sql` adds two plain tables: `link_texts`, with each link's title, and `link_words`, with the different words of its content, without case or accents. Triggers drop the old words when a title or a content changes and mark the link as pending. `worker/search-index.ts` writes the words of pending links, reading the contents from R2: up to 2,000 titles and 100 contents every 5 minutes, and up to 2,000 titles and 20 contents of the owner's right before a search. After the deploy that adds it, a library of 3,000 links takes about 2 and a half hours to be indexed whole, the newest first.
 
-FTS5 splits on spaces and punctuation, so text in Chinese, Japanese or Thai is only found from the start of a phrase.
+Indexing only reads the links and their contents. Each link is one transaction, so if a run is cut short, what was done stays and the rest is still pending. A link that fails goes behind the others.
+
+A search reads the words of its owner's links only, so it doesn't get slower as other accounts grow. With 20,000 links of 700 words it takes about 0.2 seconds on a laptop.
+
+A word is letters and digits together, so text in Chinese, Japanese or Thai, without spaces, is only found from the start of a phrase. Something typed together, such as `node.js`, is looked for as its words. Only the first 64 characters of a word count.
+
+## Export and restore
+
+The index has no virtual table (FTS5) on purpose: D1 can't restore the export of a database that has one. So the usual commands work:
+
+```sh
+bunx wrangler d1 export <database> --remote --output linklog.sql
+bunx wrangler d1 execute <another, empty database> --remote --file linklog.sql
+```
+
+The export carries the index. To make it again from the links and their contents, for example if it was left out or is wrong, mark everything as pending. The cron does the rest, 100 contents per run:
+
+```sql
+DELETE FROM link_words;
+UPDATE link_texts SET title='',title_pending=1,pending=1;
+```
+
+The contents themselves are in R2, not in the export.
+
+`bun test ./scripts/check-d1-export.ts` does all this on local databases with made-up data, and compares every row. It can't prove three things about a deployed D1, whose export and import are another program: how long they take and how long they block the database, that they write the same SQL, and that no row of the other tables is too long. A row whose `INSERT` is over 100,000 bytes can be exported but not imported; the index splits its rows so that none is.
 
 ## Try it locally
 

@@ -19,6 +19,10 @@ SQLite can't alter a foreign key or a CHECK in place, so the table is rebuilt (s
 
 When ON DELETE changes, so does what outlives a parent. For CASCADE to SET NULL, list every count, aggregate, retry and view that reads the child rows, and check what each does with a row whose parent is gone. If user data stays after a delete, say so in the ADR or ask the owner.
 
+## No virtual tables
+
+D1 can't restore the export of a database that has a virtual table, such as FTS5, and the owner wants the main one exportable (2026-12-30). A test in `tests/mcp.test.ts` fails when a migration adds one. A row whose `INSERT` is over 100,000 bytes can't be restored either, so split long text. After changing what the search index stores, run `bun test ./scripts/check-d1-export.ts`.
+
 ## Rollback scripts
 
 A script in `scripts/migrations/rollback/NNNN_*.down.sql` restores the schema of the migration before it. Write it from that schema (`await TestD1.migrated("<previous number>")`, then read `sqlite_master`), not by editing the up file. `tests/rollback-schema.test.ts` diffs every script's result against that schema. A documented leftover goes in its `KEPT` list.

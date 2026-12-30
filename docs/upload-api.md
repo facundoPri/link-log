@@ -6,7 +6,7 @@ The examples use `$LINKLOG_URL` (your Linklog origin, for example `https://linkl
 
 ## Authentication
 
-Create an API key in Settings, with **Save links** checked (it is unless you uncheck it). Linklog shows the secret once, next to a ready `curl` example, and never again. Keys always start with `lk_` (a prefix secret scanners recognize; it cannot be changed), never expire, and work until you revoke or delete them. You can have as many keys as you like, and names can repeat.
+Create an API key in Settings, with **Save links** checked (it is unless you uncheck it). Linklog shows the secret once, next to a ready `curl` example, and never again. Keys that save always start with `lk_` (a prefix secret scanners recognize; it cannot be changed), never expire, and work until you revoke or delete them. You can have as many keys as you like, and names can repeat.
 
 ### Managing keys
 

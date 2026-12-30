@@ -111,7 +111,8 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
   await check("Searching started no work", () => JSON.stringify(aiOn()) === JSON.stringify(evaluated));
 
   await step("Demo B and a key that only saves");
-  const { key: bSecret } = await b.send("POST", "/api-keys", { name: `B ${stamp}`, access: ["read"] });
+  const { key: bSecret, id: bKey } = await b.send("POST", "/api-keys", { name: `B ${stamp}`, access: ["read"] });
+  await check("A key that only searches says so in its secret", () => /^lks_[A-Za-z]{40,}$/.test(bSecret));
   const bClient = await connect(url!, bSecret);
   const bAll = (await bClient.tool("search_links", { limit: 50 })).data;
   await check("MCP: Demo B finds their copy of the link and none of Demo A's", () => bAll.links.some((l: any) => l.id === theirs.id) && !bAll.links.some((l: any) => ids.includes(l.id)));
@@ -129,6 +130,12 @@ export default (async ({ page, api, apiAs, ui, fixture, step, check, shot, aria,
   await api.send("POST", "/links/delete", { ids: [one.id] });
   await check("MCP: the deleted link is in no search", async () => !(await found({ query: "taggable" })).includes(one.id));
   await check("MCP: Demo B still has theirs", async () => (await bClient.tool("search_links", { query: "taggable", in: "title" })).data.links.some((l: any) => l.id === theirs.id));
+  await b.send("POST", "/auth/api-key/update", { keyId: bKey, enabled: false });
+  await check("MCP: a revoked key that only searches is refused, and works again once enabled", async () => {
+    const off = await refused(url!, bSecret);
+    await b.send("POST", "/auth/api-key/update", { keyId: bKey, enabled: true });
+    return off !== "connected" && (await refused(url!, bSecret)) === "connected";
+  });
   await row.getByRole("button", { name: "Revoke" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
   await check("The key is in Revoked keys", () => keys.getByText(/^Revoked keys \(\d+\)$/).isVisible());
