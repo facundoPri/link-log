@@ -23,8 +23,9 @@ const WORD_CHARS = 64;
 const TITLE_WORDS_CHARS = 2000;
 
 const WORD = /[\p{L}\p{N}\p{M}]+/gu;
-/** Without case or accents. Only the accents that combine with a letter go: in other scripts a mark can be a vowel. */
-const fold = (text: string) => (/^[\x00-\x7f]*$/.test(text) ? text.toLowerCase() : text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").normalize("NFC"));
+/** Without case or accents. Only the accents that combine with a letter go: in other scripts a mark can be a vowel. A final sigma is a sigma. */
+const fold = (text: string) =>
+  /^[\x00-\x7f]*$/.test(text) ? text.toLowerCase() : text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ς/g, "σ").normalize("NFC");
 const cut = (word: string) => (word.length > WORD_CHARS ? word.slice(0, WORD_CHARS).replace(/[\ud800-\udbff]$/, "") : word);
 /** A text's different words, as they are stored and looked for. */
 const wordsOf = (text: string) => [...new Set((fold(text).match(WORD) ?? []).map(cut))];
@@ -161,10 +162,14 @@ export async function snippets(env: Env, userId: string, find: string[], linkIds
   const found = new Map<string, string>();
   const work = async () => {
     for (let row = results.shift(); row; row = results.shift()) {
-      // A snippet is a help to choose: without its file the link is still an answer.
-      const object = contentKeyBelongs(row.key, userId, row.id) ? await env.CONTENT.get(row.key).catch(() => null) : null;
-      const snippet = object && snippetOf(await object.text(), find, max);
-      if (snippet) found.set(row.id, snippet);
+      try {
+        const object = contentKeyBelongs(row.key, userId, row.id) ? await env.CONTENT.get(row.key) : null;
+        const snippet = object && snippetOf(await object.text(), find, max);
+        if (snippet) found.set(row.id, snippet);
+      } catch (error) {
+        // A snippet is a help to choose: without it the link is still an answer.
+        console.warn(JSON.stringify({ event: "link_snippet_failed", link_id: row.id, detail: errorDetail(error) }));
+      }
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, work));

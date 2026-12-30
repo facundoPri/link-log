@@ -150,13 +150,13 @@ Over the request limit the answer is `429` with `Retry-After`. A tool that refus
 
 Indexing only reads the links and their contents. Each link is one transaction, so if a run is cut short, what was done stays and the rest is still pending. A link that fails goes behind the others.
 
-A search reads the words of its owner's links only, so it doesn't get slower as other accounts grow. With 20,000 links of 700 words it takes about 0.2 seconds on a laptop.
+A search reads the words of its owner's links only, so it doesn't get slower as other accounts grow. With 20,000 links of 700 words one to three words take about 0.1 seconds on a laptop, and the worst case, 32 very common words, about 2.
 
 A word is letters and digits together, so text in Chinese, Japanese or Thai, without spaces, is only found from the start of a phrase. Something typed together, such as `node.js`, is looked for as its words. Only the first 64 characters of a word count.
 
 ## Export and restore
 
-The index has no virtual table (FTS5) on purpose: D1 can't restore the export of a database that has one. So the usual commands work:
+The index has no virtual table (FTS5) on purpose: D1 can't restore the export of a database that has one. So the usual commands work, as they did before it:
 
 ```sh
 bunx wrangler d1 export <database> --remote --output linklog.sql
@@ -167,12 +167,13 @@ The export carries the index. To make it again from the links and their contents
 
 ```sql
 DELETE FROM link_words;
-UPDATE link_texts SET title='',title_pending=1,pending=1;
+DELETE FROM link_texts;
+INSERT INTO link_texts(link_id,pending) SELECT id,content_key IS NOT NULL FROM links;
 ```
 
-The contents themselves are in R2, not in the export.
+The contents themselves are in R2, not in the export. They have to be there first: a link whose content is missing is indexed by its title only.
 
-`bun test ./scripts/check-d1-export.ts` does all this on local databases with made-up data, and compares every row. It can't prove three things about a deployed D1, whose export and import are another program: how long they take and how long they block the database, that they write the same SQL, and that no row of the other tables is too long. A row whose `INSERT` is over 100,000 bytes can be exported but not imported; the index splits its rows so that none is.
+`bun test ./scripts/check-d1-export.ts` does all this on local databases with made-up data, and compares every row. It can't prove three things about a deployed D1, whose export and import are another program: how long they take and how long they block the database, that they write the same SQL, and that no row of the other tables is too long. A row whose `INSERT` is over 100,000 bytes can be exported but not imported. The index splits its rows so that none is, but a table from before could have one, such as a link whose page gives a very long preview image address.
 
 ## Try it locally
 

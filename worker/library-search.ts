@@ -92,7 +92,6 @@ export async function searchLibrary(env: Env, userId: string, q: LibraryQuery) {
   if (new Set(active.map((a) => a.lens.id)).size !== active.length) throw badRequest("Send each lens once.");
 
   // The verdicts are read whole and filtered with the code the web app filters with, then given back as ids.
-  // ponytail: D1 takes about 50,000 ids in one parameter; past that, filter in SQL as worker/counts.ts counts.
   let ids: string[] | undefined;
   for (const { lens, filter } of active) {
     const kept = (await lensVerdicts(env, userId, lens.id)).filter((v) => !filterActive(filter) || matchesLensFilter(lens, v.answer, filter)).map((v) => v.link_id);

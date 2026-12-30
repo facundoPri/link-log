@@ -77,8 +77,9 @@ test("a D1 with the search index can be exported, restored and indexed again", a
     expect(db.sqlite.query("PRAGMA foreign_key_check").all()).toEqual([]);
     expect(await search(db)).toEqual(found);
 
-    // The index lost: as docs/mcp.md says, everything is marked as pending, and it comes back the same.
-    db.sqlite.exec("DELETE FROM link_words; UPDATE link_texts SET title='',title_pending=1,pending=1;");
+    // The index lost: the statements docs/mcp.md gives mark everything as pending, and it comes back the same.
+    db.sqlite.exec("DELETE FROM link_words; DELETE FROM link_texts;");
+    db.sqlite.exec(/```sql\n([\s\S]*?)```/.exec(readFileSync("docs/mcp.md", "utf8"))![1]!);
     await indexContents({ ...env, DB: db.d1 } as Env);
     expect(rows(db)).toEqual(before);
     expect(await search(db)).toEqual(found);

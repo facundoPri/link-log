@@ -264,6 +264,9 @@ describe("search_links", () => {
     expect(ids(await tool("search_links", { query: "cocina recetas" }))).toEqual([split]);
     expect(ids(await tool("search_links", { query: "cocina recetas", in: "content" }))).toEqual([]);
     expect(ids(await tool("search_links", { query: "node.js" }))).toEqual([body]);
+    // A sigma is written another way at the end of a word.
+    const greek = await saved(A, "https://a.example/gr", { title: "ΛΟΓΟΣ" });
+    for (const query of ["λόγος", "λογοσ", "ΛΌΓΟΣ"]) expect(ids(await tool("search_links", { query }))).toEqual([greek]);
     // Search syntax and quotes are plain text.
     for (const query of ['guia" OR title:*', "NEAR(guia pan)", "guia NOT pan", "'; DROP TABLE links; --"]) expect((await tool("search_links", { query })).ok).toBe(true);
     expect(ids(await tool("search_links", { query: 'guia" OR "pan' }))).toEqual([]);
@@ -343,6 +346,35 @@ describe("search_links", () => {
     expect(ids(await tool("search_links", { query: "notes" }))).toEqual([id]);
     r2.get = get;
     expect(ids(await tool("search_links", { query: "clean" }))).toEqual([id]);
+  });
+
+  test("a content that can't be read only leaves its link without a snippet", async () => {
+    const [one, two] = [await saved(A, "https://a.example/1", { content: "shared words" }), await saved(A, "https://a.example/2", { content: "shared words" })];
+    const { tool } = await connect(A, ["read"]);
+    await tool("search_links", { query: "shared" });
+    const get = r2.get.bind(r2);
+    r2.get = async (key) => { const object = await get(key); return key.includes(one) && object ? { text: async () => { throw new Error("cut off"); } } : object; };
+    const { data } = await tool("search_links", { query: "shared" });
+    expect(data.links.map((l: any) => [l.id, l.snippet])).toEqual([[two, "shared words"], [one, undefined]]);
+  });
+
+  test("a lens with more results than fit one parameter of D1 still filters", async () => {
+    const id = await lens(A, "Big", "noul"), N = 52_000;
+    const batch = crypto.randomUUID();
+    db.sqlite.query("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'lens','{}','2026')").run(batch, A.userId);
+    db.sqlite.query(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${N})
+      INSERT INTO links(id,user_id,original_url,url,domain,title,created_at) SELECT printf('%036d',i),?,'https://a.example/'||i,'https://a.example/'||i,'a.example','t',printf('2026-%06d',i) FROM n`).run(A.userId);
+    db.sqlite.query(`INSERT INTO lens_results(link_id,lens_id,answer,lens_version,content_version,model,evaluated_at,batch_id) SELECT id,?,'{"type":"noul","noul":0.95}',1,1,'m','2026',? FROM links`).run(id, batch);
+    let longest = 0;
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = ((sql: string) => {
+      const statement = prepare(sql), bind = statement.bind.bind(statement);
+      statement.bind = (...values: unknown[]) => { for (const v of values) if (typeof v === "string") longest = Math.max(longest, v.length); return bind(...values); };
+      return statement;
+    }) as typeof env.DB.prepare;
+    const { data } = await (await connect(A, ["read"])).tool("search_links", { lenses: [{ lens: "Big", values: ["yes"] }], limit: 1 });
+    expect([data.total, data.links[0].id]).toEqual([N, String(N).padStart(36, "0")]);
+    expect(longest).toBeLessThan(2_000_000);
   });
 
   test("links that keep failing don't hold back the others", async () => {

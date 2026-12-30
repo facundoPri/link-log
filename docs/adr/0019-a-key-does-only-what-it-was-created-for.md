@@ -24,5 +24,5 @@ The index is two plain tables with each link's different words, not SQLite's ful
 - A post saved through MCP keeps the text in its images unread, says so in its content, and counts as partial. Refetching it in the app reads them.
 - The upload API and Slack still read images: nothing changes for them.
 - The index holds each link's different words, in D1. It goes with the link and with the account, and can be made again at any time.
-- Each search reads all the words of its owner's links. That is about 0.2 seconds for 20,000 links.
+- Each search reads all the words of its owner's links. With 20,000 links that is about 0.1 seconds for one to three words, and 2 for 32 very common ones.
 - A key that only searches starts with `lks_`, so it can be told apart, also by whoever finds a leaked one.
