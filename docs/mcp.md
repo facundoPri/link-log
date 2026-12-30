@@ -168,10 +168,10 @@ The export carries the index. To make it again from the links and their contents
 ```sql
 DELETE FROM link_words;
 DELETE FROM link_texts;
-INSERT INTO link_texts(link_id,pending) SELECT id,content_key IS NOT NULL FROM links;
+INSERT OR IGNORE INTO link_texts(link_id,pending) SELECT id,content_key IS NOT NULL FROM links;
 ```
 
-The contents themselves are in R2, not in the export. They have to be there first: a link whose content is missing is indexed by its title only.
+A link saved meanwhile already has its row, so it is left alone. The contents themselves are in R2, not in the export. They have to be there first: a link whose content is missing is indexed by its title only.
 
 `bun test ./scripts/check-d1-export.ts` does all this on local databases with made-up data, and compares every row. It can't prove three things about a deployed D1, whose export and import are another program: how long they take and how long they block the database, that they write the same SQL, and that no row of the other tables is too long. A row whose `INSERT` is over 100,000 bytes can be exported but not imported. The index splits its rows so that none is, but a table from before could have one, such as a link whose page gives a very long preview image address.
 

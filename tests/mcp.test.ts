@@ -267,6 +267,8 @@ describe("search_links", () => {
     // A sigma is written another way at the end of a word.
     const greek = await saved(A, "https://a.example/gr", { title: "ΛΟΓΟΣ" });
     for (const query of ["λόγος", "λογοσ", "ΛΌΓΟΣ"]) expect(ids(await tool("search_links", { query }))).toEqual([greek]);
+    const german = await saved(A, "https://a.example/de", { title: "Große Straße" });
+    for (const query of ["STRASSE", "straße", "Grosse"]) expect(ids(await tool("search_links", { query }))).toEqual([german]);
     // Search syntax and quotes are plain text.
     for (const query of ['guia" OR title:*', "NEAR(guia pan)", "guia NOT pan", "'; DROP TABLE links; --"]) expect((await tool("search_links", { query })).ok).toBe(true);
     expect(ids(await tool("search_links", { query: 'guia" OR "pan' }))).toEqual([]);

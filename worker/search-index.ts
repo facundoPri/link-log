@@ -23,9 +23,9 @@ const WORD_CHARS = 64;
 const TITLE_WORDS_CHARS = 2000;
 
 const WORD = /[\p{L}\p{N}\p{M}]+/gu;
-/** Without case or accents. Only the accents that combine with a letter go: in other scripts a mark can be a vowel. A final sigma is a sigma. */
+/** Without case or accents. Only the accents that combine with a letter go: in other scripts a mark can be a vowel. A final sigma is a sigma, and ß is ss. */
 const fold = (text: string) =>
-  /^[\x00-\x7f]*$/.test(text) ? text.toLowerCase() : text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ς/g, "σ").normalize("NFC");
+  /^[\x00-\x7f]*$/.test(text) ? text.toLowerCase() : text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ς/g, "σ").replace(/ß/g, "ss").normalize("NFC");
 const cut = (word: string) => (word.length > WORD_CHARS ? word.slice(0, WORD_CHARS).replace(/[\ud800-\udbff]$/, "") : word);
 /** A text's different words, as they are stored and looked for. */
 const wordsOf = (text: string) => [...new Set((fold(text).match(WORD) ?? []).map(cut))];
