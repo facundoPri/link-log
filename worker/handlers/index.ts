@@ -12,6 +12,8 @@ export type JobConfig = {
   track?: string;
   /** extract: "content" retries only the content step (the preview already ran). */
   step?: "content";
+  /** extract: false leaves the text in images unread, because a model reads it. */
+  ocr?: false;
   /** browser-autogroup: Jev option key → destination key chosen by the page. */
   destinations?: Record<string, string>;
 };

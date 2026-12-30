@@ -5,7 +5,7 @@ export const SECTIONS: Record<SettingsSection, { name: string; intro: string }> 
   account: { name: "Account", intro: "How you are signed in to Linklog" },
   usage: { name: "Usage", intro: "What you can save this hour, and what you used this month" },
   browser: { name: "Browser", intro: "For the Browser view and the Linklog extension in this browser" },
-  "api-keys": { name: "API keys", intro: "Keys only submit URLs to your library. They cannot read it." },
+  "api-keys": { name: "API keys", intro: "For scripts and assistants. A key only does what you pick when you create it." },
   slack: { name: "Slack", intro: "Links you post in the channels you pick are saved to your library" },
   feedback: { name: "Send feedback", intro: "Report a problem or suggest something. It goes to the people who run this server." },
 };
@@ -35,7 +35,7 @@ export function settingsOptions({ feedback, slack, keys, google, payments = fals
     place("usage", "links-saved", "Links saved this month", "source web api slack total"),
     place("usage", "runs", "Runs this month", "extract lens autotag ocr feature"),
     place("browser", "tabs-at-once", "Tabs loaded at once", "concurrency memory speed sleeping load content extension", "[role=radio][aria-checked=true]"),
-    place("api-keys", "create-key", "Create a key", "new token add shortcut script curl"),
+    place("api-keys", "create-key", "Create a key", "new token add shortcut script curl mcp assistant claude codex permission"),
     ...(keys.some((k) => k.status === "active") ? [place("api-keys", "active-keys", "Revoke or delete a key", "disable remove token")] : []),
     ...(keys.some((k) => k.status === "revoked") ? [place("api-keys", "revoked-keys", "Revoked keys", "enable again restore token")] : []),
     ...keys.map((k) => place("api-keys", keyOption(k.id), k.name, `${k.prefix} token ${k.status}`)),

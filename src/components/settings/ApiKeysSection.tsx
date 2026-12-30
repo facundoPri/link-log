@@ -2,16 +2,17 @@ import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Copy, KeyRound, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { apiKeysRead } from "../../api";
+import { apiKeysRead, createApiKey, type PluginKey } from "../../api";
 import { announceUnauthorized, authClient } from "../../auth-client";
 import { useInvalidateUsage, useUsageSummary } from "../../entities";
 import { relativeTime } from "../../lib/time";
-import { uploadCurl } from "../../lib/upload-curl";
-import type { ApiKey } from "../../types";
+import { mcpCommand, uploadCurl } from "../../lib/upload-curl";
+import type { ApiKey, KeyAccess } from "../../types";
 import { keyOption } from "./options";
 import { Heading, ReadError } from "./parts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -27,8 +28,13 @@ import {
 
 const day = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 
-// Keys are managed through the API key plugin's own routes (/api/auth/api-key/*), by Better Auth's client.
-type PluginKey = { id: string; name: string | null; start: string | null; enabled: boolean; createdAt: Date | string; lastRequest: Date | string | null };
+const ACCESS: { value: KeyAccess; label: string; hint: string }[] = [
+  { value: "write", label: "Save links", hint: "Add URLs to your library" },
+  { value: "read", label: "Search your library", hint: "Read titles, saved content, tags and lens results" },
+];
+
+// Keys are created by Linklog's own route, which sets what they may do. The rest goes through the API key plugin's
+// routes (/api/auth/api-key/*), by Better Auth's client.
 const keyView = (k: PluginKey): ApiKey => ({
   id: k.id,
   name: k.name ?? "",
@@ -36,6 +42,7 @@ const keyView = (k: PluginKey): ApiKey => ({
   createdAt: new Date(k.createdAt).toISOString(),
   lastUsedAt: k.lastRequest ? new Date(k.lastRequest).toISOString() : null,
   status: k.enabled ? "active" : "revoked",
+  access: k.permissions ? ACCESS.map((a) => a.value).filter((a) => k.permissions?.links?.includes(a)) : ["write"],
 });
 /** The client's `{ data, error }` answer as a value, or an Error with the server's message. */
 async function unwrap<T>(answer: Promise<{ data: T | null; error: { message?: string; status: number } | null }>) {
@@ -62,16 +69,16 @@ function useWriteApiKeys() {
 export function useCreateApiKey() {
   const writeKeys = useWriteApiKeys();
   const [creating, setCreating] = useState(false);
-  const [created, setCreated] = useState<{ name: string; secret: string } | null>(null);
+  const [created, setCreated] = useState<{ name: string; secret: string; access: KeyAccess[] } | null>(null);
   const [error, setError] = useState("");
   /** Answers whether the key was created. */
-  const create = async (name: string) => {
+  const create = async (name: string, access: KeyAccess[]) => {
     setCreating(true);
     setError("");
     try {
-      const r = await unwrap(authClient.apiKey.create({ name }));
+      const r = await createApiKey(name, access);
       writeKeys((list) => [keyView(r), ...list]);
-      setCreated({ name: r.name ?? "", secret: r.key });
+      setCreated({ name: r.name ?? "", secret: r.key, access });
       return true;
     } catch (e) {
       setError((e as Error).message);
@@ -81,6 +88,33 @@ export function useCreateApiKey() {
     }
   };
   return { create, creating, created, error, dismiss: () => setCreated(null) };
+}
+
+/** A command with the new secret in it, to copy while it is shown. */
+function Example({ title, name, button, text }: { title: string; name: string; button: string; text: string }) {
+  return (
+    <>
+      <p className="text-sm text-muted-foreground">{title}</p>
+      <div className="flex items-start gap-2">
+        <pre className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-background px-2 py-1.5 font-mono text-xs" aria-label={name}>
+          <code>{text}</code>
+        </pre>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            void navigator.clipboard.writeText(text).then(
+              () => toast(`${name} copied`),
+              () => toast.error("Could not copy. Select the example and copy it."),
+            );
+          }}
+        >
+          <Copy />
+          {button}
+        </Button>
+      </div>
+    </>
+  );
 }
 
 /** The owner's API keys: create one, and revoke, enable or delete the ones there are. */
@@ -93,12 +127,16 @@ export function ApiKeysSection({ newKey: { create, creating, created, error: cre
   const writeKeys = useWriteApiKeys();
   const invalidateUsage = useInvalidateUsage();
   const [name, setName] = useState("");
+  const [access, setAccess] = useState<KeyAccess[]>(["write"]);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
   const [deleting, setDeleting] = useState<ApiKey | null>(null);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (await create(name.trim())) setName("");
+    if (!(await create(name.trim(), access))) return;
+    setName("");
+    // The next key starts with the least again.
+    setAccess(["write"]);
   };
 
   const setEnabled = async (key: ApiKey, enabled: boolean) => {
@@ -138,6 +176,7 @@ export function ApiKeysSection({ newKey: { create, creating, created, error: cre
       </div>
       <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
         <code className="font-mono">{key.prefix}…</code>
+        <span>{ACCESS.filter((a) => key.access.includes(a.value)).map((a) => a.label).join(" · ") || "No access"}</span>
         <span>Created {day.format(new Date(key.createdAt))}</span>
         <span>{key.lastUsedAt ? `Last used ${relativeTime(key.lastUsedAt)}` : "Never used"}</span>
         {monthly && <span>{monthly[key.id] ?? 0} {(monthly[key.id] ?? 0) === 1 ? "link" : "links"} this month</span>}
@@ -148,15 +187,35 @@ export function ApiKeysSection({ newKey: { create, creating, created, error: cre
   return (
     <>
       <Heading>Create a key</Heading>
-      <form onSubmit={submit} data-option="create-key" className="flex items-end gap-2 py-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-          <Label htmlFor="api-key-name">Name</Label>
-          <Input id="api-key-name" value={name} maxLength={32} placeholder="e.g. Shortcuts" onChange={(e) => setName(e.target.value)} />
+      <form onSubmit={submit} data-option="create-key" className="flex flex-col gap-3 py-3">
+        <div className="flex items-end gap-2">
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <Label htmlFor="api-key-name">Name</Label>
+            <Input id="api-key-name" value={name} maxLength={32} placeholder="e.g. Shortcuts" onChange={(e) => setName(e.target.value)} />
+          </div>
+          <Button type="submit" disabled={creating || !name.trim() || !access.length}>
+            {creating ? <Loader2 className="animate-spin" /> : <KeyRound />}
+            Create key
+          </Button>
         </div>
-        <Button type="submit" disabled={creating || !name.trim()}>
-          {creating ? <Loader2 className="animate-spin" /> : <KeyRound />}
-          Create key
-        </Button>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-sm font-medium">This key can</legend>
+          {ACCESS.map(({ value, label, hint }) => (
+            <div key={value} className="flex items-start gap-2">
+              <Checkbox
+                id={`api-key-${value}`}
+                className="mt-0.5"
+                checked={access.includes(value)}
+                aria-describedby={`api-key-${value}-hint`}
+                onCheckedChange={(on) => setAccess((list) => (on === true ? [...list, value] : list.filter((a) => a !== value)))}
+              />
+              <div className="flex flex-col gap-0.5">
+                <Label htmlFor={`api-key-${value}`}>{label}</Label>
+                <p id={`api-key-${value}-hint`} className="text-xs text-muted-foreground">{hint}</p>
+              </div>
+            </div>
+          ))}
+        </fieldset>
       </form>
       {createError && (
         <p role="alert" className="py-3 text-sm text-destructive">
@@ -187,25 +246,8 @@ export function ApiKeysSection({ newKey: { create, creating, created, error: cre
               Done
             </Button>
           </div>
-          <p className="text-sm text-muted-foreground">Try it from a terminal:</p>
-          <div className="flex items-start gap-2">
-            <pre className="min-w-0 flex-1 overflow-x-auto rounded-md border bg-background px-2 py-1.5 font-mono text-xs" aria-label="curl example">
-              <code>{uploadCurl(window.location.origin, created.secret)}</code>
-            </pre>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void navigator.clipboard.writeText(uploadCurl(window.location.origin, created.secret)).then(
-                  () => toast("curl example copied"),
-                  () => toast.error("Could not copy. Select the example and copy it."),
-                );
-              }}
-            >
-              <Copy />
-              Copy curl
-            </Button>
-          </div>
+          {created.access.includes("write") && <Example title="Try it from a terminal:" name="curl example" button="Copy curl" text={uploadCurl(window.location.origin, created.secret)} />}
+          <Example title="Connect Claude Code to it (MCP):" name="MCP command" button="Copy command" text={mcpCommand(window.location.origin, created.secret)} />
         </div>
       )}
       <Heading>Your keys</Heading>

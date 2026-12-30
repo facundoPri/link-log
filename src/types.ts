@@ -303,12 +303,15 @@ export type OpsUsage = {
 export type ApiKey = {
   id: string;
   name: string;
-  /** Visible start of the secret (`lk_` plus a few characters). */
+  /** Visible start of the secret (`lk_`, or `lks_` for one that only searches, plus a few characters). */
   prefix: string;
   createdAt: string;
   lastUsedAt: string | null;
   status: "active" | "revoked";
+  /** What it may do: "read" searches the library through an assistant, "write" saves URLs. */
+  access: KeyAccess[];
 };
+export type KeyAccess = "read" | "write";
 
 /** One Slack identity linked to the user, as `GET /api/slack/connections` lists it. Never a token. */
 export type SlackConnection = { teamId: string; teamName: string; slackUserId: string; channels: string[]; installedAt: number };

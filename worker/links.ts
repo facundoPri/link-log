@@ -42,12 +42,14 @@ export type AddResult = { input: string; id: string; created: boolean; batchId?:
  * last_saved_at, and an existing one moves its last_saved_at to it only when that is later. Its batch and jobs keep
  * the time of the call. A channel import also lowers the created_at of a link an import of the same channel created
  * to `savedAt` when that is older, so a URL posted several times keeps its first posting.
+ *
+ * `ocr: false` saves without AI: the extraction leaves the text in images unread (a model reads it).
  */
 export async function addLinks(
   env: Env,
   userId: string,
   inputs: string[],
-  { source, savedAt }: { source?: BatchSource; savedAt?: number } = {},
+  { source, savedAt, ocr = true }: { source?: BatchSource; savedAt?: number; ocr?: boolean } = {},
 ): Promise<AddResult[]> {
   const now = new Date().toISOString();
   const saved = savedAt === undefined ? now : new Date(savedAt).toISOString();
@@ -104,7 +106,7 @@ export async function addLinks(
           .bind(f.id, userId, f.url, f.url, domainOf(f.url), domainOf(f.url), saved, userId, f.url, f.url),
       ),
       ...(fresh.length || orphans.length ? [
-        db.prepare("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'extract',?,?)").bind(batchId, userId, JSON.stringify(source ?? {}), now),
+        db.prepare("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'extract',?,?)").bind(batchId, userId, JSON.stringify({ ...source, ...(!ocr && { ocr }) }), now),
         ...[...fresh.map((f) => ({ ...f, quota: quotaKey(quota, "links") })), ...orphans.map((o) => ({ ...o, quota: null }))].map((j) =>
           db
             .prepare(

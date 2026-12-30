@@ -1,4 +1,4 @@
-import type { LibraryPatch, SlackConnection, SlackImport } from "./types";
+import type { KeyAccess, LibraryPatch, SlackConnection, SlackImport } from "./types";
 import { announceUnauthorized, authClient, deleteAndReset } from "./auth-client";
 
 /** The methods that change something on the server. A GET is `apiRead`, which needs a query's signal. */
@@ -92,6 +92,11 @@ export const api = <T = LibraryPatch & { duplicate?: boolean; id?: string }>(pat
 
 /** The API keys list, read through the auth client. Like `apiRead`, only a `queryFn` calls it, with its signal. */
 export const apiKeysRead = (signal: AbortSignal) => authClient.apiKey.list({ fetchOptions: { signal } });
+
+/** An API key as the plugin answers it. No stored permissions: it is from before keys had them, and only saves. */
+export type PluginKey = { id: string; name: string | null; start: string | null; enabled: boolean; createdAt: Date | string; lastRequest: Date | string | null; permissions?: Record<string, string[]> | null };
+/** Creates an API key that may do only this. The answer has its secret, this once. */
+export const createApiKey = (name: string, access: KeyAccess[]) => api<PluginKey & { key: string }>("/api-keys", "POST", { name, access });
 
 /** The Free plan's limits and when they start, on a server that simulates them. */
 export type FreePlan = { startsAt: string; started: boolean; limits: Record<"links" | "autotags" | "lenses" | "savedLinks" | "tags", number> };

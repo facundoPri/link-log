@@ -3,7 +3,7 @@
 export type Limit = { window: number; max: number };
 
 /** Which quota ran out; clients back off per quota. */
-export type QuotaCode = "links" | "writes" | "transcripts" | "lookups" | "feedback";
+export type QuotaCode = "links" | "writes" | "transcripts" | "lookups" | "feedback" | "mcp";
 
 /** Seconds until the fixed window containing `now` resets (at least 1, for a Retry-After header). */
 const retryAfter = (limit: Limit, now = Date.now()) =>
@@ -18,6 +18,8 @@ export const LIMITS = {
   writesPerUser: { window: 60, max: 120 },
   /** Saved-URL lookups (`POST /api/links/lookup`, a read) per user per minute, instead of the write quota. */
   lookupsPerUser: { window: 60, max: 60 },
+  /** Requests to the MCP server per user per minute, searches included. Saving also counts as a write. */
+  mcpPerUser: { window: 60, max: 120 },
   /** YouTube transcripts Browser may fetch for a user per hour. Only a cache miss asks YouTube, so only a miss counts. */
   youtubeTranscriptsPerUser: { window: 3600, max: 60 },
   /** Times a user may start adding Linklog to Slack per hour. */

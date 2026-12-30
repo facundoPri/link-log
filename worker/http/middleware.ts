@@ -2,12 +2,12 @@ import { isAPIError } from "better-auth/api";
 import type { HonoRequest } from "hono";
 import { createMiddleware } from "hono/factory";
 import { reportError } from "../alerts";
-import { findBySecret } from "../api-key-table";
+import { findBySecret, SEARCH_KEY_PREFIX, useSearchKey, type UsedKey } from "../api-key-table";
 import { createAuth } from "../auth";
 import { ConfigError, hostAllowed, readConfig } from "../config";
 import { LIMITS, chargeOrThrow, type Limit, type QuotaCode } from "../limits";
 import { json } from "../store";
-import { HttpError, errorType, type AppEnv } from "./context";
+import { HttpError, apiKeyOf, errorType, type AppEnv, type KeyAccess } from "./context";
 
 let configErrorLogged = false;
 
@@ -147,14 +147,20 @@ export const writeQuotaAndBody = createMiddleware<AppEnv>(async (c, next) => {
  * like an unknown key (INVALID_API_KEY), so only then does one hashed read tell the two apart: no
  * such key is 401, a key that is still there means the plugin's read or update failed (503). A key
  * deleted meanwhile is gone for that read too: 401.
+ *
+ * A key that only searches (`lks_…`) is one the plugin can't find: see SEARCH_KEY_PREFIX.
  */
 export const requireApiKey = createMiddleware<AppEnv>(async (c, next) => {
   const key = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
-  let verified;
+  let used: UsedKey | null = null;
   if (key) {
     try {
-      verified = await c.get("auth").api.verifyApiKey({ body: { key } });
-      if (!verified.valid && verified.error?.code === "INVALID_API_KEY" && (await findBySecret(c.env.DB, key))?.enabled) throw new Error("API key validation failed");
+      if (key.startsWith(SEARCH_KEY_PREFIX)) used = await useSearchKey(c.env.DB, key);
+      else {
+        const verified = await c.get("auth").api.verifyApiKey({ body: { key } });
+        if (!verified.valid && verified.error?.code === "INVALID_API_KEY" && (await findBySecret(c.env.DB, key))?.enabled) throw new Error("API key validation failed");
+        if (verified.valid) used = verified.key;
+      }
     } catch (error) {
       if (!isAPIError(error)) {
         console.error(JSON.stringify({ event: "api_key_lookup_failed", errorType: errorType(error) }));
@@ -162,10 +168,28 @@ export const requireApiKey = createMiddleware<AppEnv>(async (c, next) => {
       }
     }
   }
-  if (!verified?.valid || !verified.key) {
+  if (!used) {
     console.warn(JSON.stringify({ event: "api_key_rejected", reason: key ? "invalid" : "missing", method: c.req.method, path: c.req.path }));
-    return json({ error: "A valid API key is required." }, 401);
+    const refusal = json({ error: "A valid API key is required." }, 401);
+    refusal.headers.set("WWW-Authenticate", "Bearer");
+    return refusal;
   }
-  c.set("principal", { kind: "apiKey", userId: verified.key.referenceId, keyId: verified.key.id, keyName: verified.key.name ?? "" });
+  c.set("principal", { kind: "apiKey", userId: used.referenceId, keyId: used.id, keyName: used.name ?? "", can: accessOf(used.permissions) });
+  await next();
+});
+
+/**
+ * What a key's permissions, `{ links: ["read", "write"] }`, allow. A key from before keys had them (or created through
+ * the plugin's own route, which can't set them) has none stored: it was made to submit URLs, and that is all it does.
+ */
+function accessOf(permissions: Record<string, string[]> | null | undefined): KeyAccess {
+  if (!permissions) return { read: false, write: true };
+  const links = permissions.links ?? [];
+  return { read: links.includes("read"), write: links.includes("write") };
+}
+
+/** The upload API: a key that only searches can't save. */
+export const requireWriteAccess = createMiddleware<AppEnv>(async (c, next) => {
+  if (!apiKeyOf(c).can.write) throw new HttpError(403, "This API key cannot save links.");
   await next();
 });
