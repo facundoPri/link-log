@@ -2,8 +2,8 @@
 // the tables they refer to (`batches` before "user"), so restoring it as it is fails: "no such table: main.user". The copy
 // has the same statements with every CREATE TABLE first. The original isn't changed.
 //
-// It also keeps `BEGIN TRANSACTION` out of the texts, with a replace() that puts it back: `wrangler d1 execute --local`
-// deletes it and the first `COMMIT;` of the file, wherever they are, and refuses a file that has it twice.
+// It also keeps `BEGIN TRANSACTION` out of the texts, with a replace() that puts it back: in a file that has it anywhere,
+// `wrangler d1 execute --local` deletes the first `BEGIN TRANSACTION;` and the first `COMMIT;`, and refuses it if one is left.
 //
 //   bun scripts/order-d1-export.ts local/linklog.sql local/linklog.restore.sql
 //
@@ -24,8 +24,10 @@ const PHRASE = "BEGIN TRANSACTION";
 /** The same row, without the phrase in it. */
 function withoutPhrase(row: string) {
   if (!row.includes(PHRASE)) return row;
-  let mark = "BEGIN_TRANSACTION";
-  while (row.includes(mark)) mark += "_";
+  // Short, and in none of the row's own texts.
+  let n = 0;
+  while (row.includes(`BEGIN~${n}~`)) n++;
+  const mark = `BEGIN~${n}~`;
   return row.replace(new RegExp(TEXT, "g"), (text) => (text.includes(PHRASE) ? `replace(${text.replaceAll(PHRASE, mark)},'${mark}','BEGIN'||' TRANSACTION')` : text));
 }
 
