@@ -2,6 +2,9 @@
 // the tables they refer to (`batches` before "user"), so restoring it as it is fails: "no such table: main.user". The copy
 // has the same statements with every CREATE TABLE first. The original isn't changed.
 //
+// It also keeps `BEGIN TRANSACTION` out of the texts, written in two halves that SQLite joins: `wrangler d1 execute --local`
+// deletes it and the next `COMMIT;` wherever they are, and refuses a file that has it twice.
+//
 //   bun scripts/order-d1-export.ts local/linklog.sql local/linklog.restore.sql
 //
 // It isn't a SQL parser. It knows the layout that wrangler 4 writes from a local D1 (`dumpSql` in miniflare): tables, each
@@ -29,6 +32,10 @@ export function tablesFirst(sql: string) {
       prepared.finalize();
     }
   };
+  // Before the indexes, as when the copy is restored.
+  const checkReferences = () => {
+    if (db.query("PRAGMA foreign_key_check").get()) throw new Error("Some rows refer to others that aren't in the export. It may be cut short.");
+  };
   /** The CREATE statement at the start of a line, `from`: up to the first `;` that ends a line and leaves a whole statement. */
   const create = (from: number) => {
     let error: unknown;
@@ -55,13 +62,15 @@ export function tablesFirst(sql: string) {
       const end = sql.indexOf("\n", at), line = sql.slice(at, end < 0 ? sql.length : end);
       let statement = line;
       if (!rest.length && line.startsWith("CREATE TABLE ")) tables.push((statement = create(at)));
-      else if (/^CREATE (UNIQUE )?(INDEX|TRIGGER|VIEW) /.test(line)) rest.push((statement = create(at)));
-      else if (!rest.length && (line === COUNTERS || ROW.test(line))) run(line), rows.push(line);
+      else if (/^CREATE (UNIQUE )?(INDEX|TRIGGER|VIEW) /.test(line)) {
+        if (!rest.length) checkReferences();
+        rest.push((statement = create(at)));
+      } else if (!rest.length && (line === COUNTERS || ROW.test(line))) run(line), rows.push(line.replaceAll("BEGIN TRANSACTION", "BEGIN'||' TRANSACTION"));
       else throw new Error(`The line at character ${at} isn't one that an export has there.`);
       at += statement.length + 1;
     }
     if (!tables.length) throw new Error("The export creates no table.");
-    if (db.query("PRAGMA foreign_key_check").get()) throw new Error("Some rows refer to others that aren't in the export. It may be cut short.");
+    if (!rest.length) checkReferences();
   } finally {
     db.close();
   }

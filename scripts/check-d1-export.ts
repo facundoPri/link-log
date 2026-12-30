@@ -73,7 +73,7 @@ test("a D1 with the search index can be exported, restored and indexed again", a
       run("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) VALUES(?,?,?,'subscription.paid',1)", `evt_${userId}`, userId, sub);
       run("INSERT INTO user_plans(user_id,plan,started_at,ends_at,months_from) VALUES(?,'plus',1,2,1)", userId);
     }
-    db.sqlite.query("INSERT INTO settings(key,value) VALUES('lossy',?)").run(LOSSY);
+    db.sqlite.query("INSERT INTO settings(key,value) VALUES('lossy',?),('transaction','a; BEGIN TRANSACTION; b; COMMIT; c')").run(LOSSY);
     await indexContents(env);
     const source = rows(db), shape = schema(db);
     const before: typeof source = { ...source, settings: source.settings!.map((row) => row.replace(JSON.stringify(LOSSY), JSON.stringify(LOST))) };

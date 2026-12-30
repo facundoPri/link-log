@@ -32,6 +32,15 @@ test("every table is created first, and nothing else moves or changes", () => {
   expect(db.query("SELECT seq FROM sqlite_sequence").all()).toEqual([{ seq: 7 }]);
 });
 
+test("no text has BEGIN TRANSACTION for wrangler to delete, and each is still the same", () => {
+  const text = "BEGIN TRANSACTION; it''s; COMMIT;\\nBEGIN TRANSACTION;", table = "CREATE TABLE a (v TEXT);";
+  const copy = tablesFirst(lines(START, table, `INSERT INTO "a" ("v") VALUES(replace('${text}','\\n',char(10)));`));
+  expect(copy).not.toContain("BEGIN TRANSACTION");
+  const db = new Database(":memory:");
+  for (const statement of statements(copy)) db.query(statement).run();
+  expect(db.query("SELECT v FROM a").all()).toEqual([{ v: "BEGIN TRANSACTION; it's; COMMIT;\nBEGIN TRANSACTION;" }]);
+});
+
 test("it stops at an export that isn't laid out as expected", () => {
   const stops = (sql: string, message: string) => expect(() => tablesFirst(sql)).toThrow(message);
   const instead = (of: string, text: string) => {
@@ -44,6 +53,8 @@ test("it stops at an export that isn't laid out as expected", () => {
   stops(EXPORT.slice(0, EXPORT.indexOf("char(10)")), "isn't one that an export has");
   stops(EXPORT.slice(0, -5), "one whole CREATE");
   stops(lines(START, CHILD, ROWS), "cut short");
+  // A reference that needs an index, which the copy would have too late.
+  stops(lines(START, "CREATE TABLE a (id TEXT);", "CREATE TABLE b (a TEXT REFERENCES a(id));", `INSERT INTO "b" ("a") VALUES('x');`, "CREATE UNIQUE INDEX i ON a(id);"), "foreign key mismatch");
   // Statements it doesn't know, on their own line or after another.
   stops(instead(P, lines(P, "SELECT 1;")), "isn't one that an export has");
   stops(instead(P, `${P} ${P}`), "isn't one that an export has");
