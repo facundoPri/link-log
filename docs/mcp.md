@@ -8,7 +8,7 @@ It runs no AI. Saving starts the page fetch every saved link gets, but no auto-t
 
 1. In Linklog, open **Settings › API keys**. Name the key after the assistant and pick what it can do:
    - **Save links** lets it add URLs.
-   - **Search your library** lets it read titles, addresses, saved content, tags and lens results. The assistant's provider will see what it reads.
+   - **Search your library** lets it read titles, addresses, excerpts of the content, tags, lenses and their results. If the assistant runs on a provider's servers, that provider sees what it reads.
 2. Click **Create key** and copy the secret. It is shown once. It starts with `lk_`, or with `lks_` if the key only searches.
 3. Connect the assistant with one of the blocks below. `$LINKLOG_URL` is your Linklog address, for example `https://linklog.facundopri.com`, and `$LINKLOG_KEY` is the secret.
 
