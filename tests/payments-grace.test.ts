@@ -368,10 +368,10 @@ describe("who has no such days", () => {
     expect(await planNow()).toEqual(["free", "free"]);
   });
 
-  test("a change of plan or of interval whose charge failed, however near the end", async () => {
-    for (const productId of [FAKE_CREEM_ENV.CREEM_PRODUCT_PRO, FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY]) {
+  test("a change of plan or of interval whose charge failed, however near the end, or one that names no plan", async () => {
+    for (const other of [{ productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY }, { product: { billing_period: "every-year" } }, { productId: "prod_other" }]) {
       const { sub, first, ends } = await subscribed();
-      await w.deliver(sub.is("past_due", ends - HOUR, first, { productId }));
+      await w.deliver(sub.is("past_due", ends - HOUR, first, other));
       travel(ends);
       expect(await planNow()).toEqual(["free", "free"]);
       // The renewal itself, told after it.

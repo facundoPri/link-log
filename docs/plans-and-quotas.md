@@ -84,7 +84,7 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 - **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and what was paid for ended. Another checkout would be a 409, so the page says why and offers to cancel, unless it was cancelled already: then it only waits for its end to be confirmed, however long that takes, and says so without a date. With several subscriptions it shows one that may still charge.
 - **What is assumed only for the simulator**, and the owner decides before charging ([Undecided](#undecided)): people cancel in Linklog; someone who cancelled chooses a plan again once the paid month or year ends, which can be a year away; cancelling a year stops the next one, keeps the plan until what was paid for ends and gives nothing back; someone with a plan can move it from the month to the year, or back, only by paying again once the period paid ends; and the month is chosen until the user says otherwise.
 
-Quotas read one row per account, and with it whether [its renewal failed](#when-a-renewal-fails) (`PLAN_ROW` in `worker/plans.ts`, which is also the query to see who is in those hours), which the row doesn't say:
+Quotas read one row per account, and with it whether [its renewal failed](#when-a-renewal-fails) (`PLAN_ROW` in `worker/plans.ts`), which the row doesn't say. For one account that query also tells an operator: it is in those hours when `ends_at` is past and `grace_ends_at` isn't:
 
 | `user_plans` | What it means |
 | --- | --- |
@@ -113,7 +113,7 @@ The owner chose this on 2026-12-30, and it has only run with the simulator. The 
 All of this has to be true:
 
 1. A period was paid. The failed first payment of a sign-up gives nothing.
-2. A signed event said that a charge failed (`past_due` or `unpaid`), with a date no older than a day before that period ended. An older one was for something else, an upgrade for example. One in that last day counts, unless the event names another plan or interval than the one in force: nothing else in it says what the charge was for.
+2. A signed event said that a charge failed (`past_due` or `unpaid`), with a date no older than a day before that period ended. An older one was for something else, an upgrade for example. The event has to name the plan and interval in force: another one is a change that failed. Nothing else in it says what the charge was for.
 3. The subscription goes on: its newest status is `past_due`, `unpaid` or `active`. Not once it is `scheduled_cancel`, `canceled` or `paused`.
 4. The user didn't choose to pay by hand for the other interval.
 
@@ -132,7 +132,7 @@ Settings > Usage says that the last payment didn't go through, when the time pai
 What is assumed until it is tried with Creem:
 
 - That a failed renewal is told as `past_due` or `unpaid`, soon after the period ends. Until it is told, the account is on Free. If Creem sends only `subscription.expired`, still `active`, there are no 72 hours, because that event alone doesn't tell a failure from an end that was asked for. Such an event no longer changes the status known before it.
-- That `updated_at` moves with the failure (item 6 [below](#what-it-doesnt-say-to-check-in-creems-test-mode)). If it stayed at an earlier date, or didn't come, there would be none: the event's own date isn't used, because an old failure sent again by hand would look like a new one. One without a date changes nothing, not even the status.
+- That `updated_at` moves with the failure (item 6 [below](#what-it-doesnt-say-to-check-in-creems-test-mode)). If it stayed at an earlier date, or didn't come, there would be none: the event's own date isn't used, because an old failure sent again by hand would look like a new one. One without a date says nothing of how the subscription is. If only some events came without it, any of the others could look newer than a cancellation, as before.
 - How often and for how long Creem tries again. Nothing depends on it: a payment after the 72 hours brings the plan back.
 
 ### Test prices, only in the simulator
@@ -209,7 +209,7 @@ What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or ta
 6. **Whether `updated_at` moves with every change of status.** It decides which news is newer. Without a valid one, the event's own date does. If it doesn't move, two different news tie: the choice is then always the same, but may be the wrong one.
 7. **Whether the address the browser comes back to carries its signature in test mode.** [Checkout API](https://docs.creem.io/features/checkout/checkout-api) says how to check it. Linklog doesn't: nothing is given for that address.
 8. **Whether the real names match the samples.** The samples say `"mode": "local"` and the API reference `test`, `prod` or `sandbox`: only `prod` is refused.
-9. **Whether each period starts exactly where the last one ended.** After a gap of more than 72 hours the monthly limits start over, and a renewal paid early that left a gap would leave the account on Free from that moment until the new period starts.
+9. **Whether each period starts exactly where the last one ended.** After a gap of more than 72 hours the monthly limits start over. A payment lost and sent again after the next one arrived can close a gap and move the day they start over, and what was used since then isn't counted from the new day. A renewal paid early that left a gap would leave the account on Free from that moment until the new period starts.
 10. **The dates of the payment.** The period comes from `last_transaction.period_start` and `period_end`, in milliseconds in the samples. In any other form the subscription's own dates are used. A payment that adds no new time is an alert, never silent.
 11. **Whether a checkout can be paid only once.** Its statuses and its single subscription suggest it, no page says it. Linklog counts on it when it gives the same page again.
 12. **What `expired` promises.** Linklog takes it as "never paid, and it can't be any more", and opens another page. If a payment still in progress can end after it, two could be charged.

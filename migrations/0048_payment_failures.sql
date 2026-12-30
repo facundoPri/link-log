@@ -3,12 +3,12 @@
 -- it hears of gives no such days, and the months it works out start over after any gap. No deployed Worker has payments.
 -- Rollback: scripts/migrations/rollback/0048_payment_failures.down.sql.
 
--- Each charge that failed, in any order.
+-- Each charge of a plan that failed, in any order.
 CREATE TABLE payment_failures (
   subscription_id TEXT NOT NULL REFERENCES payment_subscriptions(id) ON DELETE CASCADE,
   -- Unix milliseconds: the date the provider gives the subscription in that news.
   at INTEGER NOT NULL,
-  -- What that news says it charges for, as in `payment_subscriptions`. '': nothing Linklog sells.
+  -- What that news says it charges for, as in `payment_subscriptions`.
   plan TEXT NOT NULL,
   every TEXT NOT NULL,
   PRIMARY KEY (subscription_id, at, plan, every)

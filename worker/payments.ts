@@ -77,7 +77,7 @@ type News = {
   /** Money was taken. */
   paid: boolean;
   /** `sold`: the plan it puts in force, and how often it is paid. `period`: the time it paid for. `failed`: when a charge did, and for what. Null: it only has to be written down. */
-  state: { status: string; at: number; sold: Product | null; period: Period | null; failed?: { at: number; for: Product | null } | null } | null;
+  state: { status: string; at: number; sold: Product | null; period: Period | null; failed?: { at: number; for: Product } | null } | null;
 };
 function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News | null {
   const sold = soldAs(creem, object.product), foreign = isForeign(creem, object.product);
@@ -102,7 +102,7 @@ function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News |
       status, at,
       sold: paid || IN_GOOD_STANDING.includes(status) ? sold : null,
       period: paid && sold ? paidPeriod(object) : null,
-      failed: failed && at ? { at, for: sold } : null,
+      failed: failed && at && sold ? { at, for: sold } : null,
     },
   };
 }
@@ -179,7 +179,7 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
     if (period) statements.push(db.prepare("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) SELECT id,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(period.start, period.end, subscriptionId), paidTwice(db, owner, subscriptionId, period),
       // Time given by hand that was then charged for too.
       db.prepare("UPDATE payment_periods SET granted=0 WHERE subscription_id=? AND starts_at=? AND ends_at=? AND granted").bind(subscriptionId, period.start, period.end));
-    if (failed) statements.push(db.prepare("INSERT INTO payment_failures(subscription_id,at,plan,every) SELECT id,?,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(failed.at, failed.for?.plan ?? "", failed.for?.every ?? "", subscriptionId));
+    if (failed) statements.push(db.prepare("INSERT INTO payment_failures(subscription_id,at,plan,every) SELECT id,?,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(failed.at, failed.for.plan, failed.for.every, subscriptionId));
     statements.push(
       // The plan runs from the start of the last stretch paid without a gap to its end, and the subscription paid for longest
       // names it. The month of the limits goes on from a stretch before when the same subscription renewed it no later than the days
