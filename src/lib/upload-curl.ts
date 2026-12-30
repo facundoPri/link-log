@@ -6,3 +6,7 @@ export const uploadCurl = (origin: string, secret: string) =>
     `  -H "Content-Type: application/json" \\`,
     `  -d '{"urls":["https://example.com"]}'`,
   ].join("\n");
+
+/** The command that connects Claude Code to the library with a new API key (docs/mcp.md has the other clients). */
+export const mcpCommand = (origin: string, secret: string) =>
+  `claude mcp add --transport http linklog ${origin}/api/mcp --header "Authorization: Bearer ${secret}"`;

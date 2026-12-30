@@ -7,7 +7,7 @@ import { createAuth } from "../auth";
 import { ConfigError, hostAllowed, readConfig } from "../config";
 import { LIMITS, chargeOrThrow, type Limit, type QuotaCode } from "../limits";
 import { json } from "../store";
-import { HttpError, errorType, type AppEnv } from "./context";
+import { HttpError, apiKeyOf, errorType, type AppEnv, type KeyAccess } from "./context";
 
 let configErrorLogged = false;
 
@@ -164,8 +164,26 @@ export const requireApiKey = createMiddleware<AppEnv>(async (c, next) => {
   }
   if (!verified?.valid || !verified.key) {
     console.warn(JSON.stringify({ event: "api_key_rejected", reason: key ? "invalid" : "missing", method: c.req.method, path: c.req.path }));
-    return json({ error: "A valid API key is required." }, 401);
+    const refusal = json({ error: "A valid API key is required." }, 401);
+    refusal.headers.set("WWW-Authenticate", "Bearer");
+    return refusal;
   }
-  c.set("principal", { kind: "apiKey", userId: verified.key.referenceId, keyId: verified.key.id, keyName: verified.key.name ?? "" });
+  c.set("principal", { kind: "apiKey", userId: verified.key.referenceId, keyId: verified.key.id, keyName: verified.key.name ?? "", can: accessOf(verified.key.permissions) });
+  await next();
+});
+
+/**
+ * What a key's permissions, `{ links: ["read", "write"] }`, allow. A key from before keys had them (or created through
+ * the plugin's own route, which can't set them) has none stored: it was made to submit URLs, and that is all it does.
+ */
+function accessOf(permissions: Record<string, string[]> | null | undefined): KeyAccess {
+  if (!permissions) return { read: false, write: true };
+  const links = permissions.links ?? [];
+  return { read: links.includes("read"), write: links.includes("write") };
+}
+
+/** The upload API: a key that only searches can't save. */
+export const requireWriteAccess = createMiddleware<AppEnv>(async (c, next) => {
+  if (!apiKeyOf(c).can.write) throw new HttpError(403, "This API key cannot save links.");
   await next();
 });

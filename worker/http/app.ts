@@ -6,7 +6,9 @@ import { accountRoutes } from "../routes/account";
 import { activityRoutes } from "../routes/activity";
 import { browserRoutes } from "../routes/browser";
 import { feedbackRoutes } from "../routes/feedback";
+import { apiKeyRoutes } from "../routes/api-keys";
 import { linkRoutes } from "../routes/links";
+import { mcpRoutes } from "../routes/mcp";
 import { paymentEventRoutes, paymentRoutes } from "../routes/payments";
 import { publicApiRoutes } from "../routes/public-api";
 import { slackConnectRoutes, slackEventRoutes } from "../routes/slack";
@@ -16,7 +18,7 @@ import { settingsRoutes } from "../routes/settings";
 import { freePlanNotice } from "../free-plan-simulation";
 import type { AppEnv } from "./context";
 import { answerError } from "./errors";
-import { requireApiKey, requireSession, sameOriginWrites, withConfig, writeQuotaAndBody } from "./middleware";
+import { requireApiKey, requireSession, requireWriteAccess, sameOriginWrites, withConfig, writeQuotaAndBody } from "./middleware";
 import { protectiveHeaders } from "./protective-headers";
 
 const PUBLIC_API_BASE_PATH = "/api/v1";
@@ -29,6 +31,7 @@ const PUBLIC_API_BASE_PATH = "/api/v1";
  *  3. /api/v1/* is the public API: a verified Bearer API key, the same per-user write quota as the
  *     private API and a bounded JSON body, then its routes; anything else under it is 404, never
  *     the private group.
+ *     /api/mcp takes the same keys, with a limit of its own, and lets assistants search too if the key may.
  *  4. POST /api/slack/events is Slack's and POST /api/payments/events is Creem's: a valid signature of theirs over the
  *     raw body, no session or API key.
  *  5. Everything else under /api is private by default: same-origin JSON writes, a valid session,
@@ -64,11 +67,12 @@ export function createApp() {
   // Public API: an API key reaches only these routes, and only these accept one. No cookie or
   // same-origin checks and no CORS headers (pages on other sites cannot read the responses).
   const publicApi = new Hono<AppEnv>();
-  publicApi.use("*", requireApiKey, writeQuotaAndBody);
+  publicApi.use("*", requireApiKey, requireWriteAccess, writeQuotaAndBody);
   publicApi.route("/", publicApiRoutes);
   publicApi.all("*", () => json({ error: "Not found." }, 404));
   app.route(PUBLIC_API_BASE_PATH, publicApi);
 
+  app.route("/api", mcpRoutes);
   app.route("/api", slackEventRoutes);
   app.route("/api", paymentEventRoutes);
 
@@ -81,6 +85,7 @@ export function createApp() {
   privateApi.route("/", usageSummaryRoutes);
   privateApi.route("/", settingsRoutes);
   privateApi.route("/", accountRoutes);
+  privateApi.route("/", apiKeyRoutes);
   privateApi.route("/", feedbackRoutes);
   privateApi.route("/", slackConnectRoutes);
   privateApi.route("/", paymentRoutes);

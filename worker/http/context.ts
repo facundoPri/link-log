@@ -8,7 +8,9 @@ import type { AppConfig } from "../config";
  */
 export type Principal =
   | { kind: "session"; userId: string; sessionId: string }
-  | { kind: "apiKey"; userId: string; keyId: string; keyName: string };
+  | { kind: "apiKey"; userId: string; keyId: string; keyName: string; can: KeyAccess };
+/** What an API key may do: search its owner's library, save URLs to it, or both. */
+export type KeyAccess = { read: boolean; write: boolean };
 
 /** Hono typing shared by every module: Worker bindings plus per-request variables. */
 export type AppEnv = {

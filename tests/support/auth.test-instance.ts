@@ -19,8 +19,11 @@ export async function testSession(env: Env, email: string) {
   return { userId: user.id, cookie: cookies.map((c) => `${c.name}=${c.value}`).join("; ") };
 }
 
-/** Creates an active API key owned by `userId`; returns its id and the full `lk_` secret. */
-export async function testApiKey(env: Env, userId: string, name = "Test key") {
-  const created = await createTestAuth(env).api.createApiKey({ body: { name, userId } });
+/**
+ * Creates an active API key owned by `userId`; returns its id and the full `lk_` secret. Without `access` it is a key
+ * from before keys had permissions.
+ */
+export async function testApiKey(env: Env, userId: string, name = "Test key", access?: string[]) {
+  const created = await createTestAuth(env).api.createApiKey({ body: { name, userId, ...(access && { permissions: { links: access } }) } });
   return { id: created.id, key: created.key };
 }

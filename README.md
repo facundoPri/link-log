@@ -85,6 +85,10 @@ Details: [plan](docs/browser-feature-plan.md) · [implementation](docs/browser-i
 [validation](docs/browser-validation.md). Other commands: `extension:dev`, `extension:package`,
 `build:all`, `test:browser` (real Chromium, isolated ports/DB, fixture Jev provider).
 
+## Assistants (MCP)
+
+`/api/mcp` is an MCP server: with an API key, Claude Code, Codex or another assistant saves links and searches the library by words, domain, tag and lens result. It runs no AI and creates no tags or lenses. Setup, tools, examples and limits: [docs/mcp.md](docs/mcp.md).
+
 ## Landing page
 
 `apps/landing` is the static marketing site (Astro + Tailwind, same palette as the app), with

@@ -32,6 +32,10 @@ export type ListQuery = {
   context: "any" | "with" | "without";
   view: { kind: "all" | "untagged" | "attention" } | { kind: "lens"; id: string };
   asc: boolean;
+  /** A full-text query (worker/search-index.ts) the link has to match. */
+  match?: string;
+  /** Only these links. */
+  ids?: string[];
 };
 /** Where a page starts: the sort key, created_at and id of the last link of the page before. */
 type Cursor = [key: string, createdAt: string, id: string];
@@ -106,6 +110,8 @@ function filters(userId: string, q: ListQuery) {
   if (q.view.kind === "lens") where.push("EXISTS (SELECT 1 FROM lens_results r WHERE r.link_id=l.id AND r.lens_id=? AND json_valid(r.answer))"), params.push(q.view.id);
   if (q.tags.length)
     where.push("NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE NOT EXISTS (SELECT 1 FROM link_tags t JOIN tags g ON g.id=t.tag_id WHERE t.link_id=l.id AND t.tag_id=w.value AND g.user_id=l.user_id))"), params.push(JSON.stringify(q.tags));
+  if (q.match) where.push("l.id IN (SELECT t.link_id FROM link_search JOIN link_texts t ON t.id=link_search.rowid WHERE link_search MATCH ?)"), params.push(q.match);
+  if (q.ids) where.push("l.id IN (SELECT value FROM json_each(?))"), params.push(JSON.stringify(q.ids));
   if (q.words.length) where.push(`NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE NOT ${WORD_MATCHES})`), params.push(JSON.stringify(q.words));
   return { where, params };
 }

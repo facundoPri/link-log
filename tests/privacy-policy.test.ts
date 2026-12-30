@@ -58,3 +58,8 @@ test("it says where TypeSafe processes data, and that the EU and Asia Pacific co
   expect(consent).toContain("outside Argentina, mainly in the United States.");
   expect(consent).not.toContain("our providers in the United States");
 });
+
+test("it says that a key can open the library to an assistant, and how to stop it", () => {
+  const paragraph = [...html.matchAll(/<p>([\s\S]*?)<\/p>/g)].map((m) => text(m[1]!)).find((p) => p.startsWith("API keys."))!;
+  for (const claim of ["what it may do", "AI assistant you connect", "goes to its provider", "Revoking or deleting the key stops it"]) expect(paragraph).toContain(claim);
+});
