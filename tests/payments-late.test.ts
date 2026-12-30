@@ -216,6 +216,39 @@ describe("news without a date", () => {
     expect([await status(), w.rows("SELECT asked_every FROM payment_subscriptions")]).toEqual(["scheduled_cancel", [{ asked_every: "year" }]]);
   });
 
+  test("another payment that ends the same day isn't the same one again", async () => {
+    const PRO = { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }, sub = await paid();
+    await w.deliver(undated(sub.paid(START + 14 * DAY, { start: START + 14 * DAY, end: first.end }, PRO)));
+    expect((await w.state(A)).plan).toBe("pro");
+  });
+
+  test("a cancellation after a renewal charged early counts, though the period in course is still the one before", async () => {
+    const charge = (s: ReturnType<typeof creemSubscription>) => undated(s.paid(first.end - 5 * HOUR, second)), sub = await paid();
+    await w.deliver(charge(sub), undated(sub.is("scheduled_cancel", first.end - 3 * HOUR, first)));
+    expect(await status()).toBe("scheduled_cancel");
+  });
+
+  test("with a date, a period told unpaid names the plan of a checkout, whichever comes first", async () => {
+    const sub = await buy(), events = [sub.completed(START), sub.is("expired", START, first, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO })];
+    for (const order of [events, [...events].reverse()]) {
+      w.db.sqlite.exec("DELETE FROM payment_subscriptions; DELETE FROM payment_events");
+      await w.deliver(...order);
+      expect(w.rows("SELECT plan,status FROM payment_subscriptions")).toEqual([{ plan: "pro", status: "active" }]);
+    }
+  });
+
+  test("one that doesn't say its period doesn't hide the first one that does", async () => {
+    const sub = await paid(), event = undated(sub.is("scheduled_cancel", START + DAY, first));
+    await w.deliver({ ...event, object: { ...event.object, current_period_start_date: undefined } }, sub.is("past_due", first.end - 3 * HOUR, first), undated(sub.is("scheduled_cancel", first.end - 2 * HOUR, first)));
+    expect(await status()).toBe("scheduled_cancel");
+  });
+
+  test("a cancellation taken back and sent again doesn't count, even if nothing has a date", async () => {
+    const sub = await paid(), cancelled = undated(sub.is("scheduled_cancel", START + DAY, first));
+    await w.deliver(cancelled, undated(sub.is("active", START + 2 * DAY, first)), undated(cancelled, START + 9 * DAY));
+    expect(await status()).toBe("active");
+  });
+
   test("an end without a date is as new as the day it was sent, for which subscription is shown", async () => {
     const sub = await paid();
     await w.deliver(undated(sub.is("canceled", START + 9 * DAY, first)));

@@ -230,6 +230,7 @@ By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated 
 ### Known limits of this part
 
 - A cancellation without a date counts only the first time one is told in a period. If the user takes it back and cancels again in the same period, and that second one has no date either, it isn't shown until the subscription ends; nothing else can be bought meanwhile. If the first one is lost, and it is sent again by hand after it was taken back, the page says it ends until the next renewal is paid.
+- A renewal charged before its period starts, sent again without a date before it was ever told, counts from that start: a cancellation asked between both isn't shown until other news comes.
 - Taking back a cancellation, told without a date, doesn't drop the interval chosen to pay by hand: it can be an old event sent again. There are no 72 hours for that choice, so none until the next payment or news with a date says it goes on.
 - News without a date that a Worker from before this rule already applied keeps the date it was given then. No deployed Worker has payments, so only a local simulator can have it: start a fresh instance.
 - The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
