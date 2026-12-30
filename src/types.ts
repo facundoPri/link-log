@@ -243,8 +243,8 @@ export type PaidPlanOffer = { id: "plus" | "pro"; name: string; price?: Partial<
 export type PayEvery = "month" | "year";
 /**
  * The plan in force and the subscription behind it, if any. `endsAt` is null on Free, or for a plan with no known end.
- * `grace`: its renewal failed, so the plan lasts from the end of what was paid (`from`) `until` three days after it. From then on
- * `endsAt` is `until`, unless a payment is confirmed.
+ * `grace`: its renewal failed, so the plan lasts `until` three days after the end of what was paid (`from`). `endsAt` is still
+ * the end of that time, or of any given by hand, and `until` once it is past.
  * The subscription's status is the provider's own word: it says what will happen next, never what the account may use.
  * `checkout` is the one payment page the account has. `open`: it can still be paid. If not, a payment is on its way.
  * `renewsAt`: only when a live subscription's next payment isn't due at `endsAt` (the provider changed how often it is paid,

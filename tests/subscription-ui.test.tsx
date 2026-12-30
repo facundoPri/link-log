@@ -7,7 +7,7 @@ import { searchSettings, settingsOptions } from "../src/components/settings/opti
 import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
 import { backFromPaying, PAYING_MS } from "../src/lib/back-from-paying";
-import { cancelText, changeText, priceText, subscriptionView, waitingFor } from "../src/lib/subscription";
+import { cancelText, changeText, isOwed, priceText, subscriptionView, waitingFor } from "../src/lib/subscription";
 import type { PayEvery, Payments, Usage } from "../src/types";
 
 const endsAt = "2027-01-24T12:00:00.000Z";
@@ -53,6 +53,16 @@ describe("the days a plan lasts when its renewal fails", () => {
         expect(view).toMatchObject({ name: `${name}, paid ${every}ly`, choose: false, cancel: true, confirming: false, settling: false, periods: null, resume: null, grace: expect.stringContaining(`which ends ${name} right away`) });
         expect(view.text).toBe(`The last payment didn’t go through, and the time you paid for ended on ${until}. You keep ${name} and its limits until ${dated(kept)}.`);
       });
+
+  test("with time given by hand left, it speaks of that time and not of what was paid", () => {
+    const { text } = subscriptionView({ ...grace(false), grace: { from: "2027-01-23T12:00:00.000Z", until: "2027-01-26T12:00:00.000Z" } });
+    expect(text).toBe(`The last payment didn’t go through. You keep Plus until ${until}.`);
+  });
+
+  test("the page looks for news while a payment is owed, before those days, during them and after", () => {
+    for (const state of [grace(false), grace(true), grace(true, "active"), payments("free", "past_due"), payments("plus", "unpaid")]) expect(isOwed(state)).toBe(true);
+    for (const state of [payments("free"), payments("plus", "active"), payments("plus", "scheduled_cancel")]) expect(isOwed(state)).toBe(false);
+  });
 
   test("called active again with no payment, it says only that none is confirmed, and promises no renewal", () => {
     const { text } = subscriptionView(grace(true, "active"));

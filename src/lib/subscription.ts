@@ -27,6 +27,9 @@ export type SubscriptionView = { name: string; text: string; choose: boolean; ca
 
 const ACTIVE = ["active", "trialing"], FAILED = ["past_due", "unpaid"], ENDING = ["scheduled_cancel", "canceled"];
 
+/** Whether a renewal is still to be paid. That can change with no more news than its payment. */
+export const isOwed = ({ grace, subscription }: Payments) => !!grace || FAILED.includes(subscription?.status ?? "");
+
 /** Whether what was paid for is over and the plan goes on because its renewal failed. */
 const inGrace = ({ endsAt, grace }: Pick<Payments, "endsAt" | "grace">) => !!grace && endsAt === grace.until;
 
@@ -95,7 +98,7 @@ export function subscriptionView({ plan, endsAt, renewsAt, interval, grace, sett
           ? `${failed}${keep} You asked to pay ${INTERVAL[periods.chosen].as} from then on, and it isn’t confirmed yet: it may still${renewing}.`
           : ACTIVE.includes(status)
             ? renewsAt === undefined ? `Renews on ${until}${due}.` : renewsAt ? `Renews on ${endOf(renewsAt)}${due}. ${keep}` : keep
-            : failed && grace
+            : failed && grace?.from === endsAt
               ? `${failed}The time you paid for ends on ${until}. If no payment is confirmed by then, you keep ${name} until ${endOf(grace.until)}.`
               : `${failed}${keep}`;
   return { name: title, text, choose: false, cancel: live && status !== "scheduled_cancel", confirming: false, resume: null, periods, settling: false, chosen: null, grace: null };

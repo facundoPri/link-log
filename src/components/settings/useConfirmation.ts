@@ -4,7 +4,7 @@ import { api } from "../../api";
 import { authClient } from "../../auth-client";
 import { usageSummaryKey } from "../../entities";
 import { backFromPaying, forgetPaying } from "../../lib/back-from-paying";
-import { subscriptionView, waitingFor } from "../../lib/subscription";
+import { isOwed, subscriptionView, waitingFor } from "../../lib/subscription";
 import type { Payments } from "../../types";
 
 /**
@@ -47,6 +47,7 @@ export function useConfirmation(payments: Payments) {
   /** The provider still says that the page the browser came back from paying can be paid. */
   const behind = !!payingUntil && view.confirming && !!payments.checkout?.open;
   const waiting = waitingFor(cancelling, view), unsettled = view.confirming || !!view.resume || view.settling;
+  const owed = isOwed(payments);
   /** The signed end arrived, and the provider has to be asked whether it charged for more. */
   const settling = !!payments.settling;
   // The signed end can come hours after the plan's: asking the provider then has a minute of its own.
@@ -69,7 +70,7 @@ export function useConfirmation(payments: Payments) {
 
   const refresh = useCallback(() => client.invalidateQueries({ queryKey: usageSummaryKey }), [client]);
   useEffect(() => {
-    if (!waiting && !unsettled && !view.grace) return;
+    if (!waiting && !unsettled && !owed) return;
     // Also when a payment page left open is all there is to see: having the provider asked has to end.
     const soon = awaited && !late;
     // A slow answer is left to arrive: starting over each time would never get one.
@@ -84,7 +85,7 @@ export function useConfirmation(payments: Payments) {
       clearInterval(poll);
       clearTimeout(stop);
     };
-  }, [waiting, awaited, unsettled, view.grace, payingUntil, late, looks, client]);
+  }, [waiting, awaited, unsettled, owed, payingUntil, late, looks, client]);
 
   // What was paid for ends with the clock, with no event. This one may be ahead of the server's, so it goes on looking.
   const { endsAt } = payments;

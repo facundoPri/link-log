@@ -91,11 +91,12 @@ export default (async (ctx) => {
   const saved = [1, 2, 3].map((n) => fixture("article", `grace-${n}`)), tags = Array.from({ length: 12 }, (_, i) => `grace ${i + 1}`);
   await apiB.send("POST", "/import", { urls: saved, tags });
   await check("API: 12 tags of 50, 3 links of 2,500", async () => { const t = await limit(apiB, "tags"), l = await limit(apiB, "links"); return t.used === 12 && t.max === 50 && l.used === 3 && l.max === 2500; });
-  const month = await plan(api), start = new Date(Date.parse(endA)).toISOString(), user = d1('SELECT id FROM "user" WHERE email=?', "demo-a@linklog.test")[0]!.id as string;
+  const month = await plan(api), user = d1('SELECT id FROM "user" WHERE email=?', "demo-a@linklog.test")[0]!.id as string;
   await api.send("POST", "/import", { urls: [fixture("article", "grace-a")] });
-  await check("The link counts in the month that began as the paid one ended", () => d1("SELECT count(*) n FROM jobs WHERE quota_key=?", `${user}:links:${start}`)[0]!.n === 1);
-  d1("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES('fill-grace',?,'extract','{}',?)", user, start);
-  for (let from = 0; from < 999; from += 333) d1(`WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i+1 FROM n WHERE i<${from + 332}) INSERT INTO jobs(id,batch_id,status,step,created_at,completed_at,quota_key) SELECT 'fill-grace-'||i,'fill-grace','done','Done',?,?,? FROM n`, start, start, `${user}:links:${start}`);
+  await check("API: the link counts", async () => (await limit(api, "links")).used === 1);
+  const key = d1("SELECT quota_key FROM jobs WHERE quota_key LIKE ?", `${user}:links:%`)[0]!.quota_key as string, at = new Date().toISOString();
+  d1("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES('fill-grace',?,'extract','{}',?)", user, at);
+  for (let from = 0; from < 999; from += 333) d1(`WITH RECURSIVE n(i) AS (SELECT ${from} UNION ALL SELECT i+1 FROM n WHERE i<${from + 332}) INSERT INTO jobs(id,batch_id,status,step,created_at,completed_at,quota_key) SELECT 'fill-grace-'||i,'fill-grace','done','Done',?,?,? FROM n`, at, at, key);
   const full = () => api.send("POST", "/import", { urls: [fixture("article", "grace-over")] }).then(() => false, (e: Error) => e.message.includes("→ 403"));
   await check("API: at 1,000 of 1,000 the next link is refused", async () => (await limit(api, "links")).used === 1000 && (await full()));
 
@@ -145,5 +146,5 @@ export default (async (ctx) => {
   await step("One payment page each, and none asked for a Creem host");
   await check("Two subscriptions, one of each account", () => d1("SELECT count(*) n FROM payment_subscriptions")[0]!.n === 2);
   await check("No Creem host", () => outside.length === 0);
-  await note("08-rows", { ends: { endA, untilA, endB, untilB }, plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), periods: d1("SELECT starts_at,ends_at FROM payment_periods ORDER BY starts_at"), subscriptions: d1("SELECT plan,every,status,failed_at FROM payment_subscriptions"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type") });
+  await note("08-rows", { ends: { endA, untilA, endB, untilB }, plans: d1("SELECT plan,started_at,ends_at FROM user_plans"), periods: d1("SELECT starts_at,ends_at FROM payment_periods ORDER BY starts_at"), subscriptions: d1("SELECT plan,every,status FROM payment_subscriptions"), failures: d1("SELECT at FROM payment_failures ORDER BY at"), events: d1("SELECT type,count(*) n FROM payment_events GROUP BY type") });
 }) satisfies Journey;

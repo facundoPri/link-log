@@ -28,14 +28,20 @@ const DAY_MS = 86_400_000;
 /** How long a plan lasts after the end of what was paid when its renewal fails (ADR 0016). */
 export const GRACE_MS = 3 * DAY_MS;
 /**
+ * SQL: whether the renewal due at `end` of a subscription failed. One that failed more than a day before was another charge, and
+ * one after the time a plan lasts is too late for it.
+ */
+export const renewalFailed = (subscription: string, end: string) =>
+  `EXISTS(SELECT 1 FROM payment_failures WHERE subscription_id=${subscription} AND at>=${end}-${DAY_MS} AND at<${end}+${GRACE_MS})`;
+/**
  * Reads a `PlanRow`. The extra time counts from the end of the last period charged, and only while that subscription goes on:
- * not for one that is ending, or whose user chose to pay by hand from then on. A charge that failed more than a day before that end
- * wasn't its renewal. It isn't written down as time paid, so nothing has to be taken back when a payment arrives.
+ * not for one that is ending, or whose user chose to pay by hand from then on. Nor, with several, for one that isn't the one
+ * that names the plan. It isn't written down as time paid, so nothing has to be taken back when a payment arrives.
  */
 export const PLAN_ROW = `SELECT plan,started_at,ends_at,(
-    SELECT iif(s.status IN ('active','past_due','unpaid') AND s.asked_every IS NULL AND s.failed_at>=p.ends_at-${DAY_MS},p.ends_at+${GRACE_MS},NULL)
+    SELECT iif(s.plan=user_plans.plan AND s.status IN ('active','past_due','unpaid') AND s.asked_every IS NULL AND ${renewalFailed("s.id", "p.ends_at")},p.ends_at+${GRACE_MS},NULL)
     FROM payment_periods p JOIN payment_subscriptions s ON s.id=p.subscription_id
-    WHERE s.user_id=user_plans.user_id AND NOT p.granted ORDER BY p.ends_at DESC LIMIT 1
+    WHERE s.user_id=user_plans.user_id AND NOT p.granted ORDER BY p.ends_at DESC,s.plan DESC LIMIT 1
   ) grace_ends_at FROM user_plans WHERE user_id=?`;
 /** From when on the account is on Free. Null: no end is known. */
 export const planEnd = ({ ends_at, grace_ends_at }: PlanRow) => (ends_at === null ? null : Math.max(ends_at, grace_ends_at ?? 0));

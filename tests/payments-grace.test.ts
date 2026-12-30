@@ -2,6 +2,7 @@
 // the last period paid, and only the news of that renewal opens them.
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { creemSubscription, type CreemEvent } from "../qa/video/creem-events";
+import { FAKE_CREEM_ENV } from "../qa/video/fake-creem";
 import { deleteRows } from "../worker/delete-account";
 import { addMonths, GRACE_MS, PLANS, planAt } from "../worker/plans";
 import type { PayEvery } from "../src/types";
@@ -41,6 +42,11 @@ const subscribed = async (plan: "plus" | "pro" = "plus", every: PayEvery = "mont
   const sub = await buy(plan, every), first = paidFrom(START, every);
   await w.deliver(sub.completed(START), sub.paid(START, first));
   return { sub, first, ends: first.end };
+};
+/** A second page of the account, which takes Creem being wrong about the first. */
+const pageOfTheirs = async (plan: "plus" | "pro") => {
+  const { ref } = w.rows("SELECT ref FROM payment_accounts")[0] as { ref: string };
+  return `https://checkout.creem.qa.example/ch_theirs?asked=${encodeURIComponent(JSON.stringify({ product_id: plan === "pro" ? FAKE_CREEM_ENV.CREEM_PRODUCT_PRO : FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS, request_id: ref, success_url: "https://x", metadata: { linklog_ref: ref } }))}`;
 };
 const usage = async (who = A) => ((await (await w.call("/api/usage/summary", { cookie: who.cookie })).json()) as { plan: { id: string; resetsAt: string; limits: { meter: string; used: number; max: number }[] } }).plan;
 const planNow = async () => [(await w.state(A)).plan, (await usage()).id];
@@ -128,6 +134,27 @@ describe("a renewal that fails", () => {
     expect(await planNow()).toEqual(["free", "free"]);
   });
 
+  test("a failure of the period before, sent again near the next end without its date, is not this one's", async () => {
+    const { sub, first, ends } = await subscribed(), second = paidFrom(ends);
+    const again = sub.is("past_due", second.end - HOUR, first);
+    await w.deliver(sub.is("past_due", ends + 1000, first), sub.paid(ends + DAY, second), { ...again, object: { ...again.object, updated_at: undefined } });
+    expect("grace" in (await w.state(A))).toBe(false);
+    travel(second.end);
+    expect(await planNow()).toEqual(["free", "free"]);
+  });
+
+  test("with two subscriptions, a failure of one never lengthens the plan of the other", async () => {
+    const { sub, first, ends } = await subscribed();
+    const pro = creemSubscription(await pageOfTheirs("pro"));
+    await w.deliver(pro.paid(START - DAY, { start: first.start - DAY, end: ends - DAY }), pro.is("canceled", ends - DAY, { start: first.start - DAY, end: ends - DAY }));
+    w.db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at,granted) VALUES(?,?,?,1)").run(pro.id, ends - DAY, ends + DAY);
+    await w.deliver(sub.is("past_due", ends + 1000, first));
+    travel(ends + HOUR);
+    expect(await w.state(A)).toMatchObject({ plan: "pro", endsAt: iso(ends + DAY) });
+    travel(ends + DAY);
+    expect(await planNow()).toEqual(["free", "free"]);
+  });
+
   test("time given by hand past those days is what lasts, and one that ends inside them is followed by the rest", async () => {
     const { sub, first, ends } = await subscribed();
     const grant = (to: number) => {
@@ -141,7 +168,7 @@ describe("a renewal that fails", () => {
     const longer = await w.state(A);
     expect([longer.endsAt, "grace" in longer]).toEqual([iso(ends + 5 * DAY), false]);
     grant(ends + DAY);
-    expect(await w.state(A)).toMatchObject({ endsAt: iso(ends + DAY), grace: { from: iso(ends + DAY), until: iso(ends + 72 * HOUR) } });
+    expect(await w.state(A)).toMatchObject({ endsAt: iso(ends + DAY), grace: { from: iso(ends), until: iso(ends + 72 * HOUR) } });
   });
 });
 
@@ -197,6 +224,17 @@ describe("paying after all", () => {
 });
 
 describe("the monthly limits", () => {
+  test("a gap that no failure explains starts them over, whatever fails later", async () => {
+    const { sub, first, ends } = await subscribed(), second = paidFrom(ends + DAY);
+    await w.deliver(sub.paid(ends + DAY, second));
+    expect(w.planRow(A.userId)).toEqual({ plan: "plus", started_at: second.start, ends_at: second.end });
+    await w.deliver(sub.is("past_due", second.end + 1000, second));
+    expect(w.planRow(A.userId)!.started_at).toBe(second.start);
+    // Its failure told late does explain it.
+    await w.deliver(sub.is("past_due", ends + 1000, first));
+    expect(w.planRow(A.userId)!.started_at).toBe(START);
+  });
+
   for (const every of ["month", "year"] as const)
     test(`paid by the ${every}, the months go on from the same day, and what is used in those days counts`, async () => {
       const { sub, first, ends } = await subscribed("plus", every);
@@ -247,6 +285,16 @@ describe("who has no such days", () => {
     await w.deliver(sub.ended(ends + 5 * HOUR, first), sub.is("past_due", ends + 6 * HOUR, first));
     travel(ends + 6 * HOUR);
     expect(await planNow()).toEqual(["free", "free"]);
+  });
+
+  test("whoever cancelled at the very time a charge failed", async () => {
+    for (const reverse of [false, true]) {
+      const { sub, first, ends } = await subscribed(), news = [sub.is("unpaid", ends - HOUR, first), sub.is("scheduled_cancel", ends - HOUR, first)];
+      await w.deliver(...(reverse ? news.reverse() : news));
+      const state = await w.state(A);
+      expect([reverse, state.subscription!.status, "grace" in state]).toEqual([reverse, "scheduled_cancel", false]);
+      for (const table of ["user_plans", "payment_subscriptions", "payment_checkouts"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
+    }
   });
 
   test("whoever cancelled, when the end of the period is told as if it were still active", async () => {
