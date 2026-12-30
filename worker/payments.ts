@@ -9,7 +9,7 @@ import type { PaidPlanOffer, Payments, PayEvery } from "../src/types";
 import { reportError } from "./alerts";
 import { cancelSubscription, createCheckout, creemConfig, retrieveCheckout, retrieveSubscription, unavailable, type CheckoutStatus, type Creem, type PaidPlan, type Product } from "./creem";
 import { HttpError, badRequest } from "./http/context";
-import { GRACE_MS, PLAN_ROW, planAt, planEnd, PLANS, type Period, type PlanRow } from "./plans";
+import { EARLY_MS, GRACE_MS, PLAN_ROW, planAt, planEnd, PLANS, type Period, type PlanRow } from "./plans";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => !!value && typeof value === "object" && !Array.isArray(value);
@@ -66,6 +66,14 @@ const FAILED = ["past_due", "unpaid"];
 /** In these it has none. */
 const ENDING = ["scheduled_cancel", "canceled"];
 
+/**
+ * The date of news without one, by `at`, the best that is known of it. It counts from 2020 instead of 1970, so it comes before that
+ * of any news with a date, and two of them still tell which is newer.
+ */
+const undated = (at: number) => Math.max(1, at - REAL_MS.from);
+/** SQL: a date kept, whichever way it was written down. */
+const realDate = (at: string) => `iif(${at}<${REAL_MS.from},${at}+${REAL_MS.from},${at})`;
+
 /** What an event says about a subscription. */
 type News = {
   subscriptionId: string;
@@ -76,8 +84,11 @@ type News = {
   foreign: boolean;
   /** Money was taken. */
   paid: boolean;
-  /** `sold`: the plan it puts in force, and how often it is paid. `period`: the time it paid for. `failed`: when a charge did, and for what. Null: it only has to be written down. */
-  state: { status: string; at: number; sold: Product | null; period: Period | null; failed?: { at: number; for: Product } | null } | null;
+  /** Unix milliseconds: the subscription's own date in it, or else the event's. */
+  told: number;
+  /** `at`: how new it is (`undated`). `sold`: the plan it puts in force, and how often it is paid. `period`: the time it paid for. `failed`: when a charge did, and for what. `proof`: the
+   * period paid by a payment without a date. Null: it only has to be written down. */
+  state: { status: string; at: number; sold: Product | null; period: Period | null; failed?: { at: number; for: Product } | null; proof?: Period | null } | null;
 };
 function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News | null {
   const sold = soldAs(creem, object.product), foreign = isForeign(creem, object.product);
@@ -86,23 +97,28 @@ function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News |
     if (!subscriptionId) return null;
     const ref = refOf(object) ?? (checkout ? !foreign ? text(object.request_id) : null : isObject(object.subscription) ? refOf(object.subscription) : null);
     // A checkout only ties the subscription to the account. Any other event knows more, so it is as old as can be.
-    return { subscriptionId, checkoutId: checkout ? text(object.id) : null, ref, foreign, paid: false, state: checkout ? { status: "active", at: 0, sold, period: null } : null };
+    return { subscriptionId, checkoutId: checkout ? text(object.id) : null, ref, foreign, paid: false, told: createdAt, state: checkout ? { status: "active", at: 0, sold, period: null } : null };
   }
   if (!type.startsWith("subscription.")) return null;
   const subscriptionId = text(object.id), status = text(object.status), paid = type === "subscription.paid";
   if (!subscriptionId || !status) throw badRequest("Not a subscription event.");
   // An event sent again by hand has a new date, so the subscription's own says how old the news is.
-  const updatedAt = Date.parse(String(object.updated_at)), told = Number.isFinite(updatedAt) ? updatedAt : createdAt;
+  // Without it nothing tells news from an old event sent again. It then never replaces news with a date. A payment is at least
+  // about a period, and it is taken to be as old as that.
+  const updatedAt = Date.parse(String(object.updated_at)), dated = updatedAt > REAL_MS.from && updatedAt < REAL_MS.to, told = dated ? updatedAt : createdAt;
+  const failed = FAILED.includes(status), period = paid && sold ? paidPeriod(object) : null;
+  const at = dated ? told : undated(period ? Math.min(told, period.start) : told);
   // Neither of these says how the subscription is now, so what is known of it stays: that a period ended unpaid, even if it
-  // still calls it active, and a failure with no date of its own, which can be an old one sent again.
-  const failed = FAILED.includes(status), at = (type === "subscription.expired" && status === "active") || (failed && told !== updatedAt) ? 0 : told;
+  // still calls it active, and a failure without a date.
+  const silent = (type === "subscription.expired" && status === "active") || (failed && !dated);
   return {
-    subscriptionId, checkoutId: null, ref: refOf(object), foreign, paid,
+    subscriptionId, checkoutId: null, ref: refOf(object), foreign, paid, told,
     state: {
-      status, at,
+      status, at: silent ? -1 : at,
       sold: paid || IN_GOOD_STANDING.includes(status) ? sold : null,
-      period: paid && sold ? paidPeriod(object) : null,
-      failed: failed && at && sold ? { at, for: sold } : null,
+      period,
+      failed: failed && dated && sold ? { at, for: sold } : null,
+      proof: dated ? null : period,
     },
   };
 }
@@ -115,7 +131,7 @@ export type Applied = "applied" | "unmatched";
 const UNMATCHED_ALERT_MS = 10 * 60_000;
 
 /** An event of a subscription no account has. */
-async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, { subscriptionId, ref, foreign, paid, state }: News, now: number): Promise<Applied> {
+async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, { subscriptionId, ref, foreign, paid, told, state }: News, now: number): Promise<Applied> {
   const gone = await env.DB
     .prepare("SELECT 1 FROM payment_cancellations WHERE subscription_id=? UNION ALL SELECT 1 FROM payment_deleted_refs WHERE ref=?")
     .bind(subscriptionId, ref)
@@ -131,7 +147,7 @@ async function applyWithoutAccount(env: Env, { type, createdAt }: PaymentEvent, 
     // One that charged after Creem was last asked about it is asked for again. A late event from before asks for nothing.
     await env.DB
       .prepare("INSERT INTO payment_cancellations(subscription_id,requested_at) VALUES(?,?) ON CONFLICT DO UPDATE SET cancelled_at=NULL,tried_at=NULL WHERE ? AND coalesce(tried_at,cancelled_at,0)<?")
-      .bind(subscriptionId, now, paid ? 1 : 0, state!.at)
+      .bind(subscriptionId, now, paid ? 1 : 0, told)
       .run();
   if (paid) await paymentAlert(env, "paid", "deleted_account");
   return "applied";
@@ -143,6 +159,9 @@ const paidTwice = (db: D1Database, userId: string, subscriptionId: string, { sta
     `SELECT 1 FROM payment_periods p JOIN payment_subscriptions s ON s.id=p.subscription_id
      WHERE s.user_id=?1 AND (p.subscription_id,p.starts_at,p.ends_at)<>(?2,?3,?4) AND ((p.starts_at<=?3 AND p.ends_at>=?4) OR (p.starts_at>=?3 AND p.ends_at<=?4)) LIMIT 1`,
   ).bind(userId, subscriptionId, start, end);
+
+/** SQL: whether `?8` is the start of a period after every one paid of the subscription `?1`. */
+const LATEST = "coalesce(?8>(SELECT max(starts_at) FROM payment_periods WHERE subscription_id=?1),?8 IS NOT NULL)";
 
 /** Applies a verified event. Repeated ones and those about nothing Linklog keeps change nothing. */
 export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, now = Date.now()): Promise<Applied> {
@@ -161,20 +180,22 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
     db.prepare("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) SELECT ?,user_id,?,?,? FROM payment_accounts WHERE user_id=?").bind(event.id, subscriptionId, event.type, event.createdAt, owner),
   ];
   if (state) {
-    const { status, at, sold, period, failed } = state;
+    const { status, at, sold, period, failed, proof = null } = state;
     statements.push(
       // The newest wins. Between two of the same date, a fixed choice (that it ends, or else the greater word), so that order still doesn't matter.
       // A cancelled subscription never comes back. One that goes on after the user chose how to pay next doesn't end, so the
-      // choice is void, whichever of its events arrives first.
+      // choice is void, whichever of its events arrives first. A payment without a date for a period after every other (`?8`) is newer
+      // than what was said before that period, and than a charge that failed for it: it went through after all. It then takes the
+      // millisecond after that news, which can come again.
       db.prepare(
-        `INSERT INTO payment_subscriptions(id,user_id,plan,every,plan_at,status,status_at) SELECT ?,user_id,?,?,?,?,? FROM payment_accounts WHERE user_id=?
+        `INSERT INTO payment_subscriptions(id,user_id,plan,every,plan_at,status,status_at) SELECT ?1,user_id,?2,?3,?4,?5,?6 FROM payment_accounts WHERE user_id=?7
          ON CONFLICT(id) DO UPDATE SET
-           (plan,every)=(SELECT iif(newer,excluded.plan,plan),iif(newer,excluded.every,every) FROM (SELECT excluded.plan IS NOT NULL AND (plan IS NULL OR (excluded.plan_at,excluded.plan,excluded.every)>(plan_at,plan,every)) newer)),
-           plan_at=CASE WHEN excluded.plan IS NULL THEN plan_at ELSE max(plan_at,excluded.plan_at) END,
-           status=CASE WHEN excluded.status='canceled' OR (status<>'canceled' AND (excluded.status_at,excluded.status='scheduled_cancel',excluded.status)>(status_at,status='scheduled_cancel',status)) THEN excluded.status ELSE status END,
-           status_at=max(status_at,excluded.status_at),
-           (asked_every,asked_at)=(SELECT iif(void,NULL,asked_every),iif(void,NULL,asked_at) FROM (SELECT excluded.status='active' AND coalesce(excluded.status_at>asked_at,0) void))`,
-      ).bind(subscriptionId, sold?.plan ?? null, sold?.every ?? "month", sold ? at : 0, status, at, owner),
+           (plan,every,plan_at)=(SELECT iif(newer,excluded.plan,plan),iif(newer,excluded.every,every),iif(excluded.plan IS NULL,plan_at,max(plan_at+proven,excluded.plan_at))
+             FROM (SELECT proven,excluded.plan IS NOT NULL AND (plan IS NULL OR proven OR (excluded.plan_at,excluded.plan,excluded.every)>(plan_at,plan,every)) newer FROM (SELECT ${LATEST} AND ?8>${realDate("plan_at")} proven))),
+           (status,status_at)=(SELECT iif(excluded.status='canceled' OR (status<>'canceled' AND (proven OR (excluded.status_at,excluded.status='scheduled_cancel',excluded.status)>(status_at,status='scheduled_cancel',status))),excluded.status,status),max(status_at+proven,excluded.status_at)
+             FROM (SELECT ${LATEST} AND (?8>${realDate("status_at")} OR (status IN ('past_due','unpaid') AND status_at<?9-${EARLY_MS})) proven)),
+           (asked_every,asked_at)=(SELECT iif(void,NULL,asked_every),iif(void,NULL,asked_at) FROM (SELECT excluded.status='active' AND coalesce(excluded.status_at>asked_at OR (${LATEST} AND ?8>asked_at),0) void))`,
+      ).bind(subscriptionId, sold?.plan ?? null, sold?.every ?? "month", sold ? at : 0, status, at, owner, proof?.start ?? null, proof?.end ?? null),
     );
     if (period) statements.push(db.prepare("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) SELECT id,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(period.start, period.end, subscriptionId), paidTwice(db, owner, subscriptionId, period),
       // Time given by hand that was then charged for too.
@@ -183,7 +204,8 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
     statements.push(
       // The plan runs from the start of the last stretch paid without a gap to its end, and the subscription paid for longest
       // names it. The month of the limits goes on from a stretch before when the same subscription renewed it no later than the days
-      // a plan lasts when that fails: paying late is no way to start it over. A plan given by hand, with no end, stays.
+      // a plan lasts when that fails: paying late is no way to start it over. Nor does it ever go back: a payment told after a later one
+      // would leave what was used since out of the month. A plan given by hand, with no end, stays.
       db.prepare(
         `WITH paid AS (
            SELECT s.plan,p.starts_at,p.ends_at,max(p.ends_at) OVER (ORDER BY p.starts_at,p.ends_at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) paid_before,
@@ -194,7 +216,7 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
          SELECT ?1,(SELECT plan FROM paid ORDER BY ends_at DESC,plan DESC LIMIT 1),(SELECT max(starts_at) FROM paid WHERE paid_before IS NULL OR starts_at>paid_before),(SELECT max(ends_at) FROM paid),
            (SELECT max(starts_at) FROM paid WHERE paid_before IS NULL OR starts_at>max(paid_before,coalesce(charged_before+${GRACE_MS},0)))
          WHERE EXISTS (SELECT 1 FROM paid)
-         ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,started_at=excluded.started_at,ends_at=excluded.ends_at,months_from=excluded.months_from WHERE user_plans.ends_at IS NOT NULL`,
+         ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,started_at=excluded.started_at,ends_at=excluded.ends_at,months_from=max(coalesce(user_plans.months_from,user_plans.started_at),excluded.months_from) WHERE user_plans.ends_at IS NOT NULL`,
       ).bind(owner),
     );
   }
@@ -425,7 +447,7 @@ export const forgetPayments = (db: D1Database, userId: string, now: number) => [
   db.prepare(
     `INSERT INTO payment_cancellations(subscription_id,requested_at,tried_at,cancelled_at)
      SELECT id,?1,iif(confirmed,charged_at,NULL),iif(confirmed,?1,NULL) FROM (SELECT s.id,
-       min(s.status_at,coalesce((SELECT max(created_at) FROM payment_events WHERE user_id=?2 AND subscription_id=s.id AND type='subscription.paid'),0)) charged_at,
+       min(iif(s.status_at<${REAL_MS.from},?1,s.status_at),coalesce((SELECT max(created_at) FROM payment_events WHERE user_id=?2 AND subscription_id=s.id AND type='subscription.paid'),0)) charged_at,
        s.status='canceled' AND ${CONFIRMED} confirmed FROM payment_subscriptions s WHERE s.user_id=?2) WHERE true ON CONFLICT DO NOTHING`,
   ).bind(now, userId),
   db.prepare("INSERT INTO payment_deleted_refs(ref) SELECT ref FROM payment_accounts WHERE user_id=? ON CONFLICT DO NOTHING").bind(userId),
