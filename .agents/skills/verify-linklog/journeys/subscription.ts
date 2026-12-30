@@ -2,7 +2,8 @@
 // (qa/video/creem-simulator.ts). Demo A, on a desktop: leaves the payment page and gets the same one back, has the card
 // declined, pays and waits more than a minute without ever being given a second page (from another tab, for the other
 // plan, or twice at once), gets Plus only when the signed event arrives, and cancels at the end of the paid month. Demo B, on a
-// phone: Pro for a month that ends in a minute, a failed payment, back to Free, and a plan again. Neither sees the other's.
+// phone: Pro for a month that ends in a minute, a failed payment, cancelled in the days the plan still lasts (all of them are in
+// subscription-grace.ts), back to Free, and a plan again. Neither sees the other's.
 // Paying by the year is in subscription-yearly.ts.
 // Start with: V up, and again with V up --var PLAN_LIMITS=1. Use a fresh instance each time.
 import type { Page } from "playwright-core";
@@ -228,21 +229,21 @@ export default (async (ctx) => {
   const theirs = subscriptionOf("demo-b@linklog.test"), ends = Date.parse((await state(apiB)).endsAt);
   await creem({ action: "fail", id: theirs });
   await phone.reload();
-  await check("It keeps Pro until the paid month ends", async () => (await says(phone, /The last payment didn’t go through\. You keep Pro until/)) && (await says(phone, /^Monthly for USD\s10, if the payment goes through\.$/)));
+  await check("It keeps Pro until the paid month ends", async () => (await says(phone, /The last payment didn’t go through\. The time you paid for ends on .*\. If no payment is confirmed by then, you keep Pro until/)) && (await says(phone, /^Monthly for USD\s10, if the payment goes through\.$/)));
   await shot("13-phone-failed", phone);
   await check("The paid month was still running", () => Date.now() < ends);
 
-  await step("The month ends with the clock alone: Free, with the subscription still open");
-  await check("API: Free, with no event", async () => (await state(apiB)).plan === "free", { timeout: 75_000 });
+  await step("The month ends with the clock alone: Pro for three days more, with nothing else on sale");
+  await check("API: Pro, with no event", async () => { const s = await state(apiB); return s.plan === "pro" && Date.parse(s.endsAt) === ends + 3 * DAY; }, { timeout: 75_000 });
   await phone.reload();
-  await check("Usage says why no plan can be chosen", async () => (await says(phone, /The last payment didn’t go through\. Cancel the subscription to choose a plan again/)) && (await button(phone, "Choose Plus").count()) === 0);
-  await planIs(phone, "Free", "100");
+  await check("Usage says why, and what can be done", async () => (await says(phone, /The last payment didn’t go through, and the time you paid for ended on/)) && (await says(phone, /You can’t pay it from here/)) && (await button(phone, "Choose Plus").count()) === 0);
+  await planIs(phone, "Pro", "2,500");
   await check("API: 409 for another", () => refused(apiB));
   await settle(phone);
-  await shot("14-phone-free-failed", phone);
+  await shot("14-phone-grace", phone);
   await button(phone, "Cancel subscription").click();
   const phoneDialog = phone.getByRole("alertdialog", { name: "Cancel your subscription?" });
-  await check("The dialog says it stops now", () => phoneDialog.getByText(/It stops now/).isVisible());
+  await check("The dialog says that Pro ends now", () => phoneDialog.getByText(/^Pro ends as soon as this is confirmed/).isVisible());
   await settle(phone);
   await shot("15-phone-cancel-now", phone);
   await phoneDialog.getByRole("button", { name: "Cancel subscription" }).click();

@@ -28,6 +28,14 @@ import type { WorkflowEvent, WorkflowStep } from "cloudflare:workers";
 
 type QaEnv = Env & { QA_ALLOW_NET?: string; QA_FAST_RETRIES?: string };
 
+/** How far ahead of the real time this Worker's clock is, for a journey about days that go by (`/api/__qa/clock`). In memory: a new Worker starts at the real time. */
+let ahead = 0;
+const RealDate = Date;
+globalThis.Date = new Proxy(RealDate, {
+  construct: (real, args, target) => Reflect.construct(real, args.length ? args : [real.now() + ahead], target),
+  get: (real, key) => (key === "now" ? () => real.now() + ahead : Reflect.get(real, key)),
+});
+
 installQaYoutube();
 const realFetch = globalThis.fetch.bind(globalThis);
 /** The latest env seen, for the retry counters (R2). Bindings are the same for every request. */
@@ -251,6 +259,11 @@ export default {
     // Every metered provider call. The product shows calls only to an operator, added up (ADR 0006).
     if (url.pathname === "/api/__qa/calls")
       return env.DB.prepare("SELECT batch_id,job_id,link_id,provider,service,operation,status FROM usage_events ORDER BY created_at DESC").all().then(({ results }) => Response.json({ events: results }));
+    // Moves the clock of the whole Worker, the simulated Creem included, to `ahead` milliseconds after the real one.
+    if (url.pathname === "/api/__qa/clock" && request.method === "POST") {
+      ahead = Number(await request.text());
+      return Response.json({ now: Date.now() });
+    }
     // The issues feedback made on the fake GitHub, as anyone on the internet would read them.
     if (url.pathname === "/api/__qa/github-issues") return Response.json({ issues: github.issues });
     const live = qaEnv(env), simulated = await creem.handle(request);

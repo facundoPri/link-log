@@ -10,7 +10,7 @@
 import type { PlanLimit, PlanLimitKey, PlanUsage } from "../src/types";
 import { HttpError } from "./http/context";
 import type { BatchKind } from "./job-routing";
-import { PLANS, planAt, planLimitsOn, type Meter, type Period, type PlanId, type PlanRow } from "./plans";
+import { PLAN_ROW, PLANS, planAt, planLimitsOn, type Meter, type Period, type PlanId, type PlanRow } from "./plans";
 
 /** An account's plan and current month. */
 export type Quota = { userId: string; plan: PlanId; period: Period };
@@ -18,7 +18,7 @@ export type Quota = { userId: string; plan: PlanId; period: Period };
 /** Null while plan limits are off: the caller then counts and refuses nothing. */
 export async function quotaOf(env: Env, userId: string, now = Date.now()): Promise<Quota | null> {
   if (!planLimitsOn(env)) return null;
-  const row = await env.DB.prepare("SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=?").bind(userId).first<PlanRow>();
+  const row = await env.DB.prepare(PLAN_ROW).bind(userId).first<PlanRow>();
   const { id, period } = planAt(row, now);
   return { userId, plan: id, period };
 }

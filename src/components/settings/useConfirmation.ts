@@ -69,7 +69,7 @@ export function useConfirmation(payments: Payments) {
 
   const refresh = useCallback(() => client.invalidateQueries({ queryKey: usageSummaryKey }), [client]);
   useEffect(() => {
-    if (!waiting && !unsettled) return;
+    if (!waiting && !unsettled && !view.grace) return;
     // Also when a payment page left open is all there is to see: having the provider asked has to end.
     const soon = awaited && !late;
     // A slow answer is left to arrive: starting over each time would never get one.
@@ -84,7 +84,7 @@ export function useConfirmation(payments: Payments) {
       clearInterval(poll);
       clearTimeout(stop);
     };
-  }, [waiting, awaited, unsettled, payingUntil, late, looks, client]);
+  }, [waiting, awaited, unsettled, view.grace, payingUntil, late, looks, client]);
 
   // What was paid for ends with the clock, with no event. This one may be ahead of the server's, so it goes on looking.
   const { endsAt } = payments;

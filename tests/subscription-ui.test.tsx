@@ -33,6 +33,53 @@ const changing = (now: PayEvery, chosen: PayEvery | null = null, status = "activ
 /** Its time is over, with `chosen` still to be paid for. */
 const over = (status: string, more: Partial<Payments> = {}, chosen: PayEvery | null = "year") => payments("free", status, { ...(chosen && { interval: { at: null, chosen } }), ...more });
 
+const kept = "2027-01-27T12:00:00.000Z";
+const dated = (at: string) => new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+/** Its renewal failed. `over`: the time paid for has ended. */
+const grace = (over: boolean, status = "past_due", plan: "plus" | "pro" = "plus", every: PayEvery = "month"): Payments =>
+  payments(plan, status, { subscription: { plan, every, status }, endsAt: over ? kept : endsAt, grace: { from: endsAt, until: kept } });
+
+describe("the days a plan lasts when its renewal fails", () => {
+  test("before the time paid for ends: when that is, and until when the plan is kept if nothing is paid", () => {
+    const { text, grace: actions, cancel, periods } = subscriptionView(grace(false));
+    expect(text).toBe(`The last payment didn’t go through. The time you paid for ends on ${until}. If no payment is confirmed by then, you keep Plus until ${dated(kept)}.`);
+    expect([actions, cancel, periods]).toEqual([null, true, null]);
+  });
+
+  for (const [plan, name] of [["plus", "Plus"], ["pro", "Pro"]] as const)
+    for (const every of ["month", "year"] as const)
+      test(`${name} by the ${every}, during them: what happened, until when and what comes then, with nothing on sale`, () => {
+        const view = subscriptionView(grace(true, "past_due", plan, every));
+        expect(view).toMatchObject({ name: `${name}, paid ${every}ly`, choose: false, cancel: true, confirming: false, settling: false, periods: null, resume: null, grace: expect.stringContaining(`which ends ${name} right away`) });
+        expect(view.text).toBe(`The last payment didn’t go through, and the time you paid for ended on ${until}. You keep ${name} and its limits until ${dated(kept)}.`);
+      });
+
+  test("called active again with no payment, it says only that none is confirmed, and promises no renewal", () => {
+    const { text } = subscriptionView(grace(true, "active"));
+    expect(text).toStartWith("The payment to renew isn’t confirmed, and the time you paid for ended on");
+    expect(text).not.toMatch(/Renews|USD/);
+  });
+
+  test("cancelling ends it at once: the dialog says so, and so does the page while it waits", () => {
+    expect(cancelText(grace(true))).toBe(`Plus ends as soon as this is confirmed, because the time you paid for ended on ${until}, and your account goes to Free. Nothing you saved is deleted. If a payment already went through, you keep the time it paid for.`);
+    const view = subscriptionView(grace(true), false, true);
+    expect(view.text).toBe("You asked to cancel. You keep Plus only until that’s confirmed. If a payment already went through, you keep the time it paid for.");
+    expect([view.grace, waitingFor(true, view)]).toEqual([null, "cancel"]);
+    // Before that, what was paid for is kept whole, and nothing after it.
+    expect(cancelText(grace(false))).toContain(`You keep Plus until ${until}, and then your account is on Free`);
+    expect(subscriptionView(grace(false), false, true).text).toBe(`You keep Plus until ${until}.`);
+  });
+
+  test("the page says what can be done, never that it was charged or cancelled", () => {
+    const said = settingsUsage(grace(true));
+    expect(said).toContain("If no payment is confirmed by then, your account goes to Free. Nothing you saved is deleted. You can’t pay it from here. The payment provider may try again: if it goes through, your plan goes on. To pay another way, cancel the subscription, which ends Plus right away, and choose a plan again once its end is confirmed.");
+    expect(said).not.toMatch(/was cancel|been cancel|were charged|been charged|was charged|will be charged|USD/);
+    expect(said).not.toContain("Choose Plus");
+    expect(settingsUsage(grace(false))).not.toContain("You can’t pay it from here");
+    expect(waitingFor(false, subscriptionView(grace(true)))).toBeNull();
+  });
+});
+
 describe("each state", () => {
   const states: [string, Payments, { name: string; says: RegExp; choose: boolean; cancel: boolean; confirming: boolean; resume?: "plus" | "pro" }][] = [
     ["Free", payments("free"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
@@ -67,7 +114,7 @@ describe("each state", () => {
   ];
   for (const [name, state, { says, resume = null, ...rest }] of states)
     test(name, () => {
-      const { text, resume: offer, periods, chosen, settling, ...view } = subscriptionView({ ...state, plans: unpriced });
+      const { text, resume: offer, periods, chosen, settling, grace: _, ...view } = subscriptionView({ ...state, plans: unpriced });
       expect([view, offer?.offer.id ?? null, periods, chosen, settling]).toEqual([rest, resume, null, null, false]);
       expect(text).toMatch(says);
       expect(text).not.toContain("USD");

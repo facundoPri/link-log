@@ -243,6 +243,8 @@ export type PaidPlanOffer = { id: "plus" | "pro"; name: string; price?: Partial<
 export type PayEvery = "month" | "year";
 /**
  * The plan in force and the subscription behind it, if any. `endsAt` is null on Free, or for a plan with no known end.
+ * `grace`: its renewal failed, so the plan lasts from the end of what was paid (`from`) `until` three days after it. From then on
+ * `endsAt` is `until`, unless a payment is confirmed.
  * The subscription's status is the provider's own word: it says what will happen next, never what the account may use.
  * `checkout` is the one payment page the account has. `open`: it can still be paid. If not, a payment is on its way.
  * `renewsAt`: only when a live subscription's next payment isn't due at `endsAt` (the provider changed how often it is paid,
@@ -252,7 +254,7 @@ export type PayEvery = "month" | "year";
  * `settling`: that subscription is over, and the provider hasn't confirmed yet that it charged for nothing more, so nothing is on sale.
  * `every`: how often each is paid; at the top, how often a plan can be paid here. Null: the provider has named no plan yet.
  */
-export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; renewsAt?: string | null; interval?: { at: string | null; chosen: PayEvery | null }; settling?: true; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
+export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; grace?: { from: string; until: string }; renewsAt?: string | null; interval?: { at: string | null; chosen: PayEvery | null }; settling?: true; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
 /** How many times one feature ran this month. */
 export type FeatureUsage = { key: string; label: string; runs: number };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */
