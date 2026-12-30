@@ -78,7 +78,7 @@ const isRevoke = (body: Record<string, unknown>) => body.enabled === false && Ob
  *  - Revoking a key (an update that only sets enabled to false) and deleting one are never charged
  *    or refused. Whoever holds a leaked key can spend the owner's budget with submissions, and the
  *    owner must still be able to kill it. A revoke that also renames is a change and is charged.
- *  - A key is created with the configured `lk_` prefix and configuration only: the prefix is what
+ *  - A browser creates a key with the configured `lk_` prefix and configuration only: the prefix is what
  *    secret scanners recognize and a shorter one would put more of the secret in the stored start.
  *  - Google is only connected from a recent sign-in (Better Auth itself asks for one to disconnect).
  */

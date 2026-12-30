@@ -1,5 +1,6 @@
 import { isAPIError } from "better-auth/api";
 import { Hono } from "hono";
+import { newKey } from "../api-key-table";
 import { HttpError, badRequest, ownerOf, type AppEnv } from "../http/context";
 import { json } from "../store";
 
@@ -17,7 +18,7 @@ export const apiKeyRoutes = new Hono<AppEnv>().post("/api-keys", async (c) => {
     throw badRequest("`access` is a list with read, write or both.");
   if (typeof name !== "string" || !name.trim()) throw badRequest("Name the key.");
   try {
-    return json(await c.get("auth").api.createApiKey({ body: { name: name.trim(), userId: ownerOf(c), permissions: { links: access as string[] } } }), 201);
+    return json(await c.get("auth").api.createApiKey({ body: newKey(ownerOf(c), name.trim(), access as string[]) }), 201);
   } catch (error) {
     if (isAPIError(error) && error.statusCode < 500) throw new HttpError(400, error.message);
     throw error;

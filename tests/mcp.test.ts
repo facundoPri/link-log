@@ -3,16 +3,19 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv, runCron, type FakeR2 } from "./support/env";
-import { testApiKey, testSession } from "./support/auth.test-instance";
+import { findBySecret } from "../worker/api-key-table";
+import { createTestAuth, testApiKey, testSession } from "./support/auth.test-instance";
 import { keyRoutes } from "./support/api-key-routes";
 import { mcpClient } from "./support/mcp";
 import { setUsed, stayInsideWindows } from "./support/quota";
 import { LIMITS } from "../worker/limits";
+import { INDEXED_CHARS, indexContents, indexOwner } from "../worker/search-index";
 
 type Who = { userId: string; cookie: string };
 let db: TestD1, env: Env, r2: FakeR2, queued: { id: string }[], call: ReturnType<typeof client>;
 let A: Who, B: Who;
 let aiCalls: number;
+let saves = 0;
 
 stayInsideWindows(60);
 beforeEach(async () => {
@@ -35,6 +38,9 @@ async function saved(who: Who, url: string, { title, content, tags = [] }: { tit
   const { id } = await send(who, "/api/links", { url, tags });
   db.sqlite.query("UPDATE jobs SET status='done' WHERE link_id=?").run(id);
   if (title) db.sqlite.query("UPDATE links SET title=?,status='ready' WHERE id=?").run(title, id);
+  // A second apart: two links of the same millisecond have no order to check.
+  const at = new Date(Date.UTC(2026, 0, 1) + 1000 * ++saves).toISOString();
+  db.sqlite.query("UPDATE links SET created_at=?1,last_saved_at=?1 WHERE id=?2").run(at, id);
   if (content) await send(who, `/api/links/${id}/content`, { markdown: content }, "PUT");
   return id as string;
 }
@@ -112,6 +118,55 @@ describe("what a key may do", () => {
   });
 });
 
+// A key that only searches must stay unable to save when the Worker is rolled back to one from before permissions, which
+// lets every key it recognises save. That Worker recognises a key by the plugin's lookup and by findBySecret, both by
+// the SHA-256 of what it was sent.
+describe("a Worker from before permissions", () => {
+  const recognises = async (secret: string) =>
+    (await createTestAuth(env).api.verifyApiKey({ body: { key: secret } })).valid || (await findBySecret(env.DB, secret)) !== null;
+  const create = async (access: string[]) => (await (await call("/api/api-keys", { cookie: A.cookie, body: { name: "Key", access } })).json()) as { id: string; key: string };
+  const stored = (id: string) => (db.sqlite.query('SELECT "key" k FROM apikey WHERE id=?').get(id) as { k: string }).k;
+
+  test("doesn't recognise a key that only searches, whatever it is sent; it does the ones that save", async () => {
+    const reader = await create(["read"]);
+    expect((await (await mcpClient(call, reader.key)).tool("search_links")).ok).toBe(true);
+    // What is stored is no SHA-256, so nothing that could be sent hashes to it: not the secret, nor the stored value.
+    expect(stored(reader.id)).toMatch(/^search\./);
+    for (const sent of [reader.key, stored(reader.id), stored(reader.id).slice(7), `search.${reader.key}`, reader.key.replace("lks_", "lk_")]) expect(await recognises(sent)).toBe(false);
+    // Turned off and on again by that Worker, it is still unknown to it and works in this one.
+    await keyRoutes(call, A).revoke(reader.id);
+    await keyRoutes(call, A).enable(reader.id);
+    expect(await recognises(reader.key)).toBe(false);
+    expect((await (await mcpClient(call, reader.key)).tool("search_links")).ok).toBe(true);
+    for (const access of [["write"], ["read", "write"]]) expect(await recognises((await create(access)).key)).toBe(true);
+    expect(await recognises((await testApiKey(env, A.userId, "Old")).key)).toBe(true);
+  });
+
+  test("the database sees to it, so no other way to create one can forget", async () => {
+    const { id, key } = await createTestAuth(env).api.createApiKey({ body: { name: "Direct", userId: A.userId, permissions: { links: ["read"] } } });
+    expect(await recognises(key)).toBe(false);
+    expect(stored(id)).toMatch(/^search\./);
+    const none = await createTestAuth(env).api.createApiKey({ body: { name: "Other", userId: A.userId, permissions: { other: ["write"] } } });
+    expect(await recognises(none.key)).toBe(false);
+  });
+
+  test("rolling back the migration too leaves it unknown", async () => {
+    const reader = await create(["read"]), old = await testApiKey(env, A.userId, "Old");
+    db.sqlite.exec("CREATE TABLE IF NOT EXISTS d1_migrations(id INTEGER PRIMARY KEY, name TEXT)");
+    await db.exec(await Bun.file("scripts/migrations/rollback/0049_link_search.down.sql").text());
+    expect([await recognises(reader.key), await recognises(old.key)]).toEqual([false, true]);
+  });
+
+  test("its use is recorded, and a failed lookup is 503, not a dead key", async () => {
+    const reader = await create(["read"]);
+    await (await mcpClient(call, reader.key)).tools();
+    expect(Date.parse((await keyRoutes(call, A).keys())[0]!.lastRequest!)).not.toBeNaN();
+    db.sqlite.exec("ALTER TABLE apikey RENAME TO apikey_gone");
+    const res = await call("/api/mcp", { body: {}, origin: null, headers: { authorization: `Bearer ${reader.key}` } });
+    expect(res.status).toBe(503);
+  });
+});
+
 describe("creating a key with permissions", () => {
   const create = (who: Who, body: unknown) => call("/api/api-keys", { cookie: who.cookie, body });
   const stored = () => (db.sqlite.query("SELECT permissions FROM apikey").all() as { permissions: string | null }[]).map((r) => r.permissions && JSON.parse(r.permissions));
@@ -121,9 +176,12 @@ describe("creating a key with permissions", () => {
     expect(res.status).toBe(201);
     const key = (await res.json()) as any;
     expect(key).toMatchObject({ name: "Claude", enabled: true, permissions: { links: ["read"] } });
-    expect(key.key).toMatch(/^lk_/);
+    // Its own prefix, so that it is told apart at sight.
+    expect(key.key).toMatch(/^lks_[A-Za-z]{40,}$/);
+    expect(key.start).toMatch(/^lks_/);
+    expect(((await (await create(A, { name: "Both", access: ["read", "write"] })).json()) as any).key).toMatch(/^lk_/);
     expect(await (await mcpClient(call, key.key)).tools()).toEqual(["list_filters", "search_links"]);
-    expect((await keyRoutes(call, A).keys())[0]).toMatchObject({ permissions: { links: ["read"] } });
+    expect((await keyRoutes(call, A).keys()).find((k) => k.id === key.id)).toMatchObject({ permissions: { links: ["read"] } });
   });
 
   test("anything but read and write is refused, and so are a bad name, no session and another origin", async () => {
@@ -247,7 +305,7 @@ describe("search_links", () => {
     expect(ids(await tool("search_links", { query: "alpha" }))).toEqual([]);
     await call(`/api/links/${id}`, { cookie: A.cookie, body: {}, method: "DELETE" });
     expect((await tool("search_links", { query: "omega" })).data).toMatchObject({ links: [], total: 0 });
-    expect([count("link_texts"), count("link_search")]).toEqual([0, 0]);
+    expect([count("link_texts"), count("link_words")]).toEqual([0, 0]);
   });
 
   test("the cron indexes what is left, and a search says how many links are not indexed yet", async () => {
@@ -259,7 +317,7 @@ describe("search_links", () => {
     const after = (await tool("search_links", { query: "common" })).data;
     expect(after.total).toBe(25);
     expect(after.notIndexedYet).toBeUndefined();
-    expect(count("link_texts WHERE pending>0")).toBe(0);
+    expect(count("link_texts WHERE pending>0 OR title_pending=1")).toBe(0);
   });
 
   test("a file that is missing or cannot be read does not stop the rest", async () => {
@@ -288,12 +346,12 @@ describe("search_links", () => {
   });
 
   test("links that keep failing don't hold back the others", async () => {
+    const fine = await saved(A, "https://a.example/fine", { content: "healthy" });
     const bad = new Set<string>();
     for (let i = 0; i < 20; i++) {
       const id = await saved(A, `https://a.example/bad${i}`, { content: "bad" });
       bad.add((db.sqlite.query("SELECT content_key k FROM links WHERE id=?").get(id) as { k: string }).k);
     }
-    const fine = await saved(A, "https://a.example/fine", { content: "healthy" });
     const get = r2.get.bind(r2);
     r2.get = async (key) => { if (bad.has(key)) throw new Error("R2 is down"); return get(key); };
     const { tool } = await connect(A, ["read"]);
@@ -370,7 +428,7 @@ describe("search_links", () => {
       [{ domain: "a.example" }, /domain/],
       [{ in: "url" }, /in/],
       [{ tags: Array.from({ length: 33 }, (_, i) => `t${i}`) }, /32|tags/],
-      [{ query: "w ".repeat(33) }, /32/],
+      [{ query: Array.from({ length: 33 }, (_, i) => `w${i}`).join(" ") }, /32/],
     ];
     for (const [args, message] of wrong) expect(await tool("search_links", args)).toMatchObject({ ok: false, text: expect.stringMatching(message) });
     expect(count("tags")).toBe(0);
@@ -443,11 +501,94 @@ describe("search_links", () => {
 
   test("a fault in the server answers a plain message, never what the database said", async () => {
     const { tool } = await connect(A, ["read"]);
-    db.sqlite.exec("DROP TABLE link_search");
+    db.sqlite.exec("DROP TABLE link_words");
     const quiet = console.error;
     console.error = () => {};
     const answer = await tool("search_links", { query: "x" }).finally(() => void (console.error = quiet));
     expect(answer).toMatchObject({ ok: false, text: "Something went wrong. Try again." });
+  });
+});
+
+// The index is made from the links and their content, which it must never touch, and by a cron that can stop anywhere.
+describe("indexing a library from before the index", () => {
+  const LINKS = 230;
+  /** What the owner has: everything but the index. */
+  const source = () => JSON.stringify([["links", "batches", "jobs", "tags", "lenses"].map((t) => db.sqlite.query(`SELECT * FROM ${t} ORDER BY 1`).all()), [...r2.objects].sort()]);
+  const left = () => [count("link_texts WHERE title_pending=1"), count("link_texts WHERE pending>0")];
+  const run = async () => { try { await indexContents(env); return "done"; } catch (e) { return (e as Error).message; } };
+  beforeEach(() => {
+    const add = db.sqlite.query("INSERT INTO links(id,user_id,original_url,url,domain,title,created_at,content_key) VALUES(?1,?2,?3,?3,'old.example',?4,?5,?6)");
+    for (let i = 0; i < LINKS; i++) {
+      const who = i % 2 ? A : B, id = crypto.randomUUID(), key = `users/${who.userId}/links/${id}/content/1.md`;
+      r2.objects.set(key, `Body number ${i} evergreen`);
+      add.run(id, who.userId, `https://old.example/${i}`, `Old title ${i}`, new Date(1.7e12 + i).toISOString(), key);
+    }
+  });
+
+  test("goes a bounded step at a time, and takes up where it was", async () => {
+    const before = source();
+    expect(left()).toEqual([LINKS, LINKS]);
+    let reads = 0;
+    const get = r2.get.bind(r2);
+    r2.get = async (key) => (reads++, get(key));
+    for (const rest of [130, 30, 0]) {
+      expect(await run()).toBe("done");
+      expect(left()).toEqual([0, rest]);
+    }
+    expect(reads).toBe(LINKS);
+    // With nothing left it reads no content.
+    await run();
+    expect([reads, source() === before]).toEqual([LINKS, true]);
+    const { tool } = await connect(A, ["read"]);
+    expect((await tool("search_links", { query: "evergreen", in: "content" })).data.total).toBe(LINKS / 2);
+    expect((await tool("search_links", { query: "old title", in: "title" })).data.total).toBe(LINKS / 2);
+  });
+
+  test("cut short at any point, it leaves the links as they were, no half-indexed link, and the rest for the next time", async () => {
+    const before = source();
+    // The database goes away in the middle of the run, and then R2 does.
+    const batch = env.DB.batch.bind(env.DB);
+    let batches = 0;
+    env.DB.batch = (async (s: D1PreparedStatement[]) => { if (++batches > 40) throw new Error("D1 went away"); return batch(s); }) as typeof env.DB.batch;
+    expect(await run()).toContain("Could not index");
+    env.DB.batch = batch;
+    const done = LINKS - left()[1]!;
+    expect(done).toBeGreaterThan(0);
+    expect(done).toBeLessThan(100);
+    expect(count("(SELECT DISTINCT link_id FROM link_words)")).toBe(done);
+    const get = r2.get.bind(r2);
+    let reads = 0;
+    r2.get = async (key) => { if (++reads > 30) throw new Error("R2 went away"); return get(key); };
+    expect(await run()).toContain("Could not index");
+    r2.get = get;
+    expect(source()).toBe(before);
+    for (let i = 0; i < 3; i++) await run();
+    expect([left(), source() === before, count("link_words")]).toEqual([[0, 0], true, LINKS]);
+  });
+
+  test("two runs at once end like one", async () => {
+    await Promise.all([run(), run(), indexOwner(env, A.userId, "both")]);
+    for (let i = 0; i < 3; i++) await run();
+    expect([left(), count("link_words")]).toEqual([[0, 0], LINKS]);
+  });
+});
+
+describe("exporting the database", () => {
+  test("no table is virtual, which D1 can't restore", () => {
+    expect(db.sqlite.query("SELECT name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL%'").all()).toEqual([]);
+  });
+
+  test("every row of the index fits a statement of 100,000 bytes, and all of a long content is found", async () => {
+    // As many different words as there can be, of three bytes a character.
+    const word = (i: number) => String.fromCodePoint(...[...i.toString().padStart(5, "0")].map((d) => 0x0905 + Number(d)));
+    const long = Array.from({ length: 30_000 }, (_, i) => word(i)).join(" ");
+    const id = await saved(A, "https://a.example/long", { title: "\u0905".repeat(5000), content: long });
+    const { tool } = await connect(A, ["read"]);
+    for (const i of [0, 3333, 9999, Math.floor(INDEXED_CHARS / 6) - 1]) expect(ids(await tool("search_links", { query: word(i), in: "content" }))).toEqual([id]);
+    expect(ids(await tool("search_links", { query: word(29_999) }))).toEqual([]);
+    const sizes = db.sqlite.query("SELECT length(CAST(words AS BLOB)) n FROM link_words UNION ALL SELECT length(CAST(title AS BLOB)) FROM link_texts").all() as { n: number }[];
+    expect(sizes.length).toBeGreaterThan(5);
+    expect(Math.max(...sizes.map((s) => s.n))).toBeLessThan(99_000);
   });
 });
 

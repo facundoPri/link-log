@@ -6,6 +6,7 @@ import { symmetricEncrypt } from "better-auth/crypto";
 import { lensFingerprint } from "@linklog/browser-protocol";
 import { deleteAccount, finishCleanup, formatPlan, isClean, planDeletion, planFinish, type Target } from "../scripts/delete-account";
 import { FAKE_SLACK_ENV, fakeSlack } from "../qa/video/fake-slack";
+import { indexOwner } from "../worker/search-index";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv, type FakeR2 } from "./support/env";
 import { createTestAuth, testApiKey, testSession } from "./support/auth.test-instance";
@@ -18,15 +19,12 @@ let A: User, B: User;
 // a foreign key (then it is covered below) or be listed here on purpose. The deletion handles `verification` (pending
 // sign-in and reset links) and `app_rate_limits` by their own keys; `account_deletions` is its record of the random id
 // whose files are still being swept, so it can't reference the user row, and `payment_cancellations` and
-// `payment_deleted_refs` its lists of random ids whose subscriptions must not go on charging. `link_search` is a virtual table, which can't have
-// foreign keys: a trigger on `link_texts` empties it (tests/mcp.test.ts). The rest hold no user data.
-const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits", "alerts", "account_deletions", "payment_cancellations", "payment_deleted_refs", "link_search"];
+// `payment_deleted_refs` its lists of random ids whose subscriptions must not go on charging. The rest hold no user data.
+const NOT_USER_DATA = ["_cf_KV", "d1_migrations", "rateLimit", "settings", "verification", "app_rate_limits", "alerts", "account_deletions", "payment_cancellations", "payment_deleted_refs"];
 
 type Fk = { id: number; from: string; table: string; to: string };
 const tables = () =>
-  (db.sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((t) => t.name)
-    // The tables SQLite keeps link_search in: its rows are read through it.
-    .filter((name) => !name.startsWith("link_search_"));
+  (db.sqlite.query("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((t) => t.name);
 const fksOf = (table: string) => db.sqlite.query(`PRAGMA foreign_key_list("${table}")`).all() as Fk[];
 
 /** SQL condition selecting the rows of `table` that belong to the user (bound as ?1), following foreign keys up to `user`. */
@@ -64,6 +62,7 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("UPDATE jobs SET status='done' WHERE link_id=?").run(link.id);
   await send(`/api/links/${link.id}/content`, { markdown: "First draft" }, "PUT");
   await send(`/api/links/${link.id}/content`, { markdown: `# ${tag}` }, "PUT");
+  await indexOwner(env, who.userId, "both");
   await send("/api/lenses", { name: `Lens ${tag}`, type: "noul", question: "Relevant?", scope: "browser" });
   const library = (await (await call("/api/library", { cookie: who.cookie })).json()) as any;
   const lensId = library.lenses[0].id as string;

@@ -1,5 +1,6 @@
 import type { DomainCount, LensVerdict, LinkIds, LinkPage, SavedUrl } from "../src/types";
 import { badRequest, notFound } from "./http/context";
+import { matchSql, type Match } from "./search-index";
 import { compactRows } from "./store";
 
 /**
@@ -32,8 +33,8 @@ export type ListQuery = {
   context: "any" | "with" | "without";
   view: { kind: "all" | "untagged" | "attention" } | { kind: "lens"; id: string };
   asc: boolean;
-  /** A full-text query (worker/search-index.ts) the link has to match. */
-  match?: string;
+  /** Words its title or content has to have (worker/search-index.ts). */
+  match?: Match;
   /** Only these links. */
   ids?: string[];
 };
@@ -110,7 +111,10 @@ function filters(userId: string, q: ListQuery) {
   if (q.view.kind === "lens") where.push("EXISTS (SELECT 1 FROM lens_results r WHERE r.link_id=l.id AND r.lens_id=? AND json_valid(r.answer))"), params.push(q.view.id);
   if (q.tags.length)
     where.push("NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE NOT EXISTS (SELECT 1 FROM link_tags t JOIN tags g ON g.id=t.tag_id WHERE t.link_id=l.id AND t.tag_id=w.value AND g.user_id=l.user_id))"), params.push(JSON.stringify(q.tags));
-  if (q.match) where.push("l.id IN (SELECT t.link_id FROM link_search JOIN link_texts t ON t.id=link_search.rowid WHERE link_search MATCH ?)"), params.push(q.match);
+  if (q.match) {
+    const { sql, param } = matchSql(q.match);
+    where.push(sql), params.push(param);
+  }
   if (q.ids) where.push("l.id IN (SELECT value FROM json_each(?))"), params.push(JSON.stringify(q.ids));
   if (q.words.length) where.push(`NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE NOT ${WORD_MATCHES})`), params.push(JSON.stringify(q.words));
   return { where, params };

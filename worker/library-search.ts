@@ -7,7 +7,7 @@ import { decodeCursor, domainCounts, lensVerdicts, linkPage } from "./link-list"
 import { indexOwner, matchOf, snippets, type SearchIn } from "./search-index";
 import { parseLensDefinition } from "./store";
 
-// Reading a library for an assistant: a full-text search with filters by name, and the filters there are. It only
+// Reading a library for an assistant: a search by words with filters by name, and the filters there are. It only
 // reads: a name that does not exist is an error, never a new tag or lens, and only results a lens already has count.
 
 export const MAX_RESULTS = 50;
@@ -101,13 +101,13 @@ export async function searchLibrary(env: Env, userId: string, q: LibraryQuery) {
   }
 
   const searchesContent = !!match && where !== "title";
-  const pending = searchesContent && !cursor ? await indexOwner(env, userId) : 0;
+  const pending = match && !cursor ? await indexOwner(env, userId, where) : 0;
   const page = await linkPage(env, userId, { words: [], tags: tagIds, domains, context: "any", view: { kind: "all" }, asc: false, ...(match && { match }), ...(ids && { ids }) }, q.limit ?? 20, cursor);
-  const texts = searchesContent && page.links.length ? await snippets(env.DB, userId, match, page.links.map((l) => l.id)) : null;
+  const texts = searchesContent && page.links.length ? await snippets(env, userId, match.find, page.links.map((l) => l.id), SNIPPET_CHARS) : null;
   const tagName = new Map(tags.map((t) => [t.id, t.name]));
   return {
     links: page.links.map((l) => {
-      const snippet = texts?.get(l.id)?.replace(/\s+/g, " ").trim();
+      const snippet = texts?.get(l.id);
       const verdicts = active.flatMap(({ lens }) => {
         const result = l.lens_results.find((r) => r.lens_id === lens.id);
         return result ? [verdictOf(lens, result.answer)] : [];
@@ -121,13 +121,13 @@ export async function searchLibrary(env: Env, userId: string, q: LibraryQuery) {
         tags: l.tags.flatMap(([id]) => tagName.get(id) ?? []),
         content: l.content_state,
         ...(l.description && { description: clip(l.description, SUMMARY_CHARS) }),
-        ...(snippet && { snippet: clip(snippet, SNIPPET_CHARS) }),
+        ...(snippet && { snippet }),
         ...(verdicts.length && { lenses: verdicts }),
       };
     }),
     ...(page.total !== null && { total: page.total }),
     ...(page.next && { nextCursor: page.next }),
-    // Content saved moments ago, or before the index existed: a word only there is not found yet.
+    // Saved moments ago, or before the index existed: a word only there is not found yet.
     ...(pending && { notIndexedYet: pending }),
   };
 }

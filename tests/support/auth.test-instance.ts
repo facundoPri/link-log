@@ -3,6 +3,7 @@
 // It does not exercise passwords or magic links: tests/auth.test.ts covers those with real flows.
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
+import { newKey } from "../../worker/api-key-table";
 import { authOptions } from "../../worker/auth";
 import { readConfig } from "../../worker/config";
 
@@ -24,6 +25,6 @@ export async function testSession(env: Env, email: string) {
  * from before keys had permissions.
  */
 export async function testApiKey(env: Env, userId: string, name = "Test key", access?: string[]) {
-  const created = await createTestAuth(env).api.createApiKey({ body: { name, userId, ...(access && { permissions: { links: access } }) } });
+  const created = await createTestAuth(env).api.createApiKey({ body: access ? newKey(userId, name, access) : { name, userId } });
   return { id: created.id, key: created.key };
 }
