@@ -77,6 +77,11 @@ export function Subscription({ payments, onHelp }: { payments: Payments; /** Ope
           <AskFirst trigger="Cancel subscription" busyTrigger="Cancelling…" waiting={waiting === "cancel" && !late} title="Cancel your subscription?" text={cancelText(payments)} keep="Keep it" confirm="Cancel subscription" destructive onConfirm={() => api("/payments/cancel", "POST", {}).then(cancelled)} />
         )}
       </Row>
+      {view.grace && (
+        <p className="py-1 text-[13px] text-muted-foreground">
+          {view.grace}{onHelp && <> If you need help, <Help onHelp={onHelp} /> and let us email you.</>}
+        </p>
+      )}
       {periods && <PeriodsPaid periods={periods} intervals={payments.every} waiting={waiting === "change" && !late} onChange={change} />}
       <p role="alert" className="py-1 text-sm text-destructive empty:hidden">{refusal}</p>
       <p role="status" className="sr-only">{news}</p>
@@ -87,7 +92,7 @@ export function Subscription({ payments, onHelp }: { payments: Payments; /** Ope
       {/* A report only carries the address if its author lets it, and nothing else in it says whose subscription it is. */}
       <p role="status" className={stuck && onHelp ? "py-1 text-[13px] text-muted-foreground" : "sr-only"}>
         {stuck && onHelp && <>
-          If checking again doesn’t help, <button type="button" className="rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={onHelp}>send feedback</button> and let us email you, so that someone can find your subscription.
+          If checking again doesn’t help, <Help onHelp={onHelp} /> and let us email you, so that someone can find your subscription.
         </>}
       </p>
       {/* What it says is about these plans on offer: it goes with them. */}
@@ -95,6 +100,11 @@ export function Subscription({ payments, onHelp }: { payments: Payments; /** Ope
     </div>
   );
 }
+
+/** Opens Send feedback, from inside a sentence. */
+const Help = ({ onHelp }: { onHelp: () => void }) => (
+  <button type="button" className="rounded-sm underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={onHelp}>send feedback</button>
+);
 
 /** What the page is waiting for, or what came of the last look, if anything. */
 function Progress({ waiting, late, checking, unchanged }: { waiting: Waiting | null; late: boolean; checking: boolean; unchanged: boolean }) {

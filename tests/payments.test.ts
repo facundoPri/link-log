@@ -408,14 +408,14 @@ describe("the life of a subscription", () => {
     expect(paid(A.userId)).toEqual(before);
   });
 
-  test("a payment that fails gives no more time: the plan ends with the month already paid, and paying later brings it back", async () => {
+  test("a payment that fails is no time paid: days later the plan is over (payments-grace.test.ts), and paying that month brings it back", async () => {
     const sub = await subscribe(A);
-    await w.deliver(sub.paid(at(-31), month(-31)), sub.is("past_due", at(-1), month(-1)), sub.is("unpaid", at(-0.5), month(-1)), sub.is("expired", at(-0.4), month(-1)));
-    expect(await w.state(A)).toMatchObject({ plan: "free", endsAt: null });
-    expect(w.planRow(A.userId)!.ends_at).toBe(month(-31).end);
-    await w.deliver(sub.paid(at(0), month(-1)));
+    await w.deliver(sub.paid(at(-34), month(-34)), sub.is("past_due", at(-4), month(-4)), sub.is("unpaid", at(-3.5), month(-4)), sub.is("expired", at(-3.4), month(-4)));
+    expect(await w.state(A)).toMatchObject({ plan: "free", endsAt: null, subscription: { status: "unpaid" } });
+    expect(w.planRow(A.userId)!.ends_at).toBe(month(-34).end);
+    await w.deliver(sub.paid(at(0), month(-4)));
     expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "active" } });
-    expect(w.planRow(A.userId)).toMatchObject({ started_at: month(-31).start, ends_at: month(-1).end });
+    expect(w.planRow(A.userId)).toMatchObject({ started_at: month(-34).start, ends_at: month(-4).end });
   });
 
   test("a payment after a time without a plan starts a new month", async () => {

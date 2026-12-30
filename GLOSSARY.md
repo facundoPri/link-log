@@ -68,8 +68,12 @@ The month a plan's limits count in: the UTC calendar month on Free, or from the 
 _Avoid_: Billing period (what a payment covers, which may be longer)
 
 **Subscription**:
-What the payment provider charges for every month or every year on an account's behalf. Its paid periods give the account its plan. Its status (active, past due, cancelled) does not. See [ADR 0016](docs/adr/0016-a-plan-lasts-as-long-as-what-was-paid.md).
+What the payment provider charges for every month or every year on an account's behalf. Its paid periods give the account its plan. Its status (active, past due, cancelled) does not, except for the grace period. See [ADR 0016](docs/adr/0016-a-plan-lasts-as-long-as-what-was-paid.md).
 _Avoid_: Plan (what the account may use), membership
+
+**Grace period**:
+The 72 hours a paid plan and its limits last after the end of the last period paid when its renewal failed. It is not time paid, and nobody gets it for a first payment, after cancelling, or when they chose to pay by hand.
+_Avoid_: Trial, extension
 
 ## Programmatic access
 
