@@ -1,7 +1,8 @@
 // Proves on this machine that the D1 database can be exported, restored and searched again, with made-up data only:
-// a new local D1 gets every migration, two accounts and their links; `wrangler d1 export` writes it to a file; a second
-// local D1 is made from that file; every row must be the same, and the search index, dropped there, is made again from
-// the links. It only uses `--local` databases in a temporary folder: it can't reach a deployed one.
+// a new local D1 gets every migration, two accounts and their links, jobs and payments; `wrangler d1 export` writes it to a
+// file; restoring that file fails, and its copy with the tables first (scripts/order-d1-export.ts) makes a second local D1;
+// every row must be the same, but for the one text the export itself changes (LOSSY), and the search index, dropped there,
+// is made again from the links. It only uses `--local` databases in a temporary folder: it can't reach a deployed one.
 //
 //   bun test ./scripts/check-d1-export.ts        (about half a minute; bun test, because it runs the Worker's own code)
 //
@@ -13,11 +14,16 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { indexContents } from "../worker/search-index";
 import { searchLibrary } from "../worker/library-search";
+import { tablesFirst } from "./order-d1-export";
 import { statements, TestD1 } from "../tests/support/d1";
 import { makeEnv } from "../tests/support/env";
 import { testApiKey, testSession } from "../tests/support/auth.test-instance";
 
 const LINKS = 60;
+/** What could be taken for the end of a value or for a statement: the last one is a table's own, whole and on its own line. */
+const TRICKY = `It's; "quoted"\r\n');\nINSERT INTO "user" VALUES('x');\nPRAGMA foreign_keys=OFF; -- no /* comment\nCREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);\n`;
+/** A line break and the two characters `\n` in one text: the export writes both the same way, so it can't be told apart after. */
+const LOSSY = "a \\n b\nc", LOST = "a \n b\nc";
 const dir = mkdtempSync(join(tmpdir(), "linklog-d1-export-"));
 
 /** Runs `wrangler d1 …` on the local database kept in `state`. It has no credentials and `--local` always. */
@@ -53,8 +59,25 @@ test("a D1 with the search index can be exported, restored and indexed again", a
       r2.objects.set(key, i ? `It's "number" ${i};\nevergreen -- text` : Array.from({ length: 20_000 }, (_, w) => String.fromCodePoint(...[...`${w}`].map((d) => 0x0905 + Number(d)))).join(" "));
       db.sqlite.query("INSERT INTO links(id,user_id,original_url,url,domain,title,created_at,content_key) VALUES(?1,?2,?3,?3,'e.example',?4,?5,?6)").run(id, owner, `https://e.example/${i}`, `Título 'raro' ${i}`, new Date(1.7e12 + i).toISOString(), key);
     }
+    for (const { userId } of users) {
+      const run = (sql: string, ...values: (string | number)[]) => db.sqlite.query(sql).run(...values);
+      const batch = crypto.randomUUID(), sub = `sub_${userId}`, now = new Date(1.7e12).toISOString();
+      run("UPDATE links SET description=? WHERE user_id=?", TRICKY, userId);
+      run("INSERT INTO batches(id,user_id,kind,config,created_at) VALUES(?,?,'extract',?,?)", batch, userId, JSON.stringify({ TRICKY }), now);
+      run("INSERT INTO jobs(id,batch_id,link_id,status,error,created_at) SELECT 'job_'||id,?,id,'failed',?,? FROM links WHERE user_id=?", batch, TRICKY, now, userId);
+      run("INSERT INTO payment_accounts(user_id,ref) VALUES(?,?)", userId, `ref_${userId}`);
+      run("INSERT INTO payment_subscriptions(id,user_id,plan,plan_at,status,status_at) VALUES(?,?,'plus',1,'past_due',2)", sub, userId);
+      run("INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) VALUES(?,?,'https://pay.example','plus','completed',1)", userId, `ch_${userId}`);
+      run("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) VALUES(?,1,2)", sub);
+      run("INSERT INTO payment_failures(subscription_id,at,plan,every) VALUES(?,2,'plus','month')", sub);
+      run("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) VALUES(?,?,?,'subscription.paid',1)", `evt_${userId}`, userId, sub);
+      run("INSERT INTO user_plans(user_id,plan,started_at,ends_at,months_from) VALUES(?,'plus',1,2,1)", userId);
+    }
+    db.sqlite.query("INSERT INTO settings(key,value) VALUES('lossy',?)").run(LOSSY);
     await indexContents(env);
-    const before = rows(db), shape = schema(db);
+    const source = rows(db), shape = schema(db);
+    const before: typeof source = { ...source, settings: source.settings!.map((row) => row.replace(JSON.stringify(LOSSY), JSON.stringify(LOST))) };
+    expect(before.settings).not.toEqual(source.settings);
     expect(before.link_words!.length).toBeGreaterThan(LINKS);
     const search = async (d: TestD1) => {
       const e = { ...env, DB: d.d1 } as Env;
@@ -70,7 +93,14 @@ test("a D1 with the search index can be exported, restored and indexed again", a
     console.log(`export: ${sizes.length} statements, the longest of ${Math.max(...sizes)} bytes`);
     expect(Math.max(...sizes)).toBeLessThan(100_000);
 
-    await d1(second, "execute", "--yes", "--file", file);
+    const original = readFileSync(file, "utf8"), copy = join(dir, "restore.sql"), direct = join(dir, "direct");
+    mkdirSync(direct);
+    await Bun.$`bun scripts/order-d1-export.ts ${file} ${copy}`.quiet();
+    expect(readFileSync(file, "utf8")).toBe(original);
+    expect(readFileSync(copy, "utf8")).toBe(tablesFirst(original));
+    // The day the export can be restored as it is, this fails: the copy, its script and its docs can go.
+    await expect(d1(direct, "execute", "--yes", "--file", file)).rejects.toThrow("no such table: main.user");
+    await d1(second, "execute", "--yes", "--file", copy);
     db = open(second);
     expect(schema(db)).toEqual(shape);
     expect(rows(db)).toEqual(before);

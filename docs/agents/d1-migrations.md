@@ -21,7 +21,7 @@ When ON DELETE changes, so does what outlives a parent. For CASCADE to SET NULL,
 
 ## No virtual tables
 
-D1 can't restore the export of a database that has a virtual table, such as FTS5, and the owner wants the main one exportable (2026-12-30). A test in `tests/mcp.test.ts` fails when a migration adds one. A row whose `INSERT` is over 100,000 bytes can't be restored either, so split long text. After changing what the search index stores, run `bun test ./scripts/check-d1-export.ts`.
+D1 can't restore the export of a database that has a virtual table, such as FTS5, and the owner wants the main one exportable (2026-12-30). A test in `tests/mcp.test.ts` fails when a migration adds one. A row whose `INSERT` is over 100,000 bytes can't be restored either, so split long text. An export is restored from a copy with its tables first ([how](../mcp.md#export-and-restore)). After changing what the search index stores, run `bun test ./scripts/check-d1-export.ts`.
 
 ## Rollback scripts
 
