@@ -143,16 +143,20 @@ describe("a renewal that fails", () => {
     expect(await planNow()).toEqual(["free", "free"]);
   });
 
-  test("with two subscriptions, a failure of one never lengthens the plan of the other", async () => {
-    const { sub, first, ends } = await subscribed();
-    const pro = creemSubscription(await pageOfTheirs("pro"));
-    await w.deliver(pro.paid(START - DAY, { start: first.start - DAY, end: ends - DAY }), pro.is("canceled", ends - DAY, { start: first.start - DAY, end: ends - DAY }));
-    w.db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at,granted) VALUES(?,?,?,1)").run(pro.id, ends - DAY, ends + DAY);
-    await w.deliver(sub.is("past_due", ends + 1000, first));
-    travel(ends + HOUR);
-    expect(await w.state(A)).toMatchObject({ plan: "pro", endsAt: iso(ends + DAY) });
-    travel(ends + DAY);
-    expect(await planNow()).toEqual(["free", "free"]);
+  test("with two subscriptions, of the same plan or not, a failure of one never lengthens what the other gave", async () => {
+    for (const plan of ["pro", "plus"] as const) {
+      const { sub, first, ends } = await subscribed(), before = { start: first.start - DAY, end: ends - DAY };
+      const other = creemSubscription(await pageOfTheirs(plan));
+      await w.deliver(other.paid(START - DAY, before), other.is("canceled", ends - DAY, before));
+      w.db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at,granted) VALUES(?,?,?,1)").run(other.id, ends - DAY, ends + DAY);
+      await w.deliver(sub.is("past_due", ends + 1000, first));
+      travel(ends + HOUR);
+      expect(await w.state(A)).toMatchObject({ plan, endsAt: iso(ends + DAY) });
+      travel(ends + DAY);
+      expect([plan, await planNow()]).toEqual([plan, ["free", "free"]]);
+      for (const table of ["user_plans", "payment_subscriptions", "payment_checkouts"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
+      travel(START);
+    }
   });
 
   test("time given by hand past those days is what lasts, and one that ends inside them is followed by the rest", async () => {
@@ -224,15 +228,25 @@ describe("paying after all", () => {
 });
 
 describe("the monthly limits", () => {
-  test("a gap that no failure explains starts them over, whatever fails later", async () => {
+  test("paid a little late, the months go on whether or not the failure is told, and one told later moves nothing", async () => {
     const { sub, first, ends } = await subscribed(), second = paidFrom(ends + DAY);
+    travel(ends + DAY);
     await w.deliver(sub.paid(ends + DAY, second));
     expect(w.planRow(A.userId)).toEqual({ plan: "plus", started_at: second.start, ends_at: second.end });
-    await w.deliver(sub.is("past_due", second.end + 1000, second));
-    expect(w.planRow(A.userId)!.started_at).toBe(second.start);
-    // Its failure told late does explain it.
+    use(w.db.sqlite, A.userId, "links", 1000);
+    const before = await usage();
+    expect(before.resetsAt).toBe(iso(addMonths(START, 2)));
     await w.deliver(sub.is("past_due", ends + 1000, first));
-    expect(w.planRow(A.userId)!.started_at).toBe(START);
+    expect(await usage()).toEqual(before);
+  });
+
+  test("a payment for days still to come gives nothing before them, once the subscription is cancelled", async () => {
+    const { sub, first, ends } = await subscribed(), second = paidFrom(ends + 2 * DAY);
+    await w.deliver(sub.is("past_due", ends + 1000, first), sub.paid(ends + 2000, second), sub.is("canceled", ends + 3000, first));
+    travel(ends + DAY);
+    expect(await planNow()).toEqual(["free", "free"]);
+    travel(second.start);
+    expect(await planNow()).toEqual(["plus", "plus"]);
   });
 
   for (const every of ["month", "year"] as const)
@@ -287,6 +301,13 @@ describe("who has no such days", () => {
     expect(await planNow()).toEqual(["free", "free"]);
   });
 
+  test("whoever cancelled, when an old failure is sent again without its date", async () => {
+    const { sub, first, ends } = await subscribed(), again = sub.is("past_due", ends + HOUR, first);
+    await w.deliver(sub.is("past_due", ends - 3 * HOUR, first), sub.is("scheduled_cancel", ends - 2 * HOUR, first), { ...again, object: { ...again.object, updated_at: undefined } });
+    travel(ends + HOUR);
+    expect([await planNow(), (await w.state(A)).subscription!.status]).toEqual([["free", "free"], "scheduled_cancel"]);
+  });
+
   test("whoever cancelled at the very time a charge failed", async () => {
     for (const reverse of [false, true]) {
       const { sub, first, ends } = await subscribed(), news = [sub.is("unpaid", ends - HOUR, first), sub.is("scheduled_cancel", ends - HOUR, first)];
@@ -316,6 +337,18 @@ describe("who has no such days", () => {
     expect("grace" in (await w.state(A))).toBe(false);
   });
 
+  test("cancelling with only time given by hand left stops it at once too, and that time stays", async () => {
+    const { sub, first, ends } = await subscribed();
+    w.db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at,granted) VALUES(?,?,?,1)").run(sub.id, ends, ends + DAY);
+    await w.deliver(sub.is("past_due", ends + 1000, first));
+    travel(ends + HOUR);
+    expect(await cancel()).toBe(200);
+    expect(w.creem.calls.at(-1)).toMatchObject({ method: "POST", body: { mode: "immediate" } });
+    await w.deliver(sub.is("canceled", ends + HOUR, first));
+    const state = await w.state(A);
+    expect([state.plan, state.endsAt, "grace" in state]).toEqual(["plus", iso(ends + DAY), false]);
+  });
+
   test("whoever chose to pay by hand for the other interval, even if the renewal was tried all the same", async () => {
     const { sub, first, ends } = await subscribed();
     w.db.sqlite.query("UPDATE payment_subscriptions SET asked_every='year',asked_at=?").run(ends - DAY);
@@ -333,6 +366,20 @@ describe("who has no such days", () => {
     expect("grace" in (await w.state(A))).toBe(false);
     travel(ends);
     expect(await planNow()).toEqual(["free", "free"]);
+  });
+
+  test("a change of plan or of interval whose charge failed, however near the end", async () => {
+    for (const productId of [FAKE_CREEM_ENV.CREEM_PRODUCT_PRO, FAKE_CREEM_ENV.CREEM_PRODUCT_PLUS_YEARLY]) {
+      const { sub, first, ends } = await subscribed();
+      await w.deliver(sub.is("past_due", ends - HOUR, first, { productId }));
+      travel(ends);
+      expect(await planNow()).toEqual(["free", "free"]);
+      // The renewal itself, told after it.
+      await w.deliver(sub.is("past_due", ends + 1000, first));
+      expect(await planNow()).toEqual(["plus", "plus"]);
+      for (const table of ["user_plans", "payment_subscriptions", "payment_checkouts"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
+      travel(START);
+    }
   });
 
   test("a pause, or a renewal nobody said had failed", async () => {

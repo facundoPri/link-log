@@ -9,7 +9,7 @@ import type { PaidPlanOffer, Payments, PayEvery } from "../src/types";
 import { reportError } from "./alerts";
 import { cancelSubscription, createCheckout, creemConfig, retrieveCheckout, retrieveSubscription, unavailable, type CheckoutStatus, type Creem, type PaidPlan, type Product } from "./creem";
 import { HttpError, badRequest } from "./http/context";
-import { GRACE_MS, PLAN_ROW, planAt, planEnd, PLANS, renewalFailed, type Period, type PlanRow } from "./plans";
+import { GRACE_MS, PLAN_ROW, planAt, planEnd, PLANS, type Period, type PlanRow } from "./plans";
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => !!value && typeof value === "object" && !Array.isArray(value);
@@ -76,8 +76,8 @@ type News = {
   foreign: boolean;
   /** Money was taken. */
   paid: boolean;
-  /** `sold`: the plan it puts in force, and how often it is paid. `period`: the time it paid for. `failedAt`: when a charge failed. Null: it only has to be written down. */
-  state: { status: string; at: number; sold: Product | null; period: Period | null; failedAt?: number | null } | null;
+  /** `sold`: the plan it puts in force, and how often it is paid. `period`: the time it paid for. `failed`: when a charge did, and for what. Null: it only has to be written down. */
+  state: { status: string; at: number; sold: Product | null; period: Period | null; failed?: { at: number; for: Product | null } | null } | null;
 };
 function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News | null {
   const sold = soldAs(creem, object.product), foreign = isForeign(creem, object.product);
@@ -93,16 +93,16 @@ function newsOf(creem: Creem, { type, createdAt, object }: PaymentEvent): News |
   if (!subscriptionId || !status) throw badRequest("Not a subscription event.");
   // An event sent again by hand has a new date, so the subscription's own says how old the news is.
   const updatedAt = Date.parse(String(object.updated_at)), told = Number.isFinite(updatedAt) ? updatedAt : createdAt;
-  // That a period ended unpaid doesn't say that the subscription goes on, even if it still calls it active: what is known of it stays.
-  const at = type === "subscription.expired" && status === "active" ? 0 : told;
+  // Neither of these says how the subscription is now, so what is known of it stays: that a period ended unpaid, even if it
+  // still calls it active, and a failure with no date of its own, which can be an old one sent again.
+  const failed = FAILED.includes(status), at = (type === "subscription.expired" && status === "active") || (failed && told !== updatedAt) ? 0 : told;
   return {
     subscriptionId, checkoutId: null, ref: refOf(object), foreign, paid,
     state: {
       status, at,
       sold: paid || IN_GOOD_STANDING.includes(status) ? sold : null,
       period: paid && sold ? paidPeriod(object) : null,
-      // Only by the subscription's own date: sent again by hand, an old failure would look like the next one.
-      failedAt: FAILED.includes(status) && Number.isFinite(updatedAt) ? updatedAt : null,
+      failed: failed && at ? { at, for: sold } : null,
     },
   };
 }
@@ -161,7 +161,7 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
     db.prepare("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) SELECT ?,user_id,?,?,? FROM payment_accounts WHERE user_id=?").bind(event.id, subscriptionId, event.type, event.createdAt, owner),
   ];
   if (state) {
-    const { status, at, sold, period, failedAt } = state;
+    const { status, at, sold, period, failed } = state;
     statements.push(
       // The newest wins. Between two of the same date, a fixed choice (that it ends, or else the greater word), so that order still doesn't matter.
       // A cancelled subscription never comes back. One that goes on after the user chose how to pay next doesn't end, so the
@@ -179,21 +179,22 @@ export async function applyEvent(env: Env, creem: Creem, event: PaymentEvent, no
     if (period) statements.push(db.prepare("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) SELECT id,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(period.start, period.end, subscriptionId), paidTwice(db, owner, subscriptionId, period),
       // Time given by hand that was then charged for too.
       db.prepare("UPDATE payment_periods SET granted=0 WHERE subscription_id=? AND starts_at=? AND ends_at=? AND granted").bind(subscriptionId, period.start, period.end));
-    if (failedAt) statements.push(db.prepare("INSERT INTO payment_failures(subscription_id,at) SELECT id,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(failedAt, subscriptionId));
+    if (failed) statements.push(db.prepare("INSERT INTO payment_failures(subscription_id,at,plan,every) SELECT id,?,?,? FROM payment_subscriptions WHERE id=? ON CONFLICT DO NOTHING").bind(failed.at, failed.for?.plan ?? "", failed.for?.every ?? "", subscriptionId));
     statements.push(
       // The plan runs from the start of the last stretch paid without a gap to its end, and the subscription paid for longest
-      // names it. A renewal that failed and was paid within the days its plan lasts leaves no gap: the month of the limits goes on. A plan
-      // given by hand, with no end, stays.
+      // names it. The month of the limits goes on from a stretch before when the same subscription renewed it no later than the days
+      // a plan lasts when that fails: paying late is no way to start it over. A plan given by hand, with no end, stays.
       db.prepare(
         `WITH paid AS (
-           SELECT s.id,s.plan,p.starts_at,p.ends_at,max(p.ends_at) OVER (ORDER BY p.starts_at,p.ends_at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) paid_before,
+           SELECT s.plan,p.starts_at,p.ends_at,max(p.ends_at) OVER (ORDER BY p.starts_at,p.ends_at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) paid_before,
              max(iif(p.granted,NULL,p.ends_at)) OVER (PARTITION BY s.id ORDER BY p.starts_at,p.ends_at ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) charged_before
            FROM payment_subscriptions s JOIN payment_periods p ON p.subscription_id=s.id WHERE s.user_id=?1
          )
-         INSERT INTO user_plans(user_id,plan,started_at,ends_at)
-         SELECT ?1,(SELECT plan FROM paid ORDER BY ends_at DESC,plan DESC LIMIT 1),(SELECT max(starts_at) FROM paid WHERE paid_before IS NULL OR (starts_at>paid_before AND NOT (charged_before IS NOT NULL AND starts_at<=charged_before+${GRACE_MS} AND ${renewalFailed("paid.id", "charged_before")}))),(SELECT max(ends_at) FROM paid)
+         INSERT INTO user_plans(user_id,plan,started_at,ends_at,months_from)
+         SELECT ?1,(SELECT plan FROM paid ORDER BY ends_at DESC,plan DESC LIMIT 1),(SELECT max(starts_at) FROM paid WHERE paid_before IS NULL OR starts_at>paid_before),(SELECT max(ends_at) FROM paid),
+           (SELECT max(starts_at) FROM paid WHERE paid_before IS NULL OR starts_at>max(paid_before,coalesce(charged_before+${GRACE_MS},0)))
          WHERE EXISTS (SELECT 1 FROM paid)
-         ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,started_at=excluded.started_at,ends_at=excluded.ends_at WHERE user_plans.ends_at IS NOT NULL`,
+         ON CONFLICT(user_id) DO UPDATE SET plan=excluded.plan,started_at=excluded.started_at,ends_at=excluded.ends_at,months_from=excluded.months_from WHERE user_plans.ends_at IS NOT NULL`,
       ).bind(owner),
     );
   }
@@ -308,13 +309,14 @@ export async function startCheckout(env: Env, creem: Creem, userId: string, prod
 
 const unknownSubscription = () => new HttpError(502, "This subscription can't be cancelled here: the payment provider doesn't know it.", "subscription-unknown");
 /**
- * Asks Creem to cancel what the account is subscribed to: at the end of the month or year paid, or now when there is none. Only
+ * Asks Creem to cancel what the account is subscribed to: at the end of the month or year paid, or now when there is none (time
+ * given by hand is none of Creem's, and stays). Only
  * Creem's event then changes what Linklog shows, so asking again before it arrives asks Creem again. It also drops what was
  * chosen to pay for next, unless that was chosen since.
  */
 export async function requestCancellation(env: Env, creem: Creem, userId: string, now = Date.now()) {
   const { results: live } = await env.DB
-    .prepare("SELECT id,status,asked_at,EXISTS(SELECT 1 FROM payment_periods WHERE subscription_id=s.id AND ends_at>?2) paid FROM payment_subscriptions s WHERE user_id=?1 AND status<>'canceled'")
+    .prepare("SELECT id,status,asked_at,EXISTS(SELECT 1 FROM payment_periods WHERE subscription_id=s.id AND ends_at>?2 AND NOT granted) paid FROM payment_subscriptions s WHERE user_id=?1 AND status<>'canceled'")
     .bind(userId, now)
     .all<{ id: string; status: string; asked_at: number | null; paid: number }>();
   if (!live.length) throw new HttpError(409, "There is no subscription to cancel.", "no-subscription");

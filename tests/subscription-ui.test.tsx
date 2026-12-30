@@ -68,6 +68,10 @@ describe("the days a plan lasts when its renewal fails", () => {
     const { text } = subscriptionView(grace(true, "active"));
     expect(text).toStartWith("The payment to renew isn’t confirmed, and the time you paid for ended on");
     expect(text).not.toMatch(/Renews|USD/);
+    // The same before that time ends, also where how it is paid could change.
+    const early = subscriptionView({ ...grace(false, "active"), interval: { at: endsAt, chosen: null } });
+    expect(early.text).toBe(`The time you paid for ends on ${until}. If no payment is confirmed by then, you keep Plus until ${dated(kept)}.`);
+    expect(early.periods!.failed).toBe(true);
   });
 
   test("cancelling ends it at once: the dialog says so, and so does the page while it waits", () => {

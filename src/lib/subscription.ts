@@ -85,7 +85,7 @@ export function subscriptionView({ plan, endsAt, renewsAt, interval, grace, sett
   }
   const confirmed = ENDING.includes(status);
   // Only where the plan ends with that period: a date to pay again on is no use while there is other time left.
-  const periods = paid && interval?.at === endsAt && month && year && !(cancelling && !confirmed) ? { name, now: paid, chosen, confirmed, until: endOf(endsAt), at: endsAt, failed: FAILED.includes(status), price: { month, year } } : null;
+  const periods = paid && interval?.at === endsAt && month && year && !(cancelling && !confirmed) ? { name, now: paid, chosen, confirmed, until: endOf(endsAt), at: endsAt, failed: FAILED.includes(status) || !!grace, price: { month, year } } : null;
   const due = subscription?.plan === plan ? amount("for", plan, every) : "";
   const until = endsAt && endOf(endsAt), failed = FAILED.includes(status) ? "The last payment didn’t go through. " : "", keep = `You keep ${name} until ${until}.`;
   const text = !until
@@ -96,11 +96,11 @@ export function subscriptionView({ plan, endsAt, renewsAt, interval, grace, sett
         ? `Ends on ${until}. It won’t renew.${periods?.chosen ? "" : " You can choose a plan again once that end is confirmed."}`
         : periods?.chosen
           ? `${failed}${keep} You asked to pay ${INTERVAL[periods.chosen].as} from then on, and it isn’t confirmed yet: it may still${renewing}.`
+          : grace?.from === endsAt
+            ? `${failed}The time you paid for ends on ${until}. If no payment is confirmed by then, you keep ${name} until ${endOf(grace!.until)}.`
           : ACTIVE.includes(status)
             ? renewsAt === undefined ? `Renews on ${until}${due}.` : renewsAt ? `Renews on ${endOf(renewsAt)}${due}. ${keep}` : keep
-            : failed && grace?.from === endsAt
-              ? `${failed}The time you paid for ends on ${until}. If no payment is confirmed by then, you keep ${name} until ${endOf(grace.until)}.`
-              : `${failed}${keep}`;
+            : `${failed}${keep}`;
   return { name: title, text, choose: false, cancel: live && status !== "scheduled_cancel", confirming: false, resume: null, periods, settling: false, chosen: null, grace: null };
 }
 
