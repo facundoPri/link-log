@@ -1,9 +1,9 @@
 // Setup shared by the plan limit tests: seeds what an account already used, without going through the app.
 import type { Database } from "bun:sqlite";
-import { planAt, type Meter, type PlanRow } from "../../worker/plans";
+import { PLAN_ROW, planAt, type Meter, type PlanRow } from "../../worker/plans";
 import { meterKey } from "../../worker/quotas";
 
-const planOf = (db: Database, userId: string) => db.query("SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=?").get(userId) as PlanRow | null;
+const planOf = (db: Database, userId: string) => db.query(PLAN_ROW).get(userId) as PlanRow | null;
 
 /** Adds `n` finished units to this month's `meter`, as jobs of links that no longer exist. */
 export function use(db: Database, userId: string, meter: Meter, n: number) {
