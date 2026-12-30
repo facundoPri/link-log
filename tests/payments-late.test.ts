@@ -192,6 +192,37 @@ describe("news without a date", () => {
     expect(await status()).toBe("active");
   });
 
+  for (const [date, old] of [["its", again], ["no", undated]] as const)
+    test(`a cancellation of the month before, sent again with ${date} date, neither counts nor hides the first one of this month`, async () => {
+      const sub = await paid(), january = sub.is("scheduled_cancel", START + DAY, first), failure = sub.is("past_due", second.end - 3 * HOUR, second);
+      await w.deliver(january, sub.paid(second.start, second), old(january, second.start + DAY), failure);
+      expect(await status()).toBe("past_due");
+      await w.deliver(undated(sub.is("scheduled_cancel", second.end - 2 * HOUR, second)));
+      expect(await status()).toBe("scheduled_cancel");
+    });
+
+  test("nor does it when the renewal has no date either", async () => {
+    const sub = await paid(), january = sub.is("scheduled_cancel", START + DAY, first);
+    await w.deliver(january, undated(sub.paid(second.start, second)), undated(january, second.start + 5 * DAY));
+    expect(await status()).toBe("active");
+  });
+
+  test("a renewal charged before its period starts, sent again, doesn't undo what came after it", async () => {
+    const sub = await paid(), charge = undated(sub.paid(first.end - 5 * HOUR, second));
+    await w.deliver(charge, sub.is("scheduled_cancel", first.end - 3 * HOUR, first));
+    w.db.sqlite.query("UPDATE payment_subscriptions SET asked_every='year',asked_at=?").run(first.end - 3 * HOUR);
+    travel(second.start + DAY);
+    await w.deliver(undated(charge, second.start + DAY));
+    expect([await status(), w.rows("SELECT asked_every FROM payment_subscriptions")]).toEqual(["scheduled_cancel", [{ asked_every: "year" }]]);
+  });
+
+  test("an end without a date is as new as the day it was sent, for which subscription is shown", async () => {
+    const sub = await paid();
+    await w.deliver(undated(sub.is("canceled", START + 9 * DAY, first)));
+    w.db.sqlite.query("INSERT INTO payment_subscriptions(id,user_id,plan,every,plan_at,status,status_at) VALUES('sub_other',?,'plus','year',?,'canceled',?)").run(A.userId, START, START + 5 * DAY);
+    expect((await w.state(A)).subscription).toMatchObject({ every: "month" });
+  });
+
   test("the newest of two subscriptions is the one shown, even if nothing of it has a date", async () => {
     const old = await paid();
     await w.deliver(old.is("canceled", first.end, first));
