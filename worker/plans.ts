@@ -25,6 +25,8 @@ export const planLimitsOn = (env: Env) => env.PLAN_LIMITS === "1";
 export type PlanRow = { plan: string; started_at: number; ends_at: number | null; months_from?: number | null; grace_ends_at?: number | null };
 
 const DAY_MS = 86_400_000;
+/** A charge that failed earlier than this before a period ended wasn't the renewal due then. */
+export const EARLY_MS = DAY_MS;
 /** How long a plan lasts after the end of what was paid when its renewal fails (ADR 0016). */
 export const GRACE_MS = 3 * DAY_MS;
 /**
@@ -39,7 +41,7 @@ export const PLAN_ROW = `SELECT plan,started_at,ends_at,months_from,(
       FROM payment_periods p JOIN payment_subscriptions s ON s.id=p.subscription_id
       WHERE s.user_id=user_plans.user_id ORDER BY p.ends_at DESC,s.plan DESC,s.id LIMIT 1
     ) s WHERE status IN ('active','past_due','unpaid') AND asked_every IS NULL
-      AND EXISTS(SELECT 1 FROM payment_failures f WHERE f.subscription_id=s.id AND f.at>=ends-${DAY_MS} AND f.plan=s.plan AND f.every=s.every)
+      AND EXISTS(SELECT 1 FROM payment_failures f WHERE f.subscription_id=s.id AND f.at>=ends-${EARLY_MS} AND f.plan=s.plan AND f.every=s.every)
   ) grace_ends_at FROM user_plans WHERE user_id=?`;
 /** From when on the account is on Free. Null: no end is known. */
 export const planEnd = ({ ends_at, grace_ends_at }: PlanRow) => (ends_at === null ? null : Math.max(ends_at, grace_ends_at ?? 0));

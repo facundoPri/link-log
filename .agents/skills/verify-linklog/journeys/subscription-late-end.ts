@@ -99,7 +99,8 @@ export default (async (ctx) => {
   const silent = (p: Page, times: number) => p.route("**/api/payments/check", (route) => route.fulfill({ status: 502, json: { error: "It couldn't be checked that your last subscription is over. Try again.", code: "payments-unavailable" } }), { times });
 
   await step("Demo A: the end is told as subscription.expired just before another minute of looking is over, and Creem fails twice");
-  await button(page, "Check again").click();
+  // Its answer first: one that comes after the end would already confirm it.
+  await Promise.all([page.waitForResponse((r) => r.url().endsWith("/api/payments/check")), button(page, "Check again").click()]);
   await says(page, /^Waiting for the end/);
   await page.clock.fastForward(45_000);
   await silent(page, 2);
