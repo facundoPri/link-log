@@ -451,11 +451,11 @@ describe("the life of a subscription", () => {
     expect(w.rows("SELECT subject,cause,count FROM alerts")).toEqual([{ subject: "payments/paid", cause: "unknown_product", count: 2 }]);
   });
 
-  test("a refund or a dispute, whole or partial, is written down and changes no plan while the policy is undecided", async () => {
+  test("a refund of a part, or a dispute, is written down and changes no plan while the policy is undecided", async () => {
     const sub = await subscribe(A);
     await w.deliver(sub.paid(at(-1), month(-1)));
     const before = [w.planRow(A.userId), await w.state(A)];
-    await w.deliver(sub.refund(at(0)), sub.refund(at(0), 50), sub.dispute(at(0)));
+    await w.deliver(sub.refund(at(0), month(-1), { amount: 499 }), sub.refund(at(0), month(-1), { amount: 50 }), sub.dispute(at(0)));
     expect([w.planRow(A.userId), await w.state(A)]).toEqual(before);
     expect(w.rows("SELECT type,subscription_id FROM payment_events WHERE type NOT LIKE 'subscription.%'").map((r) => [r.type, r.subscription_id])).toEqual([["refund.created", sub.id], ["refund.created", sub.id], ["dispute.created", sub.id]]);
   });
@@ -500,7 +500,7 @@ describe("repeated, late and out of order", () => {
       plan: "pro", status: "scheduled_cancel", start: month(-60).start, end: month(-30).end,
     },
     "a renewal paid as Pro, then cancelled": {
-      events: (s) => [s.completed(at(-40)), s.paid(at(-40), month(-40)), s.paid(at(-10), month(-10), PRO), s.is("canceled", at(-1), month(-10), PRO), s.refund(at(0))],
+      events: (s) => [s.completed(at(-40)), s.paid(at(-40), month(-40)), s.paid(at(-10), month(-10), PRO), s.is("canceled", at(-1), month(-10), PRO), s.refund(at(0), month(-40))],
       plan: "pro", status: "canceled", start: month(-40).start, end: month(-10).end,
     },
     "an upgrade, then a failed payment": {
@@ -558,7 +558,7 @@ describe("repeated, late and out of order", () => {
 
   test("an event nothing ties to an account is asked for again, and an operator hears of it only when it goes on", async () => {
     const sub = await subscribe(A, "plus", { metadata: false }), minutes = (n: number) => Date.now() - n * 60_000;
-    for (const event of [sub.paid(minutes(1), month(0)), sub.is("canceled", minutes(1), month(0)), sub.refund(minutes(1)), sub.dispute(minutes(1))]) expect([event.eventType, (await w.send(event)).status]).toEqual([event.eventType, 503]);
+    for (const event of [sub.paid(minutes(1), month(0)), sub.is("canceled", minutes(1), month(0)), sub.refund(minutes(1), month(0)), sub.dispute(minutes(1))]) expect([event.eventType, (await w.send(event)).status]).toEqual([event.eventType, 503]);
     expect(w.rows("SELECT * FROM alerts")).toEqual([]);
     expect((await w.send(sub.paid(minutes(31), month(0)))).status).toBe(503);
     expect(w.rows("SELECT subject,cause FROM alerts")).toEqual([{ subject: "payments/event", cause: "unmatched" }]);
@@ -624,13 +624,13 @@ describe("whose subscription it is", () => {
 
   test("what the user reads has no id of the provider's, and the database no email, name or country of the buyer's", async () => {
     // The ids are Creem's to choose, and any can have the digits of the amount in it.
-    const sub = await subscribe(A, "plus", { subscriptionId: "sub_121a0121" }), events = [sub.completed(at(0)), sub.paid(at(0), month(0)), sub.refund(at(0), 121)].map((e, i) => ({ ...e, id: `evt_121${i}f121` }));
+    const sub = await subscribe(A, "plus", { subscriptionId: "sub_121a0121" }), events = [sub.completed(at(0)), sub.paid(at(0), month(0)), sub.refund(at(0), month(0), { amount: 121 })].map((e, i) => ({ ...e, id: `evt_121${i}f121` }));
     await w.deliver(...events);
     expect(JSON.stringify(await w.state(A))).not.toMatch(/sub_|cust_|evt_|ch_|prod_/);
-    const stored = JSON.stringify(["payment_accounts", "payment_subscriptions", "payment_periods", "payment_events", "payment_cancellations", "user_plans"].map((t) => w.rows(`SELECT * FROM ${t}`)));
+    const stored = JSON.stringify(["payment_accounts", "payment_subscriptions", "payment_periods", "payment_charges", "payment_events", "payment_cancellations", "user_plans"].map((t) => w.rows(`SELECT * FROM ${t}`)));
     expect(stored).toContain("evt_1210f121");
     // Each is in what Creem sent, so it would be seen here if it were kept: alone, or inside a copy of the event.
-    for (const secret of [/buyer@/, /cust_/, /tran_/, /\bAR\b/, /\b500\b/, /\b121\b/]) {
+    for (const secret of [/buyer@/, /cust_/, /\bAR\b/, /\b500\b/, /\b121\b/]) {
       expect(JSON.stringify([JSON.stringify(events)])).toMatch(secret);
       expect(stored).not.toMatch(secret);
     }
@@ -730,7 +730,7 @@ describe("deleting the account", () => {
     await w.deliver(a.paid(at(-30), month(-30)));
     await remove(A, "a@example.test");
     const calls = cancels().length;
-    await w.deliver(a.paid(at(0), month(0)), a.completed(at(-30)), a.is("canceled", at(0), month(0)), a.refund(at(0)));
+    await w.deliver(a.paid(at(0), month(0)), a.completed(at(-30)), a.is("canceled", at(0), month(0)), a.refund(at(0), month(0)));
     for (const table of ["payment_accounts", "payment_subscriptions", "payment_events", "user_plans"]) expect(w.rows(`SELECT * FROM ${table}`)).toEqual([]);
     // Cancelled already: a late event doesn't ask for it again.
     await runCron(w.env);
@@ -742,7 +742,7 @@ describe("deleting the account", () => {
     await w.deliver(a.completed(at(-9)), a.paid(at(-9), month(-9)));
     await remove(A, "a@example.test");
     await finishCancellations(w.env, Date.now() + 100 * DAY);
-    await w.deliver(a.refund(at(-1)), a.is("past_due", at(-1), month(-9)));
+    await w.deliver(a.refund(at(-1), month(-9)), a.is("past_due", at(-1), month(-9)));
     expect(w.rows("SELECT * FROM alerts")).toEqual([]);
   });
 

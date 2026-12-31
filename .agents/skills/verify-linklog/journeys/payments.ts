@@ -62,10 +62,10 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
   await check("D1: the same rows", () => JSON.stringify([d1("SELECT * FROM user_plans"), d1("SELECT * FROM payment_subscriptions"), d1("SELECT * FROM payment_events ORDER BY id")]) === before);
   await check("API: 409 for another checkout", () => api.send("POST", "/payments/checkout", { plan: "pro" }).then(() => false, (e: Error) => e.message.includes("→ 409")));
 
-  await step("An upgrade changes the plan; a failed payment, a cancellation, a refund and a dispute take nothing away");
+  await step("An upgrade changes the plan; a failed payment, a cancellation, a refund of a part and a dispute take nothing away");
   const pro = { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO };
   await deliver("Upgrade", sub.is("update", at(0.1), month(0), pro));
-  await deliver("Then", sub.is("past_due", at(0.2), month(0), pro), sub.is("scheduled_cancel", at(0.3), month(0), pro), sub.refund(at(0.4)), sub.dispute(at(0.4)), sub.is("canceled", at(0.5), month(0), pro));
+  await deliver("Then", sub.is("past_due", at(0.2), month(0), pro), sub.is("scheduled_cancel", at(0.3), month(0), pro), sub.refund(at(0.4), month(0), { amount: 100 }), sub.dispute(at(0.4)), sub.is("canceled", at(0.5), month(0), pro));
   await check("API: Pro until the same day, cancelled at Creem", async () => { const s = await state(); return s.plan === "pro" && s.endsAt === new Date(at(30)).toISOString() && s.subscription.status === "canceled"; });
   await check("D1: the refund and the dispute are written down", () => d1("SELECT 1 FROM payment_events WHERE type IN ('refund.created','dispute.created')").length === 2);
   await shows("Pro");
@@ -88,7 +88,7 @@ export default (async ({ page, api, apiAs, ui, d1, step, check, shot, note }) =>
   await check("D1: they are on Pro", () => d1("SELECT 1 FROM payment_subscriptions WHERE id=?", theirs.id).length === 1);
   await as("DELETE", "/account", { email });
   await check("D1: the subscription was cancelled at the fake Creem", () => d1("SELECT cancelled_at FROM payment_cancellations WHERE subscription_id=?", theirs.id)[0]?.cancelled_at);
-  await deliver("Late", theirs.is("canceled", at(0.1), month(0)), theirs.refund(at(0.2)));
+  await deliver("Late", theirs.is("canceled", at(0.1), month(0)), theirs.refund(at(0.2), month(0)));
   await check("D1: nothing of that account", () => ["payment_subscriptions", "payment_events"].every((t) => !d1(`SELECT 1 FROM ${t} WHERE ${t === "payment_events" ? "subscription_id" : "id"}=?`, theirs.id).length) && !d1("SELECT 1 FROM payment_checkouts WHERE plan='pro'").length);
   await check("API: Demo A is still on Pro", async () => (await state()).plan === "pro");
 

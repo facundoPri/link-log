@@ -42,11 +42,13 @@ const realFetch = globalThis.fetch.bind(globalThis);
 let current: QaEnv | null = null;
 const github = createFakeGithub();
 const CREEM_STATE = "qa/creem.json";
+/** Of the request that moves the simulator: what an event leaves to do after its answer goes on there. */
+let background: ExecutionContext | null = null;
 /** The payment page and the subscriptions it sold. Its events go in through the product's own signed route. */
 const creem = creemSimulator({
   read: async () => (await current!.CONTENT.get(CREEM_STATE))?.text() ?? null,
   write: (text) => current!.CONTENT.put(CREEM_STATE, text),
-  deliver: async (event) => (await worker.fetch!((await signedEvent(current!.BETTER_AUTH_URL!, event)) as never, current!, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext)).status,
+  deliver: async (event) => (await worker.fetch!((await signedEvent(current!.BETTER_AUTH_URL!, event)) as never, current!, { waitUntil: (work: Promise<unknown>) => background?.waitUntil(work), passThroughOnException() {} } as unknown as ExecutionContext)).status,
 });
 const memoryCounters = new Map<string, number>();
 
@@ -266,6 +268,7 @@ export default {
     }
     // The issues feedback made on the fake GitHub, as anyone on the internet would read them.
     if (url.pathname === "/api/__qa/github-issues") return Response.json({ issues: github.issues });
+    background = ctx;
     const live = qaEnv(env), simulated = await creem.handle(request);
     if (simulated) return simulated;
     const response = await worker.fetch!(request, live, ctx);

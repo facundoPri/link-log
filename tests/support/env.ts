@@ -49,9 +49,9 @@ export function makeEnv(db: TestD1, overrides: Record<string, unknown> = {}) {
 export function client(env: Env, base = TEST_ORIGIN) {
   return async function call(
     path: string,
-    init: { method?: string; body?: unknown; rawBody?: string; cookie?: string; origin?: string | null; ip?: string; headers?: Record<string, string> } = {},
+    init: { method?: string; body?: unknown; rawBody?: string; cookie?: string; origin?: string | null; ip?: string; headers?: Record<string, string>; /** Gets the waitUntil work instead of waiting for it. */ background?: Promise<unknown>[] } = {},
   ) {
-    const pending: Promise<unknown>[] = [];
+    const pending: Promise<unknown>[] = init.background ?? [];
     const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p), passThroughOnException() {} } as unknown as ExecutionContext;
     const method = init.method ?? (init.body === undefined && init.rawBody === undefined ? "GET" : "POST");
     const headers: Record<string, string> = { "cf-connecting-ip": init.ip ?? "203.0.113.10", ...init.headers };
@@ -65,7 +65,7 @@ export function client(env: Env, base = TEST_ORIGIN) {
       ctx,
     );
     // Workers run waitUntil after responding; settle it so emails/cleanup are observable.
-    for (let i = 0; i < pending.length; i++) await pending[i];
+    if (!init.background) for (let i = 0; i < pending.length; i++) await pending[i];
     return response;
   };
 }

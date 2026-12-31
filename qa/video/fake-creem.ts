@@ -41,9 +41,10 @@ export type FakeCheckouts = { get(id: string): Awaitable<FakeCheckout | undefine
 
 /** What whoever runs the fake knows of a subscription, and does when Linklog cancels it. */
 export type FakeSubscriptions = {
+  /** `false`: Creem fails, and nothing was cancelled. */
   cancelled(id: string, mode: "immediate" | "scheduled"): Awaitable<unknown>;
   /** As it is now, whatever its events have said until then. */
-  get(id: string): Awaitable<{ id: string; status: string; current_period_end_date: string } | undefined>;
+  get(id: string): Awaitable<{ id: string; status: string; current_period_end_date: string; last_transaction_id?: string } | undefined>;
 };
 
 const refuse = (status: number, message: string) => Response.json({ trace_id: "qa", status, error: "Error", message: [message] }, { status });
@@ -75,7 +76,7 @@ export async function fakeCreem(request: Request, checkouts: FakeCheckouts, subs
     if (body.mode !== "immediate" && body.mode !== "scheduled") return refuse(400, "mode must be immediate or scheduled.");
     // Its documentation gives no default for what happens at the end, so asking without saying it is a mistake here.
     if (body.mode === "scheduled" && body.onExecute !== "cancel") return refuse(400, "The fake only cancels: send onExecute.");
-    await subscriptions?.cancelled(cancel[1]!, body.mode);
+    if ((await subscriptions?.cancelled(cancel[1]!, body.mode)) === false) return refuse(500, "The fake was told to fail.");
     return Response.json({ id: cancel[1], object: "subscription", status: body.mode === "immediate" ? "canceled" : "scheduled_cancel" });
   }
   return refuse(404, "Not found.");

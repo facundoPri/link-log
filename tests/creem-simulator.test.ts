@@ -4,10 +4,14 @@ import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { askedOf, type CreemEvent } from "../qa/video/creem-events";
 import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/creem-simulator";
 import { FAKE_CREEM_ENV, fakeCreem } from "../qa/video/fake-creem";
+import { runCron } from "./support/env";
 import { paymentsWorker, unseal } from "./support/payments";
 
 const ORIGIN = "http://localhost:3000";
 let sent: CreemEvent[] = [];
+/** What Linklog left to do after its answers. It can call the simulator, which is busy until the answer. */
+let background: Promise<unknown>[] = [];
+const settled = async () => void (await Promise.all(background));
 let w: Awaited<ReturnType<typeof paymentsWorker>>, A: Awaited<ReturnType<typeof w.signIn>>, simulator: ReturnType<typeof creemSimulator>;
 afterEach(() => {
   unseal();
@@ -17,7 +21,8 @@ beforeEach(async () => {
   w = await paymentsWorker();
   A = await w.signIn("a@example.test");
   let stored: string | null = null;
-  simulator = creemSimulator({ read: async () => stored, write: async (text) => void (stored = text), deliver: async (event) => (sent.push(event), (await w.send(event)).status) });
+  simulator = creemSimulator({ read: async () => stored, write: async (text) => void (stored = text), deliver: async (event) => (sent.push(event), (await w.send(event, undefined, background)).status) });
+  background = [];
   sent = [];
   w.creem.answer = (request) => fakeCreem(request, simulator.checkouts, simulator);
 });
@@ -222,4 +227,36 @@ test("a cancellation can be confirmed later too, and one it didn't sell says not
 test("answers only its own addresses", async () => {
   expect(await simulator.handle(new Request(`${ORIGIN}/api/__qa/health`))).toBeNull();
   expect((await simulator.handle(new Request(`${ORIGIN}${SIMULATOR_PATH}/ch_1`)))!.status).toBe(404);
+});
+
+for (const [plan, every, price] of [["plus", "month", 5], ["pro", "month", 10], ["plus", "year", 50], ["pro", "year", 100]] as const)
+  test(`the last payment given back, ${plan} by the ${every}: Linklog stops the renewal, and nothing is charged again`, async () => {
+    await post(await open(plan, every), { action: "pay" });
+    const id = subscription(), { endsAt } = await w.state(A);
+    await control({ action: "refund-part", id });
+    await settled();
+    expect([await list(), await w.state(A)]).toEqual([expect.stringContaining(`Next charge: USD ${price} on ${endsAt}`), expect.objectContaining({ plan, endsAt })]);
+    await control({ action: "refund", id });
+    await settled();
+    expect(await list()).toContain(`(USD ${price} given back)`);
+    expect(await list()).toContain(", canceled, paid until");
+    expect(await list()).not.toContain("Next charge");
+    expect(await w.state(A)).toMatchObject({ plan: "free", refunded: true, settling: true, subscription: { status: "canceled" } });
+    setSystemTime(new Date(endsAt!));
+    await control({ action: "renew", id });
+    expect((await list()).match(/Charged: (.*)/)![1]).not.toContain(",");
+  });
+
+test("cancellations that fail stop nothing until they work again", async () => {
+  await post(await open(), { action: "pay" });
+  const id = subscription();
+  await control({ action: "break" });
+  await control({ action: "refund", id });
+  await settled();
+  expect(await list()).toContain("Next charge: USD 5");
+  expect(await w.state(A)).toMatchObject({ plan: "free", refunded: true, subscription: { status: "active" } });
+  await control({ action: "mend" });
+  await runCron(w.env);
+  expect(await list()).not.toContain("Next charge");
+  expect(await w.state(A)).toMatchObject({ subscription: { status: "canceled" } });
 });

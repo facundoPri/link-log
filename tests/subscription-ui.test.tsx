@@ -39,6 +39,32 @@ const dated = (at: string) => new Intl.DateTimeFormat("en", { year: "numeric", m
 const grace = (over: boolean, status = "past_due", plan: "plus" | "pro" = "plus", every: PayEvery = "month"): Payments =>
   payments(plan, status, { subscription: { plan, every, status }, endsAt: over ? kept : endsAt, grace: { from: endsAt, until: kept } });
 
+describe("a payment given back whole", () => {
+  const BACK = "Your last payment was refunded, so your account is on Free. Nothing you saved was deleted.";
+  test("while the cancellation isn't confirmed: it may still renew, and nothing says that it's done or puts anything on sale", () => {
+    for (const status of ["active", "past_due", "unpaid", "paused", "scheduled_cancel"]) {
+      const view = subscriptionView(payments("free", status, { refunded: true }));
+      expect([status, view]).toEqual([status, expect.objectContaining({ name: "Free", choose: false, cancel: true, confirming: false, settling: false, stopping: true, resume: null, periods: null })]);
+      expect(view.text).toBe(`${BACK} Your subscription isn’t confirmed as cancelled yet, so it may still renew.`);
+      // It waits for the news like after pressing Cancel, whoever asked.
+      for (const cancelling of [false, true]) expect(waitingFor(cancelling, subscriptionView(payments("free", status, { refunded: true }), false, cancelling))).toBe("cancel");
+    }
+  });
+
+  test("cancelled, it waits for its end to be confirmed, and then everything is on offer", () => {
+    const waiting = subscriptionView(payments("free", "canceled", { refunded: true, settling: true })), over = subscriptionView(payments("free", "canceled", { refunded: true }));
+    expect(waiting).toMatchObject({ choose: false, cancel: false, settling: true, stopping: false, text: `${BACK} You can choose a plan again once it’s confirmed that your last subscription is over.` });
+    expect(waitingFor(false, waiting)).toBe("end");
+    expect(over).toMatchObject({ choose: true, cancel: false, settling: false, text: `${BACK} Your subscription was cancelled. Choose a plan to do more each month.` });
+    expect(waitingFor(false, over)).toBeNull();
+  });
+
+  test("a payment page open since then is what matters", () => {
+    expect(subscriptionView(payments("free", "canceled", { refunded: true, ...page(true) })).text).toMatch(/^You started a payment/);
+    expect(subscriptionView(payments("free", "canceled", { refunded: true, ...page(false) })).text).toMatch(/hasn’t been confirmed yet/);
+  });
+});
+
 describe("the days a plan lasts when its renewal fails", () => {
   test("before the time paid for ends: when that is, and until when the plan is kept if nothing is paid", () => {
     const { text, grace: actions, cancel, periods } = subscriptionView(grace(false));
@@ -128,8 +154,8 @@ describe("each state", () => {
   ];
   for (const [name, state, { says, resume = null, ...rest }] of states)
     test(name, () => {
-      const { text, resume: offer, periods, chosen, settling, grace: _, ...view } = subscriptionView({ ...state, plans: unpriced });
-      expect([view, offer?.offer.id ?? null, periods, chosen, settling]).toEqual([rest, resume, null, null, false]);
+      const { text, resume: offer, periods, chosen, settling, stopping, grace: _, ...view } = subscriptionView({ ...state, plans: unpriced });
+      expect([view, offer?.offer.id ?? null, periods, chosen, settling, stopping]).toEqual([rest, resume, null, null, false, false]);
       expect(text).toMatch(says);
       expect(text).not.toContain("USD");
     });
@@ -306,6 +332,8 @@ test("coming back from paying is read from the address once, and lasts a minute 
 test("cancelling says what is kept before it is done", () => {
   expect(cancelText(payments("pro", "active"))).toBe(`You won’t be charged again. You keep Pro until ${until}, and then your account is on Free. Nothing you saved is deleted.`);
   expect(cancelText(payments("free", "active"))).toContain("If a payment already went through, you keep the time it paid for.");
+  // The provider can fail to stop it, as it may already have.
+  expect(cancelText(payments("free", "active", { refunded: true }))).toBe("This asks the payment provider to stop it now. It’s cancelled only once that’s confirmed here. If a payment already went through, you keep the time it paid for.");
   expect(cancelText(payments("plus", "active", { endsAt: null }))).toBe("You won’t be charged again. You keep Plus.");
 });
 
