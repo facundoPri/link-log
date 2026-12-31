@@ -408,14 +408,14 @@ describe("the life of a subscription", () => {
     expect(paid(A.userId)).toEqual(before);
   });
 
-  test("a payment that fails gives no more time: the plan ends with the month already paid, and paying later brings it back", async () => {
+  test("a payment that fails is no time paid: days later the plan is over (payments-grace.test.ts), and paying that month brings it back", async () => {
     const sub = await subscribe(A);
-    await w.deliver(sub.paid(at(-31), month(-31)), sub.is("past_due", at(-1), month(-1)), sub.is("unpaid", at(-0.5), month(-1)), sub.is("expired", at(-0.4), month(-1)));
-    expect(await w.state(A)).toMatchObject({ plan: "free", endsAt: null });
-    expect(w.planRow(A.userId)!.ends_at).toBe(month(-31).end);
-    await w.deliver(sub.paid(at(0), month(-1)));
+    await w.deliver(sub.paid(at(-34), month(-34)), sub.is("past_due", at(-4), month(-4)), sub.is("unpaid", at(-3.5), month(-4)), sub.is("expired", at(-3.4), month(-4)));
+    expect(await w.state(A)).toMatchObject({ plan: "free", endsAt: null, subscription: { status: "unpaid" } });
+    expect(w.planRow(A.userId)!.ends_at).toBe(month(-34).end);
+    await w.deliver(sub.paid(at(0), month(-4)));
     expect(await w.state(A)).toMatchObject({ plan: "plus", subscription: { status: "active" } });
-    expect(w.planRow(A.userId)).toMatchObject({ started_at: month(-31).start, ends_at: month(-1).end });
+    expect(w.planRow(A.userId)).toMatchObject({ started_at: month(-34).start, ends_at: month(-4).end });
   });
 
   test("a payment after a time without a plan starts a new month", async () => {
@@ -651,11 +651,11 @@ describe("deleting the account", () => {
     for (const table of ["payment_accounts", "payment_subscriptions", "payment_events", "user_plans"]) expect([table, w.rows(`SELECT user_id FROM ${table}`)]).toEqual([table, [{ user_id: B.userId }]]);
   });
 
-  test("one already cancelled is not cancelled again", async () => {
+  test("one that an event called cancelled, and Creem didn't confirm, is asked for once", async () => {
     const a = await subscribe(A);
     await w.deliver(a.paid(at(0), month(0)), a.is("canceled", at(1), month(0)));
     await remove(A, "a@example.test");
-    expect(cancels()).toEqual([]);
+    expect([cancels().length, pending(), await runCron(w.env), cancels().length]).toEqual([1, [], 0, 1]);
   });
 
   test("Creem down: the account goes all the same, and the cron cancels until it works", async () => {
@@ -678,7 +678,7 @@ describe("deleting the account", () => {
   test("one that fails doesn't hold up the rest, and one Creem doesn't know is settled", async () => {
     w.db.sqlite.exec("INSERT INTO payment_cancellations(subscription_id,requested_at) VALUES('sub_1',1),('sub_2',2),('sub_3',3)");
     const answers = [new Response("", { status: 500 }), new Response("", { status: 404 }), Response.json({})];
-    w.creem.answer = () => answers.shift()!;
+    w.creem.answer = (request) => (request.method === "GET" ? new Response("", { status: 500 }) : answers.shift()!);
     await expect(finishCancellations(w.env)).rejects.toThrow("500");
     // The newest was the first tried.
     expect(pending()).toEqual(["sub_3"]);
@@ -761,13 +761,175 @@ describe("deleting the account", () => {
     expect(w.rows("SELECT cause,count FROM alerts")).toEqual([{ cause: "deleted_account", count: 2 }]);
   });
 
-  test("Creem's word that it is cancelled counts even before the checkout's own event", async () => {
-    const a = await subscribe(A);
+  test("one bought and cancelled around the deletion is asked for once, whichever of its events comes first", async () => {
+    const a = await subscribe(A), events = [a.completed(at(-3)), a.is("canceled", at(-2), month(-3)), a.paid(at(-1), month(-1))];
     await remove(A, "a@example.test");
-    await w.deliver(a.is("canceled", at(0), month(0)), a.completed(at(-1)));
-    expect(pending()).toEqual([]);
-    await runCron(w.env);
-    expect(cancels()).toEqual([]);
+    for (const order of orders(events)) {
+      const types = order.map((e) => e.eventType), asked = cancels().length;
+      w.db.sqlite.exec("DELETE FROM payment_cancellations");
+      await w.deliver(...order);
+      expect([types, pending()]).toEqual([types, [a.id]]);
+      for (let i = 0; i < 2; i++) expect([types, await runCron(w.env), pending(), cancels().length]).toEqual([types, 0, [], asked + 1]);
+    }
+  });
+
+  // The end of a period can be told as either, both with the status `canceled`.
+  describe.each(["canceled", "expired"] as const)("an end told as subscription.%s, when Creem refused to cancel", (name) => {
+    /** What Creem says of the subscription when it is asked, and whether it does what it is asked. */
+    let truth: { status: string; accepts: boolean };
+    beforeEach(() => {
+      truth = { status: "active", accepts: false };
+    });
+    const creemSays = (sub: Sub) => {
+      w.creem.answer = (request) => {
+        if (request.method === "GET") return truth.status === "down" ? new Response("", { status: 503 }) : Response.json({ id: sub.id, object: "subscription", status: truth.status, current_period_end_date: new Date(at(30)).toISOString() });
+        if (truth.accepts) truth.status = "canceled";
+        return truth.accepts ? Response.json({}) : new Response("", { status: 400 });
+      };
+    };
+    const ended = (sub: Sub, when: number) => ({ ...sub.is("canceled", when, month(-30)), eventType: `subscription.${name}` });
+    const alerts = () => w.rows("SELECT subject,cause FROM alerts ORDER BY subject").map((r) => (r.subject === "cron/finishCancellations" ? r.subject : r.cause));
+    /** Its account is gone, and the subscription goes on. */
+    const refused = async () => {
+      const a = await subscribe(A);
+      await w.deliver(a.paid(at(-30), month(-30)));
+      creemSays(a);
+      await remove(A, "a@example.test");
+      expect(pending()).toEqual([a.id]);
+      return a;
+    };
+
+    test("an old one, late or sent again, never outweighs a newer charge, in any order", async () => {
+      const a = await refused(), end = ended(a, at(-1)), paid = a.paid(at(0), month(0)), byHand = { ...end, id: "evt_by_hand", created_at: Date.now() };
+      for (const events of orders([end, paid, byHand, paid])) {
+        const order = events.map((e) => (e === paid ? "paid" : "ended"));
+        w.db.sqlite.exec("UPDATE payment_cancellations SET cancelled_at=NULL,tried_at=NULL; DELETE FROM alerts");
+        Object.assign(truth, { status: "active", accepts: false });
+        await w.deliver(...events);
+        expect([order, pending()]).toEqual([order, [a.id]]);
+        // It is asked for each time, and an operator hears of it, until Creem does it.
+        for (let i = 0; i < 2; i++) expect([order, await runCron(w.env), pending()]).toEqual([order, 1, [a.id]]);
+        expect([order, alerts()]).toEqual([order, ["cron/finishCancellations", "deleted_account"]]);
+        truth.accepts = true;
+        expect([order, await runCron(w.env), pending()]).toEqual([order, 0, []]);
+      }
+    });
+
+    test("nor does it when both came before the deletion, in any order", async () => {
+      for (const order of orders(["ended", "paid"])) {
+        const who = await w.signIn(`${order[0]}@example.test`), a = await subscribe(who);
+        await w.deliver(a.paid(at(-30), month(-30)), ...order.map((what) => (what === "paid" ? a.paid(at(0), month(0)) : ended(a, at(-1)))));
+        w.db.sqlite.exec("DELETE FROM alerts");
+        Object.assign(truth, { status: "active", accepts: false });
+        creemSays(a);
+        await remove(who, `${order[0]}@example.test`);
+        expect([order, pending()]).toEqual([order, [a.id]]);
+        expect([order, await runCron(w.env), pending(), alerts()]).toEqual([order, 1, [a.id], ["cron/finishCancellations"]]);
+        truth.accepts = true;
+        expect([order, await runCron(w.env), pending()]).toEqual([order, 0, []]);
+        w.creem.answer = undefined;
+      }
+    });
+
+    describe("Creem confirmed the end of the last period charged", () => {
+      /** Its time is over, and the page had Creem asked about it. */
+      const confirmed = async () => {
+        const a = await subscribe(A), first = a.paid(at(-60), month(-60)), end = { ...a.is("canceled", at(-29), month(-60)), eventType: `subscription.${name}` };
+        await w.deliver(first, end);
+        expect((await w.call("/api/payments/check", { cookie: A.cookie, body: {} })).status).toBe(200);
+        expect(w.rows("SELECT confirmed_end FROM payment_subscriptions")).toEqual([{ confirmed_end: month(-60).end }]);
+        creemSays(a);
+        return { a, first, end };
+      };
+
+      test("it isn't asked for again, with time given by hand too, whatever comes repeated", async () => {
+        const { a, first, end } = await confirmed();
+        w.db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at,granted) VALUES(?,?,?,1)").run(a.id, month(-30).start, month(-30).end);
+        await remove(A, "a@example.test");
+        await w.deliver(end, first, end);
+        expect([pending(), await runCron(w.env), cancels()]).toEqual([[], 0, []]);
+      });
+
+      test("nor does news that it was active, told before the deletion, hide a charge told after it", async () => {
+        const { a, first } = await confirmed();
+        await w.deliver(a.is("active", at(-19), month(-20)));
+        await remove(A, "a@example.test");
+        await w.deliver(first);
+        expect(pending()).toEqual([]);
+        await w.deliver(a.paid(at(-20), month(-20)));
+        expect([pending(), await runCron(w.env)]).toEqual([[a.id], 1]);
+      });
+
+      for (const when of ["before", "after"]) for (const order of ["charge", "charge,end", "end,charge"])
+        test(`a charge since then opens it again, told ${when} the deletion: ${order}`, async () => {
+          const { a, first, end } = await confirmed(), events = order.split(",").map((what) => (what === "end" ? end : a.paid(at(-20), month(-20))));
+          if (when === "before") await w.deliver(...events);
+          await remove(A, "a@example.test");
+          // One from before, sent again, changes nothing either way.
+          await w.deliver(...(when === "after" ? events : []), first);
+          expect([pending(), await runCron(w.env), pending()]).toEqual([[a.id], 1, [a.id]]);
+          expect(alerts()).toContain("cron/finishCancellations");
+          truth.accepts = true;
+          expect([await runCron(w.env), pending()]).toEqual([0, []]);
+        });
+    });
+
+    test("nor does it once Creem had cancelled, and then charged", async () => {
+      const a = await refused(), end = ended(a, at(-1));
+      truth.accepts = true;
+      expect([await runCron(w.env), pending()]).toEqual([0, []]);
+      Object.assign(truth, { status: "active", accepts: false });
+      await w.deliver(a.paid(Date.now() + 60_000, month(0)), end, end);
+      expect(pending()).toEqual([a.id]);
+      expect(await runCron(w.env)).toBe(1);
+    });
+
+    test("one in force settles it, told or not, and what comes late doesn't open it again", async () => {
+      const a = await refused(), end = ended(a, Date.now()), paid = a.paid(at(-1), month(-1));
+      truth.status = "canceled";
+      for (const events of [[], [end], [end, end, paid], [paid, end, paid]]) {
+        const order = events.map((e) => e.eventType);
+        w.db.sqlite.exec("UPDATE payment_cancellations SET cancelled_at=NULL,tried_at=NULL");
+        await w.deliver(...events);
+        expect([order, await runCron(w.env), pending()]).toEqual([order, 0, []]);
+        const asked = w.creem.calls.length;
+        await w.deliver(end, paid);
+        expect([order, await runCron(w.env), pending(), w.creem.calls.length]).toEqual([order, 0, [], asked]);
+      }
+      expect(alerts()).toEqual(["deleted_account"]);
+    });
+
+    test("a charge told while Creem is still answering is not taken as settled by that answer", async () => {
+      const a = await refused(), renewed = a.paid(Date.now() + 60_000, month(0));
+      let during: (() => Promise<unknown>) | undefined;
+      const answer = w.creem.answer!;
+      w.creem.answer = async (request) => {
+        const said = await answer(request), work = during;
+        during = undefined;
+        await work?.();
+        return said;
+      };
+      // Alone, and with another run that settles it before the charge comes.
+      for (const work of [() => w.deliver(renewed), async () => (await finishCancellations(w.env, Date.now() + 1), await w.deliver(renewed))]) {
+        w.db.sqlite.exec("UPDATE payment_cancellations SET cancelled_at=NULL,tried_at=NULL");
+        Object.assign(truth, { status: "active", accepts: true });
+        during = work;
+        await finishCancellations(w.env);
+        expect(pending()).toEqual([a.id]);
+        await finishCancellations(w.env, Date.now() + 120_000);
+        expect(pending()).toEqual([]);
+      }
+    });
+
+    test("only Creem's clear word that it is cancelled counts: anything else is asked again, with an alert", async () => {
+      const a = await refused();
+      await w.deliver(ended(a, Date.now()));
+      for (const status of ["active", "scheduled_cancel", "expired", "past_due", "down"]) {
+        truth.status = status;
+        expect([status, await runCron(w.env), pending()]).toEqual([status, 1, [a.id]]);
+      }
+      expect(alerts()).toEqual(["cron/finishCancellations"]);
+    });
   });
 
   test("a checkout paid after the account was deleted is cancelled too, and an operator hears of the payment", async () => {
@@ -789,8 +951,9 @@ describe("deleting the account", () => {
     await remove(A, "a@example.test");
     expect(pending()).toEqual([a.id]);
     await w.deliver(a.is("canceled", at(0), month(0)));
-    expect(pending()).toEqual([]);
+    w.creem.answer = (request) => (request.method === "GET" ? Response.json({ id: a.id, status: "canceled", current_period_end_date: new Date(at(30)).toISOString() }) : new Response("", { status: 400 }));
     await finishCancellations(w.env);
+    expect(pending()).toEqual([]);
     expect(w.rows("SELECT subscription_id FROM payment_cancellations")).toHaveLength(1);
     await finishCancellations(w.env, Date.now() + 181 * DAY);
     expect(w.rows("SELECT subscription_id FROM payment_cancellations")).toEqual([]);

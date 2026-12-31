@@ -1,20 +1,20 @@
 # Upload API
 
-`POST /api/v1/links` sends URLs into your Linklog library from a script, a server or a phone shortcut. It accepts URLs only, as plain strings or as text that contains URLs. It cannot read your library.
+`POST /api/v1/links` sends URLs into your Linklog library from a script, a server or a phone shortcut. It accepts URLs only, as plain strings or as text that contains URLs, and it never reads your library. To search it too, from an assistant, see [MCP](mcp.md).
 
 The examples use `$LINKLOG_URL` (your Linklog origin, for example `https://linklog.facundopri.com`) and `$LINKLOG_KEY` (an API key secret). `scripts/check-upload-api-docs.ts` runs every example below against a local instance and compares the output with the response shown.
 
 ## Authentication
 
-Create an API key in Settings. Linklog shows the secret once, next to a ready `curl` example, and never again. Keys always start with `lk_` (a prefix secret scanners recognize; it cannot be changed), never expire, and work until you revoke or delete them. You can have as many keys as you like, and names can repeat.
+Create an API key in Settings, with **Save links** checked (it is unless you uncheck it). Linklog shows the secret once, next to a ready `curl` example, and never again. Keys that save always start with `lk_` (a prefix secret scanners recognize; it cannot be changed), never expire, and work until you revoke or delete them. You can have as many keys as you like, and names can repeat.
 
 ### Managing keys
 
 Settings lists your active keys, each with Revoke and Delete. A revoked key stops working at once and moves to a collapsed Revoked keys section, where you can Enable it again or Delete it. Deleting asks for confirmation and removes the key for good. To replace a key, create a new one and revoke or delete the old one.
 
-Settings uses the routes of Better Auth's API key plugin, under `/api/auth/api-key`: `create`, `get`, `list`, `update` and `delete`. They need your signed-in browser session and the app's own origin, so an API key cannot call them. The plugin's server-only fields (limits, refill, permissions, expiration) cannot be set from the browser, and neither can `prefix` or `configId`: a create that sends either answers `400` with code `SERVER_ONLY_PROPERTY`.
+Settings uses the routes of Better Auth's API key plugin, under `/api/auth/api-key`: `get`, `list`, `update` and `delete`, and Linklog's own `POST /api/api-keys` with `{ "name", "access" }` to create one, where `access` is a list with `write` (save links), `read` (search the library, see [MCP](mcp.md)) or both. The plugin's `create` still works and makes a key that only saves. They need your signed-in browser session and the app's own origin, so an API key cannot call them. The plugin's server-only fields (limits, refill, permissions, expiration) cannot be set from the browser, and neither can `prefix` or `configId`: a create that sends either answers `400` with code `SERVER_ONLY_PROPERTY`.
 
-Creating, renaming and enabling a key each count as one write against the account's writes budget (120 per minute, see 429 and Retry-After), the same budget the web app and every API key share. When it is spent these routes answer `429` with a `Retry-After` header, in Better Auth's error shape: `{ "message": "Too many requests. Try again later.", "code": "writes" }`. Revoking a key and deleting it always work, even with the budget spent, so a leaked key can always be shut off: they are not counted and never refused. A revoke that also renames the key counts as a change, not a revoke. Listing and reading keys are free.
+Creating, renaming and enabling a key each count as one write against the account's writes budget (120 per minute, see 429 and Retry-After), the same budget the web app and every API key share. When it is spent these routes answer `429` with a `Retry-After` header, in Better Auth's error shape: `{ "message": "Too many requests. Try again later.", "code": "writes" }`, or with `error` instead of `message` from `/api/api-keys`. Revoking a key and deleting it always work, even with the budget spent, so a leaked key can always be shut off: they are not counted and never refused. A revoke that also renames the key counts as a change, not a revoke. Listing and reading keys are free.
 
 Links a deleted key already added stay in your library. Settings > Usage keeps counting them under the name of the key's most recent submission, marked as deleted. While a key exists, Usage shows its current name, so a rename shows at once.
 
@@ -24,7 +24,7 @@ Send the API key secret in the `Authorization` header, after `Bearer`:
 Authorization: Bearer lk_…
 ```
 
-An API key can do one thing: submit URLs to the library of the user who owns it. The owner always comes from the key, never from the request. A key cannot read the library, Activity or any other route, and it cannot create or manage keys. Cookies are ignored on `/api/v1`.
+An API key does what was picked when it was created: save URLs to the library of the user who owns it, search that library over [MCP](mcp.md), or both. This endpoint needs a key that saves. A key from before there was a choice only saves, and no key can be given more later: create a new one. The owner always comes from the key, never from the request. A key cannot read Activity or any other route, and it cannot create or manage keys. Cookies are ignored on `/api/v1`.
 
 There are no webhooks and no result delivery. The `202` response is the only answer you get. Follow what happens next in Activity, where a submission is an `Extract context` run from `API · <key name>` and can be cancelled like any web upload.
 
@@ -94,6 +94,7 @@ Every error body is JSON with an `error` message. Some also carry `code` or `rej
 | 400 | More than 100 distinct URLs after extraction. Nothing is saved. | `{ "error": "Send at most 100 links per request." }` |
 | 400 | More than 1000 URL candidates in the request, counting every occurrence and every invalid one. Nothing is saved. | `{ "error": "Send at most 1000 URL candidates per request, repeats and invalid ones included." }` |
 | 401 | The key is missing, malformed, unknown or revoked. | `{ "error": "A valid API key is required." }` |
+| 403 | The key only searches. | `{ "error": "This API key cannot save links." }` |
 | 404 | With a valid key, any path under `/api/v1` other than `/api/v1/links`, or a method other than `POST`. Without a valid key, those requests are `401`. | `{ "error": "Not found." }` |
 | 413 | The body is larger than 2.1 MB. | `{ "error": "Request too large." }` |
 | 429 | A quota ran out. Nothing is saved. | `{ "error": "…", "code": "writes" \| "links" }` and a `Retry-After` header |

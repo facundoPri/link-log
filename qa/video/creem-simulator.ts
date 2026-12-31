@@ -65,10 +65,10 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
   };
   const eventsOf = (id: string, { checkout }: Sold) => creemSubscription(checkout, { subscriptionId: id });
   /** What it is now, as an event, each dated after the last: two of the same date would have no newest. */
-  const report = (state: State, id: string, sold: Sold, event: "paid" | "update" | "past_due" | "canceled" | "scheduled_cancel") => {
+  const report = (state: State, id: string, sold: Sold, event: "paid" | "update" | "past_due" | "canceled" | "scheduled_cancel" | "ended") => {
     sold.at = Math.max(Date.now(), sold.at + 1);
     const events = eventsOf(id, sold), over = { productId: sold.product };
-    return send(state, event === "paid" ? events.paid(sold.at, sold.period, over) : events.is(event, sold.at, sold.period, over));
+    return send(state, event === "paid" || event === "ended" ? events[event](sold.at, sold.period, over) : events.is(event, sold.at, sold.period, over));
   };
 
   const checkouts: FakeCheckouts = {
@@ -132,8 +132,10 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
         const sold = state.sold[id];
         if (!sold) return;
         if (action === "end") {
+          // Its period ran out, which Creem tells apart from being cancelled on the spot.
+          const ended = sold.status === "scheduled_cancel" && sold.period.end <= Date.now();
           sold.status = "canceled";
-          await report(state, id, sold, "canceled");
+          await report(state, id, sold, ended ? "ended" : "canceled");
         } else if (action === "resume" && sold.status === "scheduled_cancel" && sold.period.end > Date.now()) {
           sold.status = "active";
           await report(state, id, sold, "update");

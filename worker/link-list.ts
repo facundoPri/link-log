@@ -1,5 +1,6 @@
 import type { DomainCount, LensVerdict, LinkIds, LinkPage, SavedUrl } from "../src/types";
 import { badRequest, notFound } from "./http/context";
+import { matchSql, type Match } from "./search-index";
 import { compactRows } from "./store";
 
 /**
@@ -22,6 +23,7 @@ export const MAX_IDS = 10_000;
 export const MAX_LOOKUP_URLS = 1000;
 /** The most search words, tags and domains a list request may send, each: every word scans six columns and the tags of every link. */
 export const MAX_LIST_ITEMS = 32;
+const IDS_PER_LIST = 40_000;
 /** URLs per lookup statement. */
 const LOOKUP_GROUP = 200;
 
@@ -32,6 +34,10 @@ export type ListQuery = {
   context: "any" | "with" | "without";
   view: { kind: "all" | "untagged" | "attention" } | { kind: "lens"; id: string };
   asc: boolean;
+  /** Words its title or content has to have (worker/search-index.ts). */
+  match?: Match;
+  /** Only these links. */
+  ids?: string[];
 };
 /** Where a page starts: the sort key, created_at and id of the last link of the page before. */
 type Cursor = [key: string, createdAt: string, id: string];
@@ -106,6 +112,15 @@ function filters(userId: string, q: ListQuery) {
   if (q.view.kind === "lens") where.push("EXISTS (SELECT 1 FROM lens_results r WHERE r.link_id=l.id AND r.lens_id=? AND json_valid(r.answer))"), params.push(q.view.id);
   if (q.tags.length)
     where.push("NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE NOT EXISTS (SELECT 1 FROM link_tags t JOIN tags g ON g.id=t.tag_id WHERE t.link_id=l.id AND t.tag_id=w.value AND g.user_id=l.user_id))"), params.push(JSON.stringify(q.tags));
+  if (q.match) {
+    const { sql, param } = matchSql(q.match);
+    where.push(sql), params.push(param);
+  }
+  if (q.ids) {
+    // Several lists, because D1 takes 2 MB in a parameter.
+    const lists = Array.from({ length: Math.max(1, Math.ceil(q.ids.length / IDS_PER_LIST)) }, (_, i) => JSON.stringify(q.ids!.slice(i * IDS_PER_LIST, (i + 1) * IDS_PER_LIST)));
+    where.push(`(${lists.map(() => "l.id IN (SELECT value FROM json_each(?))").join(" OR ")})`), params.push(...lists);
+  }
   if (q.words.length) where.push(`NOT EXISTS (SELECT 1 FROM json_each(?) w WHERE NOT ${WORD_MATCHES})`), params.push(JSON.stringify(q.words));
   return { where, params };
 }
@@ -129,6 +144,13 @@ async function matching(db: D1Database, userId: string, q: ListQuery, limit: num
   const { where, params } = filters(userId, q);
   const after = cursor ? [`(${KEY} ${q.asc ? ">" : "<"} ? OR (${KEY}=? AND (l.created_at,l.id)<(?,?)))`] : [];
   const afterParams = cursor ? [cursor[0], cursor[0], cursor[1], cursor[2]] : [];
+  // Looking for words reads all of the owner's, so the page and the count come from one pass.
+  if (q.match && !cursor) {
+    const { results } = await db.prepare(`WITH m AS MATERIALIZED (SELECT l.id,${KEY} k,l.created_at FROM links l WHERE ${where.join(" AND ")})
+      SELECT id,k,created_at,(SELECT count(*) FROM m) n FROM m ORDER BY k ${q.asc ? "ASC" : "DESC"},created_at DESC,id DESC LIMIT ?`)
+      .bind(...params, limit).all<{ id: string; k: string; created_at: string; n: number }>();
+    return { rows: results, total: Number(results[0]?.n ?? 0) };
+  }
   const [page, count] = await db.batch<{ id: string; k: string; created_at: string } | { n: number }>([
     db.prepare(`SELECT l.id,${KEY} k,l.created_at FROM links l WHERE ${[...where, ...after].join(" AND ")} ORDER BY ${orderBy(q.asc)} LIMIT ?`)
       .bind(...params, ...afterParams, limit),

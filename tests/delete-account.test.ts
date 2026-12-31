@@ -6,6 +6,7 @@ import { symmetricEncrypt } from "better-auth/crypto";
 import { lensFingerprint } from "@linklog/browser-protocol";
 import { deleteAccount, finishCleanup, formatPlan, isClean, planDeletion, planFinish, type Target } from "../scripts/delete-account";
 import { FAKE_SLACK_ENV, fakeSlack } from "../qa/video/fake-slack";
+import { indexOwner } from "../worker/search-index";
 import { TestD1 } from "./support/d1";
 import { client, makeEnv, type FakeR2 } from "./support/env";
 import { createTestAuth, testApiKey, testSession } from "./support/auth.test-instance";
@@ -61,6 +62,7 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("UPDATE jobs SET status='done' WHERE link_id=?").run(link.id);
   await send(`/api/links/${link.id}/content`, { markdown: "First draft" }, "PUT");
   await send(`/api/links/${link.id}/content`, { markdown: `# ${tag}` }, "PUT");
+  await indexOwner(env, who.userId, "both");
   await send("/api/lenses", { name: `Lens ${tag}`, type: "noul", question: "Relevant?", scope: "browser" });
   const library = (await (await call("/api/library", { cookie: who.cookie })).json()) as any;
   const lensId = library.lenses[0].id as string;
@@ -108,6 +110,7 @@ async function seed(who: User, tag: string) {
   db.sqlite.query("INSERT INTO payment_subscriptions(id,user_id,plan,plan_at,status,status_at) VALUES(?,?,'plus',1,'active',1)").run(`sub_${tag}`, who.userId);
   db.sqlite.query("INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) VALUES(?,?,'https://x','plus','pending',1)").run(who.userId, `ch_${tag}`);
   db.sqlite.query("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) VALUES(?,1,2)").run(`sub_${tag}`);
+  db.sqlite.query("INSERT INTO payment_failures(subscription_id,at,plan,every) VALUES(?,2,'plus','month')").run(`sub_${tag}`);
   db.sqlite.query("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) VALUES(?,?,?,'subscription.paid',?)").run(`evt_${tag}`, who.userId, `sub_${tag}`, Date.now());
   return { linkId: link.id as string };
 }

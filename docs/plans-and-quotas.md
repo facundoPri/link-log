@@ -70,7 +70,7 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 | --- | --- | --- |
 | `POST /api/payments/checkout` with `{ "plan": "plus", "every": "month" }`. `plan` is `plus` or `pro`; `every` is `month`, also when it isn't sent, or `year` | The signed-in user | `{ url }`, Creem's page: the one the account already has open, or else a new one. `409 already-subscribed` while a subscription is live or there is paid time left, `409 payment-pending` while a payment is on its way, `409 checkout-open` for any other plan or interval while a page is open, `409 not-over` while Creem doesn't confirm that [the last subscription is over](#nothing-is-sold-until-the-last-subscription-is-over). `400` for a year where only the month is on offer. `502` when Creem doesn't say what became of the last page or subscription |
 | `POST /api/payments/check` with `{}` | The signed-in user | `{ checked: true }`: Creem was asked what became of the page the account has open, and whether its last subscription is over, and it was written down. It gives no plan |
-| `GET /api/payments/subscription` | The signed-in user | `{ plan, endsAt, subscription: { plan, every, status }, checkout: { plan, every, open } }`, `renewsAt` when a live subscription's next payment isn't due at `endsAt` (`null` when nobody knows), `settling: true` while the last subscription's end isn't confirmed by Creem and nothing is on sale, and, only with the simulator, `interval: { at, chosen }`, when the period paid ends (`null` once it has) and how the user chose to pay from then on (`null` if they didn't): the plan in force, the subscription at Creem, and the payment page the account has. `open: false` means that a payment is on its way |
+| `GET /api/payments/subscription` | The signed-in user | `{ plan, endsAt, subscription: { plan, every, status }, checkout: { plan, every, open } }`, `grace: { from, until }` when the renewal failed ([below](#when-a-renewal-fails)), `renewsAt` when a live subscription's next payment isn't due at `endsAt` (`null` when nobody knows), `settling: true` while the last subscription's end isn't confirmed by Creem and nothing is on sale, and, only with the simulator, `interval: { at, chosen }`, when the period paid ends (`null` once it has) and how the user chose to pay from then on (`null` if they didn't): the plan in force, the subscription at Creem, and the payment page the account has. `open: false` means that a payment is on its way |
 | `POST /api/payments/cancel` with `{}` | The signed-in user | `{ requested: true }`: Creem was asked to cancel what they are subscribed to, at the end of the month or year paid, or now when none is running. `409 no-subscription` when there is nothing to cancel |
 | `POST /api/payments/interval` with `{ "every": "year", "at": "…" }`. `every` is `month` or `year`; `at` is `interval.at` as it was shown | The signed-in user, only with the simulator | `{ requested: true }`: the choice was written down and, unless it was ending already, Creem was asked to cancel at the end of the period paid. `409 interval-refused` when `at` isn't the end of the period under way (it ended or renewed meanwhile), when the subscription is ending with nothing chosen, or for the interval it already renews by. `502` when nothing confirms it, and asking again is safe |
 | `POST /api/payments/events` | Creem, signed | What happened to a subscription. The only thing that gives a plan |
@@ -81,17 +81,18 @@ Built against a fake of Creem, the provider (FAC-49), and never run against Cree
 - **Only Creem's signed event changes what it says.** After paying or cancelling, the page asks the server every 3 seconds for a minute, then says that it isn't confirmed yet and asks every 30. Nothing in the address the browser comes back to is believed: a `checkout_id` in it only makes that tab wait, for a minute at most, and have Creem asked every 10 seconds, instead of offering to go on with a payment that Creem may be slow to know of. Everything Creem adds to the address is taken off at once. For a cancellation, the tab remembers that this account asked for it, and all that does is make the page wait.
 - **One payment page per account**, for one plan and one interval, kept in `payment_checkouts`, because each one could be paid. Whoever tries again (after a minute, a reload, from another tab or twice at once) gets the same page while Creem says `pending`, and none while it says `processing` or `completed`. A new one opens only once Creem says `expired`, or once what the last one sold is known to be paid and is over. Time, silence, an error or the user's word are never taken as proof that nothing was charged. A declined card leaves the same page to pay on.
 - **The page asks Creem** (`POST /api/payments/check`) when it shows a page left open, and with "Check again". A completed checkout ties its subscription to the account at once, as `checkout.completed` does. The plan still waits for the signed `subscription.paid`.
-- **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and what was paid for ended. Another checkout would be a 409, so the page says why and offers to cancel. With several subscriptions it shows one that may still charge.
+- **Free with a live subscription** is its own state: the payment is not confirmed yet, or it failed and what was paid for ended. Another checkout would be a 409, so the page says why and offers to cancel, unless it was cancelled already: then it only waits for its end to be confirmed, however long that takes, and says so without a date. With several subscriptions it shows one that may still charge.
 - **What is assumed only for the simulator**, and the owner decides before charging ([Undecided](#undecided)): people cancel in Linklog; someone who cancelled chooses a plan again once the paid month or year ends, which can be a year away; cancelling a year stops the next one, keeps the plan until what was paid for ends and gives nothing back; someone with a plan can move it from the month to the year, or back, only by paying again once the period paid ends; and the month is chosen until the user says otherwise.
 
-Quotas read one row per account and nothing else about payments:
+Quotas read one row per account, and with it whether [its renewal failed](#when-a-renewal-fails) (`PLAN_ROW` in `worker/plans.ts`), which the row doesn't say. For one account that query also tells an operator: it is in those hours when `ends_at` is past and `grace_ends_at` isn't:
 
 | `user_plans` | What it means |
 | --- | --- |
 | no row | Free |
 | `plan` | `plus` or `pro` |
-| `started_at` (Unix ms) | Start of the last stretch paid without a gap. It fixes the day the monthly limits start over, whatever the payment covers |
-| `ends_at` (Unix ms, or NULL) | From then on the account is Free, with no job or cron needed. NULL is only for a plan given by hand with no end, which no payment replaces. Any other date set by hand is worked out again at the next event. To give a subscriber more time, add a period to `payment_periods` with `granted` = 1 (Creem knows nothing of it), that starts no later than the current end, and set `ends_at` to its end: both, because a cancelled subscription may never send another event. Someone who goes on paying uses that time up with their own renewals: each one inside it is the alert `no_new_time`, and until the next of them arrives the page says that it renews when the added time ends |
+| `started_at` (Unix ms) | Start of the last stretch paid without a gap. It fixes the day the monthly limits start over, whatever the payment covers, unless `months_from` says another |
+| `months_from` (Unix ms, or NULL) | The day the monthly limits start over. It is `started_at`, or an earlier one when the same subscription renewed up to 72 hours late: that is no way to start the month over. It never goes back, so a payment told after a later one keeps what was used since in the month. NULL, as in a row written by hand: `started_at` |
+| `ends_at` (Unix ms, or NULL) | The end of what was paid. From then on the account is Free, with no job or cron needed, or 72 hours later if its renewal failed. NULL is only for a plan given by hand with no end, which no payment replaces. Any other date set by hand is worked out again at the next event. To give a subscriber more time, add a period to `payment_periods` with `granted` = 1 (Creem knows nothing of it), that starts no later than the current end, and set `ends_at` to its end: both, because a cancelled subscription may never send another event. Someone who goes on paying uses that time up with their own renewals: each one inside it is the alert `no_new_time`, and until the next of them arrives the page says that it renews when the added time ends |
 
 `worker/payments.ts` is its only writer:
 
@@ -100,10 +101,39 @@ Quotas read one row per account and nothing else about payments:
 | `subscription.paid`, first or renewal | The period paid is kept. `started_at` and `ends_at` = the last stretch of paid periods without a gap |
 | Any subscription event with another plan's or interval's product, while `active` or `scheduled_cancel` | `plan`: an upgrade or downgrade. A change of interval changes only what the page says; the time already paid stays |
 | `checkout.completed` | nothing: it ties the subscription to its account |
-| `subscription.scheduled_cancel`, `canceled`, `past_due`, `unpaid`, `expired`, `paused`, `trialing`, `active` | no time given or taken: the plan ends at `ends_at` |
+| `subscription.scheduled_cancel`, `canceled`, `past_due`, `unpaid`, `expired`, `paused`, `trialing`, `active` | no time given or taken: the plan ends at `ends_at`. The date of a `past_due` or an `unpaid` is also kept (`payment_failures`), and [the plan then lasts a little more](#when-a-renewal-fails) |
 | `refund.created`, `dispute.created` | nothing until refunds and disputes are [decided](#undecided). The event is kept in `payment_events` |
 
 Each event is applied once, in one transaction with its id. One that nothing ties to an account yet answers `503`, so that Creem sends it again, and becomes an alert after 10 minutes. No card, address, email or amount is stored. Creem gets a random reference of the account, not its id or email.
+
+### When a renewal fails
+
+The owner chose this on 2026-12-30, and it has only run with the simulator. The plan and its limits last **72 hours from the end of the last period paid**, for Plus and Pro, by the month and by the year.
+
+All of this has to be true:
+
+1. A period was paid. The failed first payment of a sign-up gives nothing.
+2. A signed event said that a charge failed (`past_due` or `unpaid`), with a date no older than a day before that period ended. An older one was for something else, an upgrade for example. The event has to name the plan and interval in force: another one is a change that failed. Nothing else in it says what the charge was for.
+3. The subscription goes on: its newest status is `past_due`, `unpaid` or `active`. Not once it is `scheduled_cancel`, `canceled` or `paused`.
+4. The user didn't choose to pay by hand for the other interval.
+
+What follows:
+
+- **Nothing moves the last day.** It isn't written down: it is worked out from the end of what was paid each time the plan is read. Another try, an event repeated or a late one gives the same day, and news that arrives after it gives nothing.
+- **A payment confirmed gives exactly the period it says.** If it starts within the 72 hours, the month of the limits goes on, so failing to pay never starts it over. If it starts later, so does the month.
+- **With no payment the account goes to Free on its own**, with no job or event. Links, tags and everything else saved stay, and Free's limits apply to what is new.
+- **With two subscriptions**, which takes Creem being wrong about a page, only the one the plan comes from, paid for longest, can lengthen it.
+- **Nothing else is sold**, during those hours or after them, while the subscription can still charge: `409 already-subscribed`. To pay another way they cancel it, and choose again [once its end is confirmed](#nothing-is-sold-until-the-last-subscription-is-over).
+- **Cancelling during them** asks Creem to cancel now, and the plan ends when the signed event arrives. The dialog says so. Cancelling before the period ends keeps the plan until that end, with nothing after it.
+- **The month of the limits goes on from the same day.** When a period paid ends, a month of the limits usually ends with it, so the 72 hours start with a full one.
+
+Settings > Usage says that the last payment didn't go through, when the time paid for ended, until when the plan is kept, what happens then, and what can be done. It looks for news every 30 seconds. It never says that something was charged or that the subscription was cancelled, and doesn't promise another try. Before the period ends it gives both dates.
+
+What is assumed until it is tried with Creem:
+
+- That a failed renewal is told as `past_due` or `unpaid`, soon after the period ends. Until it is told, the account is on Free. If Creem sends only `subscription.expired`, still `active`, there are no 72 hours, because that event alone doesn't tell a failure from an end that was asked for. Such an event no longer changes the status known before it.
+- That `updated_at` moves with the failure (item 6 [below](#what-it-doesnt-say-to-check-in-creems-test-mode)). If it stayed at an earlier date, or didn't come, there would be none: the event's own date isn't used, because an old failure sent again by hand would look like a new one. One without a date says nothing of how the subscription is.
+- How often and for how long Creem tries again. Nothing depends on it: a payment after the 72 hours brings the plan back.
 
 ### Test prices, only in the simulator
 
@@ -143,10 +173,10 @@ What can cross on the way:
 A new payment page opens only when all of this is true, for any plan and however the last subscription ended:
 
 1. No paid time is left.
-2. A signed event has said that it is `canceled`: `subscription.canceled`, or any other that says so.
+2. A signed event has said that it is `canceled`: `subscription.canceled`, or any other that says so. It can come many hours after the end, also as `subscription.expired` with that status.
 3. Creem, asked for that subscription (`GET /v1/subscriptions`), says that it is `canceled`, and that its last period ends exactly when the last one charged for here does. One cancelled just as it renewed may have been charged for another period whose event is still on its way: Creem then gives a later end, and nothing is on sale until that payment arrives and gives its time. One that never paid only has to be `canceled`.
 
-While Creem says anything else, or doesn't answer, no page opens, and the page says that it is waiting. It asks when it shows, every 10 seconds for a minute, and with "Check again". What Creem answers never gives or takes a plan, or changes a status: it only lets the next page open. A confirmed end is kept (`confirmed_end`), so it isn't asked again, unless a later payment moves it.
+While Creem says anything else, or doesn't answer, no page opens, and the page says that it is waiting. It asks when it shows, every 10 seconds for a minute once the signed end arrives, and with "Check again", which gives it another minute. The same goes with a payment page left open, when the last subscription turns out to have charged for more. If that doesn't confirm it either, it says where to ask for help: Send feedback, where the server takes it. What Creem answers never gives or takes a plan, or changes a status: it only lets the next page open. A confirmed end is kept (`confirmed_end`), so it isn't asked again, unless a later payment moves it.
 
 ### What Creem's documentation says
 
@@ -175,11 +205,11 @@ What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or ta
 2. **The order of delivery.** Nothing depends on it.
 3. **Which events an upgrade or a downgrade sends, and when.** An `active` event with the other product changes the plan at once, paid or not. If Creem announces a downgrade before it is in force, days of Pro are lost. If it announces an upgrade before it charges for it, days of Pro are free. Whether a customer can change plans without Linklog is not said either.
 4. **Whether a refund cancels the subscription.** No text says it does, though the sample shows one that is cancelled. The sample of a partial refund is missing.
-5. **What cancelling answers when it was cancelled before**, and which events a scheduled cancellation sends, and when. After an account is deleted, an error is tried again every 5 minutes, with an alert, until `subscription.canceled` arrives. Someone who moves between intervals waits for that event to be able to pay again, so how long after the end it comes is time on Free.
-6. **Whether `updated_at` moves with every change of status.** It decides which news is newer. Without a valid one, the event's own date does. If it doesn't move, two different news tie: the choice is then always the same, but may be the wrong one.
+5. **What cancelling answers when it was cancelled before**, and which events a scheduled cancellation sends, and when. After an account is deleted, an error is tried again every 5 minutes, with an alert, until Creem does it or answers that the subscription is `canceled`. An event that says so doesn't settle it, before the deletion or after: it can be older than a charge. One whose end Creem had already confirmed, with the last period charged, isn't asked for again unless it charges after that. Someone who moves between intervals waits for that event to be able to pay again, so how long after the end it comes is time on Free.
+6. **Whether `updated_at` moves with every change of status.** It decides which news is newer. News without a valid one never replaces news that has it, because an old event sent again by hand has a new date of its own. Four things are told apart all the same, in whichever order they come: that it is `canceled` is always the end; a payment is as new as the start of the period it paid for, and newer than the failure of that same renewal (same plan and interval), unless that period was already paid: it is then the same one again; the first cancellation told of the period in course counts from the day it was sent, so there are no 72 hours after it; and a failure without a date says nothing. Where nothing has one, the event's own date decides. If the date doesn't move, two different news tie: the choice is then always the same, but may be the wrong one.
 7. **Whether the address the browser comes back to carries its signature in test mode.** [Checkout API](https://docs.creem.io/features/checkout/checkout-api) says how to check it. Linklog doesn't: nothing is given for that address.
 8. **Whether the real names match the samples.** The samples say `"mode": "local"` and the API reference `test`, `prod` or `sandbox`: only `prod` is refused.
-9. **Whether each period starts exactly where the last one ended.** After any gap the monthly limits start over, and a renewal paid early that left a gap would leave the account on Free from that moment until the new period starts.
+9. **Whether each period starts exactly where the last one ended.** After a gap of more than 72 hours the monthly limits start over. A renewal paid early that left a gap would leave the account on Free from that moment until the new period starts.
 10. **The dates of the payment.** The period comes from `last_transaction.period_start` and `period_end`, in milliseconds in the samples. In any other form the subscription's own dates are used. A payment that adds no new time is an alert, never silent.
 11. **Whether a checkout can be paid only once.** Its statuses and its single subscription suggest it, no page says it. Linklog counts on it when it gives the same page again.
 12. **What `expired` promises.** Linklog takes it as "never paid, and it can't be any more", and opens another page. If a payment still in progress can end after it, two could be charged.
@@ -193,23 +223,28 @@ What happens here meanwhile is said in each. Items 3, 6, 9 and 10 can give or ta
 
 ### Trying it
 
-`bun .agents/skills/verify-linklog/scripts/verify.ts up --var PLAN_LIMITS=1`, then `run .agents/skills/verify-linklog/journeys/subscription.ts` for the screen, `subscription-yearly.ts` for paying by the year, `subscription-interval.ts` for moving between both, or `payments.ts` for the events and the deletion of an account, all on this machine. The fake is `qa/video/fake-creem.ts`, and `qa/video/creem-events.ts` signs the events.
+`bun .agents/skills/verify-linklog/scripts/verify.ts up --var PLAN_LIMITS=1`, then `run .agents/skills/verify-linklog/journeys/subscription.ts` for the screen, `subscription-yearly.ts` for paying by the year, `subscription-interval.ts` for moving between both, `subscription-grace.ts` for a renewal that fails, `subscription-lost-payment.ts` for news that comes late or without a date, or `payments.ts` for the events and the deletion of an account, all on this machine. The fake is `qa/video/fake-creem.ts`, and `qa/video/creem-events.ts` signs the events.
 
 By hand, on the same instance: Settings > Usage > Choose Plus opens a simulated payment page, which can pay, pay with a late confirmation, leave the payment processing, decline the card, or sell a month or a year that ends in a minute. `/api/__qa/creem` then lists the pages open, to expire them, and what was sold, with what it was charged and what it is charged next, to renew it once its period ends, fail its payment, take its cancellation back or end it, and sends the events held back, in order or the last one first. It is `qa/video/creem-simulator.ts`, part of the QA Worker, which is never deployed: `tests/bundle.test.ts` checks the bundle.
 
 ### Known limits of this part
 
+- A cancellation without a date counts only the first time one is told in a period. If the user takes it back and cancels again in the same period, and that second one has no date either, it isn't shown until the subscription ends; nothing else can be bought meanwhile. If the first one is lost, and it is sent again by hand after it was taken back, the page says it ends until the next renewal is paid.
+- A renewal charged before its period starts, sent again without a date before it was ever told, counts from that start: a cancellation asked between both isn't shown until other news comes.
+- Taking back a cancellation, told without a date, doesn't drop the interval chosen to pay by hand: it can be an old event sent again. There are no 72 hours for that choice, so none until the next payment or news with a date says it goes on.
+- News without a date that a Worker from before this rule already applied keeps the date it was given then. No deployed Worker has payments, so only a local simulator can have it: start a fresh instance.
 - The store in Creem has to sell only Linklog's plans: a refund of anything else can't be told apart, and becomes an alert.
 - Nobody can change plans or take back a cancellation from Linklog. How often a plan is paid can change only in the simulator. Creem's customer portal can change a plan and take back a cancellation, and two of its pages give different addresses for the call that opens it.
 - A change of interval whose event is lost stays unconfirmed until another event comes: asking again brings one. If the period ends first, nothing can be bought until Creem says what it did.
 - When a request to change the interval fails, and another event says after it that the subscription is active, the choice is void, although the cancellation may still come. The plan then just ends, and they choose again when it does. If that event comes while Creem is still answering the request, the page may say that the change isn't confirmed instead: asking again settles it.
 - Someone who chose the other interval can't take back from Linklog that the plan ends: Creem's `resume` is documented and nobody has tried it. They pay for either interval by hand.
-- Nobody is told by email that the time is over: they see it when they come back.
+- Nobody is told by email that the time is over, or that a renewal failed: they see it when they come back. If the payment still fails after 72 hours, someone who didn't open Linklog in them finds the account on Free.
+- Nobody can pay a failed renewal, or change the card, from Linklog.
 - A plan given by hand, or any time beyond the subscription's own period, hides the change of interval. It can still be cancelled.
 - With two subscriptions, which takes Creem being wrong about a page, a change reaches only the one the page shows. Cancelling reaches both.
 - A cancellation, or a change of interval, asked for again before its event arrives asks Creem to cancel again (item 5 above). If Creem answers that with an error, the page says that it wasn't done, until the event arrives.
 - A subscription Creem says it doesn't know can't be cancelled from the page, and no event will end it: someone has to look at it.
-- A user whose `subscription.canceled` was lost can't buy again until Creem sends it again. Nor can one whose last subscription Creem doesn't know, or gives another end for.
+- A user whose last event, the one that says `canceled`, was lost can't buy again until Creem sends it again, and can't bring it by cancelling once more. The page sends them to Send feedback; a server that takes none (without `FEEDBACK_INBOX`) shows nowhere to ask. Nor can one whose last subscription Creem doesn't know, or gives another end for.
 - Someone who cancelled at once can't buy again until the month or year they paid ends.
 - Someone who left a page open for one plan and interval can't choose any other until Creem says that the page expired, and nobody can say when that is (item 14). They can pay for the first one at any time.
 - If Creem goes on failing when asked about a page, or no longer knows it, nothing can be bought until it answers: another page could be a second charge. A page known to be paid that stays unconfirmed for 10 minutes is an alert. If every event is lost and the user never opens Settings > Usage again, nobody knows that it was paid. See [below](#an-account-that-cant-buy).
@@ -228,7 +263,7 @@ Three things lead here. The page goes on saying that the end of the last subscri
    ```
 
 2. If it was paid for a plan, send its events again from Creem, `checkout.completed` too. The plan arrives and the row goes on its own. That Creem doesn't know the page is no proof that it wasn't paid: look for a payment by the customer, or by the account's `ref` in `payment_accounts`.
-3. If that page sold a subscription that is still live **in Creem** (a trial, for example), cancel it there first, whether or not Linklog knows it. If Linklog does, the account can't buy until its `subscription.canceled` arrives.
+3. If that page sold a subscription that is still live **in Creem** (a trial, for example), cancel it there first, whether or not Linklog knows it. If Linklog does, the account can't buy until an event that says it is `canceled` arrives.
 4. Only then, remove the row by hand, and only when Creem shows that the page can't be paid any more **and** one of these is true of this page, not of an older one: nothing was charged; the charge was given back (a product charged at another interval than its configuration says, sold by mistake); or the month or year it paid for is over and is in `payment_periods` under the subscription this page sold. `last_paid_until` alone doesn't say that: it can be from an earlier purchase.
 
    ```sql
@@ -237,9 +272,9 @@ Three things lead here. The page goes on saying that the end of the last subscri
 
 #### The last subscription isn't confirmed as over
 
-1. Find it: `SELECT s.id, s.confirmed_end, max(p.ends_at) FROM payment_subscriptions s LEFT JOIN payment_periods p ON p.subscription_id=s.id AND NOT p.granted WHERE s.status='canceled' AND s.user_id=(SELECT id FROM user WHERE email='…') GROUP BY s.id`.
+1. The user may have written with Send feedback. The inbox says who only if they let us email them. Find it: `SELECT s.id, s.status, s.confirmed_end, max(p.ends_at) FROM payment_subscriptions s LEFT JOIN payment_periods p ON p.subscription_id=s.id AND NOT p.granted WHERE s.status IN ('scheduled_cancel','canceled') AND s.user_id=(SELECT id FROM user WHERE email='…') GROUP BY s.id`. One still `scheduled_cancel` waits for the event that says `canceled`, which can come many hours after the end, as `subscription.expired` too. If Creem shows that it was sent, send it again from there.
 2. Look for it in Creem. If it charged for a period that isn't here, send that `subscription.paid` again: the account gets that time, and waits for its end.
-3. Only if Creem shows that it is cancelled and that every payment of it is here, set `confirmed_end` by hand to the `ends_at` of its period not `granted` that starts last, or to 0 if it has none.
+3. Only if Creem shows that it is cancelled and that every payment of it is here, set `confirmed_end` by hand to the `ends_at` of its period not `granted` that starts last, or to 0 if it has none. That opens nothing for one still `scheduled_cancel`: it needs the event.
 
 ## Undecided
 
@@ -249,7 +284,7 @@ The owner decided the rest on 2026-12-25: Autogroup uses lens evaluations; exist
 
 Before charging:
 
-1. Grace period, refunds, disputes, and what cancelling early does, above all with most of a year left. None is approved. Until then what was paid for stays whole in every case. Paying by the year is approved to try in the simulator only (2026-12-26). Selling it is not, and its price and what it saves are only [for tests](#test-prices-only-in-the-simulator).
+1. Refunds, disputes, and what cancelling early does, above all with most of a year left. None is approved. The 72 hours after [a renewal that fails](#when-a-renewal-fails) are (2026-12-30), and whether a user is told of it outside Linklog isn't decided. Until then what was paid for stays whole in every case. Paying by the year is approved to try in the simulator only (2026-12-26). Selling it is not, and its price and what it saves are only [for tests](#test-prices-only-in-the-simulator).
 2. Final prices and currency, whether they include taxes, what happens to a subscriber when a price changes, the terms, and who reviews them. The privacy policy has to name the payment provider.
 3. The provider's answers about the owner's account and payouts.
 4. What the landing page says about plans, the final words of Settings, and whether cancelling and changing plans happens in Linklog (as in the simulator) or in the provider's portal. Whether someone who cancelled can choose a plan again before the paid month or year ends, and whether someone can move from a month to a year, or back, without the days on Free that paying again leaves (in the simulator it takes [coming back to pay](#changing-how-often-a-plan-is-paid-only-in-the-simulator)), what happens to what they had paid, and which plan names the time left when one period is inside another (none of it in the simulator). Whether waiting for a page to expire before choosing another plan or interval is acceptable, once Creem says how long that takes.
@@ -396,7 +431,7 @@ And for one with an API key:
 - **Turn it off**: remove `PLAN_LIMITS` and deploy. Every refusal and the plan in Usage go away at once. What was counted stays, and what is used while it is off is never counted.
 - **Remove it**: turn it off, roll the Worker back, then run `scripts/migrations/rollback/0040_plan_quotas.down.sql`. It loses every account's plan, so export `user_plans` first if anyone pays.
 
-- **Remove payments**: cancel the live subscriptions at the provider, roll the Worker back, then run, from the newest, the scripts in `scripts/migrations/rollback/`: `0047_payment_confirmed_end.down.sql`, `0046_payment_next_interval.down.sql`, `0045_payment_interval.down.sql`, `0043_payment_checkouts.down.sql` and `0042_payments.down.sql`, whose header lists the tables. Plans already paid end on their own.
+- **Remove payments**: cancel the live subscriptions at the provider, roll the Worker back, then run, from the newest, the scripts in `scripts/migrations/rollback/`: `0048_payment_failures.down.sql`, `0047_payment_confirmed_end.down.sql`, `0046_payment_next_interval.down.sql`, `0045_payment_interval.down.sql`, `0043_payment_checkouts.down.sql` and `0042_payments.down.sql`, whose header lists the tables. Plans already paid end on their own.
 
 ## Boundary with FAC-167
 

@@ -67,6 +67,7 @@ describe("the author publishes", () => {
     ["with an email address", { body: "Write to ana@example.test please" }],
     ["with an email address in the title", { title: "ana@example.test can't sign in" }],
     ["with an API key", { body: `My key is lk_${"a".repeat(64)}` }],
+    ["with an API key that only searches", { body: `My key is lks_${"a".repeat(64)}` }],
     ["with an API key stuck to other text", { body: `KEY_lk_${"a".repeat(64)}` }],
   ])("refuses public text %s, and stores and publishes nothing", async (_, over) => {
     await send(report({ issue: issue(over) }), 400);

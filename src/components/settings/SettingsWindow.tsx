@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { AppWindow, ChevronLeft, Gauge, Hash, KeyRound, LogOut, MessageSquare, Search, X, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useSettings } from "../../entities";
-import { useTakesFeedback } from "../../feedbackData";
+import { useFeedbackOptions, useTakesFeedback } from "../../feedbackData";
 import { showConnectOutcome } from "../../lib/google-sign-in";
 import { focusInSidebar } from "../../lib/sidebar-focus";
 import type { SettingsRoute, SettingsSection } from "../../lib/settings-route";
@@ -132,6 +132,8 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut }: Settin
   const section = chosen ?? "account";
   const settings = useSettings().data;
   const feedback = useTakesFeedback();
+  /** Known, and not only not denied: nobody is sent to ask for help where it can't be read. */
+  const takesFeedback = !!useFeedbackOptions().data;
   const connections = useSlackConnections().data;
   const slack = connections === null ? null : (connections?.connections ?? []);
   const keys = useApiKeys().data ?? [];
@@ -200,7 +202,7 @@ function Panes({ account, route, onSection, onList, onClose, onSignOut }: Settin
   const close = <Button variant="ghost" size="icon-sm" aria-label="Close settings" className="rounded-full text-muted-foreground" onClick={onClose}><X /></Button>;
   const body: Record<SettingsSection, () => ReactNode> = {
     account: () => <AccountSection account={account} onSignOut={onSignOut} />,
-    usage: () => <UsageSection />,
+    usage: () => <UsageSection onHelp={takesFeedback ? () => choose({ id: "feedback", section: "feedback", title: SECTIONS.feedback.name, also: "" }) : undefined} />,
     browser: () => <><Heading>Loading tabs</Heading><LoadSettings /></>,
     "api-keys": () => <ApiKeysSection newKey={newKey} />,
     slack: () => <SlackSection />,

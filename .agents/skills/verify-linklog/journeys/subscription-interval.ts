@@ -161,7 +161,7 @@ export default (async (ctx) => {
   await settle(phone);
   await shot("10-phone-not-over", phone);
   await creem({ action: "next" }, { action: "next" });
-  await check("The month it took is kept whole, without a reload", async () => (await says(phone, /^Ends on .*It won’t renew\. You can choose a plan again then\.$/)) && plan(B).ends_at === addMonths(month.ends_at, 1));
+  await check("The month it took is kept whole, without a reload", async () => (await says(phone, /^Ends on .*It won’t renew\. You can choose a plan again once that end is confirmed\.$/)) && plan(B).ends_at === addMonths(month.ends_at, 1));
   await check("No page was opened for a year meanwhile", () => subscriptions(B).length === 2 && d1("SELECT 1 FROM payment_checkouts").length === 0);
   await settle(phone);
   await shot("11-phone-month-kept", phone);
@@ -215,7 +215,7 @@ export default (async (ctx) => {
   await cancelling.getByRole("button", { name: "Cancel subscription" }).click();
   await cancelling.waitFor({ state: "detached" });
   await creem({ action: "next" }, { action: "next" });
-  await check("Only when it ends is left", async () => (await says(page, /^Ends on .*It won’t renew\. You can choose a plan again then\.$/)) && (await block(page).getByRole("button").count()) === 0 && !/Next period|USD/.test(await block(page).innerText()));
+  await check("Only when it ends is left", async () => (await says(page, /^Ends on .*It won’t renew\. You can choose a plan again once that end is confirmed\.$/)) && (await block(page).getByRole("button").count()) === 0 && !/Next period|USD/.test(await block(page).innerText()));
   await widthSweep(ctx, "17-cancelled");
   await check("D1: the same year, nothing given back and nothing more paid", () => JSON.stringify([plan(A), periods(A)]) === before && d1("SELECT 1 FROM payment_events WHERE type LIKE 'refund%'").length === 0);
 

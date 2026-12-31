@@ -16,6 +16,7 @@ import { putLinkContent } from "../delete-links";
 import { jobRunning, settleAttention } from "../attention";
 
 const MAX_OCR_PREVIEWS = 20;
+const OCR_SKIPPED = "not read, because the link was saved without AI. Refetch the link to read it.";
 // Bound as: the 8 row values, the extraction's job id (written only while it runs), then the 4 asset-changed flags.
 export const MEDIA_UPSERT_SQL = "INSERT INTO media_items(link_id,media_key,position,kind,url,preview_url,ocr_state,updated_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM jobs WHERE id=? AND status='running') ON CONFLICT(link_id,media_key) DO UPDATE SET position=excluded.position,kind=excluded.kind,url=excluded.url,preview_url=excluded.preview_url,ocr_state=CASE WHEN ? THEN excluded.ocr_state WHEN media_items.ocr_state='skipped' AND excluded.ocr_state='pending' THEN 'pending' ELSE media_items.ocr_state END,ocr_text=CASE WHEN ? THEN NULL ELSE media_items.ocr_text END,ocr_error=CASE WHEN ? THEN NULL ELSE media_items.ocr_error END,ocr_model=CASE WHEN ? THEN NULL ELSE media_items.ocr_model END,updated_at=excluded.updated_at";
 
@@ -36,7 +37,7 @@ export function composeSocial(discovered: Discovered, media: MediaItem[]): { mar
     if (item.ocr_state === "done" && item.ocr_text) lines.push(item.kind === "video" ? "Visible text in video preview (OCR):" : "Visible text (OCR):", "", item.ocr_text, "");
     else if (item.ocr_state === "no_text") lines.push(item.kind === "video" ? "No visible text detected in the video preview." : "No visible text detected.", "");
     else {
-      const reason = item.ocr_error || "OCR pending";
+      const reason = item.ocr_state === "skipped" ? OCR_SKIPPED : item.ocr_error || "OCR pending";
       lines.push(`${item.kind === "video" ? "Video preview OCR" : "OCR"} unavailable: ${reason}`, "");
       issues.push(`${item.kind === "video" ? "Video preview" : "Image"} ${item.position + 1}: ${reason}`);
     }
@@ -274,7 +275,7 @@ export const extractHandler: JobHandler = {
     if (refreshPost) {
       for (const item of discovered.media) {
         const prior = retained.get(item.media_key);
-        if (!prior || !changed(item) || (prior.ocr_state !== "done" && prior.ocr_state !== "no_text")) continue;
+        if (config.ocr === false || !prior || !changed(item) || (prior.ocr_state !== "done" && prior.ocr_state !== "no_text")) continue;
         const result = await readImage(item);
         if (result.state === "failed") throw new Error(incomplete);
         replacements.set(item.media_key, result);
@@ -284,7 +285,7 @@ export const extractHandler: JobHandler = {
       const now = new Date().toISOString();
       const statements = discovered.media.map((item) => {
         const changedAsset = changed(item);
-        return env.DB.prepare(MEDIA_UPSERT_SQL).bind(link.id, item.media_key, item.position, item.kind, item.url, item.preview_url, "pending", now, job.id, Number(changedAsset), Number(changedAsset), Number(changedAsset), Number(changedAsset));
+        return env.DB.prepare(MEDIA_UPSERT_SQL).bind(link.id, item.media_key, item.position, item.kind, item.url, item.preview_url, config.ocr === false ? "skipped" : "pending", now, job.id, Number(changedAsset), Number(changedAsset), Number(changedAsset), Number(changedAsset));
       });
       // One transaction: the discovered media replace the old ones only while the job runs.
       await env.DB.batch([
@@ -296,7 +297,7 @@ export const extractHandler: JobHandler = {
         env.DB.prepare("UPDATE jobs SET step='Reading images' WHERE id=? AND status='running'").bind(job.id),
       ]);
     });
-    const ocrMedia = discovered.media;
+    const ocrMedia = config.ocr === false ? [] : discovered.media;
     for (const item of ocrMedia.slice(0, MAX_OCR_PREVIEWS)) {
       const existing = await step.do(`plan-ocr-${item.position}`, () => env.DB.prepare("SELECT ocr_state FROM media_items WHERE link_id=? AND media_key=?")
         .bind(link.id, item.media_key).first<{ ocr_state: string }>());

@@ -243,9 +243,9 @@ describe("access", () => {
     expect((await as(A).keys()).map((k) => k.id)).toEqual([id]);
   });
 
-  test("the app's own key routes are gone", async () => {
+  test("the app's own key routes are gone, except the one that creates a key with permissions (tests/mcp.test.ts)", async () => {
     const { id } = await created(A, "Mine");
-    for (const [method, path] of [["GET", "/api/api-keys"], ["POST", "/api/api-keys"], ["POST", `/api/api-keys/${id}/revoke`], ["POST", `/api/api-keys/${id}/regenerate`]] as const)
+    for (const [method, path] of [["GET", "/api/api-keys"], ["POST", `/api/api-keys/${id}/revoke`], ["POST", `/api/api-keys/${id}/regenerate`]] as const)
       expect([path, (await call(path, { method, cookie: A.cookie, body: method === "GET" ? undefined : {} })).status]).toEqual([path, 404]);
   });
 });

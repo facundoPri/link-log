@@ -26,7 +26,7 @@ export const assertSafeId = (id: string) => {
 export const r2Prefix = (userId: string) => `users/${userId}/`;
 /** Every per-user counter in app_rate_limits. `email:to:<sha256>` is per address, not per account: it expires on its own within 2 days. */
 export const counterKeys = (userId: string) =>
-  ["writes", "links", "lookups", "slack-install", "account-delete", "youtube-transcripts", "feedback", "feedback-issues"].map((name) => `${name}:${userId}`);
+  ["writes", "links", "lookups", "mcp", "slack-install", "account-delete", "youtube-transcripts", "feedback", "feedback-issues"].map((name) => `${name}:${userId}`);
 
 /** The workspaces where this user has the only Slack connection: deleting the account uninstalls Linklog from them. */
 export async function lastSlackWorkspaces(db: D1Database, userId: string) {

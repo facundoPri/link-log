@@ -7,7 +7,7 @@ import { searchSettings, settingsOptions } from "../src/components/settings/opti
 import { UsageSection } from "../src/components/settings/UsageSection";
 import { usageSummaryKey } from "../src/entities";
 import { backFromPaying, PAYING_MS } from "../src/lib/back-from-paying";
-import { cancelText, changeText, priceText, subscriptionView, waitingFor } from "../src/lib/subscription";
+import { cancelText, changeText, isOwed, priceText, subscriptionView, waitingFor } from "../src/lib/subscription";
 import type { PayEvery, Payments, Usage } from "../src/types";
 
 const endsAt = "2027-01-24T12:00:00.000Z";
@@ -33,6 +33,67 @@ const changing = (now: PayEvery, chosen: PayEvery | null = null, status = "activ
 /** Its time is over, with `chosen` still to be paid for. */
 const over = (status: string, more: Partial<Payments> = {}, chosen: PayEvery | null = "year") => payments("free", status, { ...(chosen && { interval: { at: null, chosen } }), ...more });
 
+const kept = "2027-01-27T12:00:00.000Z";
+const dated = (at: string) => new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+/** Its renewal failed. `over`: the time paid for has ended. */
+const grace = (over: boolean, status = "past_due", plan: "plus" | "pro" = "plus", every: PayEvery = "month"): Payments =>
+  payments(plan, status, { subscription: { plan, every, status }, endsAt: over ? kept : endsAt, grace: { from: endsAt, until: kept } });
+
+describe("the days a plan lasts when its renewal fails", () => {
+  test("before the time paid for ends: when that is, and until when the plan is kept if nothing is paid", () => {
+    const { text, grace: actions, cancel, periods } = subscriptionView(grace(false));
+    expect(text).toBe(`The last payment didn’t go through. The time you paid for ends on ${until}. If no payment is confirmed by then, you keep Plus until ${dated(kept)}.`);
+    expect([actions, cancel, periods]).toEqual([null, true, null]);
+  });
+
+  for (const [plan, name] of [["plus", "Plus"], ["pro", "Pro"]] as const)
+    for (const every of ["month", "year"] as const)
+      test(`${name} by the ${every}, during them: what happened, until when and what comes then, with nothing on sale`, () => {
+        const view = subscriptionView(grace(true, "past_due", plan, every));
+        expect(view).toMatchObject({ name: `${name}, paid ${every}ly`, choose: false, cancel: true, confirming: false, settling: false, periods: null, resume: null, grace: expect.stringContaining(`which ends ${name} right away`) });
+        expect(view.text).toBe(`The last payment didn’t go through, and the time you paid for ended on ${until}. You keep ${name} and its limits until ${dated(kept)}.`);
+      });
+
+  test("with time given by hand left, it speaks of that time and not of what was paid", () => {
+    const { text } = subscriptionView({ ...grace(false), grace: { from: "2027-01-23T12:00:00.000Z", until: "2027-01-26T12:00:00.000Z" } });
+    expect(text).toBe(`The last payment didn’t go through. You keep Plus until ${until}.`);
+  });
+
+  test("the page looks for news while a payment is owed, before those days, during them and after", () => {
+    for (const state of [grace(false), grace(true), grace(true, "active"), payments("free", "past_due"), payments("plus", "unpaid")]) expect(isOwed(state)).toBe(true);
+    for (const state of [payments("free"), payments("plus", "active"), payments("plus", "scheduled_cancel")]) expect(isOwed(state)).toBe(false);
+  });
+
+  test("called active again with no payment, it says only that none is confirmed, and promises no renewal", () => {
+    const { text } = subscriptionView(grace(true, "active"));
+    expect(text).toStartWith("The payment to renew isn’t confirmed, and the time you paid for ended on");
+    expect(text).not.toMatch(/Renews|USD/);
+    // The same before that time ends, also where how it is paid could change.
+    const early = subscriptionView({ ...grace(false, "active"), interval: { at: endsAt, chosen: null } });
+    expect(early.text).toBe(`The time you paid for ends on ${until}. If no payment is confirmed by then, you keep Plus until ${dated(kept)}.`);
+    expect(early.periods!.failed).toBe(true);
+  });
+
+  test("cancelling ends it at once: the dialog says so, and so does the page while it waits", () => {
+    expect(cancelText(grace(true))).toBe(`Plus ends as soon as this is confirmed, because the time you paid for ended on ${until}, and your account goes to Free. Nothing you saved is deleted. If a payment already went through, you keep the time it paid for.`);
+    const view = subscriptionView(grace(true), false, true);
+    expect(view.text).toBe("You asked to cancel. You keep Plus only until that’s confirmed. If a payment already went through, you keep the time it paid for.");
+    expect([view.grace, waitingFor(true, view)]).toEqual([null, "cancel"]);
+    // Before that, what was paid for is kept whole, and nothing after it.
+    expect(cancelText(grace(false))).toContain(`You keep Plus until ${until}, and then your account is on Free`);
+    expect(subscriptionView(grace(false), false, true).text).toBe(`You keep Plus until ${until}.`);
+  });
+
+  test("the page says what can be done, never that it was charged or cancelled", () => {
+    const said = settingsUsage(grace(true));
+    expect(said).toContain("If no payment is confirmed by then, your account goes to Free. Nothing you saved is deleted. You can’t pay it from here. The payment provider may try again: if it goes through, your plan goes on. To pay another way, cancel the subscription, which ends Plus right away, and choose a plan again once its end is confirmed.");
+    expect(said).not.toMatch(/was cancel|been cancel|were charged|been charged|was charged|will be charged|USD/);
+    expect(said).not.toContain("Choose Plus");
+    expect(settingsUsage(grace(false))).not.toContain("You can’t pay it from here");
+    expect(waitingFor(false, subscriptionView(grace(true)))).toBeNull();
+  });
+});
+
 describe("each state", () => {
   const states: [string, Payments, { name: string; says: RegExp; choose: boolean; cancel: boolean; confirming: boolean; resume?: "plus" | "pro" }][] = [
     ["Free", payments("free"), { name: "Free", says: /Choose a plan/, choose: true, cancel: false, confirming: false }],
@@ -46,7 +107,6 @@ describe("each state", () => {
     ["Plus, whatever page was left", payments("plus", "active", page(true)), { name: "Plus, paid monthly", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
     ["Free, after a failed payment", payments("free", "past_due"), { name: "Free", says: /payment didn’t go through.*Cancel.*choose a plan again/, choose: false, cancel: true, confirming: false }],
     ["Free, unpaid", payments("free", "unpaid"), { name: "Free", says: /payment didn’t go through/, choose: false, cancel: true, confirming: false }],
-    ["Free, its end not confirmed", payments("free", "scheduled_cancel"), { name: "Free", says: /still open.*Cancel.*choose a plan again/, choose: false, cancel: true, confirming: false }],
     ["Free, any other status", payments("free", "expired"), { name: "Free", says: /still open/, choose: false, cancel: true, confirming: false }],
     ["Plus", payments("plus", "active"), { name: "Plus, paid monthly", says: new RegExp(`^Renews on ${until}`), choose: false, cancel: true, confirming: false }],
     ["Pro", payments("pro", "active"), { name: "Pro, paid monthly", says: /^Renews on/, choose: false, cancel: true, confirming: false }],
@@ -68,7 +128,7 @@ describe("each state", () => {
   ];
   for (const [name, state, { says, resume = null, ...rest }] of states)
     test(name, () => {
-      const { text, resume: offer, periods, chosen, settling, ...view } = subscriptionView({ ...state, plans: unpriced });
+      const { text, resume: offer, periods, chosen, settling, grace: _, ...view } = subscriptionView({ ...state, plans: unpriced });
       expect([view, offer?.offer.id ?? null, periods, chosen, settling]).toEqual([rest, resume, null, null, false]);
       expect(text).toMatch(says);
       expect(text).not.toContain("USD");
@@ -132,7 +192,7 @@ describe("moving to the other interval when the period paid ends", () => {
     for (const status of ["scheduled_cancel", "canceled"]) for (const [now, chosen] of BOTH) {
       const text = usage(changing(now, chosen, status)), [name, due, one] = PRICE[chosen];
       for (const part of [`Plus, paid ${now}ly`, `Ends on ${until}. It won’t renew.`, `${PRICE[now][0]} for ${PRICE[now][1]}, until ${until}`, `${name} for ${due}, once you pay for it: nothing is charged by itself. From ${until}, as soon as that end is confirmed, you can come back here and pay for ${one}. If you don’t, your account goes to Free then. Nothing you saved is deleted.`, `Choose ${now}ly instead`]) expect(text).toContain(part);
-      expect(text).not.toMatch(/Switch to|Renews|Cancel subscription|Choose Plus|Continue to payment|choose a plan again then/);
+      expect(text).not.toMatch(/Switch to|Renews|Cancel subscription|Choose Plus|Continue to payment|choose a plan again once that end is confirmed/);
     }
   });
   test("the first interval chosen again is also paid by hand", () => {
@@ -143,12 +203,17 @@ describe("moving to the other interval when the period paid ends", () => {
     for (const state of [over("scheduled_cancel"), over("canceled", { settling: true })]) {
       const text = usage(state), view = subscriptionView(state);
       for (const part of ["Free", "Your plan ended. You can pay for Plus, paid yearly, once it’s confirmed that your last subscription is over.", "Waiting for the end of your last subscription to be confirmed"]) expect(text).toContain(part);
-      expect(text).not.toMatch(/Choose|Cancel subscription|Continue to payment|USD/);
+      expect(text).not.toMatch(/Choose|Cancel subscription|Continue to payment|USD|send feedback/);
       expect([view.choose, view.cancel, view.settling, waitingFor(false, view)]).toEqual([false, false, true, "end"]);
     }
-    // The same for someone who only cancelled.
-    const cancelled = subscriptionView(over("canceled", { settling: true }, null));
-    expect([cancelled.text, cancelled.choose, cancelled.settling]).toEqual(["Your plan ended. You can choose one again once it’s confirmed that your last subscription is over.", false, true]);
+    // The same for someone who only cancelled: it isn't offered again.
+    for (const state of [over("scheduled_cancel", {}, null), over("canceled", { settling: true }, null)]) {
+      const view = subscriptionView(state);
+      expect([view.text, view.choose, view.cancel, view.settling, waitingFor(false, view), waitingFor(true, view)]).toEqual(["Your plan ended. You can choose one again once it’s confirmed that your last subscription is over.", false, false, true, "end", "end"]);
+      expect(usage(state)).not.toMatch(/Choose|Cancel|Continue to payment|USD/);
+    }
+    // One that wasn't cancelled can be.
+    for (const status of ["past_due", "unpaid", "paused", "expired"]) expect(subscriptionView(over(status, {}, null)).cancel).toBe(true);
   });
   test("over and confirmed: the plans are on offer, with what was chosen already set, and nothing charged until they pay", () => {
     for (const chosen of ["year", "month"] as const) {
