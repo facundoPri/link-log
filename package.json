@@ -14,6 +14,8 @@
     "extension:dev": "bun apps/extension/scripts/build.ts --watch",
     "extension:package": "bun apps/extension/scripts/build.ts --package",
     "extension:chrome": "bun scripts/chrome.ts",
+    "extension:ego": "bun scripts/ego-extension.ts",
+    "extension:ego:clean": "bun scripts/ego-extension.ts clean",
     "build:all": "bun run build && bun run extension:build",
     "landing:dev": "bun run --cwd apps/landing dev",
     "landing:build": "bun run --cwd apps/landing build",
