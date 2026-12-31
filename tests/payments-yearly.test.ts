@@ -201,7 +201,7 @@ describe("repeated, late and out of order", () => {
       plan: "pro", every: "year", status: "active", end: paidFrom(start).end,
     },
     "an upgrade to a year of Pro whose charge failed": {
-      events: (s) => [s.completed(start), s.paid(start, paidFrom(start)), s.is("past_due", start + DAY, paidFrom(start), { productId: PRO }), s.refund(start + 2 * DAY)],
+      events: (s) => [s.completed(start), s.paid(start, paidFrom(start)), s.is("past_due", start + DAY, paidFrom(start), { productId: PRO }), s.refund(start + 2 * DAY, paidFrom(start), { amount: 100 })],
       plan: "plus", every: "year", status: "past_due", end: paidFrom(start).end,
     },
   };

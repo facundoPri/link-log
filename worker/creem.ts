@@ -106,17 +106,22 @@ export async function cancelSubscription(creem: Creem, id: string, when: "now" |
   return res.status !== 404;
 }
 
+/** A payment inside a subscription, by its id. */
+export const chargeOf = ({ last_transaction: paid, last_transaction_id }: Record<string, unknown>) => {
+  const id = paid && typeof paid === "object" ? (paid as { id?: unknown }).id : paid;
+  return [id, last_transaction_id].find((one): one is string => typeof one === "string" && one !== "") ?? null;
+};
 /**
- * What Creem says now of a subscription: its status, and when its last period ends (Unix ms). It never gives or takes a
- * plan: it is only asked whether one that ended could still have charged. Any answer that isn't clearly about it is a failure.
+ * What Creem says now of a subscription: its status, when its last period ends (Unix ms) and its last payment, if it names it. It never
+ * gives or takes a plan: it is only asked whether one could have charged for more than is known here. Any answer that isn't clearly about it is a failure.
  */
-export async function retrieveSubscription(creem: Creem, id: string): Promise<{ status: string; periodEnd: number }> {
+export async function retrieveSubscription(creem: Creem, id: string): Promise<{ status: string; periodEnd: number; charge: string | null }> {
   try {
     const res = await call(creem, `/subscriptions?subscription_id=${encodeURIComponent(id)}`, { method: "GET" });
     if (!res.ok) throw new Error(`Creem answered ${res.status}`);
     const object = (await res.json()) as Record<string, unknown>, periodEnd = Date.parse(String(object.current_period_end_date));
     if (object.id !== id || typeof object.status !== "string" || !Number.isFinite(periodEnd)) throw new Error("Creem answered about something else");
-    return { status: object.status, periodEnd };
+    return { status: object.status, periodEnd, charge: chargeOf(object) };
   } catch (error) {
     throw unavailable("payment_end_check_failed", "It couldn't be checked that your last subscription is over. Try again.", error);
   }

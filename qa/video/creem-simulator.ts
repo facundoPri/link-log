@@ -1,5 +1,5 @@
 // Creem's side of a subscription for the QA Worker (worker-entry.ts), so that a person or a journey can buy a plan,
-// have the card declined, wait for a late confirmation, let the payment page expire, renew, cancel and take a cancellation back. Nothing here is Creem's: no page looks like
+// have the card declined, wait for a late confirmation, let the payment page expire, renew, give a payment back, cancel (or fail to) and take a cancellation back. Nothing here is Creem's: no page looks like
 // theirs and no money moves. It only reaches an account the way Creem does, with signed events (creem-events.ts), and it
 // is never deployed (tests/bundle.test.ts).
 //   GET  /api/__qa/creem/ch_…   the payment page a checkout opens
@@ -12,10 +12,11 @@ import { FAKE_CHECKOUT_ORIGIN, FAKE_PRODUCTS, type FakeCheckout, type FakeChecko
 export { SIMULATOR_PATH };
 
 const MINUTE = 60_000;
-/** `product`: what it is charged as. `at`: the date of its last event. `charges`: every payment taken, in cents. */
-type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; at: number; charges: { price: number; at: number }[] };
-/** `holding`: events wait in `held` until they are sent one by one. */
-type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[] };
+type Period = { start: number; end: number };
+/** `product`: what it is charged as. `at`: the date of its last event. `charges`: every payment taken, in cents, for which period, and how much of it was given back. */
+type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; at: number; charges: { price: number; at: number; period: Period; back?: number }[] };
+/** `holding`: events wait in `held` until they are sent one by one. `failing`: no cancellation Linklog asks for goes through. */
+type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[]; failing?: boolean };
 
 /** The address of the payment page, on this instance, of a checkout the fake API opened. */
 export const simulatedCheckout = (checkoutUrl: string, origin: string) => checkoutUrl.replace(FAKE_CHECKOUT_ORIGIN, origin + SIMULATOR_PATH);
@@ -88,7 +89,7 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
         if (known?.status !== "pending" || state.sold[id]) return;
         // A short one is about to end, not shorter: it started its month or year ago.
         const now = Date.now(), period = form!.get("time") === "short" ? { start: addMonths(now + MINUTE, -months), end: now + MINUTE } : { start: now, end: addMonths(now, months) };
-        const sold: Sold = { checkout, period, status: "active", product: product_id, at: now, charges: [{ price, at: now }] };
+        const sold: Sold = { checkout, period, status: "active", product: product_id, at: now, charges: [{ price, at: now, period }] };
         state.sold[id] = sold;
         if (action !== "pay") state.holding = true;
         const events = eventsOf(id, sold);
@@ -118,6 +119,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       const form = await request.formData(), action = form.get("action"), id = String(form.get("id") ?? "");
       await change(async (state) => {
         if (action === "hold") return void (state.holding = true);
+        if (action === "break" || action === "mend") return void (state.failing = action === "break");
         // The last one first, as when the ones before it are still being tried again.
         if (action === "next" || action === "last") {
           const event = action === "next" ? state.held.shift() : state.held.pop();
@@ -131,6 +133,13 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
         if (action === "expire" && open?.status === "pending" && !state.sold[id.replace("ch_", "sub_")]) return void (open.status = "expired");
         const sold = state.sold[id];
         if (!sold) return;
+        // The last payment, whole or a cent of it. Creem doesn't say that a refund cancels anything, so here it doesn't.
+        const charge = sold.charges.at(-1)!;
+        if (action === "refund" || action === "refund-part") {
+          if ((charge.back ?? 0) >= charge.price) return;
+          charge.back = action === "refund" ? charge.price : (charge.back ?? 0) + 1;
+          return send(state, eventsOf(id, sold).refund(Date.now(), charge.period, { productId: sold.product, ...(action === "refund-part" && { amount: charge.back }) }));
+        }
         if (action === "end") {
           // Its period ran out, which Creem tells apart from being cancelled on the spot.
           const ended = sold.status === "scheduled_cancel" && sold.period.end <= Date.now();
@@ -146,7 +155,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
           if (sold.period.end > Date.now()) return;
           sold.period = { start: sold.period.end, end: addMonths(sold.period.end, soldAs(sold.product).months) };
           sold.status = "active";
-          sold.charges.push({ price: soldAs(sold.product).price, at: Date.now() });
+          sold.charges.push({ price: soldAs(sold.product).price, at: Date.now(), period: sold.period });
           await report(state, id, sold, "paid");
         } else if (action === "fail") {
           sold.status = "past_due";
@@ -155,18 +164,18 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       });
       return goTo(SIMULATOR_PATH);
     }
-    const { checkouts, sold, holding, held } = await change(async (state) => state);
+    const { checkouts, sold, holding, held, failing } = await change(async (state) => state);
     const pages = Object.values(checkouts).filter((c) => c.status === "pending" && !sold[c.id.replace("ch_", "sub_")]).map(({ id, product }) =>
       `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
     const rows = Object.entries(sold).map(([id, one]) =>
       `<li>${planName(one.product)}, ${one.status}, paid until ${new Date(one.period.end).toISOString()}
-<br>Charged: ${one.charges.map(({ price, at }) => `${usd(price)} on ${new Date(at).toISOString()}`).join(", ")}.${renews(one) ? ` Next charge: ${usd(soldAs(one.product).price)} on ${new Date(one.period.end).toISOString()}.` : ""}
-<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${one.status === "scheduled_cancel" && one.period.end > Date.now() ? button("resume", "Take the cancellation back") : ""}${button("end", "End it")}</form></li>`);
+<br>Charged: ${one.charges.map(({ price, at, back }) => `${usd(price)} on ${new Date(at).toISOString()}${back ? ` (${usd(back)} given back)` : ""}`).join(", ")}.${renews(one) ? ` Next charge: ${usd(soldAs(one.product).price)} on ${new Date(one.period.end).toISOString()}.` : ""}
+<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${one.status === "scheduled_cancel" && one.period.end > Date.now() ? button("resume", "Take the cancellation back") : ""}${button("refund", "Refund the last payment")}${button("refund-part", "Refund a cent of it")}${button("end", "End it")}</form></li>`);
     return page(
       "Simulated subscriptions",
       `<ul>${[...pages, ...rows].join("") || "<li>None yet</li>"}</ul>
 <p>${held.length === 1 ? "1 event waiting" : `${held.length} events waiting`}</p>
-<form method="post">${button("next", "Send the next event")}${held.length > 1 ? button("last", "Send the last event first") : ""}${holding ? "" : button("hold", "Hold the next events")}</form><p><a href="/settings/usage">Settings &gt; Usage</a></p>`,
+<form method="post">${button("next", "Send the next event")}${held.length > 1 ? button("last", "Send the last event first") : ""}${holding ? "" : button("hold", "Hold the next events")}${failing ? button("mend", "Let cancellations work again") : button("break", "Make cancellations fail")}</form><p><a href="/settings/usage">Settings &gt; Usage</a></p>`,
     );
   }
 
@@ -182,6 +191,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
     /** Linklog cancelled a subscription. One this didn't sell (a journey made its events by hand) says nothing. */
     cancelled: (id, mode) =>
       change(async (state) => {
+        if (state.failing) return false;
         const sold = state.sold[id];
         if (!sold) return;
         if (sold.status !== "canceled") sold.status = mode === "immediate" ? "canceled" : "scheduled_cancel";
@@ -191,7 +201,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
     get: (id) =>
       change(async (state) => {
         const sold = state.sold[id];
-        return sold && { id, status: sold.status, product: sold.product, current_period_start_date: new Date(sold.period.start).toISOString(), current_period_end_date: new Date(sold.period.end).toISOString() };
+        return sold && { id, status: sold.status, product: sold.product, last_transaction_id: eventsOf(id, sold).paid(sold.at, sold.charges.at(-1)!.period).object.last_transaction.id as string, current_period_start_date: new Date(sold.period.start).toISOString(), current_period_end_date: new Date(sold.period.end).toISOString() };
       }),
   } satisfies FakeSubscriptions & Record<string, unknown>;
 }

@@ -32,15 +32,16 @@ export const GRACE_MS = 3 * DAY_MS;
 /**
  * Reads a `PlanRow`. The extra time is that of the subscription the plan comes from, the one paid for longest. It counts from
  * the end of the last period charged, and only while it goes on: not for one that is ending, or whose user chose to pay by hand
- * from then on. A charge that failed more than a day before that end, or for something else, wasn't its renewal. It isn't written
+ * from then on, nor for one whose last payment was given back. A charge that failed more than a day before that end, or for something else, wasn't its renewal. It isn't written
  * down as time paid, so nothing has to be taken back when a payment arrives.
  */
 export const PLAN_ROW = `SELECT plan,started_at,ends_at,months_from,(
     SELECT ends+${GRACE_MS} FROM (
-      SELECT s.*,(SELECT max(ends_at) FROM payment_periods WHERE subscription_id=s.id AND NOT granted) ends
+      SELECT s.*,(SELECT max(ends_at) FROM payment_periods WHERE subscription_id=s.id AND NOT granted AND NOT returned) ends
       FROM payment_periods p JOIN payment_subscriptions s ON s.id=p.subscription_id
-      WHERE s.user_id=user_plans.user_id ORDER BY p.ends_at DESC,s.plan DESC,s.id LIMIT 1
+      WHERE s.user_id=user_plans.user_id AND NOT p.returned ORDER BY p.ends_at DESC,s.plan DESC,s.id LIMIT 1
     ) s WHERE status IN ('active','past_due','unpaid') AND asked_every IS NULL
+      AND NOT EXISTS(SELECT 1 FROM payment_periods WHERE subscription_id=s.id AND returned AND ends_at>ends)
       AND EXISTS(SELECT 1 FROM payment_failures f WHERE f.subscription_id=s.id AND f.at>=ends-${EARLY_MS} AND f.plan=s.plan AND f.every=s.every)
   ) grace_ends_at FROM user_plans WHERE user_id=?`;
 /** From when on the account is on Free. Null: no end is known. */

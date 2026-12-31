@@ -13,7 +13,7 @@ import { Hono } from "hono";
 import { creemConfig, creemSigned } from "../creem";
 import { HttpError, badRequest, ownerOf, type AppContext, type AppEnv } from "../http/context";
 import { MAX_BODY_BYTES, readBoundedBytes } from "../http/middleware";
-import { applyEvent, checkPayments, readEvent, requestCancellation, requestInterval, startCheckout, subscriptionState } from "../payments";
+import { applyEvent, checkPayments, finishCancellations, readEvent, requestCancellation, requestInterval, startCheckout, subscriptionState } from "../payments";
 import { json } from "../store";
 
 function requireCreem(c: AppContext) {
@@ -66,5 +66,7 @@ export const paymentEventRoutes = new Hono<AppEnv>().post("/payments/events", as
     return json({ error: "Invalid signature." }, 401);
   }
   const applied = await applyEvent(c.env, creem, readEvent(new TextDecoder().decode(raw)));
+  // Creem waits 15 s for this answer, and stopping a renewal is a call to Creem. The cron tries again, and reports, what fails here.
+  if (applied === "stop") c.executionCtx.waitUntil(finishCancellations(c.env, Date.now(), 1).catch(() => console.warn(JSON.stringify({ event: "payment_refund_cancel_deferred" }))));
   return applied === "unmatched" ? json({ error: "Nothing says yet which account this is for. Send it again later." }, 503) : json({ received: true });
 });
