@@ -580,8 +580,8 @@ export async function finishCancellations(env: Env, now = Date.now(), limit = 20
       const known = live ? await retrieveSubscription(creem, id) : null;
       // While Creem was being asked its event came, or another refund did: this answer can be older than that.
       if (live && !(await env.DB.prepare("SELECT 1 FROM payment_cancellations WHERE subscription_id=? AND tried_at=? AND cancelled_at IS NULL").bind(id, now).first())) continue;
-      // Creem can move on to a period that nobody has paid yet: that one is to be stopped.
-      if (known && ![...FAILED, "canceled"].includes(known.status) && (known.periodEnd > ends + EARLY_MS || (await isNews(env, id, known.charge, ends)))) {
+      // Creem can move on to a period that nobody has paid yet, and one whose last charge failed is to be stopped.
+      if (known && !FAILED.includes(known.status) && ((known.status !== "canceled" && known.periodEnd > ends + EARLY_MS) || (await isNews(env, id, known.charge, ends)))) {
         if (now - requested_at > UNMATCHED_ALERT_MS) throw new Error("A refunded subscription was charged again, and that payment's event hasn't come.");
         continue;
       }

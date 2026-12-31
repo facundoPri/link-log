@@ -164,7 +164,7 @@ describe("which payment it was", () => {
     }
   });
 
-  test("a renewal that crosses with it gives the time it paid for, and the limits go on from where they were", async () => {
+  test("a renewal told after the subscription was stopped gives the time it paid for, and the limits go on from where they were", async () => {
     const { sub, period } = await paid();
     travel(period.end - HOUR);
     await w.deliver(sub.refund(period.end - HOUR, period));
@@ -254,6 +254,10 @@ describe("which payment it was", () => {
     const { sub, period } = await paid(), upgrade = { start: NOW, end: period.end };
     await w.deliver(sub.paid(NOW, upgrade, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }), sub.refund(NOW + HOUR, upgrade, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }));
     expect([(await state()).endsAt, (await state()).refunded, waiting(), cancels()]).toEqual([iso(period.end), undefined, 0, []]);
+    // What is left is a payment like any other: when its renewal fails it has its 72 hours.
+    travel(period.end + HOUR);
+    await w.deliver(sub.is("past_due", period.end + 1000, period, { productId: FAKE_CREEM_ENV.CREEM_PRODUCT_PRO }));
+    expect((await state()).grace?.until).toBe(iso(period.end + GRACE_MS));
   });
 
   test("told before its subscription has an account, with another's reference, it is still its owner's", async () => {
@@ -414,6 +418,18 @@ describe("stopping the renewal", () => {
     expect([waiting(), cancels()]).toEqual([1, []]);
   });
 
+  test("one already cancelled at Creem, that took a payment nobody told of: an operator hears", async () => {
+    const { sub, period } = await paid(), renewal = sub.paid(second.start, second);
+    travel(second.start + HOUR);
+    w.tell(renewal);
+    w.tell(sub.is("canceled", second.start + 1000, second));
+    await w.deliver(sub.refund(period.end - HOUR, period));
+    travel(second.start + 2 * HOUR);
+    expect([waiting(), await runCron(w.env), alerts(), cancels()]).toEqual([1, 1, ["cron/finishCancellations Error"], []]);
+    await w.deliver(renewal);
+    expect([await plan(), waiting()]).toEqual(["plus", 0]);
+  });
+
   test("a period that Creem moved on without being paid is no renewal: it stops", async () => {
     const { sub, period } = await paid();
     travel(second.start + HOUR);
@@ -482,7 +498,7 @@ describe("stopping the renewal", () => {
     expect([await run, waiting(), cancels()]).toEqual([0, 1, []]);
   });
 
-  test("a refund told days late, by an event sent again, is as old as it says", async () => {
+  test("a refund told days late, by an event sent again, stops it all the same", async () => {
     const { sub, period } = await paid(), refund = sub.refund(NOW, period);
     travel(period.end + HOUR);
     await w.deliver(again(refund));
