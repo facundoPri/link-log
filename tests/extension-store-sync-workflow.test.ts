@@ -1,6 +1,7 @@
 // extension-store-sync.yml (FAC-615): the store catches up with the latest release once a review ends. The
 // workflow's own steps run here against fixture releases and the fake store: no network, no credentials.
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { version } from "../apps/extension/package.json" with { type: "json" };
 import { readWorkflow, type Step, storeWorld } from "./support/store-steps";
 
 // Each step starts its own processes, as in Actions.
@@ -143,11 +144,12 @@ describe("the sync fails, with nothing submitted", () => {
 });
 
 describe("together with the release workflow's store job", () => {
-  const needs = { "package.version": "0.3.6" };
+  // That job sends the version the package has now.
+  const needs = { "package.version": version }, releases = [{ version }, { version: "0.3.5" }];
 
   test("whichever runs first, the other finds the version submitted and sends nothing", async () => {
     for (const first of ["store", "sync"]) {
-      const w = await world({ releases: RELEASES, store: { published: live("0.3.5") } });
+      const w = await world({ releases, store: { published: live("0.3.5") } });
       const run = (name: string) => (name === "store" ? w.run(store, needs) : w.run(sync));
       expect(run(first).ok).toBe(true);
       expect(run(first === "store" ? "sync" : "store").ok).toBe(true);

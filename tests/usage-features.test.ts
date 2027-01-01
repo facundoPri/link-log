@@ -132,15 +132,22 @@ test("a browser call cut short by a cancel is priced at the service's average, n
   const id = await save(s, URL_1);
   await runAll(s);
   let reached = false;
-  fakes.browser = () => ((reached = true), new Promise<Response>(() => {}));
+  const answer = Promise.withResolvers<Response>();
+  fakes.browser = () => ((reached = true), answer.promise);
   expect((await s.api("/batches", "POST", { kind: "extract", ids: [id] })).status).toBe(200);
   const job = s.sent.splice(0)[0]!.body.id;
-  void s.runJob(job);
-  while (!reached) await Bun.sleep(1);
-  expect((await s.api(`/jobs/${job}`, "DELETE")).status).toBe(200);
-  const { rows } = await features(s);
-  expect(rows.content).toMatchObject({ unpricedCalls: 0 });
-  expect(rows.content!.usd).toBeCloseTo(0.0018, 10);
+  const ended = s.runJob(job);
+  try {
+    while (!reached) await Bun.sleep(1);
+    expect((await s.api(`/jobs/${job}`, "DELETE")).status).toBe(200);
+    const { rows } = await features(s);
+    expect(rows.content).toMatchObject({ unpricedCalls: 0 });
+    expect(rows.content!.usd).toBeCloseTo(0.0018, 10);
+  } finally {
+    // Left waiting, its attempt would time out 100 seconds later, and the harness would move the clock of the test then running.
+    answer.resolve(renders(36_000)());
+    await ended;
+  }
 });
 
 test("a browser call left started when its job settled is priced by recovery at the owner's recent average", async () => {

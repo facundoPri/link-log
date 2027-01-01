@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { documentKey, LOADING_BOUND_MS, type BrowserTab, type PageRequest, type WindowSnapshot } from "@linklog/browser-protocol";
 import { fakeChrome } from "./fake-chrome";
 import { ResultCache } from "../src/background/cache";
@@ -42,6 +42,8 @@ async function boot() {
 }
 
 async function setup() {
+  // `chrome` is global: a run that the test before left putting its tabs to sleep would do it to this one's, which have the same ids.
+  s?.loader.stop();
   fake = fakeChrome();
   kv = memoryKV();
   local = memoryKV();
@@ -97,6 +99,7 @@ beforeEach(() => {
   seq = 0;
   readyTimeoutMs = 150;
 });
+afterAll(() => s.loader.stop());
 
 describe("Sleeping tabs", () => {
   test("discarded, frozen and restored-but-never-loaded tabs are sleeping, with the reason", async () => {
@@ -363,6 +366,30 @@ describe("Load content", () => {
     await run("hello", { libraryScope: "local:lib" });
     const snap = await settled(["cancelled"]);
     expect(snap.loadRun!.status).toBe("cancelled");
+  });
+
+  test("a run that a test leaves behind touches no tab of the next one", async () => {
+    readyTimeoutMs = 3_600_000;
+    await setup();
+    for (const id of sleepingTabs(3)) fake.loadPlans.set(id, { hang: true });
+    await run("loadContent", { tabs: await refs([1, 2, 3]) });
+    await until("its tabs are loading", () => fake.count("reload") === 3);
+    // It is cancelled while it looks at a tab, and gets the answer once the next test has begun.
+    const asked = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>(), get = chrome.tabs.get.bind(chrome.tabs);
+    spyOn(chrome.tabs, "get").mockImplementation(async (id: number) => {
+      if (id === LINKLOG_TAB) return get(id);
+      asked.resolve();
+      await answer.promise;
+      return get(id);
+    });
+    await asked.promise;
+    await run("loadControl", { action: "cancel" });
+    await setup();
+    for (const id of [1, 2, 3]) fake.addTab(id, site(id));
+    answer.resolve();
+    // All it had left to do needs no timer.
+    await Bun.sleep(0);
+    expect(fake.ops).toEqual([]);
   });
 
   test("retry requeues only the failed tabs", async () => {
