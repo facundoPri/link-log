@@ -50,11 +50,12 @@ export function Subscription({ payments, onHelp }: { payments: Payments; /** Ope
     return () => void (here.current = false);
   }, []);
   // A screen reader hears what changed, whoever changed it.
-  const [shown, setShown] = useState(view.text);
+  const said = view.refund ? `${view.text} ${view.refund}` : view.text;
+  const [shown, setShown] = useState(said);
   const [news, setNews] = useState("");
-  if (shown !== view.text) {
-    setShown(view.text);
-    setNews(`${view.name}. ${view.text}`);
+  if (shown !== said) {
+    setShown(said);
+    setNews(`${view.name}. ${said}`);
   }
 
   // A button that did its work goes: the keyboard goes to what replaced it, before the dialog takes it to its own start.
@@ -77,6 +78,7 @@ export function Subscription({ payments, onHelp }: { payments: Payments; /** Ope
           <AskFirst trigger="Cancel subscription" busyTrigger="Cancelling…" waiting={waiting === "cancel" && !late} title="Cancel your subscription?" text={cancelText(payments)} keep="Keep it" confirm="Cancel subscription" destructive onConfirm={() => api("/payments/cancel", "POST", {}).then(cancelled)} />
         )}
       </Row>
+      {view.refund && <p className="py-1 text-[13px] text-muted-foreground">{view.refund}</p>}
       {view.grace && (
         <p className="py-1 text-[13px] text-muted-foreground">
           {view.grace}{onHelp && <> If you need help, <Help onHelp={onHelp} /> and let us email you.</>}

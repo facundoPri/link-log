@@ -69,7 +69,7 @@ test("a D1 with the search index can be exported, restored and indexed again", a
       run("INSERT INTO payment_subscriptions(id,user_id,plan,plan_at,status,status_at) VALUES(?,?,'plus',1,'past_due',2)", sub, userId);
       run("INSERT INTO payment_checkouts(user_id,checkout_id,url,plan,status,status_at) VALUES(?,?,'https://pay.example','plus','completed',1)", userId, `ch_${userId}`);
       run("INSERT INTO payment_periods(subscription_id,starts_at,ends_at) VALUES(?,1,2)", sub);
-      run("INSERT INTO payment_charges(id,user_id,subscription_id,starts_at,ends_at,refunded_at) VALUES(?,?,?,1,2,3)", `tran_${userId}`, userId, sub);
+      run("INSERT INTO payment_charges(id,user_id,subscription_id,starts_at,ends_at,refunded_at,part_at,found_at) VALUES(?,?,?,1,2,3,2,2)", `tran_${userId}`, userId, sub);
       run("INSERT INTO payment_failures(subscription_id,at,plan,every) VALUES(?,2,'plus','month')", sub);
       run("INSERT INTO payment_events(id,user_id,subscription_id,type,created_at) VALUES(?,?,?,'subscription.paid',1)", `evt_${userId}`, userId, sub);
       run("INSERT INTO user_plans(user_id,plan,started_at,ends_at,months_from) VALUES(?,'plus',1,2,1)", userId);

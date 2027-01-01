@@ -21,14 +21,14 @@ export type Periods = { name: string; now: PayEvery; chosen: PayEvery | null; co
  * What Settings says and offers about a subscription. `confirming`: a payment is on its way, but nothing has reported it.
  * `resume`: what the payment page the account has open is for. `periods`: only where how often it is paid can change.
  * `settling`: the last subscription's time is over, but not yet confirmed as its end, so nothing is on sale. `chosen`: how the
- * user chose to pay for what is on sale now. `stopping`: its payment was given back, and the cancellation Linklog asked for isn't confirmed. `grace`: what comes next and what can be done while the plan lasts because its renewal failed.
+ * user chose to pay for what is on sale now. `stopping`: its payment was given back, and the cancellation Linklog asked for isn't confirmed. `grace`: what comes next and what can be done while the plan lasts because its renewal failed. `refund`: one that leaves the plan as it is.
  */
-export type SubscriptionView = { name: string; text: string; choose: boolean; cancel: boolean; confirming: boolean; resume: { offer: PaidPlanOffer; every: PayEvery } | null; periods: Periods | null; settling: boolean; stopping: boolean; chosen: PayEvery | null; grace: string | null };
+export type SubscriptionView = { name: string; text: string; choose: boolean; cancel: boolean; confirming: boolean; resume: { offer: PaidPlanOffer; every: PayEvery } | null; periods: Periods | null; settling: boolean; stopping: boolean; chosen: PayEvery | null; grace: string | null; refund: string | null };
 
 const ACTIVE = ["active", "trialing"], FAILED = ["past_due", "unpaid"], ENDING = ["scheduled_cancel", "canceled"];
 
-/** Whether a renewal is still to be paid. That can change with no more news than its payment. */
-export const isOwed = ({ grace, subscription }: Payments) => !!grace || FAILED.includes(subscription?.status ?? "");
+/** Whether a renewal is still to be paid, or a refund to be checked. That can change with no more news than its payment, or the provider's answer. */
+export const isOwed = ({ grace, refund, subscription }: Payments) => !!grace || refund?.kind === "checking" || FAILED.includes(subscription?.status ?? "");
 
 /** Whether what was paid for is over and the plan goes on because its renewal failed. */
 const inGrace = ({ endsAt, grace }: Pick<Payments, "endsAt" | "grace">) => !!grace && endsAt === grace.until;
@@ -40,7 +40,7 @@ const inGrace = ({ endsAt, grace }: Pick<Payments, "endsAt" | "grace">) => !!gra
  * there. The provider's word may be behind, so for a while there is nothing to pay. `cancelling`: this tab asked to cancel.
  * Until that is confirmed the server still speaks of a renewal, which must not be promised.
  */
-export function subscriptionView({ plan, endsAt, renewsAt, interval, grace, settling: unconfirmed, refunded, subscription, checkout, plans }: Payments, paying = false, cancelling = false): SubscriptionView {
+export function subscriptionView({ plan, endsAt, renewsAt, interval, grace, settling: unconfirmed, refunded, refund, subscription, checkout, plans }: Payments, paying = false, cancelling = false): SubscriptionView {
   const status = subscription?.status ?? "canceled", live = status !== "canceled", chosen = interval?.chosen ?? null;
   /** What the plan costs, after `word`, or nothing where that isn't known. */
   const amount = (word: string, id?: string | null, every?: PayEvery | null) => {
@@ -77,7 +77,7 @@ export function subscriptionView({ plan, endsAt, renewsAt, interval, grace, sett
                 : FAILED.includes(status)
                   ? "The last payment didn’t go through. Cancel the subscription to choose a plan again."
                   : "Your plan ended, but its subscription is still open. Cancel it to choose a plan again.";
-    return { name: "Free", text, choose: !live && !checkout && !settling, cancel: live && !settling, confirming, resume, periods: null, settling, stopping, chosen, grace: null };
+    return { name: "Free", text, choose: !live && !checkout && !settling, cancel: live && !settling, confirming, resume, periods: null, settling, stopping, chosen, grace: null, refund: null };
   }
   const offer = plans.find((p) => p.id === plan), name = offer?.name ?? plan, { month, year } = offer?.price ?? {};
   // How it is paid is the subscription's: a plan given by hand has none.
@@ -86,7 +86,7 @@ export function subscriptionView({ plan, endsAt, renewsAt, interval, grace, sett
     const text = cancelling
       ? `You asked to cancel. You keep ${name} only until that’s confirmed. If a payment already went through, you keep the time it paid for.`
       : `${FAILED.includes(status) ? "The last payment didn’t go through" : "The payment to renew isn’t confirmed"}, and the time you paid for ended on ${endOf(grace!.from)}. You keep ${name} and its limits until ${endOf(grace!.until)}.`;
-    return { name: title, text, choose: false, cancel: live, confirming: false, resume: null, periods: null, settling: false, stopping: false, chosen: null, grace: cancelling ? null : graceText(name) };
+    return { name: title, text, choose: false, cancel: live, confirming: false, resume: null, periods: null, settling: false, stopping: false, chosen: null, grace: cancelling ? null : graceText(name), refund: refundText(refund) };
   }
   const confirmed = ENDING.includes(status);
   // Only where the plan ends with that period: a date to pay again on is no use while there is other time left.
@@ -106,7 +106,7 @@ export function subscriptionView({ plan, endsAt, renewsAt, interval, grace, sett
           : ACTIVE.includes(status)
             ? renewsAt === undefined ? `Renews on ${until}${due}.` : renewsAt ? `Renews on ${endOf(renewsAt)}${due}. ${keep}` : keep
             : `${failed}${keep}`;
-  return { name: title, text, choose: false, cancel: live && status !== "scheduled_cancel", confirming: false, resume: null, periods, settling: false, stopping: false, chosen: null, grace: null };
+  return { name: title, text, choose: false, cancel: live && status !== "scheduled_cancel", confirming: false, resume: null, periods, settling: false, stopping: false, chosen: null, grace: null, refund: refundText(refund) };
 }
 
 /** What the page waits for a signed event, or for the provider, to say. */
@@ -150,6 +150,16 @@ export function changeText(every: PayEvery, { name, now, until, price }: Periods
   ].join("\n\n");
 }
 
+/** A refund that leaves the plan as it is, or may. How it goes on is said beside it, so here only that it is the same. */
+function refundText(refund: Payments["refund"]) {
+  if (!refund) return null;
+  const on = endOf(refund.at), same = "your plan, its limits and whether it renews";
+  if (refund.kind === "part") return `Part of a payment for this period was refunded on ${on}. That doesn’t change ${same}.`;
+  if (refund.kind === "one") return `One of your payments was refunded in full on ${on}. Another one still keeps your plan, so that doesn’t change ${same}.`;
+  if (refund.kind === "unmatched") return `A payment was refunded in full on ${on}. We couldn’t match it to the one that pays for this period, so that doesn’t change ${same}.`;
+  return `A payment for this period was refunded in full on ${on}. We’re checking with the payment provider whether another one still covers it. Until we know, nothing changes.`;
+}
+
 /** What comes after the days the plan `name` lasts because its renewal failed, and what can be done meanwhile. */
 const graceText = (name: string) =>
   `If no payment is confirmed by then, your account goes to Free. Nothing you saved is deleted. You can’t pay it from here. The payment provider may try again: if it goes through, your plan goes on. To pay another way, cancel the subscription, which ends ${name} right away, and choose a plan again once its end is confirmed.`;
@@ -159,12 +169,13 @@ export const offerText = ({ links, autotags, lenses, saved, tags }: PaidPlanOffe
   `${num(links)} new links, ${num(autotags)} auto-tags and ${num(lenses)} lens evaluations a month. Keeps up to ${num(saved)} links and ${tags} tags.`;
 
 /** What cancelling does, said before it is done. */
-export function cancelText({ plan, endsAt, grace, plans, interval, refunded }: Payments) {
+export function cancelText({ plan, endsAt, grace, plans, interval, refunded, refund }: Payments) {
   if (plan === "free" && refunded) return "This asks the payment provider to stop it now. It’s cancelled only once that’s confirmed here. If a payment already went through, you keep the time it paid for.";
   if (plan === "free") return "It stops now and you won’t be charged again. If a payment already went through, you keep the time it paid for.";
   const name = plans.find((p) => p.id === plan)?.name ?? plan;
   if (!endsAt) return `You won’t be charged again. You keep ${name}.`;
   if (inGrace({ endsAt, grace })) return `${name} ends as soon as this is confirmed, because the time you paid for ended on ${endOf(grace!.from)}, and your account goes to Free. Nothing you saved is deleted. If a payment already went through, you keep the time it paid for.`;
+  if (refund?.kind === "checking") return `You won’t be charged again. If another payment still covers this period, you keep ${name} until ${endOf(endsAt)}. If not, what it paid for ends as soon as that’s checked. Nothing you saved is deleted.`;
   const dropped = interval?.chosen ? ` It won’t change to ${INTERVAL[interval.chosen].as} either.` : "";
   return `You won’t be charged again.${dropped} You keep ${name} until ${endOf(endsAt)}, and then your account is on Free. Nothing you saved is deleted.`;
 }

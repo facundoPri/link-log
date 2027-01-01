@@ -451,12 +451,12 @@ describe("the life of a subscription", () => {
     expect(w.rows("SELECT subject,cause,count FROM alerts")).toEqual([{ subject: "payments/paid", cause: "unknown_product", count: 2 }]);
   });
 
-  test("a refund of a part, or a dispute, is written down and changes no plan while the policy is undecided", async () => {
+  test("a refund of a part, or a dispute, is written down and changes no plan", async () => {
     const sub = await subscribe(A);
     await w.deliver(sub.paid(at(-1), month(-1)));
     const before = [w.planRow(A.userId), await w.state(A)];
     await w.deliver(sub.refund(at(0), month(-1), { amount: 499 }), sub.refund(at(0), month(-1), { amount: 50 }), sub.dispute(at(0)));
-    expect([w.planRow(A.userId), await w.state(A)]).toEqual(before);
+    expect([w.planRow(A.userId), await w.state(A)]).toEqual([before[0], { ...before[1], refund: { at: new Date(at(0)).toISOString(), kind: "part" } }] as never);
     expect(w.rows("SELECT type,subscription_id FROM payment_events WHERE type NOT LIKE 'subscription.%'").map((r) => [r.type, r.subscription_id])).toEqual([["refund.created", sub.id], ["refund.created", sub.id], ["dispute.created", sub.id]]);
   });
 });

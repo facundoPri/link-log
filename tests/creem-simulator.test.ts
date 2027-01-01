@@ -1,9 +1,9 @@
 // The payment page and the subscriptions of the simulated Creem (qa/video/creem-simulator.ts), against the real payment
 // routes: everything it does to an account goes in as a signed event.
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { askedOf, type CreemEvent } from "../qa/video/creem-events";
+import { askedOf, customerOf, type CreemEvent } from "../qa/video/creem-events";
 import { creemSimulator, SIMULATOR_PATH, simulatedCheckout } from "../qa/video/creem-simulator";
-import { FAKE_CREEM_ENV, fakeCreem } from "../qa/video/fake-creem";
+import { FAKE_CREEM_ENV, fakeCreem, type FakeCharge } from "../qa/video/fake-creem";
 import { runCron } from "./support/env";
 import { paymentsWorker, unseal } from "./support/payments";
 
@@ -246,6 +246,27 @@ for (const [plan, every, price] of [["plus", "month", 5], ["pro", "month", 10], 
     await control({ action: "renew", id });
     expect((await list()).match(/Charged: (.*)/)![1]).not.toContain(",");
   });
+
+test("one of two payments for the same time given back: both are listed, and it goes on until the other is too", async () => {
+  await post(await open("plus", "year"), { action: "pay" });
+  const id = subscription(), before = await w.state(A);
+  await control({ action: "refund-part", id, cents: "1000" });
+  await control({ action: "twice", id });
+  await control({ action: "refund", id });
+  await settled();
+  expect((await list()).match(/Charged: (.*?)\. /)![1]!.split(", ").map((c) => c.replace(/ on \S+/, ""))).toEqual(["USD 50 (USD 10 given back)", "USD 50 (USD 50 given back)"]);
+  expect(simulatorCharges(await simulator.charges(customerOf(id)))).toEqual([["refunded", 5000, id], ["partialRefund", 1000, id]]);
+  expect([(await list()).includes("Next charge: USD 50"), await w.state(A)]).toEqual([true, { ...before, refund: { at: expect.any(String), kind: "one" } }] as never);
+  // The list fails, so the last one given back takes nothing away yet.
+  await control({ action: "hide" });
+  await control({ action: "refund", id });
+  await settled();
+  expect([(await list()).includes("Next charge: USD 50"), (await w.state(A)).refund!.kind]).toEqual([true, "checking"]);
+  await control({ action: "show" });
+  await runCron(w.env);
+  expect([(await list()).includes("Next charge"), (await w.state(A)).plan]).toEqual([false, "free"]);
+});
+const simulatorCharges = (charges: FakeCharge[] | false) => (charges || []).map((c) => [c.status, c.refunded_amount, c.subscription]);
 
 test("cancellations that fail stop nothing until they work again", async () => {
   await post(await open(), { action: "pay" });

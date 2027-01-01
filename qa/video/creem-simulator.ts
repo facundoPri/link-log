@@ -5,18 +5,20 @@
 //   GET  /api/__qa/creem/ch_…   the payment page a checkout opens
 //   GET  /api/__qa/creem        the pages open, what was sold, and what can happen to each next
 // A page is paid once: Creem's documentation gives a checkout one order, and a status that ends in completed or expired.
-import { askedOf, creemSubscription, returnUrl, SIMULATOR_PATH, type CreemEvent } from "./creem-events";
+import { askedOf, creemSubscription, customerOf, returnUrl, SIMULATOR_PATH, type CreemEvent } from "./creem-events";
 import { addMonths } from "../../worker/plans";
-import { FAKE_CHECKOUT_ORIGIN, FAKE_PRODUCTS, type FakeCheckout, type FakeCheckouts, type FakeSubscriptions } from "./fake-creem";
+import { FAKE_CHECKOUT_ORIGIN, FAKE_PRODUCTS, type FakeCharge, type FakeCheckout, type FakeCheckouts, type FakeSubscriptions } from "./fake-creem";
 
 export { SIMULATOR_PATH };
 
 const MINUTE = 60_000;
 type Period = { start: number; end: number };
+/** `id`: only where the same period has another, which takes the one of its period. */
+type Charge = { price: number; at: number; period: Period; back?: number; id?: string };
 /** `product`: what it is charged as. `at`: the date of its last event. `charges`: every payment taken, in cents, for which period, and how much of it was given back. */
-type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; at: number; charges: { price: number; at: number; period: Period; back?: number }[] };
+type Sold = { checkout: string; period: { start: number; end: number }; status: string; product: string; at: number; charges: Charge[] };
 /** `holding`: events wait in `held` until they are sent one by one. `failing`: no cancellation Linklog asks for goes through. */
-type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[]; failing?: boolean };
+type State = { checkouts: Record<string, FakeCheckout>; sold: Record<string, Sold>; holding: boolean; held: CreemEvent[]; failing?: boolean; /** Nor does the list of payments. */ hiding?: boolean };
 
 /** The address of the payment page, on this instance, of a checkout the fake API opened. */
 export const simulatedCheckout = (checkoutUrl: string, origin: string) => checkoutUrl.replace(FAKE_CHECKOUT_ORIGIN, origin + SIMULATOR_PATH);
@@ -64,11 +66,17 @@ export function creemSimulator({ read, write, deliver }: { read: () => Promise<s
       if (status !== 200) throw new Error(`Linklog answered ${status} to a simulated ${event.eventType}`);
     }
   };
+  /** The payments of a subscription as Creem lists them, the newest first. */
+  const chargesOf = (id: string, sold: Sold): FakeCharge[] =>
+    sold.charges.map(({ at, period, back = 0, price, id: named }) => {
+      const paid = eventsOf(id, sold).paid(at, period, { productId: sold.product, transaction: named }).object.last_transaction;
+      return { ...paid, customer: customerOf(id), amount: price, amount_paid: price, refunded_amount: back || null, status: back >= price ? "refunded" : back ? "partialRefund" : "paid" };
+    }).reverse();
   const eventsOf = (id: string, { checkout }: Sold) => creemSubscription(checkout, { subscriptionId: id });
   /** What it is now, as an event, each dated after the last: two of the same date would have no newest. */
   const report = (state: State, id: string, sold: Sold, event: "paid" | "update" | "past_due" | "canceled" | "scheduled_cancel" | "ended") => {
     sold.at = Math.max(Date.now(), sold.at + 1);
-    const events = eventsOf(id, sold), over = { productId: sold.product };
+    const events = eventsOf(id, sold), over = { productId: sold.product, transaction: sold.charges.at(-1)!.id };
     return send(state, event === "paid" || event === "ended" ? events[event](sold.at, sold.period, over) : events.is(event, sold.at, sold.period, over));
   };
 
@@ -120,6 +128,7 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       await change(async (state) => {
         if (action === "hold") return void (state.holding = true);
         if (action === "break" || action === "mend") return void (state.failing = action === "break");
+        if (action === "hide" || action === "show") return void (state.hiding = action === "hide");
         // The last one first, as when the ones before it are still being tried again.
         if (action === "next" || action === "last") {
           const event = action === "next" ? state.held.shift() : state.held.pop();
@@ -133,12 +142,17 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
         if (action === "expire" && open?.status === "pending" && !state.sold[id.replace("ch_", "sub_")]) return void (open.status = "expired");
         const sold = state.sold[id];
         if (!sold) return;
-        // The last payment, whole or a cent of it. Creem doesn't say that a refund cancels anything, so here it doesn't.
-        const charge = sold.charges.at(-1)!;
+        // The last payment not given back yet, whole or some cents of it. Creem doesn't say that a refund cancels anything, so here it doesn't.
         if (action === "refund" || action === "refund-part") {
-          if ((charge.back ?? 0) >= charge.price) return;
-          charge.back = action === "refund" ? charge.price : (charge.back ?? 0) + 1;
-          return send(state, eventsOf(id, sold).refund(Date.now(), charge.period, { productId: sold.product, ...(action === "refund-part" && { amount: charge.back }) }));
+          const charge = sold.charges.findLast((c) => (c.back ?? 0) < c.price);
+          if (!charge) return;
+          charge.back = action === "refund" ? charge.price : Math.min((charge.back ?? 0) + (Number(form.get("cents")) || 1), charge.price);
+          return send(state, eventsOf(id, sold).refund(Date.now(), charge.period, { productId: sold.product, transaction: charge.id, ...(charge.back < charge.price && { amount: charge.back }) }));
+        }
+        // By mistake, as no provider should: another payment for the time already paid.
+        if (action === "twice" && renews(sold)) {
+          sold.charges.push({ price: soldAs(sold.product).price, at: Date.now(), period: sold.period, id: `tran_${id.slice(4)}x${sold.charges.length}` });
+          return report(state, id, sold, "paid");
         }
         if (action === "end") {
           // Its period ran out, which Creem tells apart from being cancelled on the spot.
@@ -164,18 +178,18 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
       });
       return goTo(SIMULATOR_PATH);
     }
-    const { checkouts, sold, holding, held, failing } = await change(async (state) => state);
+    const { checkouts, sold, holding, held, failing, hiding } = await change(async (state) => state);
     const pages = Object.values(checkouts).filter((c) => c.status === "pending" && !sold[c.id.replace("ch_", "sub_")]).map(({ id, product }) =>
       `<li>${planName(product)}, payment page open <form method="post"><input type="hidden" name="id" value="${id}">${button("expire", "Expire it")}</form></li>`);
     const rows = Object.entries(sold).map(([id, one]) =>
       `<li>${planName(one.product)}, ${one.status}, paid until ${new Date(one.period.end).toISOString()}
 <br>Charged: ${one.charges.map(({ price, at, back }) => `${usd(price)} on ${new Date(at).toISOString()}${back ? ` (${usd(back)} given back)` : ""}`).join(", ")}.${renews(one) ? ` Next charge: ${usd(soldAs(one.product).price)} on ${new Date(one.period.end).toISOString()}.` : ""}
-<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${one.status === "scheduled_cancel" && one.period.end > Date.now() ? button("resume", "Take the cancellation back") : ""}${button("refund", "Refund the last payment")}${button("refund-part", "Refund a cent of it")}${button("end", "End it")}</form></li>`);
+<form method="post"><input type="hidden" name="id" value="${id}">${renews(one) ? (one.period.end > Date.now() ? "" : button("renew", "Renew")) + button("fail", "Fail the payment") : ""}${one.status === "scheduled_cancel" && one.period.end > Date.now() ? button("resume", "Take the cancellation back") : ""}${renews(one) ? button("twice", "Charge it twice") : ""}${button("refund", "Refund the last payment")}<label>Cents <input name="cents" type="number" min="1" value="1" size="6"></label>${button("refund-part", "Refund a part of it")}${button("end", "End it")}</form></li>`);
     return page(
       "Simulated subscriptions",
       `<ul>${[...pages, ...rows].join("") || "<li>None yet</li>"}</ul>
 <p>${held.length === 1 ? "1 event waiting" : `${held.length} events waiting`}</p>
-<form method="post">${button("next", "Send the next event")}${held.length > 1 ? button("last", "Send the last event first") : ""}${holding ? "" : button("hold", "Hold the next events")}${failing ? button("mend", "Let cancellations work again") : button("break", "Make cancellations fail")}</form><p><a href="/settings/usage">Settings &gt; Usage</a></p>`,
+<form method="post">${button("next", "Send the next event")}${held.length > 1 ? button("last", "Send the last event first") : ""}${holding ? "" : button("hold", "Hold the next events")}${failing ? button("mend", "Let cancellations work again") : button("break", "Make cancellations fail")}${hiding ? button("show", "Let the list of payments work again") : button("hide", "Make the list of payments fail")}</form><p><a href="/settings/usage">Settings &gt; Usage</a></p>`,
     );
   }
 
@@ -201,7 +215,9 @@ ${button("pay", "Pay")}${button("later", "Pay, and confirm later")}${button("pro
     get: (id) =>
       change(async (state) => {
         const sold = state.sold[id];
-        return sold && { id, status: sold.status, product: sold.product, last_transaction_id: eventsOf(id, sold).paid(sold.at, sold.charges.at(-1)!.period).object.last_transaction.id as string, current_period_start_date: new Date(sold.period.start).toISOString(), current_period_end_date: new Date(sold.period.end).toISOString() };
+        return sold && { id, status: sold.status, product: sold.product, customer: customerOf(id), last_transaction_id: chargesOf(id, sold)[0]!.id, current_period_start_date: new Date(sold.period.start).toISOString(), current_period_end_date: new Date(sold.period.end).toISOString() };
       }),
+    charges: (customer) =>
+      change(async (state) => !state.hiding && Object.entries(state.sold).filter(([id]) => customerOf(id) === customer).flatMap(([id, sold]) => chargesOf(id, sold))),
   } satisfies FakeSubscriptions & Record<string, unknown>;
 }

@@ -39,6 +39,35 @@ const dated = (at: string) => new Intl.DateTimeFormat("en", { year: "numeric", m
 const grace = (over: boolean, status = "past_due", plan: "plus" | "pro" = "plus", every: PayEvery = "month"): Payments =>
   payments(plan, status, { subscription: { plan, every, status }, endsAt: over ? kept : endsAt, grace: { from: endsAt, until: kept } });
 
+describe("a refund that leaves the plan as it is", () => {
+  const at = "2026-12-31T15:00:00.000Z", on = dated(at), SAME = "your plan, its limits and whether it renews";
+  const says = {
+    part: `Part of a payment for this period was refunded on ${on}. That doesn’t change ${SAME}.`,
+    one: `One of your payments was refunded in full on ${on}. Another one still keeps your plan, so that doesn’t change ${SAME}.`,
+    unmatched: `A payment was refunded in full on ${on}. We couldn’t match it to the one that pays for this period, so that doesn’t change ${SAME}.`,
+    checking: `A payment for this period was refunded in full on ${on}. We’re checking with the payment provider whether another one still covers it. Until we know, nothing changes.`,
+  };
+  for (const kind of ["part", "one", "checking"] as const)
+    test(`${kind}: it is told beside the plan, which says and offers the same as before`, () => {
+      for (const [plan, status] of [["plus", "active"], ["pro", "scheduled_cancel"], ["plus", "past_due"]] as const)
+        for (const every of ["month", "year"] as const) {
+          const as = (more: object) => payments(plan, status, { subscription: { plan, every, status }, ...more }), before = subscriptionView(as({})), view = subscriptionView(as({ refund: { at, kind } }));
+          expect(view).toEqual({ ...before, refund: says[kind] });
+          expect([before.refund, view.choose]).toEqual([null, false]);
+        }
+    });
+
+  test("the page shows it, and looks for news while it is being checked", () => {
+    expect(plain(settingsUsage(payments("plus", "active", { refund: { at, kind: "part" } })))).toContain(says.part);
+    expect([isOwed(payments("plus", "active", { refund: { at, kind: "checking" } })), isOwed(payments("plus", "active", { refund: { at, kind: "one" } }))]).toEqual([true, false]);
+  });
+
+  test("cancelling while it is checked doesn't promise the time it may take", () => {
+    expect(cancelText(payments("plus", "active", { refund: { at, kind: "checking" } }))).toBe(`You won’t be charged again. If another payment still covers this period, you keep Plus until ${until}. If not, what it paid for ends as soon as that’s checked. Nothing you saved is deleted.`);
+    expect(cancelText(payments("plus", "active", { refund: { at, kind: "one" } }))).toBe(cancelText(payments("plus", "active")));
+  });
+});
+
 describe("a payment given back whole", () => {
   const BACK = "Your last payment was refunded, so your account is on Free. Nothing you saved was deleted.";
   test("while the cancellation isn't confirmed: it may still renew, and nothing says that it's done or puts anything on sale", () => {
@@ -154,8 +183,8 @@ describe("each state", () => {
   ];
   for (const [name, state, { says, resume = null, ...rest }] of states)
     test(name, () => {
-      const { text, resume: offer, periods, chosen, settling, stopping, grace: _, ...view } = subscriptionView({ ...state, plans: unpriced });
-      expect([view, offer?.offer.id ?? null, periods, chosen, settling, stopping]).toEqual([rest, resume, null, null, false, false]);
+      const { text, resume: offer, periods, chosen, settling, stopping, refund, grace: _, ...view } = subscriptionView({ ...state, plans: unpriced });
+      expect([view, offer?.offer.id ?? null, periods, chosen, settling, stopping, refund]).toEqual([rest, resume, null, null, false, false, null]);
       expect(text).toMatch(says);
       expect(text).not.toContain("USD");
     });

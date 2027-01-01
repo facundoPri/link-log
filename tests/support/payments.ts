@@ -1,7 +1,7 @@
 // A Worker with payments on, behind a transport that answers only as the fake Creem and refuses every other host.
 import { expect } from "bun:test";
-import { askedOf, creemSignature, type creemSubscription, type CreemEvent } from "../../qa/video/creem-events";
-import { FAKE_CREEM_ENV, fakeCreem, isCreem, type FakeCheckout } from "../../qa/video/fake-creem";
+import { askedOf, creemSignature, customerOf, type creemSubscription, type CreemEvent } from "../../qa/video/creem-events";
+import { FAKE_CREEM_ENV, fakeCreem, isCreem, type FakeCharge, type FakeCheckout } from "../../qa/video/fake-creem";
 import { testSession } from "./auth.test-instance";
 import { TestD1 } from "./d1";
 import { client, makeEnv } from "./env";
@@ -20,22 +20,29 @@ export async function paymentsWorker(overrides: Record<string, unknown> = {}) {
   const calls: CreemCall[] = [], inits: CreemInit[] = [];
   const checkouts = new Map<string, FakeCheckout>();
   /** The subscriptions as their events tell them, in any order: the newest status, and the last period and payment. */
-  const told = new Map<string, { id: string; status: string; current_period_end_date: string; last_transaction_id?: string; at: string; paidFrom: number }>();
+  const told = new Map<string, { id: string; status: string; current_period_end_date: string; customer: string; last_transaction_id?: string; at: string; paidFrom: number }>();
+  /** Every payment Creem has. */
+  const charges = new Map<string, FakeCharge>();
+  const listed = (customer: string) => [...charges.values()].filter((c) => c.customer === customer).reverse();
   /** Creem knows what an event says before Linklog does. */
   const tell = ({ eventType, object }: CreemEvent) => {
+    const charge = eventType === "subscription.paid" ? object.last_transaction : eventType === "refund.created" ? object.transaction : null;
+    // One given back stays so, whatever is told after it.
+    if (charge?.id && !(charges.get(charge.id)?.status === "refunded")) charges.set(charge.id, { ...charge, customer: customerOf(charge.subscription) });
     if (!eventType.startsWith("subscription.")) return;
-    const known = told.get(object.id) ?? { id: object.id, status: "active", current_period_end_date: object.current_period_end_date, at: "", paidFrom: 0 }, from = Date.parse(object.current_period_start_date);
+    const known = told.get(object.id) ?? { id: object.id, status: "active", current_period_end_date: object.current_period_end_date, customer: customerOf(object.id), at: "", paidFrom: 0 }, from = Date.parse(object.current_period_start_date);
     if (known.status !== "canceled" && (object.status === "canceled" || object.updated_at >= known.at)) Object.assign(known, { status: object.status, at: object.updated_at });
     if (eventType === "subscription.paid" && from >= known.paidFrom) Object.assign(known, { paidFrom: from, current_period_end_date: object.current_period_end_date, last_transaction_id: object.last_transaction?.id });
     told.set(object.id, known);
   };
-  const creem = { calls, inits, checkouts, answer: undefined as ((request: Request) => Response | Promise<Response>) | undefined };
+  /** `answer`: what Creem says instead. Where it gives nothing, it answers as always. */
+  const creem = { calls, inits, checkouts, answer: undefined as ((request: Request) => Response | undefined | Promise<Response | undefined>) | undefined };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input as RequestInfo, init), { hostname } = new URL(request.url);
     if (!isCreem(hostname)) throw new Error(`Sealed: a payments test tried to reach ${hostname}`);
     calls.push({ method: request.method, url: request.url, body: request.method === "GET" ? null : await request.clone().json() });
     inits.push({ redirect: init?.redirect, limited: init?.signal instanceof AbortSignal });
-    return creem.answer ? creem.answer(request) : fakeCreem(request, checkouts, { get: (id) => told.get(id), cancelled: (id, mode) => void (mode === "immediate" && told.has(id) && (told.get(id)!.status = "canceled")) });
+    return (await creem.answer?.(request)) ?? fakeCreem(request, checkouts, { get: (id) => told.get(id), charges: listed, cancelled: (id, mode) => void (mode === "immediate" && told.has(id) && (told.get(id)!.status = "canceled")) });
   }) as typeof fetch;
   const db = await TestD1.migrated();
   const { env } = makeEnv(db, { ...FAKE_CREEM_ENV, PLAN_LIMITS: "1", ...overrides });
@@ -64,8 +71,8 @@ export async function paymentsWorker(overrides: Record<string, unknown> = {}) {
   };
   /** The checkout behind `url` was paid: Creem knows it, and has sent nothing yet. */
   const paidAt = (url: string, sub: ReturnType<typeof creemSubscription>) => becomes(url, "completed", { subscription: sub.completed(Date.now()).object.subscription });
-  const state = async (who: { cookie: string }) => (await (await call("/api/payments/subscription", { cookie: who.cookie })).json()) as { plan: string; endsAt: string | null; grace?: { from: string; until: string }; subscription: { plan: string; every: string | null; status: string } | null; checkout: { plan: string; every: string; open: boolean } | null; interval?: { at: string | null; chosen: string | null }; settling?: true };
+  const state = async (who: { cookie: string }) => (await (await call("/api/payments/subscription", { cookie: who.cookie })).json()) as { plan: string; endsAt: string | null; grace?: { from: string; until: string }; subscription: { plan: string; every: string | null; status: string } | null; checkout: { plan: string; every: string; open: boolean } | null; interval?: { at: string | null; chosen: string | null }; settling?: true; refund?: { at: string; kind: "part" | "one" | "unmatched" | "checking" } };
   const rows = (sql: string, ...params: (string | number)[]) => db.sqlite.query(sql).all(...params) as Record<string, unknown>[];
   const planRow = (userId: string) => (rows("SELECT plan,started_at,ends_at FROM user_plans WHERE user_id=?", userId)[0] ?? null) as { plan: string; started_at: number; ends_at: number | null } | null;
-  return { db, env, call, signIn, send, tell, told, deliver, checkout, becomes, paidAt, state, rows, planRow, creem };
+  return { db, env, call, signIn, send, tell, told, charges, listed, deliver, checkout, becomes, paidAt, state, rows, planRow, creem };
 }
