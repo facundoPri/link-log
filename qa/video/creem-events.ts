@@ -31,12 +31,15 @@ export function returnUrl(checkoutUrl: string) {
   return back.href;
 }
 
+/** Whoever pays for it, the same in every event and answer about it. */
+export const customerOf = (subscriptionId: string) => `cust_${subscriptionId.slice(4)}`;
+
 /**
  * One subscription as Creem would report it. `metadata: false` leaves the checkout's metadata out of the subscription's own events:
  * Creem's samples show it there, but no page says it is copied.
  */
 export function creemSubscription(checkoutUrl: string, { metadata = true, subscriptionId = id("sub") } = {}) {
-  const asked = askedOf(checkoutUrl), customer = { id: id("cust"), object: "customer", email: "buyer@example.test", country: "AR" };
+  const asked = askedOf(checkoutUrl), customer = { id: customerOf(subscriptionId), object: "customer", email: "buyer@example.test", country: "AR" };
   const product = (productId: string, over = {}) => ({ id: productId, object: "product", name: "Validation", price: priceOf(productId), currency: "USD", billing_type: "recurring", billing_period: FAKE_PRODUCTS[productId]?.billing_period ?? "every-month", ...over });
   const price = priceOf(asked.product_id);
   const event = (eventType: string, at: number, object: Record<string, any>): CreemEvent => ({ id: id("evt"), eventType, created_at: at, object: { ...object, mode: "test" } });

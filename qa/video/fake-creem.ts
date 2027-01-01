@@ -39,12 +39,17 @@ export type FakeCheckout = Record<string, any> & { id: string; status: "pending"
 type Awaitable<T> = T | Promise<T>;
 export type FakeCheckouts = { get(id: string): Awaitable<FakeCheckout | undefined>; set(id: string, checkout: FakeCheckout): unknown };
 
+/** A payment as Creem lists it. It promises the id, type and status; `subscription` and the period may be missing. */
+export type FakeCharge = { id: string; type: string; status: string; subscription?: string | null; period_start?: number; period_end?: number } & Record<string, unknown>;
+
 /** What whoever runs the fake knows of a subscription, and does when Linklog cancels it. */
 export type FakeSubscriptions = {
   /** `false`: Creem fails, and nothing was cancelled. */
   cancelled(id: string, mode: "immediate" | "scheduled"): Awaitable<unknown>;
   /** As it is now, whatever its events have said until then. */
-  get(id: string): Awaitable<{ id: string; status: string; current_period_end_date: string; last_transaction_id?: string } | undefined>;
+  get(id: string): Awaitable<{ id: string; status: string; current_period_end_date: string; customer: string; last_transaction_id?: string } | undefined>;
+  /** Every payment of a customer, the newest first. `false`: Creem fails. */
+  charges(customer: string): Awaitable<FakeCharge[] | false>;
 };
 
 const refuse = (status: number, message: string) => Response.json({ trace_id: "qa", status, error: "Error", message: [message] }, { status });
@@ -70,6 +75,12 @@ export async function fakeCreem(request: Request, checkouts: FakeCheckouts, subs
   if (request.method === "GET" && url.pathname === "/v1/subscriptions") {
     const subscription = await subscriptions?.get(url.searchParams.get("subscription_id") ?? "");
     return subscription ? Response.json({ object: "subscription", mode: "test", ...subscription }) : refuse(404, "Subscription not found.");
+  }
+  if (request.method === "GET" && url.pathname === "/v1/transactions/search") {
+    const all = await subscriptions?.charges(url.searchParams.get("customer_id") ?? "");
+    if (!all) return refuse(500, "The fake was told to fail.");
+    const page = Number(url.searchParams.get("page_number") ?? 1), size = Number(url.searchParams.get("page_size") ?? 10), pages = Math.ceil(all.length / size);
+    return Response.json({ items: all.slice((page - 1) * size, page * size), pagination: { total_records: all.length, total_pages: pages, current_page: page, next_page: page < pages ? page + 1 : null, prev_page: page > 1 ? page - 1 : null } });
   }
   const cancel = /^\/v1\/subscriptions\/([^/]+)\/cancel$/.exec(url.pathname);
   if (request.method === "POST" && cancel) {

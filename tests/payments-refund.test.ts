@@ -1,7 +1,7 @@
 // A payment given back whole (ADR 0016), with the clock moved by hand: the account goes to Free when the signed event says so,
 // what it saved stays, and the subscription is cancelled at Creem. Nothing sent again brings the plan back.
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { creemSubscription, type CreemEvent } from "../qa/video/creem-events";
+import { creemSubscription, customerOf, type CreemEvent } from "../qa/video/creem-events";
 import { FAKE_CREEM_ENV } from "../qa/video/fake-creem";
 import { deleteRows } from "../worker/delete-account";
 import { addMonths, GRACE_MS } from "../worker/plans";
@@ -63,7 +63,12 @@ const ask = async (body: object = { plan: "plus" }) => {
 const usage = async () => ((await (await w.call("/api/usage/summary", { cookie: A.cookie })).json()) as { plan: { id: string; resetsAt: string; limits: { meter: string; used: number; max: number }[] } }).plan;
 const links = async () => (await usage()).limits.find((l) => l.meter === "links")!;
 /** Creem refuses to cancel, and answers `status` when asked how the subscription is. */
-const refuses = (status = "active") => void (w.creem.answer = (request) => (request.method === "POST" ? new Response("", { status: 500 }) : Response.json({ id: new URL(request.url).searchParams.get("subscription_id"), status, current_period_end_date: iso(first.end) })));
+const refuses = (status = "active") => void (w.creem.answer = (request) => (request.method === "POST" ? new Response("", { status: 500 }) : says(request, { status, current_period_end_date: iso(first.end) })));
+/** What Creem answers when asked how a subscription is. Its list of payments stays as it is. */
+const says = (request: Request, about: object) => {
+  const url = new URL(request.url), id = url.searchParams.get("subscription_id");
+  return url.pathname.endsWith("/subscriptions") ? Response.json({ id, customer: customerOf(id!), ...about }) : undefined;
+};
 
 describe("the payment of the period in course, given back whole", () => {
   for (const name of ["plus", "pro"] as const)
@@ -88,6 +93,7 @@ describe("the payment of the period in course, given back whole", () => {
   test("told twice, sent again by hand, or with its payment sent again: once is all it does", async () => {
     const { sub, period } = await paid(), payment = sub.paid(START, period), refund = sub.refund(NOW, period);
     use(w.db.sqlite, A.userId, "links", 7);
+    w.tell(refund);
     await Promise.all([w.send(refund), w.send(refund)]);
     use(w.db.sqlite, A.userId, "links", 3);
     const before = [await state(), await links(), w.rows("SELECT * FROM user_plans")];
@@ -181,7 +187,7 @@ describe("which payment it was", () => {
   test("one part of it, or several that don't make the whole, change nothing", async () => {
     const { sub, period } = await paid(), before = [await state(), w.rows("SELECT * FROM user_plans")];
     await w.deliver(sub.refund(NOW, period, { amount: 499 }), sub.refund(NOW, period, { amount: 1 }));
-    expect([await state(), w.rows("SELECT * FROM user_plans")]).toEqual(before);
+    expect([await state(), w.rows("SELECT * FROM user_plans")]).toEqual([{ ...(before[0] as object), refund: { at: iso(NOW), kind: "part" } }, before[1]] as never);
     expect([cancels(), alerts()]).toEqual([[], []]);
   });
 
@@ -205,6 +211,7 @@ describe("which payment it was", () => {
     const { sub, period } = await paid(), before = await state();
     const other = { transaction: "tran_other" };
     await w.deliver(sub.refund(NOW, second, other));
+    // It is of no time paid here, so it says nothing of the plan in force.
     expect([await state(), cancels(), alerts()]).toEqual([before, [], ["payments/refund unknown_payment"]]);
     await w.deliver(sub.refund(NOW, period));
     expect(await plan()).toBe("free");
@@ -247,7 +254,7 @@ describe("which payment it was", () => {
     use(w.db.sqlite, A.userId, "links", 5);
     const before = [await state(), await usage()];
     await w.deliver(sub.refund(NOW + HOUR, period));
-    expect([await state(), await usage(), cancels()]).toEqual([...before, []]);
+    expect([await state(), await usage(), cancels()]).toEqual([{ ...before[0], refund: { at: iso(NOW + HOUR), kind: "one" } }, before[1], []] as never);
   });
 
   test("an upgrade in the same month given back leaves the payment before it, and nothing is cancelled", async () => {
@@ -372,9 +379,10 @@ describe("stopping the renewal", () => {
     w.tell(renewal);
     // Given back before the month ended, and told after the next one was charged.
     await w.deliver(again(sub.refund(period.end - HOUR, period)));
-    expect([await state(), waiting(), cancels(), await runCron(w.env), cancels()]).toEqual([expect.objectContaining({ plan: "free", refunded: true }), 1, [], 0, []] as never);
+    // The month given back is over, and the next one is given by its own event: until then a payment is on its way.
+    expect([await plan(), (await state()).refunded, waiting(), cancels(), await runCron(w.env), alerts(), await ask()]).toEqual(["free", undefined, 0, [], 0, [], [409, "already-subscribed"]]);
     travel(second.start + 2 * HOUR);
-    expect([await runCron(w.env), alerts(), cancels()]).toEqual([1, ["cron/finishCancellations Error"], []]);
+    expect([await runCron(w.env), alerts(), cancels()]).toEqual([0, ["payments/event untold_payment"], []]);
     await w.deliver(renewal);
     expect([await plan(), waiting(), await runCron(w.env), cancels()]).toEqual(["plus", 0, 0, []]);
   });
@@ -390,7 +398,7 @@ describe("stopping the renewal", () => {
         if (request.method === "POST") return Response.json({});
         asked.resolve();
         await old.promise;
-        return Response.json({ id: sub.id, status: "active", current_period_end_date: iso(end) });
+        return says(request, { status: "active", current_period_end_date: iso(end) });
       };
       w.creem.calls.length = 0;
       travel(second.start + HOUR);
@@ -401,11 +409,11 @@ describe("stopping the renewal", () => {
       expect([await run, await plan(), cancels()]).toEqual([0, "plus", []]);
     });
 
-  test("a second payment of the same time that Creem names and nobody told of yet is waited for too", async () => {
+  test("a second payment of the same time that Creem names and nobody told of yet keeps the plan", async () => {
     const { sub, period } = await paid(), twice = sub.paid(START + HOUR, period, { transaction: "tran_twice" });
     w.tell(twice);
     await w.deliver(sub.refund(NOW, period));
-    expect([await plan(), waiting(), cancels()]).toEqual(["free", 1, []]);
+    expect([await plan(), waiting(), cancels()]).toEqual(["plus", 0, []]);
     await w.deliver(twice);
     expect([await plan(), waiting(), cancels()]).toEqual(["plus", 0, []]);
   });
@@ -413,7 +421,7 @@ describe("stopping the renewal", () => {
   test("a renewal is known by its later end alone, where Creem doesn't name its payment", async () => {
     const { sub, period } = await paid();
     travel(second.start + HOUR);
-    w.creem.answer = (request) => (request.method === "POST" ? Response.json({}) : Response.json({ id: sub.id, status: "active", current_period_end_date: iso(second.end) }));
+    w.creem.answer = (request) => (request.method === "POST" ? Response.json({}) : says(request, { status: "active", current_period_end_date: iso(second.end) }));
     await w.deliver(again(sub.refund(period.end - HOUR, period)));
     expect([waiting(), cancels()]).toEqual([1, []]);
   });
@@ -425,7 +433,7 @@ describe("stopping the renewal", () => {
     w.tell(sub.is("canceled", second.start + 1000, second));
     await w.deliver(sub.refund(period.end - HOUR, period));
     travel(second.start + 2 * HOUR);
-    expect([waiting(), await runCron(w.env), alerts(), cancels()]).toEqual([1, 1, ["cron/finishCancellations Error"], []]);
+    expect([waiting(), await runCron(w.env), alerts(), cancels()]).toEqual([0, 0, ["payments/event untold_payment"], []]);
     await w.deliver(renewal);
     expect([await plan(), waiting()]).toEqual(["plus", 0]);
   });
@@ -433,7 +441,7 @@ describe("stopping the renewal", () => {
   test("a period that Creem moved on without being paid is no renewal: it stops", async () => {
     const { sub, period } = await paid();
     travel(second.start + HOUR);
-    w.creem.answer = (request) => (request.method === "POST" ? Response.json({}) : Response.json({ id: sub.id, status: "past_due", current_period_end_date: iso(second.end) }));
+    w.creem.answer = (request) => (request.method === "POST" ? Response.json({}) : says(request, { status: "past_due", current_period_end_date: iso(second.end) }));
     await w.deliver(again(sub.refund(period.end - HOUR, period)));
     expect([cancels().length, waiting()]).toEqual([1, 0]);
   });
@@ -441,7 +449,7 @@ describe("stopping the renewal", () => {
   test("one that Creem says it doesn't know isn't done: it is tried again", async () => {
     const { sub, period } = await paid();
     for (const known of [false, true]) {
-      w.creem.answer = (request) => (request.method === "POST" || !known ? new Response("", { status: 404 }) : Response.json({ id: sub.id, status: "active", current_period_end_date: iso(period.end) }));
+      w.creem.answer = (request) => (request.method === "POST" || !known ? new Response("", { status: 404 }) : says(request, { status: "active", current_period_end_date: iso(period.end) }));
       await w.deliver(again(sub.refund(NOW, period)));
       expect([known, await runCron(w.env), waiting()]).toEqual([known, 1, 1]);
     }
@@ -459,14 +467,15 @@ describe("stopping the renewal", () => {
         travel(second.start + HOUR);
         if (renewed) w.tell(renewal);
         await w.deliver(sub.refund(period.end + 1000, period, payments === 2 ? twice : {}));
-        expect([await plan(), (await state()).refunded, waiting(), cancels().length]).toEqual(["free", true, ...(renewed ? [1, 0] : [0, 1])]);
+        expect([await plan(), (await state()).refunded, waiting(), cancels().length]).toEqual(["free", renewed ? undefined : true, 0, renewed ? 0 : 1]);
         travel(second.start + 2 * HOUR);
-        expect([await runCron(w.env), alerts(), cancels().length]).toEqual(renewed ? [1, ["cron/finishCancellations Error"], 0] : [0, [], 1]);
+        expect([await runCron(w.env), alerts(), cancels().length]).toEqual(renewed ? [0, ["payments/event untold_payment"], 0] : [0, [], 1]);
         if (renewed) {
           await w.deliver(renewal);
           expect([await plan(), waiting(), cancels()]).toEqual(["plus", 0, []]);
         }
         travel(START);
+        w.charges.clear();
         for (const table of ["user_plans", "payment_subscriptions", "payment_events", "payment_charges", "payment_cancellations", "alerts"]) w.db.sqlite.exec(`DELETE FROM ${table}`);
       }
     });
@@ -479,12 +488,12 @@ describe("stopping the renewal", () => {
     const asked = Promise.withResolvers<void>(), old = Promise.withResolvers<void>();
     let first = true;
     w.creem.answer = async (request) => {
-      if (request.method === "POST") return Response.json({});
-      if (!first) return Response.json(w.told.get(sub.id));
+      if (!first || !request.url.includes("/transactions/")) return undefined;
       first = false;
+      const answer = Response.json({ items: w.listed(customerOf(sub.id)), pagination: { total_records: 1, total_pages: 1, current_page: 1, next_page: null, prev_page: null } });
       asked.resolve();
       await old.promise;
-      return Response.json({ id: sub.id, status: "active", current_period_end_date: iso(period.end) });
+      return answer;
     };
     w.creem.calls.length = 0;
     travel(second.start + HOUR);
@@ -495,7 +504,7 @@ describe("stopping the renewal", () => {
     w.tell(sub.paid(second.start + HOUR, second, { transaction: "tran_twice" }));
     await w.deliver(sub.refund(second.start + 2 * HOUR, second));
     old.resolve();
-    expect([await run, waiting(), cancels()]).toEqual([0, 1, []]);
+    expect([await run, await plan(), waiting(), cancels()]).toEqual([0, "plus", 0, []]);
   });
 
   test("a refund told days late, by an event sent again, stops it all the same", async () => {
@@ -534,9 +543,9 @@ describe("stopping the renewal", () => {
 describe("paying again, only once the end of the last one is confirmed", () => {
   const answers = (over: object) => void (w.creem.answer = async (request) => {
     const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname.endsWith("/subscriptions")) return Response.json({ id: url.searchParams.get("subscription_id"), status: "canceled", current_period_end_date: iso(paidFrom(START, "year").end), ...over });
+    if (request.method === "GET" && url.pathname.endsWith("/subscriptions")) return says(request, { status: "canceled", current_period_end_date: iso(paidFrom(START, "year").end), ...over });
     const { fakeCreem } = await import("../qa/video/fake-creem");
-    return fakeCreem(request, w.creem.checkouts, { get: () => undefined, cancelled: () => {} });
+    return fakeCreem(request, w.creem.checkouts, { get: () => undefined, charges: w.listed, cancelled: () => {} });
   });
 
   for (const order of ["refund first", "end first"] as const)

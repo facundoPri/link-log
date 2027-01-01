@@ -252,10 +252,13 @@ export type PayEvery = "month" | "year";
  * `interval`: only where how often it is paid can change. `at`: the end of the period paid, null once it is over. `chosen`: how the
  * user will pay from then on, by hand. It is confirmed once the subscription is ending (`scheduled_cancel` or `canceled`).
  * `refunded`: the period in course was given back whole, so the account is on Free.
+ * `refund`: one that leaves the plan as it is. `part` of a payment; the whole of `one` while another keeps the plan;
+ * `unmatched`: the whole of one that can't be told from the one that keeps it; `checking`: the whole of one, and the provider hasn't said
+ * yet whether another does.
  * `settling`: that subscription is over, and the provider hasn't confirmed yet that it charged for nothing more, so nothing is on sale.
  * `every`: how often each is paid; at the top, how often a plan can be paid here. Null: the provider has named no plan yet.
  */
-export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; grace?: { from: string; until: string }; renewsAt?: string | null; interval?: { at: string | null; chosen: PayEvery | null }; settling?: true; refunded?: true; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
+export type Payments = { plan: "free" | "plus" | "pro"; endsAt: string | null; grace?: { from: string; until: string }; renewsAt?: string | null; interval?: { at: string | null; chosen: PayEvery | null }; settling?: true; refunded?: true; refund?: { at: string; kind: "part" | "one" | "unmatched" | "checking" }; subscription: { plan: string | null; every: PayEvery | null; status: string } | null; checkout: { plan: PaidPlanOffer["id"]; every: PayEvery; open: boolean } | null; plans: PaidPlanOffer[]; every: PayEvery[] };
 /** How many times one feature ran this month. */
 export type FeatureUsage = { key: string; label: string; runs: number };
 /** Settings > Usage: the links window, this calendar month's (UTC) new Links by source and the month's runs per feature. */

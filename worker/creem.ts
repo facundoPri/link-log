@@ -115,15 +115,68 @@ export const chargeOf = ({ last_transaction: paid, last_transaction_id }: Record
  * What Creem says now of a subscription: its status, when its last period ends (Unix ms) and its last payment, if it names it. It never
  * gives or takes a plan: it is only asked whether one could have charged for more than is known here. Any answer that isn't clearly about it is a failure.
  */
-export async function retrieveSubscription(creem: Creem, id: string): Promise<{ status: string; periodEnd: number; charge: string | null }> {
+export async function retrieveSubscription(creem: Creem, id: string): Promise<{ status: string; periodEnd: number; charge: string | null; customer: string | null }> {
   try {
     const res = await call(creem, `/subscriptions?subscription_id=${encodeURIComponent(id)}`, { method: "GET" });
     if (!res.ok) throw new Error(`Creem answered ${res.status}`);
     const object = (await res.json()) as Record<string, unknown>, periodEnd = Date.parse(String(object.current_period_end_date));
+    const customer = Object(object.customer).id ?? object.customer;
     if (object.id !== id || typeof object.status !== "string" || !Number.isFinite(periodEnd)) throw new Error("Creem answered about something else");
-    return { status: object.status, periodEnd, charge: chargeOf(object) };
+    return { status: object.status, periodEnd, charge: chargeOf(object), customer: typeof customer === "string" ? customer : null };
   } catch (error) {
     throw unavailable("payment_end_check_failed", "It couldn't be checked that your last subscription is over. Try again.", error);
+  }
+}
+
+/** 2020 and 2100, in Unix milliseconds: a number outside them is in another unit. */
+export const REAL_MS = { from: 1_577_836_800_000, to: 4_102_444_800_000 };
+/** The period a transaction says it paid for. Null: it doesn't say it, or not in milliseconds. */
+export const periodOf = ({ period_start: start, period_end: end }: Record<string, unknown>) =>
+  typeof start === "number" && typeof end === "number" && start > REAL_MS.from && start < end && end < REAL_MS.to ? { start, end } : null;
+
+/** A payment of a subscription. `money`: whether it was taken and not all given back. What a dispute took back counts too: nothing is decided about those. */
+export type Charge = { id: string; money: boolean; refunded: boolean; period: { start: number; end: number } | null };
+const MONEY: Record<string, boolean> = { paid: true, partialRefund: true, chargedBack: true, chargeback: true, refunded: false, declined: false, canceled: false, void: false, uncollectible: false };
+/** Of 10 payments each, as Creem gives them unasked. */
+const MAX_PAGES = 100;
+/**
+ * Every payment of a subscription, by its id. Creem lists those of a customer, in pages. It is what proves that no other payment is
+ * left, so anything but a whole list, clear about each, is a failure: one that changed meanwhile, or a payment that may be of this
+ * subscription and doesn't say it, or is still in process. Only the simulator is asked: nobody has approved it with Creem.
+ */
+export async function retrieveCharges(creem: Creem, subscriptionId: string, customer: string | null): Promise<Map<string, Charge>> {
+  try {
+    if (!creem.simulated) throw new Error("The list of payments is only approved with the simulator");
+    if (!customer) throw new Error("Creem answered without a customer");
+    const all = new Map<string, Record<string, unknown>>();
+    let total: unknown, pages = 1;
+    for (let page = 1; page <= pages; page++) {
+      const res = await call(creem, `/transactions/search?customer_id=${encodeURIComponent(customer)}&page_number=${page}`, { method: "GET" });
+      if (!res.ok) throw new Error(`Creem answered ${res.status}`);
+      const { items, pagination } = (await res.json()) as { items: Record<string, unknown>[]; pagination: Record<string, unknown> };
+      if (!Array.isArray(items) || pagination?.current_page !== page || (page > 1 && pagination.total_records !== total)) throw new Error("Creem answered with another list");
+      total = pagination.total_records;
+      pages = Number(pagination.total_pages);
+      if (!(page <= pages && pages <= MAX_PAGES) || pagination.next_page !== (page < pages ? page + 1 : null)) throw new Error("Creem answered with other pages");
+      for (const item of items) {
+        if (all.has(String(item.id ?? ""))) throw new Error("Creem answered with a payment twice");
+        all.set(String(item.id ?? ""), item);
+      }
+    }
+    if (all.size !== total || all.has("")) throw new Error("Creem answered with a part of the list");
+    const charges = new Map<string, Charge>();
+    for (const [id, transaction] of all) {
+      const { type, status, subscription } = transaction;
+      if (subscription !== undefined && subscription !== null && (typeof subscription !== "string" || !subscription)) throw new Error("Creem answered with a payment of something else");
+      // A single purchase, or of another subscription.
+      if (subscription ? subscription !== subscriptionId : type === "payment") continue;
+      const money = Object.hasOwn(MONEY, String(status)) ? MONEY[String(status)]! : null;
+      if (money === null || (money && !subscription)) throw new Error("Creem answered with a payment that isn't clear");
+      if (subscription) charges.set(id, { id, money, refunded: status === "refunded", period: periodOf(transaction) });
+    }
+    return charges;
+  } catch (error) {
+    throw unavailable("payment_list_failed", "The payments couldn't be checked. Try again.", error);
   }
 }
 
